@@ -260,3 +260,158 @@ TEST_CASE("Kaiju planted blend keeps the standing foot where it is", "[kaiju][an
     // once the blend is over the share is the stock one
     REQUIRE(PlantedBlendShare(0.5f, 0.6f, 1, 1) == Catch::Approx(0.1f));
 }
+
+TEST_CASE("Kaiju glow band ramps ease to their target and start from where the band is", "[kaiju][glow]")
+{
+    GlowRamp r;
+    // unlit at rest, default colour
+    REQUIRE(r.ValueAt(0) == 0);
+    REQUIRE_FALSE(r.Busy(0));
+    float c[3];
+    r.ColorAt(0, c);
+    REQUIRE(c[0] == Catch::Approx(kGlowBandR));
+    REQUIRE(c[2] == Catch::Approx(kGlowBandB));
+
+    // ramp to 1 over 2 s: eased, half way at the middle, monotonic, exact at the end
+    GlowKey k;
+    k.start = 10;
+    k.dur = 2;
+    k.target = 1;
+    r.SetNow(k);
+    REQUIRE(r.Busy(10.5f));
+    REQUIRE(r.ValueAt(10) == Catch::Approx(0));
+    REQUIRE(r.ValueAt(11) == Catch::Approx(0.5f));
+    REQUIRE(r.ValueAt(10.2f) < 0.2f * 0.6f); // eased in: slower than linear at the start
+    float prev = -1;
+    for (float t = 10; t <= 12.001f; t += 0.05f)
+    {
+        float v = r.ValueAt(t);
+        REQUIRE(v >= prev - 1e-6f);
+        prev = v;
+    }
+    REQUIRE(r.ValueAt(12) == Catch::Approx(1));
+    REQUIRE(r.ValueAt(50) == Catch::Approx(1));
+    REQUIRE_FALSE(r.Busy(12.5f));
+
+    // a new ramp half way starts from the value then, not from the old start
+    GlowKey down;
+    down.start = 11;
+    down.dur = 1;
+    down.target = 0;
+    GlowRamp r2 = r;
+    r2.from = 0;
+    r2.to = 1;
+    r2.t0 = 10;
+    r2.t1 = 12;
+    r2.SetNow(down);
+    REQUIRE(r2.ValueAt(11) == Catch::Approx(0.5f));
+    REQUIRE(r2.ValueAt(12) == Catch::Approx(0));
+
+    // strength and colour are held in range
+    GlowKey hot;
+    hot.start = 0;
+    hot.target = 7;
+    hot.rgb[0] = 3;
+    hot.rgb[1] = -1;
+    GlowRamp r3;
+    r3.SetNow(hot);
+    REQUIRE(r3.ValueAt(0) == Catch::Approx(2));
+    r3.ColorAt(0, c);
+    REQUIRE(c[0] == Catch::Approx(1));
+    REQUIRE(c[1] == Catch::Approx(0));
+}
+
+TEST_CASE("Kaiju glow band queue plays a wave in time order with no jump", "[kaiju][glow]")
+{
+    GlowRamp r;
+    GlowKey rise, fall;
+    rise.start = 5;
+    rise.dur = 1;
+    rise.target = 1.5f;
+    fall.start = 7;
+    fall.dur = 2;
+    fall.target = 0.2f;
+    // queued out of order: the queue sorts them
+    r.Queue(fall);
+    r.Queue(rise);
+    REQUIRE(r.nQueued == 2);
+    r.Advance(4);
+    REQUIRE(r.nQueued == 2);
+    REQUIRE(r.ValueAt(4) == 0);
+    REQUIRE(r.Busy(4));
+    r.Advance(5.5f);
+    REQUIRE(r.nQueued == 1);
+    REQUIRE(r.ValueAt(5.5f) == Catch::Approx(0.75f));
+    r.Advance(6.5f);
+    REQUIRE(r.ValueAt(6.5f) == Catch::Approx(1.5f));
+    // the fall starts from the held peak
+    r.Advance(8);
+    REQUIRE(r.nQueued == 0);
+    REQUIRE(r.ValueAt(7) == Catch::Approx(1.5f));
+    REQUIRE(r.ValueAt(8) == Catch::Approx(0.85f));
+    REQUIRE(r.ValueAt(9) == Catch::Approx(0.2f));
+
+    // a frame that skips past both keys still ends where the last one ends
+    GlowRamp late;
+    late.Queue(rise);
+    late.Queue(fall);
+    late.Advance(20);
+    REQUIRE(late.ValueAt(20) == Catch::Approx(0.2f));
+
+    // SetNow drops the queue
+    GlowRamp drop;
+    drop.Queue(rise);
+    drop.Queue(fall);
+    GlowKey now;
+    now.start = 1;
+    now.target = 0.4f;
+    drop.SetNow(now);
+    REQUIRE(drop.nQueued == 0);
+    drop.Advance(30);
+    REQUIRE(drop.ValueAt(30) == Catch::Approx(0.4f));
+
+    // a full queue drops its earliest key
+    GlowRamp full;
+    for (int i = 0; i < kGlowRampQueue + 3; i++)
+    {
+        GlowKey q;
+        q.start = 100.0f + i;
+        q.target = (float)i / 10;
+        full.Queue(q);
+    }
+    REQUIRE(full.nQueued == kGlowRampQueue);
+    REQUIRE(full.queue[0].start == Catch::Approx(103));
+}
+
+TEST_CASE("Kaiju glow band look: stone at 0, lit at 1, white hot at 2", "[kaiju][glow]")
+{
+    GlowBandLook off = GlowBandLookAt(0, 1);
+    REQUIRE(off.emit == 0);
+    REQUIRE(off.sheen == 0);
+    REQUIRE(off.heat == 0);
+    REQUIRE(off.fogLift == 0);
+    REQUIRE(GlowBandTop(kGlowBandB, off) == 0);
+
+    GlowBandLook day = GlowBandLookAt(1, 0), night = GlowBandLookAt(1, 1);
+    REQUIRE(day.emit == Catch::Approx(1));
+    REQUIRE(day.heat == 0);
+    REQUIRE(day.sheen > 0.2f);
+    // light carries further through the night air than through the day haze
+    REQUIRE(night.fogLift > day.fogLift);
+    REQUIRE(day.fogLift > 0);
+    // the band colour shows on top of the texture at 1 (blue over red)
+    REQUIRE(GlowBandTop(kGlowBandB, day) > GlowBandTop(kGlowBandR, day));
+
+    GlowBandLook hot = GlowBandLookAt(2, 0);
+    REQUIRE(hot.heat == Catch::Approx(1));
+    // at 2 every channel is near white whatever the colour
+    REQUIRE(GlowBandTop(kGlowBandR, hot) > 0.85f);
+    REQUIRE(GlowBandTop(0.0f, hot) > 0.4f);
+    REQUIRE(GlowBandLookAt(9, 0).heat == Catch::Approx(1));
+    REQUIRE(GlowBandLookAt(-1, 0).emit == 0);
+
+    // fog lift never darkens and reaches clear at a full lift
+    REQUIRE(GlowLiftVisibility(0.4f, 0) == Catch::Approx(0.4f));
+    REQUIRE(GlowLiftVisibility(0.4f, 1) == Catch::Approx(1));
+    REQUIRE(GlowLiftVisibility(0.0f, 0.5f) == Catch::Approx(0.5f));
+}

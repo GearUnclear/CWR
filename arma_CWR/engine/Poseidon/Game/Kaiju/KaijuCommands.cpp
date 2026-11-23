@@ -29,8 +29,9 @@ namespace
 // Bumped whenever a command or trait is added, so scripts can ask for a
 // feature level: 1 = far draw, shake, traits, light, emitter, steer, hits,
 // knockback, footfalls; 2 = the traits glow, farGlow, plantBlend, pace and
-// bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses.
-constexpr float kApiVersion = 2.0f;
+// bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses;
+// 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave).
+constexpr float kApiVersion = 3.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -471,6 +472,138 @@ GameValue LightCountCmd(const GameState*, GameValuePar oper)
 {
     return (float)LightCount(GetObject(oper));
 }
+
+// An optional [r, g, b] at a[i]; true when absent (default kept) or well formed.
+bool ReadColor(const GameArrayType& a, int i, float rgb[3])
+{
+    rgb[0] = kGlowBandR;
+    rgb[1] = kGlowBandG;
+    rgb[2] = kGlowBandB;
+    if (a.Size() <= i)
+    {
+        return true;
+    }
+    if (!IsArr(a[i]))
+    {
+        return false;
+    }
+    const GameArrayType& c = a[i];
+    if (c.Size() != 3 || !IsNum(c[0]) || !IsNum(c[1]) || !IsNum(c[2]))
+    {
+        return false;
+    }
+    for (int k = 0; k < 3; k++)
+    {
+        rgb[k] = Clamp01((float)c[k]);
+    }
+    return true;
+}
+
+// kjGlowSel [unit, "selection", strength, seconds, [r, g, b], delay] -> bool. Version 3.
+// Ramps the band to strength (0..2) over seconds (eased), starting delay seconds
+// from now. Delay 0 drops what is queued for the band; delay > 0 queues the ramp.
+GameValue GlowSel(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 3 || a.Size() > 6 || !IsObj(a[0]) || !IsStr(a[1]) || !IsNum(a[2]))
+    {
+        return false;
+    }
+    if ((a.Size() > 3 && !IsNum(a[3])) || (a.Size() > 5 && !IsNum(a[5])))
+    {
+        return false;
+    }
+    float rgb[3];
+    if (!ReadColor(a, 4, rgb))
+    {
+        return false;
+    }
+    const float seconds = a.Size() > 3 ? (float)a[3] : 0.0f;
+    const float delay = a.Size() > 5 ? (float)a[5] : 0.0f;
+    return SetBand(GetObject(a[0]), GameStringType(a[1]), a[2], seconds, rgb, delay);
+}
+
+// kjGlowWave [unit, ["sel1", ...], peak, step, rise, hold, fall, rest, [r, g, b], delay] -> bands queued.
+// Version 3. Band i starts to rise at delay + i * step: to peak over rise, holds, to rest over fall.
+GameValue GlowWave(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 7 || a.Size() > 10 || !IsObj(a[0]) || !IsArr(a[1]))
+    {
+        return 0.0f;
+    }
+    for (int i = 2; i < 7; i++)
+    {
+        if (!IsNum(a[i]))
+        {
+            return 0.0f;
+        }
+    }
+    if ((a.Size() > 7 && !IsNum(a[7])) || (a.Size() > 9 && !IsNum(a[9])))
+    {
+        return 0.0f;
+    }
+    float rgb[3];
+    if (!ReadColor(a, 8, rgb))
+    {
+        return 0.0f;
+    }
+    Object* obj = GetObject(a[0]);
+    const GameArrayType& sels = a[1];
+    const float peak = a[2], step = floatMax((float)a[3], 0.0f), rise = floatMax((float)a[4], 0.0f);
+    const float hold = floatMax((float)a[5], 0.0f), fall = floatMax((float)a[6], 0.0f);
+    const float rest = a.Size() > 7 ? (float)a[7] : 0.0f;
+    const float delay = a.Size() > 9 ? floatMax((float)a[9], 0.0f) : 0.0f;
+    int queued = 0;
+    for (int i = 0; i < sels.Size(); i++)
+    {
+        if (!IsStr(sels[i]))
+        {
+            continue;
+        }
+        const char* name = GameStringType(sels[i]);
+        // the queue's own times: a start of 0 would mean "now, dropping the queue"
+        const float start = delay + i * step + 1e-4f;
+        if (SetBand(obj, name, peak, rise, rgb, start) && SetBand(obj, name, rest, fall, rgb, start + rise + hold))
+        {
+            queued++;
+        }
+    }
+    return (float)queued;
+}
+
+// kjGlowSelGet [unit, "selection"] -> [now, target, [r, g, b], queued, vertices] or []. Version 3.
+GameValue GlowSelGet(const GameState* state, GameValuePar oper)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+    const GameArrayType& a = oper;
+    if (a.Size() != 2 || !IsObj(a[0]) || !IsStr(a[1]))
+    {
+        return value;
+    }
+    GlowBand* b = FindBand(GetObject(a[0]), GameStringType(a[1]), false);
+    if (!b)
+    {
+        return value;
+    }
+    float s = 0, rgb[3];
+    BandNow(*b, s, rgb);
+    GameValue col = state->CreateGameValue(GameArray);
+    GameArrayType& c = col;
+    c.Resize(3);
+    for (int k = 0; k < 3; k++)
+    {
+        c[k] = rgb[k];
+    }
+    array.Resize(5);
+    array[0] = s;
+    array[1] = b->ramp.to;
+    array[2] = col;
+    array[3] = (float)b->ramp.nQueued;
+    array[4] = (float)b->lastVerts;
+    return value;
+}
 } // namespace
 
 INIT_MODULE(KaijuCommands, 3)
@@ -496,4 +629,7 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameArray, "kjGround", Ground, GameArray));
     GGameState.NewFunction(GameFunction(GameArray, "kjFarState", FarState, GameObject));
     GGameState.NewFunction(GameFunction(GameBool, "kjFarDebug", FarDebug, GameScalar));
+    GGameState.NewFunction(GameFunction(GameBool, "kjGlowSel", GlowSel, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjGlowWave", GlowWave, GameArray));
+    GGameState.NewFunction(GameFunction(GameArray, "kjGlowSelGet", GlowSelGet, GameArray));
 }

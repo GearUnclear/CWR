@@ -43,13 +43,28 @@ triSimFrames 6
 triScreenshot "00_warmup_discard"
 
 // -- the API is there --------------------------------------------------------
-[(format ["%1", kjVersion]) == (format ["%1", 2]), format ["L43 kjVersion == 2 (got %1; 2 since the finishing round)", kjVersion]] call kjChk
+[(format ["%1", kjVersion]) == (format ["%1", 3]), format ["L43 kjVersion == 3 (got %1; 3 since the glow bands of Garagon)", kjVersion]] call kjChk
 [(format ["%1", kjGet [ded, "farDraw"]]) == (format ["%1", 0]), format ["L44 kjGet [ded, 'farDraw'] == 0 (got %1)", kjGet [ded, "farDraw"]]] call kjChk
 [(format ["%1", kjShakeGain]) == (format ["%1", 0]), format ["L45 kjShakeGain == 0 (got %1)", kjShakeGain]] call kjChk
 [!(kjSet [ded, "noSuchTrait", 1]), "L46 !(kjSet [ded, 'noSuchTrait', 1])"] call kjChk
 
 // the detection idiom of API.md (on the stock binary both sides print the same)
 [(format ["%1", kjVersion]) != (format ["%1", KJ_noSuchVariable_]), "detection idiom says native"] call kjChk
+
+// -- glow bands (version 3): the command forms, on a model with no band ------
+// What a band looks like is proven on a banded model (garagon\engine\tests\gar_glow).
+[!(kjGlowSel [ded]), "kjGlowSel with a short argument answers false"] call kjChk
+[!(kjGlowSel [ded, "kj_test", "x"]), "kjGlowSel with a bad strength answers false"] call kjChk
+[kjGlowSel [ded, "kj_test", 1, 2], "kjGlowSel names a band the model lacks"] call kjChk
+triSimFrames 3
+kjGb = kjGlowSelGet [ded, "kj_test"]
+logInfo format ["KJENGINE glow band on a model without it: %1", kjGb]
+[(count kjGb) == 5, "kjGlowSelGet reads the band back"] call kjChk
+[((kjGb select 1) == 1) && ((kjGb select 0) < 1), "the band ramps toward 1"] call kjChk
+[(kjGb select 4) == 0, "the band has no vertex on this model"] call kjChk
+[(count (kjGlowSelGet [ded, "kj_glow1"])) == 0, "no band is made for a model without kj_glow selections"] call kjChk
+[(kjGlowWave [ded, ["kj_w1", "kj_w2"], 1.5, 0.3, 0.4, 0.2, 0.6]) == 2, "kjGlowWave queues two bands"] call kjChk
+[((kjGlowSelGet [ded, "kj_w2"]) select 3) == 2, "each wave band holds its two ramps"] call kjChk
 
 // -- lamp commands on something that is not a lamp ---------------------------
 // Stock: lightIsOn of a soldier answered "OFF", switchLight wrote lamp state

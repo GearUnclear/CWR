@@ -19,6 +19,9 @@ class EntityAI;
 class Man;
 class Scene;
 class ParamEntry;
+class TLVertexTable;
+class Shape;
+class LightList;
 
 namespace Kaiju
 {
@@ -122,6 +125,17 @@ inline bool IsShiningMaterial(int index)
 {
     return index == 200 || index == 220;
 }
+
+// ---- glow bands (KaijuGlow.cpp)
+// Lights the vertex range [from, to) of a unit whose model carries glow bands
+// (kjGlowSel, or selections named kj_glow...): band vertices are lit as ordinary
+// faces plus their band's emission, every other vertex through `stock` (the
+// engine's own Object::DoLight body). False when the unit has no band on this
+// shape, so the caller lights the range itself as before.
+using StockLightFn = void (*)(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                              const LightList& lights, int spec, int material, int from, int to);
+bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                 const LightList& lights, int spec, int material, int from, int to, StockLightFn stock);
 
 // ---- damage, footfalls
 // Called at the end of Object::LocalDammage, before HitBy. May lower the

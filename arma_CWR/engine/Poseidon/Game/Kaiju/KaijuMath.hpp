@@ -145,6 +145,147 @@ inline void GlowSplit(float glow, float& scale, float& heat)
     heat = Clamp01(glow - 1.0f);
 }
 
+// ------------------------------------------------------------ glow bands
+
+// Default colour of a glow band: pale blue-white (Garagon's fins).
+constexpr float kGlowBandR = 0.70f, kGlowBandG = 0.85f, kGlowBandB = 1.0f;
+// Ramps a band keeps waiting at most.
+constexpr int kGlowRampQueue = 16;
+
+struct GlowKey
+{
+    float start = 0;  // game time the ramp starts
+    float dur = 0;    // seconds it takes
+    float target = 0; // strength it ends at (0..2)
+    float rgb[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+};
+
+// The strength and colour of one band over time: one running ramp, eased in
+// and out, plus ramps queued to start later. Each ramp starts from whatever
+// the band shows at its start time, so a queued wave never jumps.
+struct GlowRamp
+{
+    float from = 0, to = 0, t0 = 0, t1 = 0;
+    float cFrom[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    float cTo[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    GlowKey queue[kGlowRampQueue];
+    int nQueued = 0; // sorted by start, earliest first
+
+    float Phase(float t) const
+    {
+        if (t1 <= t0 || t >= t1)
+        {
+            return 1.0f;
+        }
+        return t <= t0 ? 0.0f : Smooth01((t - t0) / (t1 - t0));
+    }
+    // Strength of the running ramp at time t (call Advance first).
+    float ValueAt(float t) const { return from + (to - from) * Phase(t); }
+    void ColorAt(float t, float out[3]) const
+    {
+        const float p = Phase(t);
+        for (int i = 0; i < 3; i++)
+        {
+            out[i] = cFrom[i] + (cTo[i] - cFrom[i]) * p;
+        }
+    }
+    // Starts every queued ramp that is due by `now`, in order.
+    void Advance(float now)
+    {
+        while (nQueued > 0 && queue[0].start <= now)
+        {
+            const GlowKey k = queue[0];
+            for (int i = 1; i < nQueued; i++)
+            {
+                queue[i - 1] = queue[i];
+            }
+            nQueued--;
+            Begin(k);
+        }
+    }
+    // Drops the queue and ramps from the present value to `k` (k.start = now).
+    void SetNow(const GlowKey& k)
+    {
+        Advance(k.start);
+        nQueued = 0;
+        Begin(k);
+    }
+    // Queues a ramp; when the queue is full the earliest waiting one is dropped.
+    void Queue(const GlowKey& k)
+    {
+        if (nQueued >= kGlowRampQueue)
+        {
+            for (int i = 1; i < nQueued; i++)
+            {
+                queue[i - 1] = queue[i];
+            }
+            nQueued--;
+        }
+        int at = nQueued;
+        while (at > 0 && queue[at - 1].start > k.start)
+        {
+            queue[at] = queue[at - 1];
+            at--;
+        }
+        queue[at] = k;
+        nQueued++;
+    }
+    // True while the band can still change.
+    bool Busy(float now) const { return nQueued > 0 || now < t1; }
+
+  private:
+    void Begin(const GlowKey& k)
+    {
+        float c[3];
+        ColorAt(k.start, c);
+        from = ValueAt(k.start);
+        for (int i = 0; i < 3; i++)
+        {
+            cFrom[i] = c[i];
+            cTo[i] = Clamp01(k.rgb[i]);
+        }
+        to = k.target < 0.0f ? 0.0f : (k.target > 2.0f ? 2.0f : k.target);
+        t0 = k.start;
+        t1 = k.start + (k.dur > 0.0f ? k.dur : 0.0f);
+    }
+};
+
+// How a band of strength s (0..2) is drawn, night 0 (day) .. 1 (night).
+struct GlowBandLook
+{
+    float emit = 0;    // share of the way the lit colour is drawn to the band colour (self-lit, 0..1)
+    float sheen = 0;   // share of the band colour added on top of the texture, so it reads in sunlight
+    float heat = 0;    // white added on top of the texture above strength 1 (0..1)
+    float fogLift = 0; // share of the fog taken off the band (light carries through haze)
+};
+
+inline GlowBandLook GlowBandLookAt(float strength, float night)
+{
+    GlowBandLook l;
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    l.emit = s < 1.0f ? s : 1.0f;
+    l.heat = Clamp01(s - 1.0f);
+    l.sheen = 0.5f * l.emit;
+    l.fogLift = l.emit * (0.45f + 0.4f * Clamp01(night));
+    return l;
+}
+
+// The colour (0..1 a channel) added on top of the texture for one channel of
+// the band colour: the sheen in the band colour, then white for the heat.
+inline float GlowBandTop(float channel, const GlowBandLook& l)
+{
+    const float hot = channel + (1.0f - channel) * 0.6f;
+    return Clamp01(channel * l.sheen + hot * 0.8f * l.heat);
+}
+
+// Fog visibility (1 = clear) of a band vertex once the band's light is let
+// through: never lower than the stock visibility.
+inline float GlowLiftVisibility(float visibility, float lift)
+{
+    visibility = Clamp01(visibility);
+    return visibility + (1.0f - visibility) * Clamp01(lift);
+}
+
 // ------------------------------------------------------------ planted blend
 
 // Share of a walk's step the body takes in one frame while the walk blends in

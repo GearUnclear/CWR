@@ -5,11 +5,13 @@
 // this header.
 
 #include <Poseidon/Game/Kaiju/Kaiju.hpp>
+#include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Foundation/Types/LLinks.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/World/Entities/Vehicles/Vehicle.hpp>
 #include <Evaluator/express.hpp>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -60,10 +62,39 @@ struct EmitterSlot
     float carry = 0;
 };
 
+// One glow band: a named selection of the unit's model that lights on its own
+// (kjGlowSel, kjGlowWave). KaijuGlow.cpp.
+struct GlowBand
+{
+    RString name;
+    GlowRamp ramp;
+    int lastVerts = -1; // vertices of the selection in the LOD last drawn, -1 before the first draw
+};
+
+// Which band each vertex of one LOD shape belongs to, built from the shape's
+// named selections the first time the unit is drawn with that shape.
+struct BandMap
+{
+    const void* shape = nullptr;
+    int nVertex = 0;
+    int version = -1;            // the unit's bandVersion it was built for
+    std::vector<uint8_t> band;   // per vertex: 0 = none, else band index + 1
+    std::vector<uint8_t> weight; // per vertex: selection weight (255 = full)
+    std::vector<int> counts;     // per band: vertices in this shape
+    int lo = 0, hi = 0;          // vertex range holding any band vertex (empty when lo >= hi)
+};
+
+constexpr int kMaxGlowBands = 16;
+
 struct Unit
 {
     OLink<Object> obj;
     Traits traits;
+
+    // glow bands (KaijuGlow.cpp)
+    std::vector<GlowBand> bands;
+    int bandVersion = 0;
+    std::vector<BandMap> bandMaps;
 
     // steer
     bool steer = false;
@@ -135,6 +166,15 @@ bool Knockback(Object* obj, Vector3Par deltaV);
 
 // World position of a memory point of the object in its current pose.
 bool PointWorld(const Object* obj, const char* point, Vector3& out);
+
+// ---- glow bands (KaijuGlow.cpp)
+// The band of that name, made when `create` (at most kMaxGlowBands a unit).
+GlowBand* FindBand(Object* obj, const char* name, bool create);
+// Ramp to `target` over `seconds`, starting `delay` seconds from now (0: at once, dropping
+// what is queued for the band).
+bool SetBand(Object* obj, const char* name, float target, float seconds, const float rgb[3], float delay);
+// Current strength and colour of a band (its queue advanced to now).
+void BandNow(GlowBand& band, float& strength, float rgb[3]);
 
 bool Roar(Object* obj, const char* sound, float revealRadius, float fearRadius, float fearSeconds, int& revealed,
           int& fled);

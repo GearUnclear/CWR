@@ -17,6 +17,8 @@ limits: `D:\Arma_CWA_worktrees\kaiju-notes\features\engine\NOTES.md` and its `wi
 
 - Game dir: `D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi` (`PoseidonGame.exe`). Built from the
   kaiju worktree (origin/main `3df39c30` plus the uncommitted engine changes).
+- Since 2026-11-22 21:05 it is the Garagon engine lane's build (kjVersion 3, built in
+  `build\gar-rwdi`); the exe before it is kept in `kaiju-notes\garagon\engine\backup\1122-205037\`.
 - Run a test on it by pointing the pipeline runner at it:
   `run-tri.ps1 -Test <test> -Tag <tag> -GameDir D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi`
 - The engine agent rebuilds this folder while it works. A build cannot replace an exe that is running,
@@ -48,7 +50,8 @@ if (KJ_native) then { kjShake [_pos, 1.5, 60, 400, 2.5] } else { [_pos] exec "kj
 Never put a kaiju command on an unguarded line, or in a line whose guard is evaluated after the
 command is parsed (for example as an argument of another command on the same line).
 
-`kjVersion` is 2 since the finishing round of 2026-11-12 (1 before): 2 adds the traits `glow`,
+`kjVersion` is 3 since the glow bands of 2026-11-22 (Garagon's fins: `kjGlowSel`, `kjGlowWave`,
+`kjGlowSelGet`; see "Glow bands" below). It was 2 from the finishing round of 2026-11-12 (1 before): 2 adds the traits `glow`,
 `farGlow`, `plantBlend`, `pace`, `bodySink` and `lodPin`, the rate of `kjSteer`, `kjGround`, the LOD in
 `kjFarState`, and the church collapse. A
 script that needs one of them asks `kjVersion >= 2` inside a block the stock binary never runs. On
@@ -271,6 +274,57 @@ it with `kjGet` after creating the unit.
   distance and is solid to his shins (`FarHazeBand`, `KaijuMath.hpp`).
 - **Night.** See `glow` and `farGlow` above. The far pass itself was never at fault: the furnace
   faces were lit faces.
+
+## Glow bands (version 3, Garagon's fins, 2026-11-22)
+
+Named selections of a unit's model that light on their own, one strength and colour each, ramped by
+the engine, so a script can run a glow wave down a creature with no script running at frame rate.
+Built for Garagon's dorsal fins: `kj_glow1` (tail end) .. `kj_glow7` (neck). Source:
+`Game\Kaiju\KaijuGlow.cpp`, the hook in `Object::DoLight` (`World\Scene\Object.cpp`). Evidence and
+limits: `kaiju-notes\garagon\engine\NOTES.md`.
+
+- `kjGlowSel [unit, "selection", strength, seconds, [r, g, b], delay]` returns true, or false on a
+  malformed argument or an object with no model. `selection` is any named selection of the model,
+  matched without case (16 bands a unit at most). `strength` 0..2: 0 unlit, 1 clearly lit, 2 white
+  hot. `seconds` (optional, default 0 = at once): the ramp time, eased in and out. `[r, g, b]`
+  (optional, default `[0.70, 0.85, 1.0]`, pale blue-white): the colour, each 0..1, which ramps with
+  the strength. `delay` (optional, default 0): seconds from now when the ramp starts. With delay 0
+  every ramp still queued for the band is dropped and this one starts now from the value the band
+  shows; with a delay the ramp is queued (16 a band, the earliest dropped when full) and starts at
+  its time from the value the band shows then. Game time: a paused game holds the ramps.
+- `kjGlowWave [unit, ["sel1", "sel2", ...], peak, step, rise, hold, fall, rest, [r, g, b], delay]`
+  returns the number of bands queued (0 on a malformed argument). Band i (from 0) starts to rise at
+  `delay + i * step`: to `peak` over `rise`, holds `hold`, to `rest` over `fall`. `rest` (default 0),
+  the colour and `delay` (default 0) are optional. It only adds to the queues; to stop a wave, give
+  each band a `kjGlowSel` with no delay.
+- `kjGlowSelGet [unit, "selection"]` returns `[now, target, [r, g, b], queued, vertices]` or `[]` for
+  a band the unit does not have. `vertices`: vertices of the selection in the LOD last drawn (-1
+  before the first draw, 0 when that LOD lacks the selection).
+- A selection named `kj_glow...` is a band from the first frame the unit is drawn (strength 0), as
+  long as the unit has a kaiju record (a trait from its `class Kaiju` block or any `kj*` command).
+  `kjClear` drops the bands.
+- How a band is drawn. Strength 0: as an ordinary lit face (sun, lights), also when its faces are
+  flagged no-light (material 200 or 220) and also when the unit has the `glow` trait, which keeps
+  scaling every other shining face as before. Lit: the lit colour of the band is drawn toward the
+  band colour by the strength (at 1 the band is self-lit, unshaded and tinted, so it shows at night
+  with no light near), half the colour is also added on top of the texture so it reads in sunlight,
+  and white on top above 1. The band's fog is lifted with its strength (a share of 0.45 by day, 0.85
+  by night at strength 1), so it reads further off than the body. The near pass
+  and the far pass alike; `farGlow` still sets the night floor of the whole body. The selection
+  weight of a vertex scales its band (full weight is the usual).
+- Only the software T&L path is hooked. That is the path a skinned Man takes in every pass
+  (Dedushka, the Hound, Garagon), so creatures are covered; a non-skinned object drawn by the
+  hardware path (a static model) does not glow per band.
+- Stock content, Dedushka and the Hound are untouched: a unit with no band on its model takes the
+  stock lighting after one look-up per draw call.
+- PROVEN in game (2026-11-22, `gar_glow` 0 of 27 checks failed; `kj_engine` and `kj_glow` still pass
+  on the binary): bands found with no command, unlit bands drawn as the plain model whatever the
+  glow trait, the ramp, the queue, the wave tail to head, by day at 125 m and 1 km, by night at
+  125 m and at 3 km in the far pass. NOT proven: Garagon's own model (not built yet), a static
+  model (not built), motion judged as video. Details: "Where it stands" in
+  `kaiju-notes\garagon\engine\NOTES.md` (the test is
+  `experiments\kaiju\garagon\engine\tests\gar_glow.test.sqf` on the test unit `UDGarFinTest`, mount
+  `tmp\@gar_engine`, built by `garagon\engine\build-gar-engine.ps1`).
 
 ## Not built
 
