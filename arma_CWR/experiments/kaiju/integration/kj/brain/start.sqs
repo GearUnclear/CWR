@@ -99,6 +99,8 @@ KJB_has = { KJB_clone switchMove _this; (getMove KJB_clone) == _this }
 ? "DedDormant" call KJB_has : KJB_mDormant = "DedDormant"
 ? "DedBeamRise" call KJB_has : KJB_mRise = "DedBeamRise"
 ? "DedBeamLower" call KJB_has : KJB_mLower = "DedBeamLower"
+; [garagon] the tail sweep, on a creature whose moves class has it
+? "GarTailSweep" call KJB_has : KJB_mTail = "GarTailSweep"
 deleteVehicle KJB_clone
 #moved
 ? KJB_mTurnR == "" : KJB_mTurnL = ""
@@ -135,6 +137,8 @@ KJB_walkSpeed = KJB_stride / KJB_strideSecs
 ; ---- (to the right of dead ahead), and how long each clip holds him
 ? not (isNil "KJ_animStompPos") : KJB_stompAng = (KJ_animStompPos select 0) atan2 (KJ_animStompPos select 1); KJB_stompSecs = KJ_animStompSecs + 1
 ? not (isNil "KJ_animSwatSecs") : KJB_swatSecs = KJ_animSwatSecs + 0.5
+; [garagon] and the tail sweep, when the creature has the move, a tail path and the crush feature's tail.sqs
+? not (isNil "KJ_animTailSecs") : KJB_tailSecs = KJ_animTailSecs + 0.5
 
 ; ---- the ground probe (dry land or sea)
 KJB_probe = "HeliHEmpty" createVehicle [60, 60, 0]
@@ -143,6 +147,8 @@ KJB_probe = "HeliHEmpty" createVehicle [60, 60, 0]
 KJB_hasRoar = KJ_brainHas select 0
 KJB_hasBeam = KJ_brainHas select 1
 KJB_hasCrush = KJ_brainHas select 2
+KJB_hasTail = (KJB_mTail != "") and (not (isNil "KJ_animTailPath")) and KJB_hasCrush and ((loadFile "kj\crush\tail.sqs") != "")
+? KJB_hasTail : ["start", format ["the tail sweep: %1, %2 s, %3 samples of the tail path", KJB_mTail, KJB_tailSecs, count KJ_animTailPath]] call KJB_fnLog
 ; the brain plays the shudder itself, at the end of the stride
 KJC_FLINCH_ANIM = false
 ? KJ_brainStartOthers and KJB_hasCrush : [_k] exec "kj\crush\loop.sqs"

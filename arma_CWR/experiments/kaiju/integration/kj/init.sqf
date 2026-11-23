@@ -43,9 +43,85 @@ KJ_traitsFromConfig = 0; // how many of them the config block had already set
 KJ_glowNative = false;
 KJ_glowNow = -1;
 // [unit, 0..2] call KJ_fnGlow
+// [garagon] On a spine creature (Garagon: kjGlowBands > 0) the same call lights his fins instead
+// (KJ_fnSpineGlow): he has no furnace, and his shining faces are the fin bands.
 KJ_fnGlow = {
-    KJ_glowNow = _this select 1;
-    if (KJ_glowNative) then { kjSet [_this select 0, "glow", _this select 1] }
+    if (KJ_spine) then { _this call KJ_fnSpineGlow } else {
+        KJ_glowNow = _this select 1;
+        if (KJ_glowNative) then { kjSet [_this select 0, "glow", _this select 1] }
+    }
+};
+
+// ---- [garagon] the creature's own breath, fx and weak spot ---------------------------------
+// Read off the unit's class by KJ_fnSetup (creatures.json "cfg"); every default is Dedushka's,
+// so a creature class without the entries runs exactly as before.
+//   kjBreath       "furnace" (Dedushka: the thin beam out of the chest) or "spine" (Garagon: the
+//                  fins light in waves, then a thick slow beam out of the mouth)
+//   kjFx           the fx loop kj\start.sqs starts (default kj\fx\furnace.sqs)
+//   kjBreathPoint  memory point the breath leaves from (default the furnace point)
+//   kjWeakPoint    memory point of the weak spot (default the furnace point); kjWeakRight,
+//                  kjWeakFwd, kjWeakUp its rest-pose metres; kjWeakR how far round it counts
+//   kjGlowBands    the number of fin bands kj_glow1 (tail end) .. kj_glow<n> (neck); 0 = none
+//   kjGlowR, kjGlowG, kjGlowB   the colour of the fin glow
+//   kjTail         1: he has the tail sweep (GarTailSweep and a tail path in his timing table)
+KJ_spine = false;
+KJ_breath = "furnace";
+KJ_fxFile = "kj\fx\furnace.sqs";
+KJ_breathPoint = "zamerny";
+KJ_breathOfs = [0, 5.3, 32];
+KJ_weakPoint = "zamerny";
+KJ_weakOfs = [0, 5.3, 32];
+KJ_glowBands = 0;
+KJ_glowColor = [0.7, 0.85, 1];
+KJ_hasTail = false;
+// the per-band glow of the engine (engine lane, kjVersion 3): set by KJ_fnSetup when the binary has it
+KJ_bandNative = false;
+KJ_bandNow = [];        // strength of each band as last asked, 0..2
+KJ_bandSent = [];       // and as last sent (a band is only sent again when it changed)
+KJ_bandCalls = 0;       // how many band changes were sent (tests)
+
+// [obj, "entry"] call KJ_fnCfgHas : true when the creature's class carries that entry
+KJ_fnCfgHas = { ([_this select 0, _this select 1] call KJ_fnCfgStr) != "" };
+
+// [unit, band 1..n, strength 0..2, seconds] call KJ_fnBand : one fin band to that strength over that
+// many seconds (0 unlit stone, 1 clearly lit, 2 white hot). With the engine's per-band glow the band
+// ramps there by itself; without it the fins fall back to the whole-unit glow trait, all bands at
+// once at the strongest band's strength (kjVersion 2), or to nothing (stock binary).
+KJ_fnBand = {
+    private ["_u", "_b", "_s", "_m", "_g"];
+    _u = _this select 0;
+    _b = _this select 1;
+    _s = _this select 2;
+    // (a tiny strength would be printed with an exponent: it is nothing)
+    if (_s < 0.001) then { _s = 0 };
+    if ((_b < 1) or (_b > KJ_glowBands)) exitWith {};
+    KJ_bandNow set [_b - 1, _s];
+    if ((abs (_s - (KJ_bandSent select (_b - 1)))) < 0.02) exitWith {};
+    KJ_bandSent set [_b - 1, _s];
+    KJ_bandCalls = KJ_bandCalls + 1;
+    if (KJ_bandNative) then {
+        call compile format ["kjGlowSel [_u, ""kj_glow%1"", %2, %3, %4]", _b, _s, _this select 3, KJ_glowColor]
+    } else {
+        if (KJ_glowNative) then {
+            _m = 0;
+            { if (_x > _m) then { _m = _x } } forEach KJ_bandNow;
+            // unlit: the stock look (lit by the sun like any stone); lit: fullbright and up to white hot
+            _g = -1;
+            if (_m > 0.05) then { _g = 0.85 + 0.6 * _m };
+            if ((abs (_g - KJ_glowNow)) > 0.02) then { KJ_glowNow = _g; kjSet [_u, "glow", _g] }
+        }
+    }
+};
+
+// [unit, 0..2] call KJ_fnSpineGlow : what the furnace glow means on a spine creature (the combat
+// feature's flare and gutter at his death): every band at once, 0.6 and under is unlit stone
+KJ_fnSpineGlow = {
+    private ["_s", "_i"];
+    _s = ((_this select 1) - 0.6) * 1.4;
+    if (_s < 0) then { _s = 0 };
+    if (_s > 2) then { _s = 2 };
+    _i = 1;
+    while { _i <= KJ_glowBands } do { [_this select 0, _i, _s, 0.3] call KJ_fnBand; _i = _i + 1 };
 };
 
 KJ_unit = objNull;
@@ -170,6 +246,48 @@ KJ_fnSetup = {
         _p = kjPoint [_k, KJ_furnacePoint];
         if ((count _p) == 3) then { KJ_furnaceOfs = [_k, _p] call KJ_fnToLocal };
         KJ_hasFootPoints = ((count (kjPoint [_k, "stopaL"])) == 3) and ((count (kjPoint [_k, "stopaP"])) == 3)
+    };
+    // [garagon] the creature's own breath, fx and weak spot (every default Dedushka's)
+    KJ_breath = [_k, "kjBreath"] call KJ_fnCfgStr;
+    if (KJ_breath == "") then { KJ_breath = "furnace" };
+    KJ_fxFile = [_k, "kjFx"] call KJ_fnCfgStr;
+    if (KJ_fxFile == "") then { KJ_fxFile = "kj\fx\furnace.sqs" };
+    if ((loadFile KJ_fxFile) == "") then { KJ_fxFile = "kj\fx\furnace.sqs" };
+    KJ_glowBands = [_k, "kjGlowBands"] call KJ_fnCfgNum;
+    if (KJ_glowBands < 0) then { KJ_glowBands = 0 };
+    KJ_spine = KJ_glowBands > 0;
+    KJ_glowColor = [0.7, 0.85, 1];
+    if ([_k, "kjGlowR"] call KJ_fnCfgHas) then { KJ_glowColor = [[_k, "kjGlowR"] call KJ_fnCfgNum, [_k, "kjGlowG"] call KJ_fnCfgNum, [_k, "kjGlowB"] call KJ_fnCfgNum] };
+    KJ_bandNow = [];
+    KJ_bandSent = [];
+    _w = 0;
+    while { _w < KJ_glowBands } do { KJ_bandNow = KJ_bandNow + [0]; KJ_bandSent = KJ_bandSent + [-1]; _w = _w + 1 };
+    // the engine's per-band glow (version 3 and later; the engine lane's API)
+    KJ_bandNative = KJ_spine and KJ_native and (KJ_engineVersion >= 3);
+    // where the breath leaves: its own memory point when the model has it, else the furnace point
+    KJ_breathPoint = KJ_furnacePoint;
+    KJ_breathOfs = KJ_furnaceOfs;
+    _f = [_k, "kjBreathPoint"] call KJ_fnCfgStr;
+    if ([_k, "kjBreathFwd"] call KJ_fnCfgHas) then { KJ_breathOfs = [0, [_k, "kjBreathFwd"] call KJ_fnCfgNum, [_k, "kjBreathUp"] call KJ_fnCfgNum] };
+    // (a model without the point breathes from its mouth, ded_mouth, when it has that: the stand-in)
+    if (_f != "") then { if (KJ_native) then {
+        if ((count (kjPoint [_k, _f])) != 3) then { _f = "ded_mouth" };
+        if ((count (kjPoint [_k, _f])) == 3) then { KJ_breathPoint = _f; KJ_breathOfs = [_k, kjPoint [_k, _f]] call KJ_fnToLocal }
+    } };
+    // the weak spot: the furnace, unless the class names another point (Garagon: his throat)
+    KJ_weakPoint = KJ_furnacePoint;
+    KJ_weakOfs = KJ_furnaceOfs;
+    _f = [_k, "kjWeakPoint"] call KJ_fnCfgStr;
+    if (_f != "") then {
+        KJ_weakPoint = _f;
+        if ([_k, "kjWeakFwd"] call KJ_fnCfgHas) then { KJ_weakOfs = [[_k, "kjWeakRight"] call KJ_fnCfgNum, [_k, "kjWeakFwd"] call KJ_fnCfgNum, [_k, "kjWeakUp"] call KJ_fnCfgNum] };
+        if (KJ_native) then { if ((count (kjPoint [_k, _f])) == 3) then { KJ_weakOfs = [_k, kjPoint [_k, _f]] call KJ_fnToLocal } }
+    };
+    // the tail sweep: the class says he has one, and his timing table says where the tail goes
+    KJ_hasTail = (([_k, "kjTail"] call KJ_fnCfgNum) > 0) and (!(isNil "KJ_animTailPath"));
+    if (KJ_breath != "furnace") then {
+        logInfo format ["KJ setup: creature %1 breath %2 from %3 %4, fx %5, weak spot %6 at %7, fin bands %8 colour %9", typeOf _k, KJ_breath, KJ_breathPoint, KJ_breathOfs, KJ_fxFile, KJ_weakPoint, KJ_weakOfs, KJ_glowBands, KJ_glowColor];
+        logInfo format ["KJ setup: per-band glow native %1 (engine version %2), whole-unit glow fallback %3, tail sweep %4", KJ_bandNative, KJ_engineVersion, KJ_glowNative, KJ_hasTail]
     };
     logInfo format ["KJ setup: native %1 (binary %2, version %3), height %4, furnace %5, foot points %6, traits from config %7 of %8: %9", KJ_native, KJ_nativeBinary, KJ_engineVersion, KJ_heightM, KJ_furnaceOfs, KJ_hasFootPoints, KJ_traitsFromConfig, count KJ_traits, KJ_traitLog];
     logInfo format ["KJ setup: engine version %1, glow on the body %2, version 2 traits %3", KJ_engineVersion, KJ_glowNative, KJ_traits2Log];

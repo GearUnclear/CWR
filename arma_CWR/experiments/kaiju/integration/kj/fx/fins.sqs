@@ -1,0 +1,201 @@
+; ============================================================================
+;  kj\fx\fins.sqs  -  [garagon] the fins and the throat of a spine creature
+;  (Garagon, the Quarry Demon), for his lifetime. Started by kj\start.sqs in
+;  place of kj\fx\furnace.sqs when the creature's class names it (kjFx).
+;
+;      [kaiju] exec "kj\fx\fins.sqs"
+;
+;  He has no furnace. At rest his dorsal fins are pale stone, lit by the sun
+;  like the rest of him. They light only for the breath, the classic way: while
+;  the breath charges (KJ_beamPhase "charge", KJ_beamCharge 0..1) the light
+;  runs up the fins from the tail end to the neck in three waves, each faster
+;  and brighter than the one before and leaving the fins brighter behind it;
+;  the throat glows and a pale blue-white light grows on it. While the breath
+;  burns every fin is white hot and flickers; spent, they cool back to stone.
+;  A roar sends one quick faint wave up the fins.
+;
+;  The fins are the model's bands kj_glow1 (tail end) .. kj_glow<n> (neck),
+;  set through KJ_fnBand (kj\init.sqf): the engine's per-band glow when the
+;  binary has it, else the whole-unit glow trait (all fins at once), else
+;  nothing (stock binary). The throat light is a kjLight on the weak spot's
+;  point (kaiju binary); a fullbright sprite on it while the breath builds.
+;
+;  Read by others (the same names as the furnace loop, so the demo, the tests
+;  and the combat feature work unchanged):
+;    KJ_furnaceOn    set false to end this loop (the light goes out, the fins cool)
+;    KJ_furnaceNow   [throat brightness, [r, g, b], word] as applied this tick
+;    KJ_furnaceLog   [[time, word, brightness], ...] each change of word
+;  and its own:
+;    KJ_finsNow      [strength of band 1, ..., band n] as sent this tick
+;    KJ_finsWaves    wave fronts started so far (three per breath, one per roar)
+;    KJ_finsPeak     the strongest band strength sent so far
+;    KJ_finsLog      [[time, what, band strengths], ...] the waves and the burn
+;  The words: dormant, awake, roar, charge, fire, spent.
+; ============================================================================
+_k = _this select 0
+; ================================ TUNING ================================
+; Seconds between two passes (each band is sent a ramp of 1.5 passes, so the engine smooths it).
+? isNil "KJG_TICK" : KJG_TICK = 0.1
+; The throat light per word: [brightness, [r, g, b]] (1 lights at full strength out to 50 m). Even dormant a faint cold glow stays under his jaw.
+? isNil "KJG_DORMANT" : KJG_DORMANT = [0.06, [0.4, 0.55, 0.9]]
+? isNil "KJG_AWAKE" : KJG_AWAKE = [0.15, [0.55, 0.7, 1]]
+? isNil "KJG_ROAR" : KJG_ROAR = [0.7, [0.6, 0.78, 1]]
+? isNil "KJG_CHARGE_TOP" : KJG_CHARGE_TOP = 4
+? isNil "KJG_FIRE" : KJG_FIRE = [5.5, [0.85, 0.93, 1]]
+? isNil "KJG_SPENT" : KJG_SPENT = [0.3, [0.3, 0.42, 0.75]]
+? isNil "KJG_FOLLOW" : KJG_FOLLOW = 1.5
+; The waves of the charge: [share of the charge it starts at, share it takes from the tail to past
+; the neck, its peak, the strength it leaves behind]. Faster and brighter each time.
+? isNil "KJG_WAVES" : KJG_WAVES = [[0, 0.36, 0.8, 0.25], [0.36, 0.28, 1.3, 0.55], [0.66, 0.22, 1.9, 0.95]]
+; How many bands behind its front a wave fades back to what it leaves behind.
+? isNil "KJG_WAVE_TAIL" : KJG_WAVE_TAIL = 1.6
+; The roar: one quick faint wave [seconds from the tail to past the neck, peak].
+? isNil "KJG_ROAR_WAVE" : KJG_ROAR_WAVE = [1.6, 0.55]
+; While the breath burns: [strength of every band, flicker]. (At 1.8 and over the fins read paper white in
+; frames by dusk; 1.5 keeps the blue-white of the glow colour with a white-hot edge.)
+? isNil "KJG_BURN" : KJG_BURN = [1.5, 0.2]
+; Spent: seconds the fins take to go back to stone.
+? isNil "KJG_COOL" : KJG_COOL = 7
+; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
+? isNil "KJG_SPRITE" : KJG_SPRITE = 2.2
+? isNil "KJG_SPRITE_GAP" : KJG_SPRITE_GAP = 0.15
+? isNil "KJG_VIEW" : KJG_VIEW = 2500
+; ============================= END OF TUNING ============================
+? isNil "KJ_coreReady" : call compile preprocessFile "kj\init.sqf"
+? isNil "KJR_ready" : call compile preprocessFile "kj\roar\init.sqf"
+? isNil "KJG_fnsLoaded" : call compile preprocessFile "kj\fx\fins.sqf"
+? isNull KJ_unit : _k call KJ_fnSetup
+; without the brain he is simply awake
+? isNil "KJ_state" : KJ_state = "idle"
+? isNil "KJ_brainPhase" : KJ_brainPhase = ""
+? _k getVariable ["kjfFurnace", false] : exit
+_k setVariable ["kjfFurnace", true]
+KJ_furnaceOn = true
+KJ_furnaceLog = []
+KJ_furnaceNow = [0, [0, 0, 0], ""]
+KJ_finsWaves = 0
+KJ_finsPeak = 0
+KJ_finsLog = []
+_n = KJ_glowBands
+KJ_finsNow = _n call KJG_fnZeros
+_s = KJ_finsNow
+_b = 0
+_cr = 0.4
+_cg = 0.55
+_cb = 0.9
+_word = ""
+_was = ""
+_last = time
+_sprite = 0
+_roarT = -100
+_spentT = -100
+_spentFrom = 0
+_waves = 0
+_tgt = KJG_DORMANT
+_p = 0
+_q = 0
+_f = 0
+_w = 1
+_m = 0
+_r = []
+_logBurn = false
+_wv = KJG_WAVES
+; the throat light's point: the memory point when the model has it, else its offset
+_pt = KJ_weakOfs
+_named = false
+? KJ_native : if ((count (kjPoint [_k, KJ_weakPoint])) == 3) then { _pt = KJ_weakPoint; _named = true }
+logInfo format ["KJFX fins: %1 bands, colour %2, per-band native %3, whole-unit fallback %4, throat point %5 (named %6)", _n, KJ_glowColor, KJ_bandNative, KJ_glowNative, _pt, _named]
+
+#tick
+~KJG_TICK
+? not KJ_furnaceOn : goto "end"
+? isNull _k : goto "end"
+? not (alive _k) : goto "end"
+? KJ_dead : goto "end"
+_dt = time - _last
+_last = time
+? _dt > 0.5 : _dt = 0.5
+
+; ---- which word (the furnace loop's rules) ----------------------------------
+_word = "awake"
+_tgt = KJG_AWAKE
+? KJ_state == "dormant" : _word = "dormant"; _tgt = KJG_DORMANT
+? (KJ_state == "dormant") and (KJ_brainPhase == "rising") : _word = "awake"; _tgt = KJG_AWAKE
+? KJ_state == "roar" : _word = "roar"; _tgt = KJG_ROAR
+? not (isNil "KJ_roaring") : if (KJ_roaring) then { _word = "roar"; _tgt = KJG_ROAR }
+? KJ_state == "spent" : _word = "spent"; _tgt = KJG_SPENT
+? isNil "KJ_beamPhase" : goto "have"
+? KJ_beamPhase == "spent" : _word = "spent"; _tgt = KJG_SPENT
+? KJ_beamPhase == "charge" : goto "charge"
+? (KJ_beamPhase == "fire") or (KJ_beamPhase == "sky") : _word = "fire"; _tgt = KJG_FIRE
+goto "have"
+#charge
+_word = "charge"
+_p = 0
+? not (isNil "KJ_beamCharge") : _p = KJ_beamCharge
+_tgt = [(KJG_AWAKE select 0) + (KJG_CHARGE_TOP - (KJG_AWAKE select 0)) * _p * _p, [0.55 + 0.3 * _p, 0.7 + 0.23 * _p, 1]]
+#have
+? _word != _was : KJ_furnaceLog = KJ_furnaceLog + [[time, _word, _tgt select 0]]; logInfo format ["KJFX fins %1 at %2 (throat %3, native %4)", _word, time, _tgt select 0, KJ_native]
+; the moment a word begins
+? (_word == "roar") and (_was != "roar") : _roarT = time; KJ_finsWaves = KJ_finsWaves + 1; KJ_finsLog = KJ_finsLog + [[time, "roar wave", []]]
+? (_word == "charge") and (_was != "charge") : _waves = 0; _wv = call KJG_fnWavePlan; logInfo format ["KJFX fins: the charge begins at %1, %2 s, wave plan %3", time, KJ_beamT_charge, _wv]
+? (_word == "fire") and (_was != "fire") : _logBurn = true
+? (_word == "spent") and (_was != "spent") : _spentT = time; _spentFrom = 0; { if (_x > _spentFrom) then { _spentFrom = _x } } forEach KJ_finsNow
+_was = _word
+
+; ---- the throat light follows it ---------------------------------------------
+_f = KJG_FOLLOW * _dt
+? (_word == "fire") or (_word == "charge") : _f = 1
+? _f > 1 : _f = 1
+_b = _b + ((_tgt select 0) - _b) * _f
+_cr = _cr + (((_tgt select 1) select 0) - _cr) * _f
+_cg = _cg + (((_tgt select 1) select 1) - _cg) * _f
+_cb = _cb + (((_tgt select 1) select 2) - _cb) * _f
+_q = _b
+? _word == "fire" : _q = _b * (0.9 + random 0.2)
+; wounded, the light is dimmer (a sixth less per wound stage, never under a third), as the furnace is
+_w = 1 - (call KJ_fnWound) / 6
+? _w < 0.34 : _w = 0.34
+_q = _q * _w
+KJ_furnaceNow = [_q, [_cr, _cg, _cb], _word]
+? KJ_native : kjLight [_k, "throat", _pt, [_cr, _cg, _cb], _q]
+
+; ---- the fins -------------------------------------------------------------------
+_s = _n call KJG_fnZeros
+? _word == "roar" : _s = [_n, time - _roarT] call KJG_fnRoar
+? _word != "charge" : goto "notCharge"
+_r = [_n, _p, _wv] call KJG_fnCharge
+_s = _r select 0
+? (_r select 1) > _waves : KJ_finsWaves = KJ_finsWaves + (_r select 1) - _waves; _waves = _r select 1; KJ_finsLog = KJ_finsLog + [[time, format ["charge wave %1", _waves], [] + _s]]; logInfo format ["KJFX fins: charge wave %1 at %2 (charge %3)", _waves, time, _p]
+#notCharge
+? _word == "fire" : _s = []; { _s = _s + [(KJG_BURN select 0) + (KJG_BURN select 1) * (random 1)] } forEach KJ_finsNow
+? _word != "spent" : goto "send"
+_m = _spentFrom * (1 - (time - _spentT) / KJG_COOL)
+? _m < 0 : _m = 0
+_s = []
+{ _s = _s + [_m] } forEach KJ_finsNow
+#send
+_m = [_k, _s, 1.5 * KJG_TICK, 1] call KJG_fnSend
+? _logBurn : _logBurn = false; KJ_finsLog = KJ_finsLog + [[time, "burn", [] + _s]]
+KJ_finsNow = _s
+
+; ---- the throat sprite while the breath builds and burns, when somebody can see it ----
+? not _named : goto "tick"
+? (_word != "charge") and (_word != "fire") : goto "tick"
+? ((call KJR_fnEar) distance _k) > KJG_VIEW : goto "tick"
+? time < _sprite : goto "tick"
+_sprite = time + KJG_SPRITE_GAP
+_f = KJG_SPRITE * (0.7 + 0.3 * _q)
+drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 2.5 * KJG_SPRITE_GAP, _pt, [0, 0, 0], 0, 1.275, 1, 0, [_f, _f * 0.85], [[_cr, _cg, _cb, 0.6], [_cr, _cg, _cb, 0]], [0], 1, 0, "", "", _k]
+goto "tick"
+
+#end
+? KJ_native : if (not (isNull _k)) then { kjLight [_k, "throat", _pt, [0, 0, 0], 0] }
+; the fins go back to stone, unless the combat feature's death sequence drives them now
+_dy = false
+? not (isNil "KJ_dying") : _dy = KJ_dying
+? (not _dy) and (not (isNull _k)) : [_k, 0] call KJ_fnSpineGlow
+? not (isNull _k) : _k setVariable ["kjfFurnace", false]
+KJ_furnaceOn = false
+logInfo format ["KJFX fins: loop ended at %1 (waves %2, peak %3)", time, KJ_finsWaves, KJ_finsPeak]
+exit

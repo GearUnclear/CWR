@@ -20,7 +20,9 @@ KJ_beam_fnGround = {
 KJ_beam_fnChest = {
     private ["_p", "_d", "_c"];
     _c = [];
-    if (KJ_native) then { _c = kjPoint [_this, KJ_furnacePoint] };
+    // [garagon] the breath point (KJ_beamPoint, set by fire.sqs): the furnace, or Garagon's mouth
+    if (isNil "KJ_beamPoint") then { KJ_beamPoint = KJ_furnacePoint };
+    if (KJ_native) then { _c = kjPoint [_this, KJ_beamPoint] };
     if ((count _c) != 3) then {
         _p = getPosASL _this;
         _d = getDir _this;
@@ -101,13 +103,15 @@ KJ_beam_fnGlow = {
 // [pos, how many, scatter, speed up, speed sideways]: sparks that rise, drift and die.
 KJ_beam_fnSparks = {
     private ["_p", "_i", "_sc", "_up", "_side"];
+    // [garagon] their colours: the furnace's, or the spine breath's (KJ_beamC_sparks, set by fire.sqs)
+    if (isNil "KJ_beamC_sparks") then { KJ_beamC_sparks = [[1, 0.85, 0.5, 1], [1, 0.4, 0.05, 0.8], [0.8, 0.15, 0.02, 0]] };
     _p = (_this select 0) call KJ_beam_fnDropPos;
     _sc = _this select 2;
     _up = _this select 3;
     _side = _this select 4;
     _i = 0;
     while { _i < (_this select 1) } do {
-        drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 1.1 + random 1.6, [(_p select 0) + _sc - random (2 * _sc), (_p select 1) + _sc - random (2 * _sc), (_p select 2) + _sc - random (2 * _sc)], [_side - random (2 * _side), _side - random (2 * _side), _up * (0.5 + random 1)], 0, 1.5, 1, 0.04, [0.9, 0.25], [[1, 0.85, 0.5, 1], [1, 0.4, 0.05, 0.8], [0.8, 0.15, 0.02, 0]], [0], 0.3, 1.5, "", ""];
+        drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 1.1 + random 1.6, [(_p select 0) + _sc - random (2 * _sc), (_p select 1) + _sc - random (2 * _sc), (_p select 2) + _sc - random (2 * _sc)], [_side - random (2 * _side), _side - random (2 * _side), _up * (0.5 + random 1)], 0, 1.5, 1, 0.04, [0.9, 0.25], KJ_beamC_sparks, [0], 0.3, 1.5, "", ""];
         _i = _i + 1;
     };
 };

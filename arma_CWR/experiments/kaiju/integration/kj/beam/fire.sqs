@@ -102,6 +102,33 @@ KJ_beamT_beamSnd = 4.4
 KJ_beamT_loopSnd = 2.95
 ; The tremor: strength while it charges (start, end), at the ignition, and while it burns.
 KJ_beamT_shake = [0.2, 0.8, 1.7, 0.65]
+; [garagon] The look of the breath: its colours ([r, g, b]), its 50 m piece and its stock-binary
+; lights. These are Dedushka's furnace colours; a spine creature changes them below.
+; The charge glow runs from the first colour to the second.
+KJ_beamC_chargeA = [1, 0.42, 0.08]
+KJ_beamC_chargeB = [1, 0.95, 0.85]
+KJ_beamC_fire = [1, 0.97, 0.9]
+KJ_beamC_impact = [1, 0.86, 0.56]
+KJ_beamC_spent = [0.75, 0.1, 0.03]
+KJ_beamC_sparks = [[1, 0.85, 0.5, 1], [1, 0.4, 0.05, 0.8], [0.8, 0.15, 0.02, 0]]
+KJ_beamC_seg = "KJBeamSeg"
+KJ_beamC_lights = ["KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD"]
+KJ_beamC_hit = "KJBeamGlowHit"
+KJ_beamC_dim = "KJBeamGlowRed"
+; [garagon] THE SPINE BREATH (the creature's class says kjBreath = "spine": Garagon). Classic Toho:
+; the fins light in waves from the tail to the head while he charges (kj\fx\fins.sqs reads
+; KJ_beamCharge), then a THICK, slow, theatrical beam leaves his mouth: the fat blue-white
+; KJBreathSeg with its soft wide sheath, a longer charge to hold three waves, a slower sweep, a
+; wider burn. The glow colour is pale blue-white (0.70, 0.85, 1.0): see garagon\NOTES.md.
+_bk = format ["%1", (typeOf (_this select 0)) GetVehicleParam "kjBreath"]
+? _bk == "spine" : KJ_beamT_still = 2; KJ_beamT_charge = 10.5; KJ_beamT_hold = 1.6; KJ_beamT_arc = 50; KJ_beamT_sweepRate = 2.2; KJ_beamT_sweepMin = 10
+; with clips that say when his chest heaves (the fin waves start on them, kj\fx\fins.sqf), the charge
+; lasts the breath-charge clip and a held beat after the thrust into the fire pose
+? (_bk == "spine") and (not (isNil "KJ_animGarWaves")) and (not (isNil "KJ_animBeamRiseSecs")) : KJ_beamT_charge = KJ_animBeamRiseSecs + 1.5
+? _bk == "spine" : KJ_beamT_reachUp = 20; KJ_beamT_reachVeh = 10; KJ_beamT_reachMan = 7; KJ_beamT_burnRadius = 17; KJ_beamT_manRadius = 9; KJ_beamT_airRadius = 18
+? _bk == "spine" : KJ_beamT_glowMin = 6; KJ_beamT_glowMax = 20; KJ_beamT_glowFire = 28; KJ_beamT_shake = [0.25, 1, 2, 0.8]
+? _bk == "spine" : KJ_beamC_chargeA = [0.45, 0.6, 1]; KJ_beamC_chargeB = [0.85, 0.93, 1]; KJ_beamC_fire = [0.9, 0.96, 1]; KJ_beamC_impact = [0.75, 0.88, 1]; KJ_beamC_spent = [0.25, 0.38, 0.7]
+? _bk == "spine" : KJ_beamC_sparks = [[0.85, 0.93, 1, 1], [0.5, 0.7, 1, 0.8], [0.2, 0.3, 0.7, 0]]; KJ_beamC_seg = "KJBreathSeg"; KJ_beamC_lights = ["KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD"]; KJ_beamC_hit = "KJBreathGlowHit"; KJ_beamC_dim = "KJBreathGlowDim"
 ; A caller may change any of the above for one run: KJ_beamOverride = { KJ_beamT_still = 1 }.
 ? not (isNil "KJ_beamOverride") : call KJ_beamOverride
 ; [integration] wounded, the furnace is slower to come up (a quarter longer per wound stage)
@@ -133,7 +160,7 @@ KJ_beamBurnt = []
 KJ_beamAir = []
 KJ_beamSegs = []
 KJ_beamLights = []
-KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD", "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke"]
+KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD", "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke", "KJBreathSeg", "KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD", "KJBreathGlowHit", "KJBreathGlowDim"]
 ? isNil "KJ_beamQueue" : KJ_beamQueue = []
 ? isNil "KJ_beamSites" : KJ_beamSites = []
 ? isNil "KJ_beamKills" : KJ_beamKills = 0
@@ -154,6 +181,10 @@ KJ_beamLastIgn = [-100000, -100000]
 ? isNull KJ_unit : _k call KJ_fnSetup
 KJ_beamT_chestFwd = KJ_furnaceOfs select 1
 KJ_beamT_chestUp = KJ_furnaceOfs select 2
+; [garagon] where the breath leaves: the furnace (Dedushka), or the creature's own breath point (Garagon's mouth)
+KJ_beamPoint = KJ_furnacePoint
+? not (isNil "KJ_breathPoint") : KJ_beamPoint = KJ_breathPoint
+? not (isNil "KJ_breathOfs") : if (KJ_beamPoint != KJ_furnacePoint) then { KJ_beamT_chestFwd = KJ_breathOfs select 1; KJ_beamT_chestUp = KJ_breathOfs select 2 }
 ? isNil "KJR_ready" : call compile preprocessFile "kj\roar\init.sqf"
 ? isNil "KJR_sized" : [_k] call KJR_fnSize
 ? isNil "KJ_brainOn" : KJ_brainOn = false
@@ -184,7 +215,7 @@ KJ_beamProbeOfs = ((getPosASL KJ_beamProbeObj) select 2) - (_kp select 2)
 ; class: "ded_furnace" on the final models, "zamerny" on the stand-in) reports
 ; where it died: the only way a script can read a model point on the stock engine.
 KJ_beamProbeHit = []
-drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 0.05, KJ_furnacePoint, [0, 0, 0], 0, 1.275, 1, 0, [0.01], [[0, 0, 0, 0]], [0], 1, 0, "", "kj\beam\probe.sqs", _k]
+drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 0.05, KJ_beamPoint, [0, 0, 0], 0, 1.275, 1, 0, [0.01], [[0, 0, 0, 0]], [0], 1, 0, "", "kj\beam\probe.sqs", _k]
 _t0 = time
 #waitprobe
 ~0.02
@@ -294,15 +325,15 @@ logInfo format ["KJBEAM charge at %1", time]
 _c = _k call KJ_beam_fnChest
 ; [integration] on the kaiju binary the furnace light is kj\fx\furnace.sqs (one smooth light on
 ; the furnace point); these four Fire-class lights are the stock binary's steps
-? _useFire : { _lights = _lights + [_x createVehicle [_kx, _ky, 0]] } forEach ["KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD"]
+? _useFire : { _lights = _lights + [_x createVehicle [_kx, _ky, 0]] } forEach KJ_beamC_lights
 KJ_beamLights = _lights
 ? not KJ_brainOn : _k playMove "DedBeamRise"
-_red = "KJBeamGlowRed" createVehicle [_kx, _ky, 0]
+_red = KJ_beamC_dim createVehicle [_kx, _ky, 0]
 _red setPosASL _c
 _red inflame false
 _i = 0
 #mkseg
-_s = "KJBeamSeg" createVehicle [_kx, _ky, 0]
+_s = KJ_beamC_seg createVehicle [_kx, _ky, 0]
 _s setPosASL [_kx, _ky, -400]
 _segs = _segs + [_s]
 _i = _i + 1
@@ -327,7 +358,7 @@ _tick = time + KJ_beamT_fxTick
 _n = _n + 1
 _c = _k call KJ_beam_fnChest
 _g = (KJ_beamT_glowMin + (KJ_beamT_glowMax - KJ_beamT_glowMin) * _p * _p) * (0.85 + random 0.3)
-[_c, _g, _g * 0.8, 0.24, [1, 0.42 + 0.53 * _p, 0.08 + 0.77 * _p], 0.55 + 0.45 * _p] call KJ_beam_fnGlow
+[_c, _g, _g * 0.8, 0.24, [(KJ_beamC_chargeA select 0) + ((KJ_beamC_chargeB select 0) - (KJ_beamC_chargeA select 0)) * _p, (KJ_beamC_chargeA select 1) + ((KJ_beamC_chargeB select 1) - (KJ_beamC_chargeA select 1)) * _p, (KJ_beamC_chargeA select 2) + ((KJ_beamC_chargeB select 2) - (KJ_beamC_chargeA select 2)) * _p], 0.55 + 0.45 * _p] call KJ_beam_fnGlow
 [_c, 1 + 3 * _p, 3.5, 5 + 7 * _p, 2 + 2 * _p] call KJ_beam_fnSparks
 ? (_n mod 2) == 0 : [[_c select 0, _c select 1, (_c select 2) + 4], 6, 17, 3.2, 0.78, 0.09 + 0.09 * _p, 4 + 3 * _p] call KJ_beam_fnPuff
 _lv = 1
@@ -350,9 +381,9 @@ _loopAt = time + KJ_beamT_beamSnd
 [getPos _k, KJ_beamT_shake select 2, 1.6, 2.5 * _hgt, 18 * _hgt, 0] call KJ_fnShake
 _shakeAt = time + 1
 _c = _k call KJ_beam_fnChest
-[_c, 48, 22, 0.5, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+[_c, 48 * KJ_beamT_glowFire / 17, 22 * KJ_beamT_glowFire / 17, 0.5, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 4] call KJ_beam_fnLight
-_hit = "KJBeamGlowHit" createVehicle [_kx, _ky, 0]
+_hit = KJ_beamC_hit createVehicle [_kx, _ky, 0]
 _hit inflame true
 KJ_beamAir = nearestObjects [[_kx, _ky, 0], ["Air"], KJ_beamT_skyRange]
 ? not KJ_beamAfterRunning : [] exec "kj\beam\after.sqs"
@@ -385,10 +416,10 @@ _c = _k call KJ_beam_fnChest
 _tick = time + KJ_beamT_fxTick
 [_c, KJ_beamDir, KJ_beamLen, true] call KJ_beam_fnBurn
 _g = KJ_beamT_glowFire * (0.85 + random 0.3)
-[_c, _g, _g * 0.7, 0.22, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+[_c, _g, _g * 0.7, 0.22, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 2, 3, 9, 4] call KJ_beam_fnSparks
 _ip = [_ax, _ay, (_a select 2) + 1.5]
-[_ip, 9 + random 5, 5, 0.25, [1, 0.86, 0.56], 1] call KJ_beam_fnGlow
+[_ip, (9 + random 5) * KJ_beamT_burnRadius / 10, 5 * KJ_beamT_burnRadius / 10, 0.25, KJ_beamC_impact, 1] call KJ_beam_fnGlow
 [_ip, 5, 1.5, 9, 7] call KJ_beam_fnSparks
 [_ip, 3, 12, 4, 0.15, 0.5, 5] call KJ_beam_fnPuff
 _hit setPosASL [_ax, _ay, (_a select 2) + 4]
@@ -444,7 +475,7 @@ _a = [(_c select 0) + 1000 * (cos _el) * (sin _az), (_c select 1) + 1000 * (cos 
 _tick = time + KJ_beamT_fxTick
 [_c, KJ_beamDir, KJ_beamLen, false] call KJ_beam_fnBurn
 _g = KJ_beamT_glowFire * (0.85 + random 0.3)
-[_c, _g, _g * 0.7, 0.22, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+[_c, _g, _g * 0.7, 0.22, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 2, 3, 9, 4] call KJ_beam_fnSparks
 [_c, 4] call KJ_beam_fnLight
 #skyNext
@@ -482,7 +513,7 @@ _red setPosASL _c
 _q = 1 - (time - _t0) / KJ_beamT_spentSmoke
 ? _q > 0 : [[_c select 0, _c select 1, (_c select 2) + 1], 4, 15, 5 + random 2, 0.1, 0.12 + 0.5 * _q, 3 + 2 * _q] call KJ_beam_fnPuff
 ? _q > 0.4 : [[_c select 0, _c select 1, (_c select 2) - 2], 3, 12, 4 + random 2, 0.14, 0.5 * _q, 4] call KJ_beam_fnPuff
-[_c, 5.5, 4.5, 0.5, [0.75, 0.1, 0.03], 0.45] call KJ_beam_fnGlow
+[_c, 5.5, 4.5, 0.5, KJ_beamC_spent, 0.45] call KJ_beam_fnGlow
 ? time < KJ_beamSpentUntil : goto "spent"
 #spentEnd
 ? not (isNull _red) : deleteVehicle _red

@@ -1,0 +1,13 @@
+# Garagon look lane: the fin glow bands on the REAL model (UDGaragon on the art lane's scratch mount
+# tmp\@gar_art): every visual LOD carries kj_glow1..7, the wave runs tail to neck, the pale fins read lit
+# by day at 1 km and by night. Adapted copy of garagon\engine\tests\gar_glow.test.sqf (which stays the
+# engine proof on the banded test unit). Needs a kjVersion 3 binary. Run:
+#   run-tri.ps1 -Test experiments/kaiju/garagon/art/ingame/gar_glow_real.test.sqf -Tag garglowreal
+#       -GameDir D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi -OutDir <notes>\art\ingame\glow1
+# Quiet: nobody is armed, nobody fires, --nosound.
+tags = ["kaiju", "experiment", "garagon", "visual"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
+timeout = 900
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@gar_art"]

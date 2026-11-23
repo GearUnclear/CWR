@@ -70,6 +70,12 @@ if (isNil "KJC_SWAT_AIR_V") then { KJC_SWAT_AIR_V = 38 };    // m/s given to a s
 if (isNil "KJC_KICK_V") then { KJC_KICK_V = 20 };            // m/s given to a kicked tank (measured: 13 moves a live T-80 6 m, 25 moves it 18 m)
 if (isNil "KJC_KICK_DAMAGE") then { KJC_KICK_DAMAGE = 0.8 }; // a kicked tank is left at least this damaged
 
+// ---- [garagon] the tail sweep (a creature with GarTailSweep and a tail path in its timing table) --
+if (isNil "KJC_TAIL_R") then { KJC_TAIL_R = 0.11 };          // round each point of the passing tail: struck
+if (isNil "KJC_TAIL_HIGH") then { KJC_TAIL_HIGH = 0.3 };     // a tail point higher than this above his feet strikes nothing on the ground
+if (isNil "KJC_TAIL_V") then { KJC_TAIL_V = 17 };            // m/s given to a struck vehicle
+if (isNil "KJC_TAIL_DAMAGE") then { KJC_TAIL_DAMAGE = 0.7 }; // a struck tank is left at least this damaged
+
 // ---- being shot ------------------------------------------------------------
 if (isNil "KJC_HEAL_TICK") then { KJC_HEAL_TICK = 0.2 };     // s between damage reads
 if (isNil "KJC_HURT_MIN") then { KJC_HURT_MIN = 0.001 };     // a rise in damage below this is not a hit (the engine's own floor)
@@ -98,6 +104,12 @@ KJ_swatting = false;
 KJ_swatCount = 0;
 KJ_swatResult = "";
 KJ_swatHow = "";
+// [garagon] the tail sweep (kj\crush\tail.sqs)
+KJ_tailing = false;
+KJ_tailCount = 0;          // sweeps that struck something
+KJ_tailResult = "";        // "none" (no tail), "swing", then "hit" or "miss"
+KJ_tailHits = [];          // [[time, kind, object], ...] of the last sweep
+KJC_tailDone = [];
 KJC_pending = [];                                             // statics that are marked and not yet felled
 KJC_lastShot = [-100, objNull, ""];                           // [time, who, ammo] of the last heavy shot heard
 KJC_hitEvent = -100;                                          // time of the last "Hit" event
@@ -308,6 +320,63 @@ KJC_fnMark = {
         _this exec "kj\crush\fell.sqs"
     }
 };
+
+// [garagon] [kaiju, [x, y] a point of the passing tail, radius] call KJC_fnTailHit : what the tail
+// strikes there. Men are thrown (killed when the tail passes right over them), cars are wrecked and
+// thrown, tanks crippled and shoved, buildings, trees and walls brought down. Everything is struck
+// once a sweep (KJC_tailDone), away from his centre.
+KJC_fnTailHit = {
+    private ["_k", "_c", "_r", "_kp", "_from", "_kind", "_p", "_d", "_o"];
+    _k = _this select 0;
+    _c = _this select 1;
+    _r = _this select 2;
+    _kp = getPos _k;
+    _from = [_kp select 0, _kp select 1];
+    {
+        _o = _x;
+        if ((_o != _k) and (!(_o in KJC_tailDone)) and (!((typeOf _o) in KJ_tailSkip))) then {
+            _kind = _o call KJC_fnKind;
+            if (_kind != "skip") then {
+                _p = getPos _o;
+                _d = sqrt (((_p select 0) - (_c select 0)) ^ 2 + ((_p select 1) - (_c select 1)) ^ 2);
+                if (_kind == "man") then {
+                    if ((vehicle _o) == _o) then {
+                        KJC_tailDone = KJC_tailDone + [_o];
+                        KJ_tailHits = KJ_tailHits + [[time, "man", _o]];
+                        [_o, _from, 1, _d < (0.5 * _r)] call KJC_fnThrowMan;
+                        KJ_crushStats set [4, (KJ_crushStats select 4) + 1]
+                    }
+                };
+                if (_kind == "tank") then {
+                    KJC_tailDone = KJC_tailDone + [_o];
+                    KJ_tailHits = KJ_tailHits + [[time, "tank", _o]];
+                    if ((getDammage _o) < KJC_TAIL_DAMAGE) then { _o setDamage KJC_TAIL_DAMAGE };
+                    _o setPos [_p select 0, _p select 1, 0.8];
+                    [_o, _from, KJC_TAIL_V, 0.4 * KJC_TAIL_V] call KJC_fnShove;
+                    [[_p select 0, _p select 1], 4, 6, 3, 8, 5, 2, 4, [0.55, 0.51, 0.44], 0.6, 1] call KJC_fnDust;
+                    KJ_crushStats set [2, (KJ_crushStats select 2) + 1]
+                };
+                if (_kind == "car") then {
+                    KJC_tailDone = KJC_tailDone + [_o];
+                    KJ_tailHits = KJ_tailHits + [[time, "car", _o]];
+                    { [_x, _k] call KJ_fnKill } forEach (crew _o);
+                    [_o, _k] call KJ_fnKill;
+                    _o setPos [_p select 0, _p select 1, 0.8];
+                    [_o, _from, 1.4 * KJC_TAIL_V, 0.6 * KJC_TAIL_V] call KJC_fnShove;
+                    [[_p select 0, _p select 1], 3, 5, 3, 8, 5, 2, 4, [0.55, 0.51, 0.44], 0.6, 1] call KJC_fnDust;
+                    KJ_crushStats set [2, (KJ_crushStats select 2) + 1]
+                };
+                if (_kind in ["big", "small"]) then {
+                    KJC_tailDone = KJC_tailDone + [_o];
+                    KJ_tailHits = KJ_tailHits + [[time, _kind, _o]];
+                    [_o, _kind == "big", 0] call KJC_fnMark
+                }
+            }
+        }
+    } forEach (nearestObjects [[_c select 0, _c select 1, 0], [], _r]);
+    true
+};
+KJ_tailSkip = ["KJBeamSeg", "KJBeamProbe", "KJBreathSeg", "HeliHEmpty"];
 
 // [kaiju, vehicle, kind] call KJC_fnKickAside
 // A vehicle in the way of a swinging leg: wrecked and knocked sideways out of

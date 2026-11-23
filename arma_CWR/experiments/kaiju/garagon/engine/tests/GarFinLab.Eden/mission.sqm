@@ -1,0 +1,66 @@
+// Garagon fin lab: the engine lane's bare test bed for the glow bands (one stock player,
+// nothing else; the test makes what it needs). Needs tmp\@kj_dedushka and tmp\@gar_engine.
+version=11;
+class Mission
+{
+	addOns[]=
+	{
+		"uddedushka",
+		"kjbeam",
+		"kj_roar",
+		"gar_engine"
+	};
+	addOnsAuto[]=
+	{
+		"uddedushka",
+		"kjbeam",
+		"kj_roar",
+		"gar_engine"
+	};
+	randomSeed=4243;
+	class Intel
+	{
+		viewDistance=1200;
+		year=1985;
+		month=6;
+		day=10;
+		hour=11;
+		minute=0;
+		weather=0.100000;
+		weatherForecast=0.100000;
+		fog=0.000000;
+		fogForecast=0.000000;
+	};
+	class Groups
+	{
+		items=1;
+		class Item0
+		{
+			side="WEST";
+			class Vehicles
+			{
+				items=1;
+				class Item0
+				{
+					position[]={4772.0,20.0,11000.0};
+					azimut=0.000000;
+					id=0;
+					side="WEST";
+					vehicle="SoldierWB";
+					player="PLAYER COMMANDER";
+					leader=1;
+					skill=0.600000;
+				};
+			};
+		};
+	};
+};
+class Intro
+{
+};
+class OutroWin
+{
+};
+class OutroLoose
+{
+};

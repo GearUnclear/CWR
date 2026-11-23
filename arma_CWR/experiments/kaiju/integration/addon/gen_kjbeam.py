@@ -11,6 +11,10 @@ Writes into <out_dir>:
                     impact flash, sparks). The engine wants exactly one face in a billboard.
   kjbeam_null.p3d   a model with nothing to see (one hair-thin face) and the memory point
                     "kjfire": the body of the light, fire and probe classes.
+  kjbeam_breath.p3d [garagon] one 50 m piece of Garagon's breath: THICK. A fat white core (an
+                    eight sided prism, 2.4 m), four crossed blue-white glow planes 15 m wide, and a
+                    soft pale blue sheath of four more planes 30 m wide. Fullbright like the beam.
+                    (Dedushka's three files above are written byte for byte as before.)
   tex\*.png         the textures; build-kjbeam.ps1 turns each into a PAA.
   kjbeam_gen.json   what was written (sizes, texture formats).
 
@@ -45,6 +49,15 @@ SEG_OVERLAP = 0.15      # each end reaches this far into its neighbour, so no ga
 CORE_RADIUS = 0.42      # the opaque white core
 HALO_WIDTH = 7.0        # full width of each glow plane
 HALO_PLANES = 3
+
+
+# --- [garagon] the breath piece: thick, slow, theatrical, blue-white --------------------------
+BREATH_CORE_RADIUS = 2.4
+BREATH_CORE_SIDES = 8
+BREATH_HALO_WIDTH = 15.0
+BREATH_HALO_PLANES = 4
+BREATH_SHEATH_WIDTH = 30.0
+BREATH_SHEATH_PLANES = 4
 
 
 def tex(name):
@@ -91,6 +104,64 @@ def build_seg(path, core_radius, halo_width):
                [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], tex("kjbeam_halo"), GLOW_FLAGS)
     v.lod.properties.append(("lodnoshadow", "1"))
     return mw.write_mlod_file(path, [v.lod])
+
+
+def build_breath(path):
+    """[garagon] the thick breath: a fat core, a bright inner glow and a wide soft sheath."""
+    z0, z1 = -SEG_LEN / 2 - SEG_OVERLAP, SEG_LEN / 2 + SEG_OVERLAP
+    v = Lod(1.0)
+    n = BREATH_CORE_SIDES
+    ring = [(BREATH_CORE_RADIUS * math.cos(math.radians(360.0 * i / n)),
+             BREATH_CORE_RADIUS * math.sin(math.radians(360.0 * i / n))) for i in range(n)]
+    for i in range(n):
+        (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % n]
+        v.quad([(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)],
+               [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)], tex("kjbeam_bcore"), GLOW_FLAGS)
+    for width, planes, turn, name in ((BREATH_HALO_WIDTH, BREATH_HALO_PLANES, 0.0, "kjbeam_bhalo"),
+                                      (BREATH_SHEATH_WIDTH, BREATH_SHEATH_PLANES, 0.5, "kjbeam_bsheath")):
+        h = width / 2
+        for i in range(planes):
+            a = math.radians(180.0 * (i + turn) / planes)
+            cx, cy = math.cos(a) * h, math.sin(a) * h
+            v.quad([(-cx, -cy, z0), (cx, cy, z0), (cx, cy, z1), (-cx, -cy, z1)],
+                   [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], tex(name), GLOW_FLAGS)
+    v.lod.properties.append(("lodnoshadow", "1"))
+    return mw.write_mlod_file(path, [v.lod])
+
+
+def png_bcore(path):
+    """[garagon] the breath's core: white with the faintest blue."""
+    Image.new("RGB", (8, 8), (238, 246, 255)).save(path)
+
+
+def png_bhalo(path):
+    """[garagon] across the width: a white-hot centre fading out through pale blue-white (0.70, 0.85, 1)."""
+    w, hgt = 128, 16
+    img = Image.new("RGBA", (w, hgt))
+    px = img.load()
+    for x in range(w):
+        d = abs((x + 0.5) / w - 0.5) * 2.0
+        a = 0.95 * math.exp(-((d / 0.22) ** 2)) + 0.6 * math.exp(-d / 0.35) * (1.0 - d) ** 1.1
+        a = max(0.0, min(1.0, a))
+        heat = math.exp(-d / 0.22)
+        r, g, b = int(179 + 76 * heat), int(217 + 38 * heat), 255
+        for y in range(hgt):
+            px[x, y] = (r, g, b, int(round(a * 255)))
+    img.save(path)
+
+
+def png_bsheath(path):
+    """[garagon] the wide soft sheath round the breath: faint pale blue, gone at the edges."""
+    w, hgt = 128, 16
+    img = Image.new("RGBA", (w, hgt))
+    px = img.load()
+    for x in range(w):
+        d = abs((x + 0.5) / w - 0.5) * 2.0
+        a = 0.42 * math.exp(-((d / 0.5) ** 2)) * (1.0 - d) ** 1.5
+        a = max(0.0, min(1.0, a))
+        for y in range(hgt):
+            px[x, y] = (150, 200, 255, int(round(a * 255)))
+    img.save(path)
 
 
 def build_glow(path):
@@ -154,8 +225,11 @@ def main():
     summary["models"]["kjbeam_seg.p3d"] = build_seg(os.path.join(out, "kjbeam_seg.p3d"), CORE_RADIUS, HALO_WIDTH)
     summary["models"]["kjbeam_glow.p3d"] = build_glow(os.path.join(out, "kjbeam_glow.p3d"))
     summary["models"]["kjbeam_null.p3d"] = build_null(os.path.join(out, "kjbeam_null.p3d"))
+    summary["models"]["kjbeam_breath.p3d"] = build_breath(os.path.join(out, "kjbeam_breath.p3d"))
     for name, fn, fmt in (("kjbeam_core", png_core, "DXT1"), ("kjbeam_halo", png_halo, "ARGB8888"),
-                          ("kjbeam_glow", png_glow, "ARGB8888")):
+                          ("kjbeam_glow", png_glow, "ARGB8888"),
+                          ("kjbeam_bcore", png_bcore, "DXT1"), ("kjbeam_bhalo", png_bhalo, "ARGB8888"),
+                          ("kjbeam_bsheath", png_bsheath, "ARGB8888")):
         p = os.path.join(out, "tex", name + ".png")
         fn(p)
         summary["textures"].append({"png": p, "paa": name + ".paa", "format": fmt})

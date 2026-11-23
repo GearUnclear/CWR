@@ -17,6 +17,7 @@
 ;    "hit", posOrObject        react as to a hard hit from there
 ;    "stomp", posOrObject      the crush feature's stomp on it
 ;    "swat", object            the crush feature's swat at it
+;    "tail"                    [garagon] the tail sweep at what is beside and behind him
 ;    "auto", true or false     let him decide by himself, or not
 ;
 ;  With KJ_brainAuto false he does only what he is told and stands in between.

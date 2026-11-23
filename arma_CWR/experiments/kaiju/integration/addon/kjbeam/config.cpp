@@ -19,7 +19,9 @@ class CfgPatches
     class kjbeam
     {
         units[] = {"KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD",
-                   "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke"};
+                   "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke",
+                   "KJBreathSeg", "KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD",
+                   "KJBreathGlowHit", "KJBreathGlowDim"};
         weapons[] = {};
         requiredVersion = 1.30;
         requiredAddons[] = {};
@@ -317,6 +319,90 @@ class CfgVehicles
             position = "kjfire";
         };
     };
+    // ---- [garagon] Garagon's breath: the thick piece and its cold lights ---------
+    // The same 50 m piece length as the beam, so the beam script lays it the same way; the
+    // stock binary's light steps in pale blue-white instead of orange.
+    class KJBreathSeg : KJBeamSeg
+    {
+        model = "\kjbeam\kjbeam_breath";
+        displayName = "Garagon breath";
+    };
+    class KJBreathGlowA : KJBeamGlowA
+    {
+        displayName = "Garagon throat light";
+        class Light
+        {
+            color[] = {0.55, 0.70, 1.0, 1};
+            ambient[] = {0.10, 0.14, 0.22, 1};
+            brightness = 0.14;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+    class KJBreathGlowB : KJBreathGlowA
+    {
+        class Light
+        {
+            color[] = {0.62, 0.78, 1.0, 1};
+            ambient[] = {0.13, 0.17, 0.26, 1};
+            brightness = 0.32;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+    class KJBreathGlowC : KJBreathGlowA
+    {
+        class Light
+        {
+            color[] = {0.70, 0.85, 1.0, 1};
+            ambient[] = {0.18, 0.22, 0.30, 1};
+            brightness = 0.65;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+    class KJBreathGlowD : KJBreathGlowA
+    {
+        class Light
+        {
+            color[] = {0.88, 0.94, 1.0, 1};
+            ambient[] = {0.28, 0.31, 0.36, 1};
+            brightness = 1.3;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+    class KJBreathGlowHit : KJBreathGlowA
+    {
+        displayName = "Garagon breath impact light";
+        class Light
+        {
+            color[] = {0.80, 0.90, 1.0, 1};
+            ambient[] = {0.22, 0.26, 0.32, 1};
+            brightness = 0.7;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+    // spent: the throat sinks to a dim cold glow (Dedushka's KJBeamGlowRed)
+    class KJBreathGlowDim : KJBreathGlowA
+    {
+        class Light
+        {
+            color[] = {0.30, 0.42, 0.70, 1};
+            ambient[] = {0.05, 0.07, 0.12, 1};
+            brightness = 0.10;
+            shape = "koulesvetlo";
+            size = 0.5;
+            position = "kjfire";
+        };
+    };
+
     // A tall dark column and no light: the smoke that stays for minutes.
     class KJBeamSmoke : KJBeamFlame
     {

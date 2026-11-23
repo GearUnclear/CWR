@@ -131,7 +131,7 @@ _still = _still + 1
 ; creature whose collision shape reaches the ground (kjGeoFloor of its class under 3 m: the
 ; integrated addon lifts it, and then nothing on the ground can touch it), and never while a
 ; stomp or a swat is under way (the foot coming down is not a standing foot).
-? KJC_guard and (not KJ_stomping) and (not KJ_swatting) : [_k] call KJC_fnStandGuard
+? KJC_guard and (not KJ_stomping) and (not KJ_swatting) and (not KJ_tailing) : [_k] call KJC_fnStandGuard
 KJC_stepFlag = false
 ? _still > 8 : goto "idle"
 ~KJC_TICK

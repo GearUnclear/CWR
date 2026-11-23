@@ -86,10 +86,14 @@ if (isNil "KJB_STOMP_R") then { KJB_STOMP_R = 0.4 };         // a crewed tank ne
 if (isNil "KJB_SWAT_R") then { KJB_SWAT_R = 0.85 };          // an aircraft nearer than this to his chest is swatted
 if (isNil "KJB_BLOW_SECS") then { KJB_BLOW_SECS = 9.5 };     // a blow holds him this long
 if (isNil "KJB_BLOW_GAP") then { KJB_BLOW_GAP = 20 };        // least time between two blows
+// ---- [garagon] the tail sweep (a creature with GarTailSweep and a tail path: kj\crush\tail.sqs)
+if (isNil "KJB_TAIL_R") then { KJB_TAIL_R = 0.45 };          // a crewed vehicle, or a knot of men, nearer than this beside or behind him is swept
+if (isNil "KJB_TAIL_ARC") then { KJB_TAIL_ARC = 70 };        // degrees off his facing from which a thing counts as beside or behind
+if (isNil "KJB_TAIL_MEN") then { KJB_TAIL_MEN = 3 };         // men on foot it takes to be worth a sweep
 // ============================ END OF TUNING ================================
 
 // ---- public state ----------------------------------------------------------
-KJ_state = "";                 // dormant, idle, wander, drawn, roar, beam, spent, flinch, stomp, swat, dead
+KJ_state = "";                 // dormant, idle, wander, drawn, roar, beam, spent, flinch, stomp, swat, tail, dead
 KJ_brainPhase = "";            // what he is doing inside the state (plain word, for logs and cameras)
 KJ_brainOn = false;            // true while the brain runs; set false to end it
 if (isNil "KJ_brainAuto") then { KJ_brainAuto = true };       // false: he only does what KJ_brainOrder says
@@ -187,6 +191,9 @@ KJ_brainStartFix = [0, 0, 0];  // [starts fixed, metres put back at the last sta
 KJB_stompAng = 0;              // degrees to the right of dead ahead where the stomping foot of the clip lands
 KJB_stompSecs = KJB_BLOW_SECS;
 KJB_swatSecs = KJB_BLOW_SECS;
+KJB_tailSecs = KJB_BLOW_SECS;   // [garagon]
+KJB_mTail = "";                // [garagon] GarTailSweep when the moves class has it
+KJB_hasTail = false;            // [garagon] the move, the tail path and the crush feature's tail.sqs are all there
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -891,6 +898,38 @@ KJB_fnDoStomp = {
     ["stomp", format ["stomps %1 (feature %2)", KJB_blowTgt, KJB_hasCrush]] call KJB_fnLog
 };
 
+// [garagon] call KJB_fnTailTarget : a crewed live land vehicle, or the nearest of a knot of men on foot,
+// within the tail's reach beside or behind him (objNull when none)
+KJB_fnTailTarget = {
+    private ["_t", "_kp", "_men", "_rel"];
+    _t = objNull;
+    _kp = getPos KJB_k;
+    {
+        if ((isNull _t) and (alive _x) and ((count (crew _x)) > 0)) then {
+            _rel = abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng);
+            if (_rel >= KJB_TAIL_ARC) then { _t = _x }
+        }
+    } forEach (nearestObjects [_kp, ["LandVehicle"], KJB_TAIL_R * KJB_H]);
+    if (isNull _t) then {
+        _men = [];
+        {
+            if ((alive _x) and ((vehicle _x) == _x) and (_x != KJB_k) and ((side _x) != (side KJB_k))) then {
+                _rel = abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng);
+                if (_rel >= KJB_TAIL_ARC) then { _men = _men + [_x] }
+            }
+        } forEach (nearestObjects [_kp, ["Man"], KJB_TAIL_R * KJB_H]);
+        if ((count _men) >= KJB_TAIL_MEN) then { _t = _men select 0 }
+    };
+    _t
+};
+
+// [garagon]
+KJB_fnDoTail = {
+    KJB_lastBlow = time;
+    if (KJB_hasCrush) then { [KJB_k] exec "kj\crush\tail.sqs" };
+    ["tail", format ["sweeps his tail at %1 (feature %2)", KJB_blowTgt, KJB_hasCrush]] call KJB_fnLog
+};
+
 KJB_fnDoSwat = {
     KJB_lastBlow = time;
     if (KJB_hasCrush) then { [KJB_k, KJB_blowTgt] exec "kj\crush\swat.sqs" };
@@ -1019,6 +1058,10 @@ KJB_fnEnter = {
         // something outside that sweep is turned to first
         [[["phase", "stopping"], ["halt"], ["phase", "turning"], ["bear", { call KJB_fnSwatBear }], ["phase", "swatting"], ["call", { call KJB_fnDoSwat }], ["wait", KJB_swatSecs]], "idle"] call KJB_fnSeq
     };
+    if (_s == "tail") then {
+        // [garagon] the sweep covers his right side, behind him and his left side: no turn first
+        [[["phase", "stopping"], ["halt"], ["phase", "sweeping"], ["call", { call KJB_fnDoTail }], ["wait", KJB_tailSecs]], "idle"] call KJB_fnSeq
+    };
     if (_s == "dead") then {
         KJB_goal = [];
         KJ_brainDraw = []
@@ -1080,7 +1123,8 @@ KJB_fnOrder = {
     if (_w == "spent") then { KJB_spentUntil = time + _a; "spent" call KJB_fnEnter };
     if (_w == "hit") then { KJB_lastHit = time; KJB_hitFrom = _a call KJB_fnPos; "flinch" call KJB_fnEnter };
     if (_w == "stomp") then { KJB_blowTgt = _a; "stomp" call KJB_fnEnter };
-    if (_w == "swat") then { KJB_blowTgt = _a; "swat" call KJB_fnEnter }
+    if (_w == "swat") then { KJB_blowTgt = _a; "swat" call KJB_fnEnter };
+    if (_w == "tail") then { KJB_blowTgt = _a; "tail" call KJB_fnEnter }
 };
 
 // [integration] The combat feature's sea retreat (KJ_woundRetreat: badly hurt and still being
@@ -1177,6 +1221,13 @@ KJB_fnDecide = {
     // any other state, and a tank that stands at his feet through all of it must not be left alone)
     _free = (KJ_state in ["idle", "wander", "drawn"]) or ((KJ_state == "flinch") and (KJ_brainPhase in ["staring", "turning"]));
     if (_free and ((time - KJB_lastBlow) >= KJB_BLOW_GAP)) then {
+        // [garagon] first the tail sweep at what is beside or behind him (a creature with a tail does not
+        // turn round to stomp a tank at his back: his tail is quicker); once he has chosen it, the stomp
+        // and the swat below see he is no longer free
+        if (KJB_hasTail and (KJ_state in ["idle", "wander", "drawn"])) then {
+            _t = call KJB_fnTailTarget;
+            if (!(isNull _t)) then { KJB_blowTgt = _t; "tail" call KJB_fnEnter }
+        };
         {
             if (((KJ_state in ["idle", "wander", "drawn"]) or ((KJ_state == "flinch") and (KJ_brainPhase in ["staring", "turning"]))) and (alive _x) and ((count (crew _x)) > 0)) then {
                 if ((abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng)) < KJB_BLOW_ARC) then { KJB_blowTgt = _x; "stomp" call KJB_fnEnter }

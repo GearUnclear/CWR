@@ -1,0 +1,10 @@
+# Garagon photo test (art lane experiment). Statue stills of UDGaragon on Everon: close-ups for
+# winding, day and night, fins lit by kjGlowSel at night. Mounts the art lane's scratch mount
+# tmp\@gar_art (build-kj-dedushka.ps1 -Creatures g -CreaturesFile ...\art\ingame\creatures.art.json
+# -Mount <git root>\tmp\@gar_art). Run through run-tri.ps1 with -GameDir dist\gar-rwdi (kjVersion 3).
+tags = ["kaiju", "experiment", "visual"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
+timeout = 420
+assert_timeout = 90
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "1200", "--mods-dir", "..", "--mod", "@gar_art"]

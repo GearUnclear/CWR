@@ -127,6 +127,11 @@ KJCB_furnace = [0, 5.3, 32];   // the furnace point in his frame: [right, forwar
 KJCB_furnacePoint = "zamerny";
 // [models] the creature's own hit regions (set by KJCB_fnSetup from its class); 0 or "" = the old rule
 KJCB_furnaceR = 8;
+// [garagon] the weak spot when it is not the furnace (Garagon: his throat, kjWeakPoint); else the furnace is it
+KJCB_hasWeak = false;
+KJCB_weakPoint = "";
+KJCB_weak = [0, 5.3, 32];
+KJCB_weakR = 8;
 KJCB_legsUp = 18;
 KJCB_headR = 0;
 KJCB_headPoint = "";
@@ -215,6 +220,8 @@ KJCB_fnFurnaceNow = {
     if ((count _p) == 3) then { KJCB_furnace = [_this, _p] call KJCB_fnToLocal };
     // [models] and the head point
     if (KJCB_native and (KJCB_headPoint != "")) then { _p = kjPoint [_this, KJCB_headPoint]; if ((count _p) == 3) then { KJCB_head = [_this, _p] call KJCB_fnToLocal } };
+    // [garagon] and the weak spot's own point
+    if (KJCB_native and KJCB_hasWeak) then { _p = kjPoint [_this, KJCB_weakPoint]; if ((count _p) == 3) then { KJCB_weak = [_this, _p] call KJCB_fnToLocal } };
     KJCB_furnace
 };
 
@@ -228,8 +235,11 @@ KJCB_fnRibsOpen = {
 
 // [right, forward, up] call KJCB_fnZone : [name, factor, index into KJ_combatByZone]
 KJCB_fnZone = {
-    private ["_z", "_f", "_i", "_d2", "_o", "_u"];
+    private ["_z", "_f", "_i", "_d2", "_o", "_u", "_r"];
     _o = KJCB_furnace;
+    _r = KJCB_furnaceR;
+    // [garagon] the weak spot is the throat on a creature whose class names one (the zone keeps the name "furnace")
+    if (KJCB_hasWeak) then { _o = KJCB_weak; _r = KJCB_weakR };
     _u = _this select 2;
     _z = "body";
     _f = KJCB_Z_BODY;
@@ -243,7 +253,7 @@ KJCB_fnZone = {
         if (_u >= (KJCB_HEAD_UP * KJCB_H)) then { _z = "head"; _f = KJCB_Z_HEAD; _i = 1 }
     };
     _d2 = ((_this select 0) - (_o select 0)) ^ 2 + ((_this select 1) - (_o select 1)) ^ 2 + (_u - (_o select 2)) ^ 2;
-    if (_d2 <= (KJCB_furnaceR ^ 2)) then {
+    if (_d2 <= (_r ^ 2)) then {
         _z = "furnace";
         _f = KJCB_Z_FURNACE;
         _i = 0;
@@ -291,7 +301,13 @@ KJCB_fnSetup = {
     KJCB_headR = [_k, "kjHeadR", 0] call KJCB_fnCfg;
     KJCB_headPoint = [_k, "kjHeadPoint", ""] call KJCB_fnCfgStr;
     KJCB_head = [[_k, "kjHeadRight", 0] call KJCB_fnCfg, [_k, "kjHeadFwd", 0] call KJCB_fnCfg, [_k, "kjHeadUp", 0.92 * KJCB_H] call KJCB_fnCfg];
+    // [garagon] the weak spot, when the class names one other than the furnace
+    KJCB_weakPoint = [_k, "kjWeakPoint", ""] call KJCB_fnCfgStr;
+    KJCB_hasWeak = (KJCB_weakPoint != "") and (KJCB_weakPoint != KJCB_furnacePoint);
+    KJCB_weak = [[_k, "kjWeakRight", 0] call KJCB_fnCfg, [_k, "kjWeakFwd", KJCB_furnace select 1] call KJCB_fnCfg, [_k, "kjWeakUp", KJCB_furnace select 2] call KJCB_fnCfg];
+    KJCB_weakR = [_k, "kjWeakR", KJCB_furnaceR] call KJCB_fnCfg;
     logInfo format ["KJCOMBAT regions: legs under %1 m, head %2 m round %3 (%4), furnace %5 m round its point", KJCB_legsUp, KJCB_headR, KJCB_headPoint, KJCB_head, KJCB_furnaceR];
+    if (KJCB_hasWeak) then { logInfo format ["KJCOMBAT weak spot: %1 at %2, %3 m round it (open while the breath charges and burns)", KJCB_weakPoint, KJCB_weak, KJCB_weakR] };
     // the engine: the integrated set says so; alone, the same question is asked here
     KJCB_native = (format ["%1", kjVersion]) != (format ["%1", KJCB_noSuchVariable_]);
     if (!(isNil "KJ_forceStock")) then { if (KJ_forceStock) then { KJCB_native = false } };
@@ -746,7 +762,10 @@ KJCB_fnDust = {
 KJCB_glowNow = -1;
 KJCB_fnGlow = {
     KJCB_glowNow = _this select 1;
-    if (KJCB_native) then { kjSet [_this select 0, "glow", _this select 1] }
+    // [garagon] a spine creature has no furnace: the same flare and gutter light his fins (kj\init.sqf)
+    if ((!(isNil "KJ_spine")) and (!(isNil "KJ_fnSpineGlow"))) then { if (KJ_spine) then { _this call KJ_fnSpineGlow } else { if (KJCB_native) then { kjSet [_this select 0, "glow", _this select 1] } } } else {
+        if (KJCB_native) then { kjSet [_this select 0, "glow", _this select 1] }
+    }
 };
 
 // [[x, y, z above ground], peak, seconds, full radius, zero radius] call KJCB_fnShake : the ground shakes
