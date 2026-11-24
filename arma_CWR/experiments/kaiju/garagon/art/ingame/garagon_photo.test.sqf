@@ -74,6 +74,24 @@ setDate [1985, 6, 10, 12, 0]
 triSimFrames 200
 ["m01_noon_q3", [130, 75, 6, 20]] call dpShot
 ["m02_noon_side", [90, 95, 4, 20]] call dpShot
+// -- dusk (round 4: the hide colour must hold in the game's dusk light) -----------
+// 19:10 is the demo mission's dusk (play-demo -Time dusk); 19:40 is gar_breath's; 20:15 is late dusk.
+setDate [1985, 6, 10, 19, 10]
+triSimFrames 200
+["k01_dusk1910_front_70m", [180, 70, 1.7, 20]] call dpShot
+["k02_dusk1910_q3_75m", [130, 75, 6, 20]] call dpShot
+["k03_dusk1910_side_95m", [90, 95, 4, 20]] call dpShot
+["k04_dusk1910_head", [150, 26, 33, 35]] call dpShot
+["k05_dusk1910_q3_right", [225, 75, 6, 20]] call dpShot
+setDate [1985, 6, 10, 19, 40]
+triSimFrames 200
+["k06_dusk1940_q3_75m", [130, 75, 6, 20]] call dpShot
+["k07_dusk1940_side_95m", [270, 95, 4, 20]] call dpShot
+["k08_dusk1940_front_120m", [180, 120, 1.7, 20]] call dpShot
+setDate [1985, 6, 10, 20, 15]
+triSimFrames 200
+["k09_dusk2015_q3_75m", [130, 75, 6, 20]] call dpShot
+["k10_dusk2015_back_80m", [300, 80, 8, 22]] call dpShot
 // -- night ---------------------------------------------------------------------
 setDate [1985, 6, 10, 23, 30]
 triSimFrames 300

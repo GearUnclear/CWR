@@ -9,10 +9,14 @@
 ;  like the rest of him. They light only for the breath, the classic way: while
 ;  the breath charges (KJ_beamPhase "charge", KJ_beamCharge 0..1) the light
 ;  runs up the fins from the tail end to the neck in three waves, each faster
-;  and brighter than the one before and leaving the fins brighter behind it;
-;  the throat glows and a pale blue-white light grows on it. While the breath
-;  burns every fin is white hot and flickers; spent, they cool back to stone.
-;  A roar sends one quick faint wave up the fins.
+;  and brighter than the one before and leaving the fins brighter behind it,
+;  then one last fast wave right before the ignition; the throat (the weak
+;  spot, where the breath builds) glows softly. While the breath burns every
+;  fin is lit icy blue and flickers a little, never paper white (fix round
+;  2026-11-23: strength about 0.95 on the engine's look 2, or the shaded look 3
+;  of kjVersion 4); a soft cold halo hangs over the lit crest. When the breath
+;  is cut the fins drain fast and cool back to stone. A roar sends one quick
+;  faint wave up the fins.
 ;
 ;  The fins are the model's bands kj_glow1 (tail end) .. kj_glow<n> (neck),
 ;  set through KJ_fnBand (kj\init.sqf): the engine's per-band glow when the
@@ -37,27 +41,56 @@ _k = _this select 0
 ; Seconds between two passes (each band is sent a ramp of 1.5 passes, so the engine smooths it).
 ? isNil "KJG_TICK" : KJG_TICK = 0.1
 ; The throat light per word: [brightness, [r, g, b]] (1 lights at full strength out to 50 m). Even dormant a faint cold glow stays under his jaw.
+; [fix round] The brightness sets only the reach; how hard the light is inside it is its colour, so the
+; colour sent is scaled by KJG_LIGHT_INT: at 4 and the full colour (round 3) it washed his torso grey.
+; While the breath burns the throat light is out (the breath has its own light, kj\beam\fire.sqs).
 ? isNil "KJG_DORMANT" : KJG_DORMANT = [0.06, [0.4, 0.55, 0.9]]
 ? isNil "KJG_AWAKE" : KJG_AWAKE = [0.15, [0.55, 0.7, 1]]
-? isNil "KJG_ROAR" : KJG_ROAR = [0.7, [0.6, 0.78, 1]]
-? isNil "KJG_CHARGE_TOP" : KJG_CHARGE_TOP = 4
-? isNil "KJG_FIRE" : KJG_FIRE = [5.5, [0.85, 0.93, 1]]
-? isNil "KJG_SPENT" : KJG_SPENT = [0.3, [0.3, 0.42, 0.75]]
+? isNil "KJG_ROAR" : KJG_ROAR = [0.5, [0.6, 0.78, 1]]
+? isNil "KJG_CHARGE_TOP" : KJG_CHARGE_TOP = 0.6
+? isNil "KJG_FIRE" : KJG_FIRE = [0, [0.85, 0.93, 1]]
+? isNil "KJG_SPENT" : KJG_SPENT = [0.2, [0.3, 0.42, 0.75]]
+? isNil "KJG_LIGHT_INT" : KJG_LIGHT_INT = 0.45
 ? isNil "KJG_FOLLOW" : KJG_FOLLOW = 1.5
 ; The waves of the charge: [share of the charge it starts at, share it takes from the tail to past
 ; the neck, its peak, the strength it leaves behind]. Faster and brighter each time.
-? isNil "KJG_WAVES" : KJG_WAVES = [[0, 0.36, 0.8, 0.25], [0.36, 0.28, 1.3, 0.55], [0.66, 0.22, 1.9, 0.95]]
+; [fix round] Capped below white: the third wave peaks at 0.95, where the fins are icy blue with their
+; facets still showing (critique crop_t36.5); round 3 ran 0.8, 1.3, 1.9 (flat white cut-outs from 1.5).
+? isNil "KJG_WAVES" : KJG_WAVES = [[0, 0.36, 0.6, 0.2], [0.36, 0.28, 0.78, 0.4], [0.66, 0.22, 0.95, 0.62]]
+; [fix round] The last fast wave right before the ignition: [seconds before the beam it starts, seconds from
+; the tail to past the neck, peak, the strength it leaves (the burn)]. Between the third wave and it the fins
+; breathe a little (KJG_PULSE: share up and down, beats a second) instead of holding flat.
+? isNil "KJG_LAST" : KJG_LAST = [0.9, 0.55, 1.0, 0.9]
+? isNil "KJG_PULSE" : KJG_PULSE = [0.07, 1.3]
 ; How many bands behind its front a wave fades back to what it leaves behind.
 ? isNil "KJG_WAVE_TAIL" : KJG_WAVE_TAIL = 1.6
 ; The roar: one quick faint wave [seconds from the tail to past the neck, peak].
 ? isNil "KJG_ROAR_WAVE" : KJG_ROAR_WAVE = [1.6, 0.55]
-; While the breath burns: [strength of every band, flicker]. (At 1.8 and over the fins read paper white in
-; frames by dusk; 1.5 keeps the blue-white of the glow colour with a white-hot edge.)
-? isNil "KJG_BURN" : KJG_BURN = [1.5, 0.2]
+; While the breath burns: [strength of every band, flicker]. [fix round] 0.9 to 0.96: icy blue with facets
+; (round 3 burned at 1.5 to 1.7, flat white).
+? isNil "KJG_BURN" : KJG_BURN = [0.9, 0.06]
 ; Spent: seconds the fins take to go back to stone.
 ? isNil "KJG_COOL" : KJG_COOL = 7
+; [fix round] The cut-off (KJ_beamPhase "cutoff", then "roar"): [seconds to drain to, that strength, seconds
+; from there to stone].
+? isNil "KJG_CUT" : KJG_CUT = [0.45, 0.22, 3]
+; [fix round] The engine's shaded glow look (look 3, trait glowLook 1, kjVersion 4): KJG_LOOK3 1 turns it
+; on for this creature; every band strength is then multiplied by KJG_SCALE3 (look 3 keeps the facets and
+; caps itself under white, so it may be driven harder); KJG_SHADE3 0..1 sets its glowShade (-1: the
+; engine's default). Look 2 (kjVersion 3) takes the numbers as they are.
+? isNil "KJG_LOOK3" : KJG_LOOK3 = 1
+? isNil "KJG_SCALE3" : KJG_SCALE3 = 1.6
+? isNil "KJG_SHADE3" : KJG_SHADE3 = -1
+; [fix round] The halo over the lit crest (soft cold particles, KJG_fnHalo in fins.sqf): per band from the
+; tail end, [memory point it rides on, [right, forward, up] metres from it in the rest pose] (measured off
+; the round 3c model: the middle of each band's fin faces, raised toward the fin tips and back, so the soft
+; glow sits on the crest; at the middle of the faces it showed as pale blots on his hide); its look [metres across, seconds a particle
+; lives, alpha at full strength, the band strength under which there is none]; seconds between two.
+? isNil "KJG_HALO" : KJG_HALO = [["ded_tail3", [0, -3.1, 4.3]], ["ded_tail2", [0, -3.7, 6.7]], ["ded_tail1", [0, -4.9, 8.1]], ["zebra", [0, -9.6, 9.1]], ["hrudnik", [0, -9, 8.8]], ["hrudnik", [0, -8.3, 14.6]], ["krk", [0, -5.1, 13.9]]]
+? isNil "KJG_HALO_LOOK" : KJG_HALO_LOOK = [10, 0.5, 0.16, 0.3]
+? isNil "KJG_HALO_GAP" : KJG_HALO_GAP = 0.15
 ; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
-? isNil "KJG_SPRITE" : KJG_SPRITE = 2.2
+? isNil "KJG_SPRITE" : KJG_SPRITE = 1.6
 ? isNil "KJG_SPRITE_GAP" : KJG_SPRITE_GAP = 0.15
 ? isNil "KJG_VIEW" : KJG_VIEW = 2500
 ; ============================= END OF TUNING ============================
@@ -100,11 +133,20 @@ _m = 0
 _r = []
 _logBurn = false
 _wv = KJG_WAVES
+_cutT = -100
+_cutFrom = 0
+_halo = 0
+_i = 0
+; [fix round] the engine's shaded glow look when the binary has it (kjVersion 4); the scale the bands are sent at
+_scale = 1
+? KJ_native and KJ_bandNative and (KJ_engineVersion >= 4) and (KJG_LOOK3 > 0) : kjSet [_k, "glowLook", 1]; _scale = KJG_SCALE3
+? KJ_native and KJ_bandNative and (KJ_engineVersion >= 4) and (KJG_LOOK3 > 0) and (KJG_SHADE3 >= 0) : kjSet [_k, "glowShade", KJG_SHADE3]
+KJ_finsScale = _scale
 ; the throat light's point: the memory point when the model has it, else its offset
 _pt = KJ_weakOfs
 _named = false
 ? KJ_native : if ((count (kjPoint [_k, KJ_weakPoint])) == 3) then { _pt = KJ_weakPoint; _named = true }
-logInfo format ["KJFX fins: %1 bands, colour %2, per-band native %3, whole-unit fallback %4, throat point %5 (named %6)", _n, KJ_glowColor, KJ_bandNative, KJ_glowNative, _pt, _named]
+logInfo format ["KJFX fins: %1 bands, colour %2, per-band native %3, whole-unit fallback %4, throat point %5 (named %6), engine version %7, bands sent at %8 times", _n, KJ_glowColor, KJ_bandNative, KJ_glowNative, _pt, _named, KJ_engineVersion, _scale]
 
 #tick
 ~KJG_TICK
@@ -128,6 +170,8 @@ _tgt = KJG_AWAKE
 ? KJ_beamPhase == "spent" : _word = "spent"; _tgt = KJG_SPENT
 ? KJ_beamPhase == "charge" : goto "charge"
 ? (KJ_beamPhase == "fire") or (KJ_beamPhase == "sky") : _word = "fire"; _tgt = KJG_FIRE
+; [fix round] the breath is cut (and the roar after it): the fins drain, the throat goes dim
+? (KJ_beamPhase == "cutoff") or (KJ_beamPhase == "roar") : _word = "cut"; _tgt = KJG_SPENT
 goto "have"
 #charge
 _word = "charge"
@@ -140,12 +184,13 @@ _tgt = [(KJG_AWAKE select 0) + (KJG_CHARGE_TOP - (KJG_AWAKE select 0)) * _p * _p
 ? (_word == "roar") and (_was != "roar") : _roarT = time; KJ_finsWaves = KJ_finsWaves + 1; KJ_finsLog = KJ_finsLog + [[time, "roar wave", []]]
 ? (_word == "charge") and (_was != "charge") : _waves = 0; _wv = call KJG_fnWavePlan; logInfo format ["KJFX fins: the charge begins at %1, %2 s, wave plan %3", time, KJ_beamT_charge, _wv]
 ? (_word == "fire") and (_was != "fire") : _logBurn = true
+? (_word == "cut") and (_was != "cut") : _cutT = time; _cutFrom = 0; { if (_x > _cutFrom) then { _cutFrom = _x } } forEach KJ_finsNow; KJ_finsLog = KJ_finsLog + [[time, "cut", [] + KJ_finsNow]]
 ? (_word == "spent") and (_was != "spent") : _spentT = time; _spentFrom = 0; { if (_x > _spentFrom) then { _spentFrom = _x } } forEach KJ_finsNow
 _was = _word
 
 ; ---- the throat light follows it ---------------------------------------------
 _f = KJG_FOLLOW * _dt
-? (_word == "fire") or (_word == "charge") : _f = 1
+? (_word == "fire") or (_word == "charge") or (_word == "cut") : _f = 1
 ? _f > 1 : _f = 1
 _b = _b + ((_tgt select 0) - _b) * _f
 _cr = _cr + (((_tgt select 1) select 0) - _cr) * _f
@@ -158,7 +203,8 @@ _w = 1 - (call KJ_fnWound) / 6
 ? _w < 0.34 : _w = 0.34
 _q = _q * _w
 KJ_furnaceNow = [_q, [_cr, _cg, _cb], _word]
-? KJ_native : kjLight [_k, "throat", _pt, [_cr, _cg, _cb], _q]
+? KJ_native and (_q > 0.005) : kjLight [_k, "throat", _pt, [_cr * KJG_LIGHT_INT, _cg * KJG_LIGHT_INT, _cb * KJG_LIGHT_INT], _q]
+? KJ_native and (_q <= 0.005) : kjLight [_k, "throat", _pt, [0, 0, 0], 0]
 
 ; ---- the fins -------------------------------------------------------------------
 _s = _n call KJG_fnZeros
@@ -166,22 +212,44 @@ _s = _n call KJG_fnZeros
 ? _word != "charge" : goto "notCharge"
 _r = [_n, _p, _wv] call KJG_fnCharge
 _s = _r select 0
+; [fix round] between the third wave and the last one the lit fins breathe a little instead of holding flat
+_m = 0
+? ((_r select 1) == 3) and ((count _wv) > 3) : _m = (KJG_PULSE select 0) * (sin (360 * (KJG_PULSE select 1) * time))
+? _m != 0 : _i = 0; { if (_x > 0.1) then { _s set [_i, _x * (1 + _m)] }; _i = _i + 1 } forEach _s
 ? (_r select 1) > _waves : KJ_finsWaves = KJ_finsWaves + (_r select 1) - _waves; _waves = _r select 1; KJ_finsLog = KJ_finsLog + [[time, format ["charge wave %1", _waves], [] + _s]]; logInfo format ["KJFX fins: charge wave %1 at %2 (charge %3)", _waves, time, _p]
 #notCharge
 ? _word == "fire" : _s = []; { _s = _s + [(KJG_BURN select 0) + (KJG_BURN select 1) * (random 1)] } forEach KJ_finsNow
+? _word == "cut" : _s = [_n, time - _cutT, _cutFrom] call KJG_fnCut
+; (a roar while the fins drain: its quick wave on top, at half strength so the drain still reads)
+? _word != "cut" : goto "notCut"
+? isNil "KJ_roaring" : goto "notCut"
+? not KJ_roaring : goto "notCut"
+_r = [_n, time - KJ_roarTime] call KJG_fnRoar
+_i = 0
+{ if ((0.5 * (_r select _i)) > _x) then { _s set [_i, 0.5 * (_r select _i)] }; _i = _i + 1 } forEach _s
+#notCut
 ? _word != "spent" : goto "send"
 _m = _spentFrom * (1 - (time - _spentT) / KJG_COOL)
 ? _m < 0 : _m = 0
 _s = []
 { _s = _s + [_m] } forEach KJ_finsNow
 #send
-_m = [_k, _s, 1.5 * KJG_TICK, 1] call KJG_fnSend
+_m = [_k, _s, 1.5 * KJG_TICK, _scale] call KJG_fnSend
 ? _logBurn : _logBurn = false; KJ_finsLog = KJ_finsLog + [[time, "burn", [] + _s]]
 KJ_finsNow = _s
+; ---- [fix round] the soft halo over the lit crest (kaiju binary: it needs the bones' points), when seen
+? not KJ_native : goto "sprite"
+? time < _halo : goto "sprite"
+_halo = time + KJG_HALO_GAP
+? ((call KJR_fnEar) distance _k) > KJG_VIEW : goto "sprite"
+[_k, _s] call KJG_fnHalo
+#sprite
 
 ; ---- the throat sprite while the breath builds and burns, when somebody can see it ----
 ? not _named : goto "tick"
-? (_word != "charge") and (_word != "fire") : goto "tick"
+; [fix round] only while it charges: the throat is the weak spot and the breath builds there; while the
+; breath burns the mouth carries the light (round 3 also lit it then: a second flare on his head)
+? _word != "charge" : goto "tick"
 ? ((call KJR_fnEar) distance _k) > KJG_VIEW : goto "tick"
 ? time < _sprite : goto "tick"
 _sprite = time + KJG_SPRITE_GAP

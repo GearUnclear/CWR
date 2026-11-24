@@ -64,7 +64,76 @@ KJG_fnWavePlan = {
             }
         }
     };
+    // [fix round] one last fast wave right before the ignition (KJG_LAST), in place of a flat hold:
+    // it starts KJG_LAST select 0 seconds before the charge ends and runs tail to neck in select 1
+    if ((!(isNil "KJG_LAST")) and (!(isNil "KJ_beamT_charge"))) then {
+        _c = KJ_beamT_charge;
+        if (_c > ((KJG_LAST select 0) + 0.5)) then {
+            _plan = _plan + [[(_c - (KJG_LAST select 0)) / _c, (KJG_LAST select 1) / _c, KJG_LAST select 2, KJG_LAST select 3]]
+        }
+    };
     _plan
+};
+
+// [n, seconds since the cut-off, strength it began from] call KJG_fnCut : strengths. The breath is cut:
+// every band falls fast (eased) to KJG_CUT select 1 within KJG_CUT select 0 seconds, then to stone over
+// KJG_CUT select 2 seconds. Tail first by a hair, so it reads as the light draining forward.
+KJG_fnCut = {
+    private ["_s", "_n", "_t", "_f", "_i", "_v", "_u", "_lo"];
+    _n = _this select 0;
+    _f = _this select 2;
+    _lo = KJG_CUT select 1;
+    if (_lo > _f) then { _lo = _f };
+    _s = [];
+    _i = 0;
+    while { _i < _n } do {
+        _t = (_this select 1) - 0.04 * (_n - 1 - _i);
+        if (_t < 0) then { _t = 0 };
+        if (_t < (KJG_CUT select 0)) then {
+            _u = _t / (KJG_CUT select 0);
+            _u = 1 - (1 - _u) * (1 - _u);
+            _v = _f + (_lo - _f) * _u
+        } else {
+            _v = _lo * (1 - (_t - (KJG_CUT select 0)) / (KJG_CUT select 2));
+            if (_v < 0) then { _v = 0 }
+        };
+        _s = _s + [_v];
+        _i = _i + 1
+    };
+    _s
+};
+
+// [unit, strengths] call KJG_fnHalo : a soft cold halo round the lit crest. One faint particle per lit
+// band at the band's place (KJG_HALO: a memory point of the bone it rides on and a rest-pose offset from
+// it, [right, forward, up] in his frame), alpha by the band's strength. The particles never write depth,
+// so the body in front of them hides their lower half: only the glow above the crest shows.
+KJG_fnHalo = {
+    private ["_u", "_s", "_i", "_q", "_e", "_p", "_o", "_d", "_cs", "_sn", "_sz", "_col", "_a"];
+    _u = _this select 0;
+    _s = _this select 1;
+    _d = getDir _u;
+    _cs = cos _d;
+    _sn = sin _d;
+    _col = KJ_glowColor;
+    _i = 0;
+    while { (_i < (count _s)) and (_i < (count KJG_HALO)) } do {
+        _q = _s select _i;
+        if (_q > (KJG_HALO_LOOK select 3)) then {
+            _e = KJG_HALO select _i;
+            _p = kjPoint [_u, _e select 0];
+            if ((count _p) == 3) then {
+                _o = _e select 1;
+                _p = [(_p select 0) + (_o select 0) * _cs + (_o select 1) * _sn, (_p select 1) - (_o select 0) * _sn + (_o select 1) * _cs, (_p select 2) + (_o select 2)];
+                // (drop takes the height above the ground on this binary: the ground under his feet will do)
+                _p set [2, (_p select 2) - ((getPosASL _u) select 2) + ((getPos _u) select 2)];
+                _a = (KJG_HALO_LOOK select 2) * (_q - (KJG_HALO_LOOK select 3)) / (1 - (KJG_HALO_LOOK select 3));
+                if (_a > (KJG_HALO_LOOK select 2)) then { _a = KJG_HALO_LOOK select 2 };
+                _sz = (KJG_HALO_LOOK select 0) * (0.85 + random 0.3);
+                drop ["\kjbeam\kjbeam_soft", "", "Billboard", 1, KJG_HALO_LOOK select 1, _p, [0, 0, 0.6], 0, 1.275, 1, 0, [_sz, _sz * 1.15], [[(_col select 0) * 0.8, (_col select 1) * 0.9, _col select 2, 0], [(_col select 0) * 0.8, (_col select 1) * 0.9, _col select 2, _a], [(_col select 0) * 0.8, (_col select 1) * 0.9, _col select 2, 0]], [0], 0, 0, "", ""]
+            }
+        };
+        _i = _i + 1
+    }
 };
 
 // [n, charge 0..1, wave plan] call KJG_fnCharge : [strengths, how many waves have started]. The charge

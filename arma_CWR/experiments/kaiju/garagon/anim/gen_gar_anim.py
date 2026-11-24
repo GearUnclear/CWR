@@ -92,12 +92,17 @@ def load_rig(path):
 # finishing keys are accepted too (the shared carriage ones are used).
 # ===========================================================================
 def default_profile(rig):
-    lean = rig.spine_lean_deg()
-    upright = lean < 8.0
     hand_y = min(float(rig.points["hand_l"][1]), float(rig.points["hand_p"][1]))
     return {
-        # Carriage. A compact upright body: a little extra forward bow; the head is kept level.
-        "hunch": 8.0 if upright else 0.0,
+        # Carriage (fix round 2026-11-23: the sheet's compact UPRIGHT suit stance, not a bear's hunch).
+        # trunk_lean: the pelvis-to-neck-base line is tipped back to lean this far forward of plumb at
+        # most (a sculpt already more upright is left alone); the neck gives neck_take of that back as a
+        # forward jut, the head the rest, so the face keeps its level. stand_reach: the legs are
+        # straightened to at least this share of full reach (the sculpt's crouch is deep, 0.78 on 3c).
+        "hunch": 0.0,
+        "trunk_lean": 4.0,
+        "neck_take": 0.40,
+        "stand_reach": 0.87,
         "knee_flex": 0.90,          # knees always bent: leg length in the stance as a share of full reach
         "arm_fwd": 4.0,             # arms carried this many degrees further forward than the sculpt
         "arm_stiff": 0.45,          # share of the trunk's bow and roll the arms follow (a suit arm is stiff)
@@ -108,19 +113,32 @@ def default_profile(rig):
         "duty": 0.66,               # share of the cycle each foot is down
         "foot_lift": 0.090,         # swing height as a share of leg length (low: 1.3 m on 14.5 m legs; 0.06 shuffled)
         "foot_drop": 0.035,         # the last straight drop onto the ground
-        "foot_wide": 0.045,         # the swinging foot goes round the standing one, share of leg length
-        "sway": 0.18,               # sideways weight shift as a share of the foot spacing (his feet are wide: 20 m)
+        "foot_wide": 0.030,         # the swinging foot goes round the standing one, share of leg length
+        "sway": 0.24,               # sideways weight shift as a share of the foot spacing (his feet are wide: 20 m)
         "sway_dwell": 0.75,         # < 1: the weight sits over each foot, then is carried across
-        "roll": 3.5,                # degrees the pelvis tilts down over the standing leg
-        "chest_roll": 4.5,          # degrees the chest tilts on top of that
-        "head_level": 0.60,         # share of the trunk tilt the head takes back out
+        "roll": -2.5,               # degrees the pelvis tilts down over the standing leg (the hip roll). Negative:
+                                    # the swinging side drops, so the stiff standing leg can stay straight while
+                                    # the wide-set swinging foot still reaches the ground (his feet are 20 m apart)
+        "hip_yaw": 6.0,             # degrees the pelvis turns to carry the stepping leg's hip forward
+        "chest_roll": 10.0,         # degrees the chest tilts on top of that: the shoulders rock the body over the
+                                    # standing leg (net lean of the shoulders: roll + chest_roll)
+        "shoulder_lead": 0.04,      # share of a cycle the shoulders' rock runs AHEAD of the hips (they lead)
+        "head_level": 0.50,         # share of the trunk tilt the head takes back out
         "body_lag": 0.020,          # the trunk hangs back at each footfall, share of leg length
-        "bob": 0.010,               # pelvis highest over the standing leg, share of leg length
-        "shock": 0.024,             # the pelvis drops at each footfall, share of leg length
+        "plant_reach": 0.985,       # ...and this straight as it plants (eases to stance_reach by 30% of the stance)
+        "stance_reach": 0.955,      # stiff-kneed plant: the planted leg is this share of full reach (nearly
+                                    # straight) from contact through the stance; the pelvis vaults over it
+        "bob": 0.0,                 # extra pelvis rise over the standing leg (the stiff leg gives the vault)
+        "shock": 0.010,             # the pelvis gives at each footfall, share of leg length (small: stiff knee)
         "shock_secs": 0.50,         # seconds from a footfall to the pelvis at its lowest (the nod follows, scaled)
-        "head_bob": 4.0,            # degrees the head nods down after each footfall
+        "jolt": 2.6,                # degrees the chest drops forward after each footfall (the weight landing)
+        "head_bob": 6.5,            # degrees the head nods down after each footfall, then comes back up
         "arm_swing": 4.0,           # degrees the arms swing, late and opposite to the legs
-        "tail_swing": 7.0,          # degrees at the tail root it sways against the hips (more down the tail)
+        "tail_swing": 7.0,          # degrees at the tail root it sways against the hips (turns and idle)
+        "tail_walk_drag": 0.20,     # metres: in the walk the tail's underside is drooped to this (it drags);
+                                    # with no mesh, the tail tip point is held this high
+        "tail_tip_follow": 0.45,    # walking, the tail tip goes this share of the hips' side-to-side...
+        "tail_tip_lag": 0.14,       # ...this share of a cycle behind them (it drags and lags)
         "tail_floor": 0.5,          # metres: the tail tip point is lifted to stay at least this high
         "tail_drag": 0.4,           # metres: with the real mesh, the tail is drooped until its underside is this high
                                     # in the normal carriage (None: as sculpted)
@@ -136,6 +154,16 @@ def default_profile(rig):
         "idle_secs": 10.5, "dormant_secs": 16.0, "roar_secs": 8.5,
         "rise_secs": 6.0, "hold_secs": 2.4, "lower_secs": 6.5,
         "stomp_secs": 7.5, "swat_secs": 7.5, "flinch_secs": 3.8, "die_secs": 6.5, "tailsweep_secs": 7.5,
+        "beat_secs": 8.5,           # GarBeat: plant, roar, head sweep left to right, chest heave
+        # The breath (fix round): he leans IN toward what he burns, mouth wide; the beam holds aim left and right.
+        "fire_lean": 10.0,          # degrees the trunk bows forward into the breath
+        "fire_reach": 0.05,         # the pelvis comes forward this share of leg length
+        "fire_down": 9.0,           # degrees the muzzle (head joint to mouth) points below level
+        "fire_jaw": -38.0,          # jaw in the breath (negative opens)
+        "aim_yaw": 18.0,            # GarBeamHoldL / R: degrees the muzzle turns left / right of the centre hold
+        "aim_lean": 0.06,           # the weight shifts this share of the foot spacing toward the aim side
+        "idle_breath": 1.6,         # the idle's breaths (1 = the round 3 depth)
+        "rise_heave": 2.4,          # the chest heaves of DedBeamRise (round 3: 1.6)
         "stomp_foot": "p", "stomp_reach": 0.30, "stomp_height": 0.48,
         "swat_arm": "p",
         "tail_sweep_to": "p",       # the tail goes round to this side (p = his right)
@@ -169,34 +197,70 @@ def stiff(pose, k):
     return out
 
 
+def stand_ratio(rig, pose, feet=SIDES):
+    """The longest leg of `feet` (hip to ankle, at the foot targets the pose asks for) as a share of its
+    full reach. Arm channels do not move the hips, so the pose needs no arms()."""
+    trunk, _r = rig._trunk(pose)
+    worst = 0.0
+    for s in feet:
+        leg = rig.legs[s]
+        m_foot, _mt, _yaw = rig._foot(pose, s)
+        d = float(np.linalg.norm(R.apply(m_foot, leg["ankle"]) - R.apply(trunk[s + "zadek"], leg["hip"])))
+        worst = max(worst, d / (leg["l1"] + leg["l2"]))
+    return worst
+
+
+def solve_height(rig, pose, target, feet=SIDES):
+    """root.y that puts the longest of `feet`'s legs at `target` of full reach (the pelvis rises or sinks).
+    target may be a dict {side: share}: then each leg has its own limit and the tightest one rules."""
+    lo, hi = -0.45 * rig.leg_len, 0.45 * rig.leg_len
+    p = dict(pose)
+    tg = target if isinstance(target, dict) else {s: target for s in feet}
+    for _ in range(36):
+        mid = 0.5 * (lo + hi)
+        p["root.y"] = mid
+        if any(stand_ratio(rig, p, (s,)) > tg[s] for s in tg):
+            hi = mid
+        else:
+            lo = mid
+    return 0.5 * (lo + hi)
+
+
+def stiff_targets(prof, p, land, duty):
+    """Per leg, the share of full reach the pelvis may stretch it to: stance_reach while the foot is down
+    (a stiff, nearly straight leg), easing to almost full reach in the middle of its swing (so the lifted
+    leg does not hold the pelvis down) and back to stance_reach as it lands, without a jump."""
+    out = {}
+    sr, pl = prof["stance_reach"], prof["plant_reach"]
+    for s in SIDES:
+        kind, u = G._gait(p, land[s], duty)
+        if kind == "stance":
+            # straightest as it plants (the stiff-kneed plant), settling to stance_reach by 30% of the stance
+            out[s] = sr + (pl - sr) * (1.0 - smooth(u / 0.3))
+        else:
+            # lifted: free to almost full reach; over the last 30% of the swing back to the planting reach
+            out[s] = sr + (0.995 - sr) * smooth(u / 0.3) + (pl - 0.995) * smooth((u - 0.7) / 0.3)
+    return out
+
+
 def neutral_pose(rig, prof):
     """N: his normal carriage, a heavy suit standing: knees bent, arms forward and down, head low and level."""
     b = prof["hunch"]
+    # Upright: tip the trunk back about the pelvis until the pelvis-to-neck-base line leans trunk_lean
+    # forward (no change when the sculpt is already that upright); the neck juts forward with part of
+    # it and the head takes the rest back out, so the face looks where it looked.
+    u = max(0.0, rig.spine_lean_deg() - prof["trunk_lean"])
+    nk = prof["neck_take"]
     n = {
-        "zebra.pitch": -0.30 * b, "hrudnik.pitch": -0.35 * b, "krk.pitch": -0.35 * b, "hlava.pitch": 0.9 * b,
+        "root.pitch": 0.70 * u,
+        "zebra.pitch": -0.30 * b + 0.15 * u, "hrudnik.pitch": -0.35 * b + 0.15 * u,
+        "krk.pitch": -0.35 * b - nk * u, "hlava.pitch": 0.9 * b - (1.0 - nk) * u,
         "larm.swing": prof["arm_fwd"], "parm.swing": prof["arm_fwd"], "lloket.pitch": 8.0, "ploket.pitch": 8.0,
         "lruka.pitch": 5.0, "pruka.pitch": 5.0, "ded_jaw.pitch": prof["jaw_rest"],
     }
-    lo, hi = 0.0, 0.3 * rig.leg_len
-
-    def ratio(dy):
-        p = dict(n)
-        p["root.y"] = -dy
-        trunk, _ = rig._trunk(G.arms(p))
-        worst = 0.0
-        for s in SIDES:
-            leg = rig.legs[s]
-            d = float(np.linalg.norm(leg["ankle"] - R.apply(trunk[s + "zadek"], leg["hip"])))
-            worst = max(worst, d / (leg["l1"] + leg["l2"]))
-        return worst
-    if ratio(0.0) > prof["knee_flex"]:
-        for _ in range(40):
-            mid = 0.5 * (lo + hi)
-            if ratio(mid) > prof["knee_flex"]:
-                lo = mid
-            else:
-                hi = mid
-        n["root.y"] = -hi
+    # Legs: straightened to stand_reach when the sculpt crouches deeper, never past knee_flex.
+    target = min(max(stand_ratio(rig, dict(n, **{"root.y": 0.0})), prof["stand_reach"]), prof["knee_flex"])
+    n["root.y"] = solve_height(rig, n, target)
     # The tail drags: with the real mesh, droop it from the root until its underside is tail_drag metres
     # up in the normal carriage (the suit's tail lies on the ground behind him).
     if MESH is not None and len(MESH.tail_ids) and prof.get("tail_drag") is not None and rig.has["ded_tail1"]:
@@ -218,22 +282,61 @@ def neutral_pose(rig, prof):
     return n
 
 
-def fire_pose(rig, prof, n):
-    """F: the breath. Braced low, head thrust forward and a little up, neck stretched, jaw wide."""
+def muzzle(rig, mats):
+    """(yaw, pitch) in degrees of the line from the head joint to the mouth: where the breath points.
+    Yaw + = his left; pitch + = up."""
+    a = R.apply(mats["hlava"], rig.piv["hlava"])
+    m = rig.point(mats, "mouth")
+    d = m - a
+    return math.degrees(math.atan2(float(d[0]), -float(d[2]))), math.degrees(math.atan2(float(d[1]), math.hypot(float(d[0]), float(d[2]))))
+
+
+def _eval(rig, prof, pose):
+    return rig.evaluate(G.arms(stiff(pose, prof["arm_stiff"])))[0]
+
+
+def fire_pose(rig, prof, n, aim=0.0, mouth_y=None):
+    """F: the breath. He leans IN toward what he burns: the trunk bowed forward and the pelvis pushed after
+    it, braced low, the neck stretched out, the head levelled on the target (the muzzle fire_down below
+    level) and the jaw wide. aim (degrees, + = his left) turns the muzzle that far, spread from the hips
+    up to the head, with the weight shifted toward that side; mouth_y holds the mouth at that height
+    (the centre hold's), so the beam's root does not jump as the BREATH lane blends left, centre, right."""
     leg = rig.leg_len
+    lean = prof["fire_lean"]
+    spacing = abs(float(rig.points["foot_l"][0] - rig.points["foot_p"][0]))
     f = dict(n)
     f.update({
-        "root.y": n.get("root.y", 0.0) - 0.035 * leg, "root.z": -0.02 * leg,
-        "zebra.pitch": n["zebra.pitch"] + 2.0, "hrudnik.pitch": n["hrudnik.pitch"] + 3.0,
-        "krk.pitch": n["krk.pitch"] - 12.0, "hlava.pitch": n["hlava.pitch"] + 16.0, "krk.yaw": 0.0,
-        "ded_jaw.pitch": -34.0,
-        "larm.swing": n["larm.swing"] + 10.0, "parm.swing": n["parm.swing"] + 10.0,
-        "larm.out": 16.0, "parm.out": 16.0, "lloket.pitch": 28.0, "ploket.pitch": 28.0,
-        "lruka.pitch": -14.0, "pruka.pitch": -14.0,
-        "lrameno.roll": 3.0, "prameno.roll": -3.0,
-        "ded_tail1.pitch": n.get("ded_tail1.pitch", 0.0) - 5.0, "ded_tail2.pitch": n.get("ded_tail2.pitch", 0.0) + 3.0,
+        "root.y": n.get("root.y", 0.0) - 0.035 * leg, "root.z": n.get("root.z", 0.0) - prof["fire_reach"] * leg,
+        "root.pitch": n.get("root.pitch", 0.0) - 0.40 * lean,
+        "zebra.pitch": n["zebra.pitch"] - 0.25 * lean, "hrudnik.pitch": n["hrudnik.pitch"] - 0.35 * lean,
+        "krk.pitch": n["krk.pitch"] - 10.0, "krk.yaw": 0.0,
+        "ded_jaw.pitch": prof["fire_jaw"],
+        "larm.swing": n["larm.swing"] + 14.0, "parm.swing": n["parm.swing"] + 14.0,
+        "larm.out": 18.0, "parm.out": 18.0, "lloket.pitch": 30.0, "ploket.pitch": 30.0,
+        "lruka.pitch": -16.0, "pruka.pitch": -16.0,
+        "lrameno.roll": 3.0, "prameno.roll": -3.0, "lrameno.yaw": -4.0, "prameno.yaw": 4.0,
+        "ded_tail1.pitch": n.get("ded_tail1.pitch", 0.0) - 3.0, "ded_tail2.pitch": n.get("ded_tail2.pitch", 0.0) + 3.0,
         "ded_tail3.pitch": n.get("ded_tail3.pitch", 0.0) + 4.0,
     })
+    if aim:
+        f = add(f, {"root.yaw": 0.15 * aim, "zebra.yaw": 0.15 * aim, "hrudnik.yaw": 0.22 * aim, "krk.yaw": 0.22 * aim,
+                    "hlava.yaw": 0.26 * aim,
+                    # lean into it: the weight goes over the foot on that side and the chest tips toward it
+                    "root.x": prof["aim_lean"] * spacing * (1.0 if aim > 0 else -1.0),
+                    "hrudnik.roll": 0.12 * aim, "zebra.roll": 0.06 * aim, "hlava.roll": -0.14 * aim,
+                    # the arm on the aim side comes forward, the far one back (braced into the turn)
+                    "larm.swing": 0.25 * aim, "parm.swing": -0.25 * aim,
+                    # the tail swings out the other way
+                    "ded_tail1.yaw": 0.3 * aim, "ded_tail2.yaw": 0.3 * aim, "ded_tail3.yaw": 0.3 * aim})
+    f["hlava.pitch"] = n["hlava.pitch"]
+    for _ in range(6):
+        mats = _eval(rig, prof, f)
+        if aim:
+            # the yaw shares give about aim at the muzzle; trim the head's own yaw to land it exactly
+            f["hlava.yaw"] += aim - muzzle(rig, mats)[0]
+        f["hlava.pitch"] += -prof["fire_down"] - muzzle(rig, mats)[1]
+        if mouth_y is not None:
+            f["root.y"] += mouth_y - float(rig.point(_eval(rig, prof, f), "mouth")[1])
     return f
 
 
@@ -288,8 +391,8 @@ def clip_idle(rig, prof, n):
         br = math.sin(3.0 * TAU * p)                     # three heavy breaths per loop
         sw = math.sin(TAU * p)                           # one slow weight shift
         lagged = math.sin(TAU * p - 0.6)
-        pose = add(n, breath(br, 1.0))
-        pose["root.y"] = n.get("root.y", 0.0) + 0.0025 * leg * br - 0.004 * leg * sw * sw
+        pose = add(n, breath(br, prof["idle_breath"]))
+        pose["root.y"] = n.get("root.y", 0.0) + 0.0025 * prof["idle_breath"] * leg * br - 0.004 * leg * sw * sw
         # small head turns, held: he looks left, back, right, back
         look = 7.0 * (ramp(t, 1.2, 2.6) - ramp(t, 4.0, 5.2)) - 6.0 * (ramp(t, 6.0, 7.2) - ramp(t, 8.6, 9.9))
         twitch = 0.0
@@ -304,7 +407,7 @@ def clip_idle(rig, prof, n):
             "ded_jaw.pitch": -1.5 * max(0.0, br),
         })
         return pose
-    return {"move": "DedIdle", "file": "ded_idle", "secs": secs, "looped": True, "keys": 48, "fn": fn,
+    return {"move": "DedIdle", "file": "ded_idle", "secs": secs, "looped": True, "keys": 34, "fn": fn,
             "events": [("breath_in", 1.0 / 12.0, "throat"), ("breath_in", 5.0 / 12.0, "throat"),
                        ("breath_in", 9.0 / 12.0, "throat")]}
 
@@ -322,6 +425,60 @@ def clip_dormant(rig, prof, n):
         return pose
     return {"move": "DedDormant", "file": "ded_dormant", "secs": prof["dormant_secs"], "looped": True,
             "keys": 24, "fn": fn, "events": []}
+
+
+def tail_follow(rig, pose, tip_x):
+    """Turn the tail (yaw, spread down its bones) so its tip sits tip_x metres to his left (+x) of the body's
+    centre line, whatever the pelvis does (its sway, roll and turn are taken out). Replaces tail yaw."""
+    if not rig.has["ded_tail1"]:
+        return pose
+    root, tip = rig.piv["ded_tail1"], rig.points["tail_tip"]
+    lt = max(1.0, math.hypot(float(tip[0] - root[0]), float(tip[2] - root[2])))
+    want = float(tip[0]) + tip_x                 # the sculpted tip may sit off the centre line: keep its offset
+    out = dict(pose)
+    total = 0.0                                  # + = the tip to his right (-x)
+    for _ in range(5):
+        for b, share in (("ded_tail1", 0.40), ("ded_tail2", 0.33), ("ded_tail3", 0.27)):
+            out[b + ".yaw"] = share * total
+        trunk, _r = rig._trunk(out)
+        err = float(R.apply(trunk[rig.tail_bone], tip)[0]) - want
+        if abs(err) < 0.02:
+            break
+        total = max(-35.0, min(35.0, total + math.degrees(err / lt)))
+    return out
+
+
+def tail_hang(rig, pose, height, span=30.0):
+    """Droop (or lift) the tail from its root, with some bend down its length, until its underside (the
+    mesh) or its tip point (no mesh) is `height` metres up in this pose: a tail that drags on the ground."""
+    if not rig.has["ded_tail1"]:
+        return pose
+    base = {b: pose.get(b + ".pitch", 0.0) for b in ("ded_tail1", "ded_tail2", "ded_tail3")}
+
+    def trial(d):
+        p = dict(pose)
+        p["ded_tail1.pitch"] = base["ded_tail1"] + d
+        p["ded_tail2.pitch"] = base["ded_tail2"] + 0.5 * d
+        p["ded_tail3.pitch"] = base["ded_tail3"] + 0.3 * d
+        return p
+
+    def low(p):
+        trunk, _r = rig._trunk(p)
+        if MESH is not None and len(MESH.tail_ids):
+            return MESH.tail_low(trunk)
+        return float(R.apply(trunk[rig.tail_bone], rig.points["tail_tip"])[1])
+    lo, hi = -span, span                     # positive pitch swings a hanging part forward: the tail goes down
+    if low(trial(lo)) < height:
+        return trial(lo)
+    if low(trial(hi)) > height:
+        return trial(hi)
+    for _ in range(26):
+        mid = 0.5 * (lo + hi)
+        if low(trial(mid)) > height:
+            lo = mid
+        else:
+            hi = mid
+    return trial(0.5 * (lo + hi))
 
 
 def clip_walk(rig, prof, n):
@@ -361,43 +518,51 @@ def clip_walk(rig, prof, n):
                 pose[k + ".pitch"] = -4.0 * math.sin(math.pi * min(u / 0.7, 1.0)) ** 2
                 pose[k + ".roll"] = side * 3.0 * math.sin(math.pi * travel) ** 2
             pose[k + ".z"] = -fwd + centre[s]
-        # The whole body rolls over the standing leg: weight dwells over it, then is thrown across.
-        over = flat(math.cos(TAU * (p - 0.02)), e)
-        over_late = flat(math.cos(TAU * (p - 0.07)), e)
-        over_head = flat(math.cos(TAU * (p - 0.12)), e)
-        pose["root.x"] = prof["sway"] * spacing * 0.5 * over
+        # The Toho suit walk. The shoulders throw the weight over the stepping side (they lead), the hips
+        # roll and swing after them; weight dwells over each foot, then is thrown across.
+        sl = prof["shoulder_lead"]
+        over = flat(math.cos(TAU * (p - 0.02)), e)                  # the hips: + = over the left foot
+        over_ch = flat(math.cos(TAU * (p - 0.02 + sl)), e)          # the shoulders, ahead of the hips
+        over_head = flat(math.cos(TAU * (p - 0.02 + sl - 0.10)), e)  # the head rides late on the shoulders
+        sway_x = prof["sway"] * spacing * 0.5
+        pose["root.x"] = sway_x * over
         pose["root.roll"] = prof["roll"] * over
-        pose["zebra.roll"] = 0.35 * prof["chest_roll"] * over_late
-        pose["hrudnik.roll"] = 0.65 * prof["chest_roll"] * over_late
+        pose["zebra.roll"] = 0.35 * prof["chest_roll"] * over_ch
+        pose["hrudnik.roll"] = 0.65 * prof["chest_roll"] * over_ch
         pose["hlava.roll"] = -prof["head_level"] * (prof["roll"] + prof["chest_roll"]) * over_head
-        # The hip of the leading foot swings forward; the chest turns against it, late.
+        # the shoulder over the standing leg drops, the other rides up (the shrugging suit rock)
+        pose["lrameno.roll"] = 1.5 * over_ch
+        pose["prameno.roll"] = 1.5 * over_ch
+        # The hip of the stepping leg swings forward (the hip roll); the chest turns against it, late.
         lead = math.cos(TAU * (p - land["p"]))
-        pose["root.yaw"] = 5.0 * lead
-        pose["zebra.yaw"] = -2.0 * math.cos(TAU * (p - land["p"] - 0.05))
-        pose["hrudnik.yaw"] = -3.5 * math.cos(TAU * (p - land["p"] - 0.09))
-        pose["hlava.yaw"] = 2.0 * math.cos(TAU * (p - land["p"] - 0.14))
+        pose["root.yaw"] = prof["hip_yaw"] * lead
+        pose["zebra.yaw"] = -0.4 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.05))
+        pose["hrudnik.yaw"] = -0.7 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.09))
+        pose["hlava.yaw"] = 0.4 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.14))
         # Twice per cycle: hangs back as the foot goes out, then is hauled over it.
         two = 2.0 * TAU * (p - land["p"])
         pose["root.z"] = n.get("root.z", 0.0) + lag * math.cos(two - 0.5)
         pose["zebra.pitch"] = n["zebra.pitch"] - 0.8 * math.cos(two - 1.4)
         pose["hrudnik.pitch"] = n["hrudnik.pitch"] - 1.2 * math.cos(two - 1.7)
-        bob = prof["bob"] * leg * math.cos(two - math.pi - 0.3)      # highest over the standing leg
         shock = 0.0
         q = prof["shock_secs"] / 0.26          # the shock and everything it sets off, slowed by mass
+        j = prof["jolt"]
         for s in SIDES:
             t = ((p - land[s]) % 1.0) * secs                        # seconds since this foot landed
             shock += pulse(t, 0.26 * q)
-            # the weight lands: chest, then neck, then the head nods down
-            pose["zebra.pitch"] -= 1.0 * pulse(t - 0.08 * q, 0.28 * q)
-            pose["hrudnik.pitch"] -= 1.6 * pulse(t - 0.14 * q, 0.30 * q)
-            pose["krk.pitch"] = pose.get("krk.pitch", 0.0) - 0.45 * prof["head_bob"] * pulse(t - 0.22 * q, 0.34 * q)
-            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - prof["head_bob"] * pulse(t - 0.32 * q, 0.38 * q)
-            pose["ded_jaw.pitch"] = pose.get("ded_jaw.pitch", 0.0) - 3.0 * pulse(t - 0.40 * q, 0.32 * q)
-            pose["lrameno.roll"] = pose.get("lrameno.roll", 0.0) + 1.2 * pulse(t - 0.2 * q, 0.3 * q)
-            pose["prameno.roll"] = pose.get("prameno.roll", 0.0) - 1.2 * pulse(t - 0.2 * q, 0.3 * q)
-            # the tail tip slaps down a moment after
-            pose["ded_tail3.pitch"] = pose.get("ded_tail3.pitch", 0.0) + 2.5 * pulse(t - 0.45 * q, 0.4 * q)
-        pose["root.y"] = n.get("root.y", 0.0) + bob - prof["shock"] * leg * shock
+            # the weight lands: chest, then neck, then the head nods down and comes back up
+            pose["zebra.pitch"] -= 0.4 * j * pulse(t - 0.06 * q, 0.26 * q)
+            pose["hrudnik.pitch"] -= 0.6 * j * pulse(t - 0.12 * q, 0.28 * q)
+            pose["krk.pitch"] = pose.get("krk.pitch", 0.0) - 0.45 * prof["head_bob"] * pulse(t - 0.20 * q, 0.30 * q)
+            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - prof["head_bob"] * pulse(t - 0.28 * q, 0.32 * q)
+            pose["ded_jaw.pitch"] = pose.get("ded_jaw.pitch", 0.0) - 3.0 * pulse(t - 0.36 * q, 0.30 * q)
+            pose["lrameno.roll"] = pose.get("lrameno.roll", 0.0) + 1.5 * pulse(t - 0.16 * q, 0.3 * q)
+            pose["prameno.roll"] = pose.get("prameno.roll", 0.0) - 1.5 * pulse(t - 0.16 * q, 0.3 * q)
+        # Stiff-kneed plant: the pelvis rides as high as keeps the longer planted leg at stance_reach (all
+        # feet count, a lifted one too, so the height runs on without a jump when a foot comes down); the
+        # pelvis vaults over each straight leg and sinks between them, and gives a little at each footfall.
+        pose["root.y"] = (solve_height(rig, pose, stiff_targets(prof, p, land, duty))
+                          + prof["bob"] * leg * math.cos(two - math.pi - 0.3) - prof["shock"] * leg * shock)
         # Arms held forward, swinging a little, late and against the legs.
         a = prof["arm_swing"]
         pose["larm.swing"] = n["larm.swing"] + a * math.cos(TAU * (p - land["p"] - 0.12))
@@ -406,12 +571,11 @@ def clip_walk(rig, prof, n):
         pose["ploket.pitch"] = n["ploket.pitch"] + 3.0 * math.cos(TAU * (p - land["l"] - 0.2))
         pose["lruka.pitch"] = n["lruka.pitch"] + 3.0 * math.cos(TAU * (p - land["p"] - 0.28))
         pose["pruka.pitch"] = n["pruka.pitch"] + 3.0 * math.cos(TAU * (p - land["l"] - 0.28))
-        # The tail drags low and sways against the hips (positive yaw takes the tip to his right).
-        ts = prof["tail_swing"]
-        pose["ded_tail1.yaw"] = ts * flat(math.cos(TAU * (p - 0.10)), 0.8)
-        pose["ded_tail2.yaw"] = 1.3 * ts * flat(math.cos(TAU * (p - 0.18)), 0.8)
-        pose["ded_tail3.yaw"] = 1.6 * ts * flat(math.cos(TAU * (p - 0.27)), 0.8)
-        return pose
+        # The tail drags: its tip follows the hips' side-to-side late and short (the ground holds it back),
+        # and it is drooped onto the ground.
+        tip_x = prof["tail_tip_follow"] * sway_x * flat(math.cos(TAU * (p - 0.02 - prof["tail_tip_lag"])), e)
+        pose = tail_hang(rig, tail_follow(rig, pose, tip_x), prof["tail_walk_drag"], 12.0)  # droop it (a little: a big droop curls it under him), aim it again
+        return tail_follow(rig, pose, tip_x)
     events = [("foot_r_down", land["p"], "foot_p"), ("foot_l_down", land["l"], "foot_l"),
               ("foot_r_up", (land["p"] + duty) % 1.0, "foot_p"), ("foot_l_up", (land["l"] + duty) % 1.0, "foot_l")]
     return {"move": "DedWalk", "file": "ded_walk", "secs": secs, "looped": True, "keys": 56, "fn": fn,
@@ -447,12 +611,18 @@ def clip_turn(rig, prof, n, direction):
                 pose[k + ".heel"] = 0.6 * prof["heel_off"] * (1.0 - smooth(u / 0.3))
             pose[k + ".orbit"] = direction * ahead
         side = 1.0 if inside == "l" else -1.0
+        sl = prof["shoulder_lead"]
         over = side * flat(math.cos(TAU * (p - 0.02)), e)        # + = over the left foot
-        over_late = side * flat(math.cos(TAU * (p - 0.07)), e)
-        pose["root.x"] = 0.85 * prof["sway"] * spacing * 0.5 * over
+        over_ch = side * flat(math.cos(TAU * (p - 0.02 + sl)), e)
+        over_head = side * flat(math.cos(TAU * (p - 0.02 + sl - 0.10)), e)
+        sway_x = 0.85 * prof["sway"] * spacing * 0.5
+        pose["root.x"] = sway_x * over
         pose["root.roll"] = 0.8 * prof["roll"] * over
-        pose["hrudnik.roll"] = 0.6 * prof["chest_roll"] * over_late
-        pose["hlava.roll"] = -prof["head_level"] * (0.8 * prof["roll"] + 0.6 * prof["chest_roll"]) * over_late
+        pose["zebra.roll"] = 0.3 * prof["chest_roll"] * over_ch
+        pose["hrudnik.roll"] = 0.55 * prof["chest_roll"] * over_ch
+        pose["lrameno.roll"] = 1.2 * over_ch
+        pose["prameno.roll"] = 1.2 * over_ch
+        pose["hlava.roll"] = -prof["head_level"] * (0.8 * prof["roll"] + 0.85 * prof["chest_roll"]) * over_head
         # The head goes first, the chest follows, the arms trail.
         pose["hlava.yaw"] = direction * 8.0
         pose["krk.yaw"] = direction * 3.0
@@ -460,17 +630,21 @@ def clip_turn(rig, prof, n, direction):
         pose["larm.swing"] = n["larm.swing"] + 2.0 * math.cos(TAU * (p - 0.2))
         pose["parm.swing"] = n["parm.swing"] - 2.0 * math.cos(TAU * (p - 0.2))
         shock = 0.0
+        j = prof["jolt"]
         for s in SIDES:
             t = ((p - land[s]) % 1.0) * secs
             q = prof["shock_secs"] / 0.26
             shock += pulse(t, 0.26 * q)
-            pose["hrudnik.pitch"] = pose.get("hrudnik.pitch", 0.0) - 1.0 * pulse(t - 0.12 * q, 0.28 * q)
-            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - 0.7 * prof["head_bob"] * pulse(t - 0.3 * q, 0.36 * q)
-        pose["root.y"] = n.get("root.y", 0.0) - 0.8 * prof["shock"] * leg * shock
-        pose["ded_tail1.yaw"] = -direction * 5.0
-        pose["ded_tail2.yaw"] = -direction * 8.0
-        pose["ded_tail3.yaw"] = -direction * 10.0
-        return pose
+            pose["zebra.pitch"] = pose.get("zebra.pitch", 0.0) - 0.3 * j * pulse(t - 0.06 * q, 0.26 * q)
+            pose["hrudnik.pitch"] = pose.get("hrudnik.pitch", 0.0) - 0.5 * j * pulse(t - 0.12 * q, 0.28 * q)
+            pose["krk.pitch"] = pose.get("krk.pitch", 0.0) - 0.3 * prof["head_bob"] * pulse(t - 0.2 * q, 0.3 * q)
+            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - 0.8 * prof["head_bob"] * pulse(t - 0.28 * q, 0.32 * q)
+        # the same stiff-kneed plant as the walk
+        pose["root.y"] = solve_height(rig, pose, stiff_targets(prof, p, land, duty)) - 0.8 * prof["shock"] * leg * shock
+        # the tail drags round behind him, swung to the outside of the turn and lagging the hips
+        tip_x = direction * 0.15 * spacing + 0.4 * sway_x * flat(math.cos(TAU * (p - 0.02 - prof["tail_tip_lag"])), e) * side
+        pose = tail_hang(rig, tail_follow(rig, pose, tip_x), prof["tail_walk_drag"], 12.0)  # droop it (a little: a big droop curls it under him), aim it again         # turning left the dragged tip stays out to his left
+        return tail_follow(rig, pose, tip_x)
     name = "L" if direction > 0 else "R"
     en = {"l": "l", "p": "r"}
     events = [("foot_%s_down" % en[s], land[s], "foot_" + s) for s in (outside, inside)]
@@ -512,7 +686,7 @@ def clip_roar(rig, prof, n):
                           "lruka.pitch": 3.0 * math.sin(TAU * 2.4 * t), "pruka.pitch": 3.0 * math.sin(TAU * 2.4 * t + 2.0),
                           "ded_tail3.yaw": 8.0 * math.sin(TAU * 0.5 * (t - 3.0))}, shake)
         return pose
-    return {"move": "DedRoar", "file": "ded_roar", "secs": secs, "looped": False, "keys": 80, "fn": fn,
+    return {"move": "DedRoar", "file": "ded_roar", "secs": secs, "looped": False, "keys": 70, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("head_down", 2.0 * sc / secs, "mouth"), ("roar_start", 3.0 * sc / secs, "mouth"),
                        ("roar_full", 3.9 * sc / secs, "mouth"), ("roar_end", 6.6 * sc / secs, "mouth")]}
@@ -535,7 +709,7 @@ def clip_beam_rise(rig, prof, n, chg, fire):
         heave = 0.0
         for i, tw in enumerate(BREATH_WAVES):         # each wave: a deep heave of the chest
             heave += (0.7 + 0.25 * i) * pulse(t - tw + 0.15, 0.45)
-        pose = add(pose, breath(1.0, 1.6 * heave * (1.0 - w_f)))
+        pose = add(pose, breath(1.0, prof["rise_heave"] * heave * (1.0 - w_f)))
         pose = add(pose, {"root.y": -0.006 * rig.leg_len * heave * (1.0 - w_f)})
         effort = ramp(t, 0.8, 3.0) * (1.0 - ramp(t, t_thrust, 5.6))
         pose = add(pose, {"hrudnik.roll": 0.4 * math.sin(TAU * 1.9 * t), "hlava.roll": 0.7 * math.sin(TAU * 2.3 * t + 0.7),
@@ -548,18 +722,26 @@ def clip_beam_rise(rig, prof, n, chg, fire):
             "events": ev + [("thrust", t_thrust * sc / secs, "mouth"), ("fire_ready", 1.0, "mouth")]}
 
 
-def clip_beam_hold(rig, prof, fire):
+def clip_beam_hold(rig, prof, fire, move="DedBeamHold", file="ded_beamhold", aim=0.0):
+    """The breath held: leaning in, braced, the strain showing in the chest, the arms and a deep slow push
+    of the whole body INTO the beam twice a loop; the head nearly still so the beam's root holds. The aim
+    holds (GarBeamHoldL / R) are the same loop turned `aim` degrees, same length, same mouth height."""
+    leg = rig.leg_len
+
     def fn(p):
-        # Rigid, the strain showing in the body and the arms; the head nearly still for the beam.
-        return add(fire, {"hrudnik.pitch": 0.3 * math.sin(TAU * 3 * p), "hrudnik.roll": 0.25 * math.sin(TAU * 5 * p + 1.0),
+        push = math.sin(TAU * 2 * p)
+        return add(fire, {"hrudnik.pitch": -0.5 * push + 0.3 * math.sin(TAU * 3 * p), "zebra.pitch": -0.3 * push,
+                          "root.z": -0.004 * leg * push, "krk.pitch": 0.3 * push, "hlava.pitch": 0.45 * push,
+                          "hrudnik.roll": 0.25 * math.sin(TAU * 5 * p + 1.0),
                           "zebra.roll": 0.15 * math.sin(TAU * 4 * p + 0.3),
-                          "hlava.roll": 0.12 * math.sin(TAU * 6 * p), "hlava.pitch": -0.25 * math.sin(TAU * 3 * p),
+                          "lrameno.roll": 0.8 * push, "prameno.roll": -0.8 * push,
+                          "hlava.roll": 0.12 * math.sin(TAU * 6 * p), "hlava.yaw": 0.15 * math.sin(TAU * 3 * p + 0.4),
                           "lruka.pitch": 1.2 * math.sin(TAU * 4 * p), "pruka.pitch": 1.2 * math.sin(TAU * 4 * p + 2.4),
                           "lloket.pitch": 0.6 * math.sin(TAU * 5 * p + 0.5), "ploket.pitch": 0.6 * math.sin(TAU * 5 * p + 2.9),
                           "ded_jaw.pitch": 0.5 * math.sin(TAU * 6 * p + 1.3),
                           "ded_tail3.yaw": 2.0 * math.sin(TAU * 2 * p)})
-    return {"move": "DedBeamHold", "file": "ded_beamhold", "secs": prof["hold_secs"], "looped": True, "keys": 36,
-            "fn": fn, "events": [("furnace", 0.0, "mouth")]}
+    return {"move": move, "file": file, "secs": prof["hold_secs"], "looped": True, "keys": 24 if aim else 30,
+            "fn": fn, "events": [("furnace", 0.0, "mouth")], "aim": aim}
 
 
 def clip_beam_lower(rig, prof, n, fire):
@@ -659,7 +841,7 @@ def clip_stomp(rig, prof, n):
         pose = add(pose, {"hrudnik.roll": 0.5 * math.sin(TAU * 2.0 * t), k + ".roll": 1.0 * math.sin(TAU * 2.0 * t)}, strain)
         return pose
     en = {"l": "l", "p": "r"}[s]
-    return {"move": "DedStomp", "file": "ded_stomp", "secs": secs, "looped": False, "keys": 112, "fn": fn,
+    return {"move": "DedStomp", "file": "ded_stomp", "secs": secs, "looped": False, "keys": 96, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("foot_%s_up" % en, 1.7 * sc / secs, "foot_" + s), ("foot_top", t_top * sc / secs, "foot_" + s),
                        ("impact", t_hit * sc / secs, "foot_" + s), ("foot_%s_home" % en, 7.0 * sc / secs, "foot_" + s)],
@@ -713,7 +895,7 @@ def clip_swat(rig, prof, n):
         return pose
     hand = "hand_" + s
     scan = [("sweep_%02d" % i, (t0 + (t1 - t0) * i / 8.0) * sc / secs, hand) for i in range(9)]
-    return {"move": "DedSwat", "file": "ded_swat", "secs": secs, "looped": False, "keys": 88, "fn": fn,
+    return {"move": "DedSwat", "file": "ded_swat", "secs": secs, "looped": False, "keys": 72, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("arm_raised", t_up * sc / secs, hand)] + scan + [("arm_down", 7.2 * sc / secs, hand)],
             "sweep": (t0 * sc, t1 * sc)}
@@ -753,10 +935,66 @@ def clip_tailsweep(rig, prof, n):
         pose = add(pose, {"ded_tail3.yaw": d * 6.0, "hlava.pitch": -2.0, "ded_jaw.pitch": -8.0}, hit)
         return pose
     scan = [("tail_%02d" % i, (t0 - 0.2 + (t1 + 0.55 - t0) * i / 10.0) * sc / secs, "tail_tip") for i in range(11)]
-    return {"move": "GarTailSweep", "file": "gar_tailsweep", "secs": secs, "looped": False, "keys": 84, "fn": fn,
+    return {"move": "GarTailSweep", "file": "gar_tailsweep", "secs": secs, "looped": False, "keys": 72, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("tail_wound", t_w * sc / secs, "tail_tip")] + scan + [("tail_home", 7.3 * sc / secs, "tail_tip")],
             "sweep": (t0 * sc, (t1 + 0.35) * sc)}
+
+
+def clip_beat(rig, prof, n):
+    """GarBeat: the theatrical beat before the breath (fix 5). Feet planted throughout. He plants and
+    gathers, throws his head up in a roar (jaw wide, arms out and up, chest out), brings it down and
+    sweeps it slowly from his left to his right across what is in front of him, mouth half open, heaves
+    one huge breath into his chest, and lets it settle into the normal carriage, where DedBeamRise starts."""
+    leg = rig.leg_len
+    secs = prof["beat_secs"]
+    sc = secs / 8.5
+    plant = {"root.y": -0.035 * leg, "root.z": 0.01 * leg, "zebra.pitch": -3.0, "hrudnik.pitch": -5.0,
+             "krk.pitch": -6.0, "hlava.pitch": -8.0, "larm.out": 8.0, "parm.out": 8.0, "lloket.pitch": 12.0,
+             "ploket.pitch": 12.0, "lrameno.roll": -4.0, "prameno.roll": 4.0, "ded_jaw.pitch": 3.0,
+             "ded_tail1.pitch": 2.0}
+    roar = {"zebra.pitch": 5.0, "hrudnik.pitch": 9.0, "krk.pitch": 15.0, "hlava.pitch": 24.0,
+            "root.z": -0.03 * leg, "root.y": 0.004 * leg, "root.pitch": -2.0,
+            "ded_jaw.pitch": -40.0,
+            "lrameno.roll": -8.0, "prameno.roll": 8.0, "lrameno.yaw": 6.0, "prameno.yaw": -6.0,
+            "larm.out": 40.0, "parm.out": 40.0, "larm.swing": 30.0, "parm.swing": 30.0,
+            "lloket.pitch": 48.0, "ploket.pitch": 48.0, "lruka.pitch": -20.0, "pruka.pitch": -20.0,
+            "ded_tail1.pitch": -6.0, "ded_tail2.pitch": -3.0}
+    look = {"krk.pitch": -3.0, "hlava.pitch": -3.0, "ded_jaw.pitch": -15.0, "root.y": -0.01 * leg,
+            "larm.out": 6.0, "parm.out": 6.0, "lloket.pitch": 10.0, "ploket.pitch": 10.0}
+    heave = {"root.y": 0.012 * leg, "ded_jaw.pitch": -6.0, "larm.out": 8.0, "parm.out": 8.0, "lloket.pitch": 6.0,
+             "ploket.pitch": 6.0}
+    t_l, t_r = 4.4, 6.2                     # head round to his left by t_l, then swept across to his right by t_r
+    yaw_max = 36.0
+
+    def fn(p):
+        t = p * secs / sc
+        w_p = ramp(t, 0.1, 1.0) * (1.0 - ramp(t, 1.3, 2.3))
+        w_r = ramp(t, 1.3, 2.4) * (1.0 - ramp(t, 3.3, 4.3))
+        w_l = ramp(t, 3.4, 4.3) * (1.0 - ramp(t, 6.3, 7.1))
+        w_h = ramp(t, 6.4, 7.3) * (1.0 - ramp(t, 7.5, 8.4))
+        pose = add(add(add(n, plant, w_p), roar, w_r), look, w_l)
+        pose = add(pose, heave, w_h)
+        pose = add(pose, breath(1.0, 3.2 * w_h))
+        # the roar shakes the head and the hands; the cry dies out
+        shake = w_r * ramp(t, 2.2, 2.6)
+        pose = add(pose, {"hlava.roll": 2.0 * math.sin(TAU * 2.2 * t), "ded_jaw.pitch": 2.0 * math.sin(TAU * 3.5 * t),
+                          "hrudnik.roll": 0.7 * math.sin(TAU * 2.7 * t + 1.0), "lruka.pitch": 3.0 * math.sin(TAU * 2.4 * t),
+                          "pruka.pitch": 3.0 * math.sin(TAU * 2.4 * t + 2.0), "ded_tail3.yaw": 6.0 * math.sin(TAU * 0.6 * t)},
+                   shake)
+        # the slow sweep: left, then across to the right, then back to the middle for the heave
+        y = yaw_max * (ramp(t, 3.5, t_l) - 2.0 * ramp(t, t_l + 0.2, t_r) + ramp(t, t_r + 0.2, 7.2))
+        pose = add(pose, {"hlava.yaw": 0.48 * y, "krk.yaw": 0.30 * y, "hrudnik.yaw": 0.14 * y, "zebra.yaw": 0.08 * y,
+                          "hlava.roll": -0.08 * y, "ded_tail2.yaw": 0.15 * y, "ded_tail3.yaw": 0.2 * y,
+                          # a low growl as he looks: the jaw works a little
+                          "ded_jaw.pitch": -2.0 * math.sin(TAU * 1.3 * t) * w_l})
+        return pose
+    ev = [("planted", 1.0, "mouth"), ("roar_start", 1.7, "mouth"), ("roar_full", 2.4, "mouth"),
+          ("roar_end", 3.4, "mouth"), ("look_left", t_l, "mouth"), ("look_mid", 0.5 * (t_l + 0.2 + t_r), "mouth"),
+          ("look_right", t_r, "mouth"), ("heave", 7.3, "throat"), ("settled", 8.4, "mouth")]
+    return {"move": "GarBeat", "file": "gar_beat", "secs": secs, "looped": False, "keys": 56, "fn": fn,
+            "key_step_max": prof["key_step_max"],
+            "events": [(nm, tt * sc / secs, wh) for nm, tt, wh in ev]}
 
 
 def clip_flinch(rig, prof, n):
@@ -895,6 +1133,11 @@ class MeshBody:
         self.tail_ids = np.nonzero(self.kind == "tail")[0]
         rest_tail = float(self.pts[self.tail_ids, 1].min()) if len(self.tail_ids) else 0.0
         self.tail_floor = min(0.1, rest_tail)
+        # the tail's points alone, for the many tail searches (the walk droops it key by key)
+        tw = w[:, self.tail_ids]
+        self.tail_parts = [(b, np.nonzero(tw[k])[0], tw[k][np.nonzero(tw[k])[0]]) for k, b in enumerate(bones)
+                           if np.any(tw[k])]
+        self.tail_pts = self.pts[self.tail_ids]
 
     def posed(self, mats, only=None):
         pts = self.pts
@@ -914,8 +1157,19 @@ class MeshBody:
     def tail_low(self, trunk_mats):
         if not len(self.tail_ids):
             return 9e9
-        p = self.posed(trunk_mats)
-        return float(p[self.tail_ids, 1].min())
+        pts = self.tail_pts
+        y = np.zeros(len(pts))
+        acc = np.zeros(len(pts))
+        for b, idx, wk in self.tail_parts:
+            if b not in trunk_mats:
+                continue
+            m = trunk_mats[b]
+            y[idx] += (pts[idx] @ m[1, :3] + m[1, 3]) * wk
+            acc[idx] += wk
+        miss = acc < 1e-6
+        y[miss] = pts[miss, 1]
+        y[~miss] /= acc[~miss]
+        return float(y.min())
 
 
 class MeshPose:
@@ -1070,7 +1324,7 @@ def build_fall(rig, prof, n):
             ang = 90.0 - 4.0 * abs(math.sin(TAU * 0.9 * a)) * math.exp(-a / 0.5)    # a small rebound
         return ang
 
-    n_keys = 66
+    n_keys = 56
     frames = []
     reports = {}
     for i in range(n_keys + 1):
@@ -1122,6 +1376,36 @@ def tail_guard(rig, pose, floor):
         pose["ded_tail1.pitch"] = pose.get("ded_tail1.pitch", 0.0) - 0.6     # negative: a hanging part swings back, up
         pose["ded_tail2.pitch"] = pose.get("ded_tail2.pitch", 0.0) - 0.3
     return pose
+
+
+def gait_report(rig, clip, keys, n_mats, report):
+    """Numbers for the suit-walk cues: how straight the planted leg is, how far the hips, the shoulders and
+    the head travel, and how the tail tip drags behind the hips."""
+    g = clip.get("gait") or clip.get("turn")
+    ks = keys[:-1]                                   # a loop: the last key is the first again
+    ratios, pel, sho, head, tip = [], [], [], [], []
+    for t, m in ks:
+        for s in SIDES:
+            kind, _u = G._gait(t, g["land"][s], g["duty"])
+            if kind == "stance":
+                leg = rig.legs[s]
+                hip = R.apply(m[s + "stehno"], rig.piv[s + "stehno"])
+                ank = R.apply(m[s + "chodidlo"], rig.piv[s + "chodidlo"])
+                ratios.append(float(np.linalg.norm(ank - hip)) / (leg["l1"] + leg["l2"]))
+        pel.append(R.apply(m["bricho"], rig.root))
+        sho.append(0.5 * (R.apply(m["lbiceps"], rig.piv["lbiceps"]) + R.apply(m["pbiceps"], rig.piv["pbiceps"])))
+        head.append(R.apply(m["hlava"], rig.piv["hlava"]))
+        tip.append(rig.point(m, "tail_tip"))
+    pel, sho, head, tip = (np.array(a) for a in (pel, sho, head, tip))
+    rng = lambda a, i: float(a[:, i].max() - a[:, i].min())
+    # the tail tip's lag behind the hips, side to side: the shift of the best cross-correlation
+    px, tx = pel[:, 0] - pel[:, 0].mean(), tip[:, 0] - tip[:, 0].mean()
+    lag = max(range(len(px)), key=lambda k: float(np.dot(px, np.roll(tx, -k))))
+    report.append("    gait: planted leg (contact to 75%% of the stance) %.3f to %.3f of full reach (mean %.3f); hips side to side %.2f m, up and down %.2f m; "
+                  "shoulders side to side %.2f m; head side to side %.2f m, up and down %.2f m; tail tip %.2f to %.2f m up, "
+                  "side to side %.2f m, %.2f of a cycle behind the hips"
+                  % (min(ratios), max(ratios), float(np.mean(ratios)), rng(pel, 0), rng(pel, 1), rng(sho, 0), rng(head, 0),
+                     rng(head, 1), float(tip[:, 1].min()), float(tip[:, 1].max()), rng(tip, 0), lag / len(px)))
 
 
 def wrap(clip, prof, rig):
@@ -1181,11 +1465,19 @@ def main():
     if n_stretch > 1e-6 or f_stretch > 1e-6:
         raise SystemExit("the normal or the fire pose cannot be reached by the legs (%.3f, %.3f m)" % (n_stretch, f_stretch))
 
+    # the aim holds: the same breath turned left and right, the mouth at the centre hold's height
+    mouth_y = float(rig.point(f_mats, "mouth")[1])
+    aim = prof["aim_yaw"]
+    fire_l = fire_pose(rig, prof, n, +aim, mouth_y)
+    fire_r = fire_pose(rig, prof, n, -aim, mouth_y)
     clips = [
         clip_idle(rig, prof, n), clip_walk(rig, prof, n), clip_turn(rig, prof, n, +1), clip_turn(rig, prof, n, -1),
         clip_roar(rig, prof, n), clip_beam_rise(rig, prof, n, chg, fire), clip_beam_hold(rig, prof, fire),
         clip_beam_lower(rig, prof, n, fire), clip_stomp(rig, prof, n), clip_swat(rig, prof, n),
         clip_flinch(rig, prof, n), clip_dormant(rig, prof, n), clip_tailsweep(rig, prof, n),
+        clip_beat(rig, prof, n),
+        clip_beam_hold(rig, prof, fire_l, "GarBeamHoldL", "gar_beamhold_l", +aim),
+        clip_beam_hold(rig, prof, fire_r, "GarBeamHoldR", "gar_beamhold_r", -aim),
     ]
     clips = [wrap(c, prof, rig) for c in clips]
     by_move = {c["move"]: c for c in clips}
@@ -1213,8 +1505,11 @@ def main():
         return rtm_io.describe(back)
 
     tail_floor = -0.02 * rig.height
+    holds = {}
+    written = {}
     for clip in clips:
         keys, fit = G.build_keys(rig, clip)
+        written[clip["move"]] = len(keys)
         step = clip.get("step", (0.0, 0.0, 0.0))
         desc = write(clip["file"], keys, step, clip["looped"])
         chk = G.check_clip(rig, clip, keys, n_mats)
@@ -1234,13 +1529,24 @@ def main():
         timing["clips"].append(entry)
         tl = tail_low(rig, keys)
         report.append("%s  (%s, %.1f s, %s)" % (clip["move"], desc, clip["secs"], "loop" if clip["looped"] else "one shot"))
-        if clip["move"] == "DedBeamHold":
-            # the beam leaves the mouth: how far it wanders while he holds
+        if clip["move"] in ("DedBeamHold", "GarBeamHoldL", "GarBeamHoldR"):
+            # the beam leaves the mouth: how far it wanders while he holds, and where it points
             mp = np.array([rig.point(m, "mouth") for _t, m in keys])
             wob = float(np.max(np.linalg.norm(mp - mp.mean(axis=0), axis=1)))
-            report.append("    mouth wanders %.2f m from its mean while he holds the breath" % wob)
+            mz = [muzzle(rig, m) for _t, m in keys]
+            jaw = math.degrees(math.acos(max(-1.0, min(1.0, (float(np.trace(keys[0][1]["hlava"][:3, :3].T @ keys[0][1]["ded_jaw"][:3, :3])) - 1.0) / 2.0))))
+            holds[clip["move"]] = {"aim": clip.get("aim", 0.0), "mouth": R.script_xyz(mp.mean(axis=0)),
+                                   "yaw": float(np.mean([a for a, _b in mz])), "pitch": float(np.mean([b for _a, b in mz])),
+                                   "jaw": jaw, "wander": wob}
+            report.append("    mouth wanders %.2f m from its mean while he holds the breath; mouth %s (right, forward, up); "
+                          "muzzle %+.1f deg yaw (+ = his left), %+.1f deg pitch; jaw open %.0f deg"
+                          % (wob, holds[clip["move"]]["mouth"], holds[clip["move"]]["yaw"], holds[clip["move"]]["pitch"], jaw))
             if wob > 0.5:
-                failures.append("DedBeamHold: the mouth wanders %.2f m" % wob)
+                failures.append("%s: the mouth wanders %.2f m" % (clip["move"], wob))
+            if jaw < 34.0:
+                failures.append("%s: the jaw is open only %.0f deg" % (clip["move"], jaw))
+        if clip["move"] in ("DedWalk", "DedTurnL"):
+            gait_report(rig, clip, keys, n_mats, report)
         if chk.get("keys_added"):
             report.append("    %d keys added where a bone turned more than %.1f deg between two keys (%d keys written, uneven times)"
                           % (chk["keys_added"], clip["key_step_max"], chk["keys_written"]))
@@ -1315,8 +1621,10 @@ def main():
     ups = [q[2] for q in pts]
     report.append("tail sweep: about the tail root the tip goes from %.0f to %.0f deg (0 = straight behind, + = his right); "
                   "%.1f to %.1f m from his feet, %.1f to %.1f m up" % (angs[0], angs[-1], min(rads), max(rads), min(ups), max(ups)))
-    total = sum((c["keys"] + 1) for c in timing["clips"]) * len(R.BONES)
-    report.append("matrices in all clips: %d (the engine's RTM cache holds 32000)" % total)
+    written["DedDying"], written["DedDead"] = len(die), 1
+    total = sum(written.values()) * len(R.BONES)
+    report.append("matrices in all clips as written (keys added for big turns counted): %d (the engine's RTM cache "
+                  "holds 32000; GarBeamHoldC reuses DedBeamHold's clip)" % total)
     if total > 32000:
         report.append("WARNING: over the cache: the engine evicts and reloads clips (a hitch, not a failure)")
     report.append("")
@@ -1330,7 +1638,7 @@ def main():
     G.write_sqf(os.path.join(args.out, "ded_anim_timing.sqf"), timing, prof)
     G.write_md(os.path.join(args.out, "FOOTFALLS.md"), timing, prof)
     retitle(args.out)
-    append_sqf(os.path.join(args.out, "ded_anim_timing.sqf"), timing, prof)
+    append_sqf(os.path.join(args.out, "ded_anim_timing.sqf"), timing, prof, holds)
     write_extra_hpp(os.path.join(args.out, "gar_moves_extra.hpp"), timing, prefix)
     print("\n".join(report))
     if failures:
@@ -1360,10 +1668,10 @@ def _arr(v):
     return str(v)
 
 
-def append_sqf(path, timing, prof):
+def append_sqf(path, timing, prof, holds):
     """Garagon's own globals, put in before the shared table's last line (KJ_animLoaded = true;)."""
     clips = {c["move"]: c for c in timing["clips"]}
-    sweep, rise = clips["GarTailSweep"], clips["DedBeamRise"]
+    sweep, rise, beat = clips["GarTailSweep"], clips["DedBeamRise"], clips["GarBeat"]
     ev = {e["name"]: e for e in sweep["events"]}
     path_pts = [[e["t"], e["pos"]] for e in sweep["events"] if e["name"][5:].isdigit()]
     lines = [
@@ -1383,6 +1691,17 @@ def append_sqf(path, timing, prof):
         "KJ_animGarMouthFire = %s;" % _arr(timing["poses"]["tall"]["mouth"]),
         "KJ_animGarThroat = %s;" % _arr(timing["poses"]["normal"]["throat"]),
         "KJ_animGarThroatFire = %s;" % _arr(timing["poses"]["tall"]["throat"]),
+        "// GarBeat (fix round): the beat before the breath. Seconds it takes, and [event, seconds, [right, forward,",
+        "// up]] (mouth, the heave at the throat). Play it from the idle; it ends on the normal carriage, where",
+        "// DedBeamRise starts (the moves class lets it blend straight into DedBeamRise).",
+        "KJ_animGarBeatSecs = %s;" % _arr(float(beat["secs"])),
+        "KJ_animGarBeat = %s;" % _arr([[e["name"], e["t"], e["pos"]] for e in beat["events"]]),
+        "// The aim holds (fallback for the engine aim layer): [move, muzzle yaw deg (+ = his left), mouth",
+        "// [right, forward, up], muzzle pitch deg]. Same loop length as DedBeamHold (KJ_animBeamHoldSecs), same",
+        "// mouth height and jaw. GarBeamHoldC is DedBeamHold's clip with the slow aim blend.",
+        "KJ_animGarAimSecs = %s;" % _arr(float(clips["DedBeamHold"]["secs"])),
+        "KJ_animGarAim = %s;" % _arr([[mv if mv != "DedBeamHold" else "GarBeamHoldC", round(h["yaw"], 2), h["mouth"], round(h["pitch"], 2)]
+                                      for mv, h in sorted(holds.items(), key=lambda kv: -kv[1]["yaw"])]),
         ""]
     text = open(path, encoding="utf-8").read()
     marker = "KJ_animLoaded = true;"
@@ -1391,29 +1710,77 @@ def append_sqf(path, timing, prof):
     text = text.replace(marker, "\n".join(lines) + marker)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
-    # the tail sweep's length for the moves class, beside the shared numbers
+    # the extra moves' lengths for the moves class, beside the shared numbers
     hpp = os.path.join(os.path.dirname(path), "ded_anim_gen.hpp")
     with open(hpp, "a", encoding="utf-8") as fh:
-        fh.write("// Garagon's extra move: the tail sweep, seconds (negative speed).\n#define GAR_SPD_TAILSWEEP -%s\n"
-                 % ("%.3f" % sweep["secs"]).rstrip("0").rstrip("."))
+        fh.write("// Garagon's extra moves: seconds (negative speed).\n#define GAR_SPD_TAILSWEEP -%s\n#define GAR_SPD_BEAT -%s\n"
+                 % (_secs_txt(sweep["secs"]), _secs_txt(beat["secs"])))
+
+
+def _secs_txt(v):
+    return ("%.3f" % v).rstrip("0").rstrip(".")
+
+
+AIM_BLEND = 0.5        # 1 / seconds: the aim holds blend into one another over 2 s (a slow head sweep)
 
 
 def write_extra_hpp(path, timing, prefix):
-    sweep = next(c for c in timing["clips"] if c["move"] == "GarTailSweep")
-    secs = ("%.3f" % sweep["secs"]).rstrip("0").rstrip(".")
+    clips = {c["move"]: c for c in timing["clips"]}
+    holds = ["GarBeamHoldL", "GarBeamHoldC", "GarBeamHoldR"]
+
+    def hold(name, rtm):
+        others = [h for h in holds if h != name] + ["DedBeamHold"]
+        to = ", ".join('"%s", DED_COST' % h for h in others) + ', "DedBeamLower", DED_COST'
+        return ["        class %s : DedBase" % name,
+                "        {",
+                "            actions = \"DedBeamActions\";",
+                "            file = %s;" % rtm,
+                "            speed = DED_SPD_HOLD;",
+                "            interpolationSpeed = GAR_BLEND_AIM;",
+                "            interpolateFrom[] = {\"DedBeamHold\", DED_COST, \"DedBeamRise\", DED_COST};",
+                "            interpolateTo[] = {%s};" % to,
+                "        };"]
     lines = [
         "// Garagon's extra moves, written by gen_gar_anim.py (garagon\\anim). Do not edit: rerun the generator.",
-        "// For CfgMovesGaragon >> States, after DedAct (it inherits the act's blends: in from any loop, out to DedIdle).",
-        "// Also add \"GarTailSweep\", 0.1 to DedDying's interpolateFrom[] so he can die in the middle of it.",
-        "// Clip path: the shared placeholder prefix, rewritten by the build like every other clip path.",
+        "// gen_config.py puts these states into CfgMovesGaragon >> States before the beam states and adds each",
+        "// to DedDying's interpolateFrom[] (he can die out of any of them).",
+        "// Clip paths: the shared placeholder prefix, rewritten by the build like every other clip path.",
         "#define GAR_RTM_TAILSWEEP \"%sgar_tailsweep.rtm\"" % prefix,
-        "#define GAR_SPD_TAILSWEEP -%s" % secs,
+        "#define GAR_SPD_TAILSWEEP -%s" % _secs_txt(clips["GarTailSweep"]["secs"]),
+        "#define GAR_RTM_BEAT \"%sgar_beat.rtm\"" % prefix,
+        "#define GAR_SPD_BEAT -%s" % _secs_txt(clips["GarBeat"]["secs"]),
+        "#define GAR_RTM_HOLDL \"%sgar_beamhold_l.rtm\"" % prefix,
+        "#define GAR_RTM_HOLDR \"%sgar_beamhold_r.rtm\"" % prefix,
+        "#define GAR_BLEND_AIM %s" % AIM_BLEND,
+        "        // the tail sweep: an act (in from any loop, out to the idle)",
         "        class GarTailSweep : DedAct",
         "        {",
         "            file = GAR_RTM_TAILSWEEP;",
         "            speed = GAR_SPD_TAILSWEEP;",
         "        };",
-        ""]
+        "        // the beat before the breath: an act that may run straight on into DedBeamRise (it ends on the",
+        "        // normal carriage, where the rise starts), or back to the idle",
+        "        class GarBeat : DedAct",
+        "        {",
+        "            file = GAR_RTM_BEAT;",
+        "            speed = GAR_SPD_BEAT;",
+        "            interpolateTo[] = {\"DedBeamRise\", DED_COST, \"DedIdle\", DED_COST};",
+        "        };",
+        "        // the roar after the breath is cut off (lead, fix round): DedRoar's clip as an act that may also",
+        "        // start straight out of the beam hold and the aim holds, then back to the idle, so the breath can",
+        "        // end on a roar without playing DedBeamLower first",
+        "        class GarRoarEnd : DedAct",
+        "        {",
+        "            file = DED_RTM_ROAR;",
+        "            speed = DED_SPD_ROAR;",
+        "            interpolateFrom[] = {\"DedIdle\", DED_COST_ACT, \"DedWalk\", DED_COST_ACT, \"DedStride\", DED_COST_ACT, "
+        "\"DedTurnL\", DED_COST_ACT, \"DedTurnR\", DED_COST_ACT, \"DedBeamHold\", DED_COST, \"GarBeamHoldL\", DED_COST, "
+        "\"GarBeamHoldC\", DED_COST, \"GarBeamHoldR\", DED_COST};",
+        "        };",
+        "        // the aim holds: the breath held turned left / centre / right, loops of DedBeamHold's length. They",
+        "        // blend into one another over 1 / GAR_BLEND_AIM seconds. A script keeps one going by queuing its",
+        "        // cycles (playMove, like the walk); left alone after a cycle he falls back to DedBeamHold (centre).",
+    ] + hold("GarBeamHoldL", "GAR_RTM_HOLDL") + hold("GarBeamHoldC", "DED_RTM_HOLD") + hold("GarBeamHoldR", "GAR_RTM_HOLDR") + [""]
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
 

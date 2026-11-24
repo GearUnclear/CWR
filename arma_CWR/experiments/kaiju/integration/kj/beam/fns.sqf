@@ -66,9 +66,17 @@ KJ_beam_fnDraw = {
         _seg = KJ_beamSegs select _i;
         if (KJ_beamSegLen * _i < _len) then {
             _m = KJ_beamSegLen * (_i + 0.5);
-            _seg setPosASL [(_c select 0) + _ux * _m, (_c select 1) + _uy * _m, (_c select 2) + _uz * _m];
-            _seg setVectorDirAndUp [_dir, _up];
-            _used = _i + 1;
+            // [garagon] the spine breath ends exactly at its length (it travels out and draws back):
+            // the last piece is pulled back so its far end is the front; under one piece long, none shows
+            if (isNil "KJ_beamClamp") then { KJ_beamClamp = false };
+            if (KJ_beamClamp) then { if ((_m + KJ_beamSegLen / 2) > _len) then { _m = _len - KJ_beamSegLen / 2; if (_m < (KJ_beamSegLen / 2)) then { _m = -1 } } };
+            if (_m < 0) then {
+                if (_i < KJ_beamDrawn) then { _seg setPosASL [_c select 0, _c select 1, -400] };
+            } else {
+                _seg setPosASL [(_c select 0) + _ux * _m, (_c select 1) + _uy * _m, (_c select 2) + _uz * _m];
+                _seg setVectorDirAndUp [_dir, _up];
+                _used = _i + 1;
+            };
         } else {
             if (_i < KJ_beamDrawn) then { _seg setPosASL [_c select 0, _c select 1, -400] };
         };
@@ -126,7 +134,7 @@ KJ_beam_fnPuff = {
 // [[x, y], big]: the scripted after-fire, called only by KJ_beam_fnIgnite. A fire
 // where the beam has been, unless one already burns close by or the budget is spent. Every other fire gets a smoke column that outlasts it.
 KJ_beam_fnSite = {
-    private ["_p", "_ok", "_f", "_s", "_cls", "_n", "_g2"];
+    private ["_p", "_ok", "_f", "_s", "_cls", "_n", "_g2", "_se"];
     _p = _this select 0;
     _n = count KJ_beamSites;
     if (_n >= KJ_beamT_fireMax) exitWith {};
@@ -140,7 +148,10 @@ KJ_beam_fnSite = {
     _f setPos [_p select 0, _p select 1, 0];
     _f inflame true;
     _s = objNull;
-    if ((_n mod 2) == 0) then {
+    // every KJ_beamT_smokeEvery-th fire gets a smoke column (2 = the old rule; 0 = none)
+    _se = KJ_beamT_smokeEvery;
+    if (_se < 1) then { _se = 1000000 };
+    if (((_n mod _se) == 0) and (KJ_beamT_smokeEvery > 0)) then {
         _s = "KJBeamSmoke" createVehicle [_p select 0, _p select 1, 0];
         _s setPos [(_p select 0) + 1, (_p select 1) + 1, 0];
         _s inflame true;
@@ -313,6 +324,386 @@ KJ_beam_fnLight = {
         _i = _i + 1;
     };
     KJ_beamLightLevel = _this select 1;
+};
+
+// ============================ [garagon] THE SPINE BREATH ============================
+// Everything below is used only by the spine breath (fire.sqs, kjBreath = "spine": Garagon, fix
+// round 2026-11-23). Dedushka's beam never calls it. Tuning: the KJ_beamT_* and KJ_beamH_* values in
+// the spine block at the top of fire.sqs.
+
+// [from, aim, length (0 or less: to the aim), strength 0..1]: the soft glow round the breath's hot core.
+// Particles, not model faces: a particle never writes depth, so two layers of glow can never hide each
+// other (the round 3 piece's crossed alpha planes did: the dark stair-stepped sliver, see build_breath in
+// gen_kjbeam.py). Layers (KJ_beamH_layers): a tight blue-white glow hugging the core, a wider blue glow,
+// a faint wide haze. Each starts a few metres ahead of the mouth so the open mouth stays in sight, and
+// drifts a little along the breath, so it streams out of him.
+KJ_beam_fnHalo = {
+    private ["_c", "_a", "_len", "_q", "_dx", "_dy", "_dz", "_l", "_ux", "_uy", "_uz", "_m", "_p", "_j", "_lay", "_step", "_sz", "_col", "_al", "_life", "_sp", "_fl", "_va", "_f"];
+    if (isNil "KJ_beamH_layers") then {
+        // [first metre, step, size at birth, size at death, [r, g, b], alpha, jitter, drift, flow along the breath m/s]
+        KJ_beamH_layers = [[3, 3.5, 7, 9, [0.82, 0.92, 1], 0.58, 0.5, 0.4, 25], [6, 7, 15, 19, [0.55, 0.74, 1], 0.24, 1.5, 1.2, 25], [12, 16, 30, 40, [0.38, 0.55, 1], 0.07, 3, 2.5, 18]];
+        KJ_beamH_life = 0.2
+    };
+    _c = _this select 0;
+    _a = _this select 1;
+    _len = _this select 2;
+    _q = _this select 3;
+    // (optional) how fast the aim moves, [x, y, z] m/s: each particle moves with the part of the breath it
+    // belongs to (a share of it by its distance along), so a sweeping breath leaves no trail of glow behind
+    _va = [0, 0, 0];
+    if ((count _this) > 4) then { _va = _this select 4 };
+    _dx = (_a select 0) - (_c select 0);
+    _dy = (_a select 1) - (_c select 1);
+    _dz = (_a select 2) - (_c select 2);
+    _l = sqrt (_dx * _dx + _dy * _dy + _dz * _dz);
+    if (_l < 1) exitWith {};
+    if ((_len <= 0) or (_len > _l)) then { _len = _l };
+    _ux = _dx / _l;
+    _uy = _dy / _l;
+    _uz = _dz / _l;
+    _life = KJ_beamH_life;
+    {
+        _lay = _x;
+        _step = _lay select 1;
+        _col = _lay select 4;
+        _al = (_lay select 5) * _q;
+        _j = _lay select 6;
+        _sp = _lay select 7;
+        _fl = _lay select 8;
+        _m = (_lay select 0) + random _step;
+        while { _m < _len } do {
+            _p = [(_c select 0) + _ux * _m + _j - random (2 * _j), (_c select 1) + _uy * _m + _j - random (2 * _j), (_c select 2) + _uz * _m + _j - random (2 * _j)];
+            _sz = (_lay select 2) * (0.85 + random 0.3);
+            _f = _m / _l;
+            drop ["\kjbeam\kjbeam_soft", "", "Billboard", 1, _life, _p call KJ_beam_fnDropPos, [_ux * _fl + _sp - random (2 * _sp) + _f * (_va select 0), _uy * _fl + _sp - random (2 * _sp) + _f * (_va select 1), _uz * _fl + _sp - random (2 * _sp) + _f * (_va select 2)], 0, 1.275, 1, 0, [_sz, (_lay select 3) * (0.85 + random 0.3)], [_col + [_al], _col + [_al * 0.85], _col + [0]], [0], 0, 0, "", ""];
+            _m = _m + _step
+        }
+    } forEach KJ_beamH_layers;
+};
+
+// kaiju -> [mouth, unit direction of the breath out of it]: the breath point in his current pose
+// (kjPoint of gar_breath) and the direction to the point a metre ahead of it (gar_breath_dir), so the
+// breath leaves where the head really is and points the way the head points. Without the points (stock
+// binary, or a model without them): the breath point and his facing, level.
+KJ_beam_fnMouth = {
+    private ["_c", "_d", "_v", "_l", "_h"];
+    _c = _this call KJ_beam_fnChest;
+    _v = [];
+    if (KJ_native and (KJ_beamDirPoint != "")) then {
+        _d = kjPoint [_this, KJ_beamDirPoint];
+        if ((count _d) == 3) then {
+            _v = [(_d select 0) - (_c select 0), (_d select 1) - (_c select 1), (_d select 2) - (_c select 2)];
+            _l = sqrt (((_v select 0) ^ 2) + ((_v select 1) ^ 2) + ((_v select 2) ^ 2));
+            if (_l > 0.05) then { _v = [(_v select 0) / _l, (_v select 1) / _l, (_v select 2) / _l] } else { _v = [] }
+        }
+    };
+    if ((count _v) != 3) then { _h = getDir _this; _v = [sin _h, cos _h, 0] };
+    [_c, _v]
+};
+
+// object call KJ_beam_fnIsBuilding : true for a standing building the breath can bring down (a building
+// with a class, map or mission, heavy enough to collapse as a building: the engine's own split at 10 t,
+// kj\crush\init.sqf KJC_fnKind). Never a man, a vehicle, a tree block or one of the beam's own parts.
+// getMass is asked only of a thing with a shape (on the stock engine it crashes on one without).
+KJ_beam_fnIsBuilding = {
+    private ["_o", "_t", "_n", "_l", "_ok"];
+    _o = _this;
+    _ok = false;
+    if (!(isNull _o)) then {
+        if ((getDammage _o) < 1) then {
+            _t = typeOf _o;
+            if (!(_t in KJ_beamOwnTypes)) then {
+                if ((("Man" countType [_o]) == 0) and (("AllVehicles" countType [_o]) == 0) and (("Forest" countType [_o]) == 0)) then {
+                    _n = format ["%1", _o];
+                    _l = sizeofstr _n;
+                    _ok = true;
+                    if (_l >= 10) then { _ok = (substr [_n, _l - 10, _l]) != "<no shape>" };
+                    if (_ok) then {
+                        _ok = false;
+                        // (a map object with no class is a forest block, a tree or a rock, never a house)
+                        if ((_t != "") and (("Static" countType [_o]) > 0)) then { _ok = (getMass _o) >= (KJ_beamT_street select 5) }
+                    }
+                }
+            }
+        }
+    };
+    _ok
+};
+
+// [kaiju position, first target [x, y], first target object or objNull] call KJ_beam_fnStreet :
+// the breath's path through a town, [[x, y, object or objNull], ...], first the target. When the target
+// is a place, the nearest building to it is taken (within KJ_beamT_street select 6). Then the line of
+// buildings beside it: every bearing out of the target (each 15 degrees) that runs across his view (not
+// into the depth) is tried, the buildings within a street's half width of that line are taken in order
+// along it, at least a gap apart, while the whole path stays inside the widest arc he sweeps; the
+// bearing with the most buildings wins. That is a street, or the row of houses along one, in any town.
+// With no building beside the target, the path is the target and a point on the ground beside it, so
+// the breath still sweeps (and burns its line into the ground). KJ_beamT_street:
+// [most buildings, how far from the target to look, street half width, least gap, widest arc in degrees,
+//  least mass of a building in kg, how far from a target place its building may be].
+KJ_beam_fnStreet = {
+    private ["_k", "_t", "_to", "_cands", "_b0", "_best", "_bestScore", "_a", "_ux", "_uy", "_lat", "_pts", "_s", "_d", "_dx", "_dy", "_picked", "_lastS", "_i", "_j", "_m", "_tmp", "_score", "_r", "_arc", "_bs", "_bb", "_pos", "_near", "_nd", "_x0", "_y0"];
+    _k = _this select 0;
+    _t = _this select 1;
+    _to = _this select 2;
+    _r = KJ_beamT_street select 1;
+    // the target: a building (or whatever object was named), or the building nearest the place
+    if (isNull _to) then {
+        _near = objNull;
+        _nd = 1000000000;
+        {
+            if (_x call KJ_beam_fnIsBuilding) then {
+                _d = ((getPos _x) select 0) - (_t select 0);
+                _dy = ((getPos _x) select 1) - (_t select 1);
+                _d = _d * _d + _dy * _dy;
+                if (_d < _nd) then { _nd = _d; _near = _x }
+            }
+        } forEach (nearestObjects [[_t select 0, _t select 1, 0], [], KJ_beamT_street select 6]);
+        if (!(isNull _near)) then { _to = _near; _t = getPos _near }
+    };
+    _x0 = _t select 0;
+    _y0 = _t select 1;
+    _b0 = ((_x0 - (_k select 0)) atan2 (_y0 - (_k select 1)));
+    _cands = [];
+    {
+        if ((!(_x == _to)) and (_x call KJ_beam_fnIsBuilding)) then {
+            _pos = getPos _x;
+            _d = sqrt ((((_pos select 0) - (_k select 0)) ^ 2) + (((_pos select 1) - (_k select 1)) ^ 2));
+            if ((_d >= KJ_beamT_rangeMin) and (_d <= KJ_beamT_rangeMax)) then { _cands = _cands + [_x] }
+        }
+    } forEach (nearestObjects [[_x0, _y0, 0], [], _r]);
+    _best = [];
+    _bestScore = -1;
+    _a = 0;
+    while { _a < 360 } do {
+        _ux = sin _a;
+        _uy = cos _a;
+        _lat = abs (sin (_a - _b0));
+        if (_lat >= 0.45) then {
+            // the buildings along this line, nearest the target first
+            _pts = [];
+            {
+                _pos = getPos _x;
+                _dx = (_pos select 0) - _x0;
+                _dy = (_pos select 1) - _y0;
+                _s = _dx * _ux + _dy * _uy;
+                _d = abs (_dx * _uy - _dy * _ux);
+                if ((_s > 6) and (_d < (KJ_beamT_street select 2))) then { _pts = _pts + [[_s, _x]] }
+            } forEach _cands;
+            // (sorted by hand: the lists are short)
+            _i = 0;
+            while { _i < (count _pts) } do {
+                _m = _i;
+                _j = _i + 1;
+                while { _j < (count _pts) } do { if (((_pts select _j) select 0) < ((_pts select _m) select 0)) then { _m = _j }; _j = _j + 1 };
+                if (_m != _i) then { _tmp = _pts select _i; _pts set [_i, _pts select _m]; _pts set [_m, _tmp] };
+                _i = _i + 1
+            };
+            _picked = [];
+            _lastS = 0;
+            {
+                if (((count _picked) < ((KJ_beamT_street select 0) - 1)) and (((_x select 0) - _lastS) >= (KJ_beamT_street select 3))) then {
+                    _pos = getPos (_x select 1);
+                    _bb = ((_pos select 0) - (_k select 0)) atan2 ((_pos select 1) - (_k select 1));
+                    _arc = abs ([_b0, _bb] call KJ_beam_fnTurn);
+                    if (_arc <= (KJ_beamT_street select 4)) then { _picked = _picked + [_x select 1]; _lastS = _x select 0 }
+                }
+            } forEach _pts;
+            _score = (count _picked) + 0.5 * _lat;
+            if (_score > _bestScore) then { _bestScore = _score; _best = _picked; _bs = _a }
+        };
+        _a = _a + 15
+    };
+    _pts = [[_x0, _y0, _to]];
+    { _pts = _pts + [[(getPos _x) select 0, (getPos _x) select 1, _x]] } forEach _best;
+    if ((count _best) == 0) then {
+        // nothing beside it: sweep across the view over the ground for a while
+        _bs = _b0 + 90;
+        _d = sqrt (((_x0 - (_k select 0)) ^ 2) + ((_y0 - (_k select 1)) ^ 2));
+        _s = 0.35 * _d;
+        if (_s > 120) then { _s = 120 };
+        _pts = _pts + [[_x0 + _s * (sin _bs), _y0 + _s * (cos _bs), objNull]]
+    };
+    logInfo format ["KJBEAM street: target %1 (%2), line bearing %3, %4 more buildings %5, path %6", [_x0, _y0], typeOf _to, _bs, count _best, _best, _pts];
+    _pts
+};
+
+// [[x, y, z above sea level], object or objNull] call KJ_beam_fnStrike : the breath lands. A white-blue
+// flash, a burst of fire, debris thrown out and falling, a cloud of smoke, the ground shakes, and the
+// thing it hit goes: a building collapses on the spot (the engine's own destruction), a vehicle is
+// wrecked; a fire is left where it stood. KJ_beamStrikes counts them; KJ_beamStrikeLog has
+// [time, type, damage after].
+KJ_beam_fnStrike = {
+    private ["_p", "_o", "_g", "_i", "_v", "_a", "_s", "_big"];
+    _p = _this select 0;
+    _o = _this select 1;
+    _big = 1;
+    [_p, 36, 14, 0.35, KJ_beamC_impact, 1] call KJ_beam_fnGlow;
+    [_p, 22, 30, 0.9, [1, 0.8, 0.55], 0.75] call KJ_beam_fnGlow;
+    // the fire burst: hot white to orange, rising and spreading
+    _i = 0;
+    while { _i < 16 } do {
+        _a = random 360;
+        _v = 5 + random 10;
+        drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 1 + random 1, _p call KJ_beam_fnDropPos, [_v * sin _a, _v * cos _a, 4 + random 12], 0, 1.275, 1, 0.3, [8 + random 6, 22 + random 12], [[1, 0.95, 0.8, 0.95], [1, 0.6, 0.18, 0.75], [0.6, 0.2, 0.05, 0]], [0], 0, 0, "", ""];
+        _i = _i + 1
+    };
+    // burning pieces flung out and falling (they read at night where dark debris does not)
+    _i = 0;
+    while { _i < 14 } do {
+        _a = random 360;
+        _v = 7 + random 12;
+        drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 2 + random 1.5, _p call KJ_beam_fnDropPos, [_v * sin _a, _v * cos _a, 10 + random 14], 0, 30, 1, 0.02, [1.6, 1.2], [[1, 0.8, 0.4, 1], [1, 0.45, 0.1, 1], [0.6, 0.15, 0.02, 0]], [0], 0, 0, "", ""];
+        _i = _i + 1
+    };
+    // debris: dark lumps thrown up and out, falling back
+    _i = 0;
+    while { _i < 16 } do {
+        _a = random 360;
+        _v = 6 + random 10;
+        _s = 0.8 + random 1.6;
+        drop ["cl_basic", "", "Billboard", 1, 2.2 + random 1.5, _p call KJ_beam_fnDropPos, [_v * sin _a, _v * cos _a, 8 + random 14], 0, 40, 1, 0.02, [_s, _s], [[0.09, 0.08, 0.07, 1], [0.12, 0.1, 0.09, 1], [0.12, 0.1, 0.09, 0]], [0], 0, 0, "", ""];
+        _i = _i + 1
+    };
+    // smoke rolling up out of it
+    _i = 0;
+    while { _i < 5 } do {
+        [[(_p select 0) + 6 - random 12, (_p select 1) + 6 - random 12, (_p select 2) + random 4], 9 + random 4, 30 + random 12, 6 + random 3, 0.22 + random 0.08, 0.7, 2 + random 3] call KJ_beam_fnPuff;
+        _i = _i + 1
+    };
+    [_p, 1.3, 1.2, 0.5 * KJ_heightM, 6 * KJ_heightM, 0] call KJ_fnShake;
+    if (!(isNull _o)) then {
+        if ((getDammage _o) < 1) then {
+            [_o, KJ_beamOwner] call KJ_fnKill;
+            KJ_beamBurnt = KJ_beamBurnt + [_o];
+            if ((("AllVehicles" countType [_o]) > 0) and (("Man" countType [_o]) == 0)) then { KJ_beamWrecks = KJ_beamWrecks + 1 } else { if ((getDammage _o) >= 1) then { KJ_beamRazed = KJ_beamRazed + 1 } }
+        };
+        KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, typeOf _o, getDammage _o]]
+    } else {
+        KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]]
+    };
+    KJ_beamStrikes = KJ_beamStrikes + 1;
+    [[_p select 0, _p select 1], 1, "razed"] call KJ_beam_fnIgnite;
+};
+
+// [a, b] call KJ_beam_fnDist3 : metres between two [x, y, z] points.
+KJ_beam_fnDist3 = {
+    sqrt (((((_this select 0) select 0) - ((_this select 1) select 0)) ^ 2) + ((((_this select 0) select 1) - ((_this select 1) select 1)) ^ 2) + ((((_this select 0) select 2) - ((_this select 1) select 2)) ^ 2))
+};
+
+// [x, y, object or objNull] (a stop of the path) call KJ_beam_fnStopAim : where the breath aims at it,
+// [x, y, z above sea level]: a building's walls (KJ_beamT_aimUp over the ground), a vehicle's body
+// (where it is now), or the ground (KJ_beamT_aimLow).
+KJ_beam_fnStopAim = {
+    private ["_o", "_x0", "_y0", "_h"];
+    _o = _this select 2;
+    _x0 = _this select 0;
+    _y0 = _this select 1;
+    _h = KJ_beamT_aimLow;
+    if (!(isNull _o)) then {
+        _h = KJ_beamT_aimUp;
+        if (("AllVehicles" countType [_o]) > 0) then { _h = 1.6; _x0 = (getPos _o) select 0; _y0 = (getPos _o) select 1 }
+    };
+    [_x0, _y0, ([_x0, _y0] call KJ_beam_fnGround) + _h]
+};
+
+// [kaiju, mouth, breath direction, aim] call KJ_beam_fnSpineFx : what goes on every frame while the spine
+// breath burns (fire.sqs, its dwell and sweep): the beam's loop and tremor, the particle glow, and every
+// KJ_beamT_fxTick the burn along the line (KJ_beam_fnBurn), a small flare a few metres ahead of the mouth
+// (the open mouth stays in sight), and where it lands its glow, sparks, steam, the light (KJ_bsHit) and
+// the line it burns into the ground. Its clocks are the KJ_bs* globals fire.sqs sets.
+KJ_beam_fnSpineFx = {
+    private ["_k", "_c", "_d", "_a", "_g", "_f", "_h"];
+    _k = _this select 0;
+    _c = _this select 1;
+    _d = _this select 2;
+    _a = _this select 3;
+    _h = KJ_bsHgt;
+    if (time >= KJ_bsLoopAt) then { KJ_bsLoopAt = time + KJ_beamT_loopSnd; KJ_beamSnd = KJ_beamSnd + [["KJ_BeamLoop", time]]; [_k, "KJ_BeamLoop", "", 7, 0.6] exec "kj\roar\snd.sqs" };
+    if (time >= KJ_bsShakeAt) then { KJ_bsShakeAt = time + 0.9; [getPos _k, KJ_beamT_shake select 3, 1.1, 1.5 * _h, 14 * _h, 0] call KJ_fnShake };
+    if (time >= KJ_bsHaloAt) then {
+        // the aim's speed since the last puff of glow (the glow moves with the sweep)
+        _g = [0, 0, 0];
+        if ((count KJ_bsAimPrev) == 4) then { _f = time - (KJ_bsAimPrev select 3); if (_f > 0.01) then { _g = [((_a select 0) - (KJ_bsAimPrev select 0)) / _f, ((_a select 1) - (KJ_bsAimPrev select 1)) / _f, ((_a select 2) - (KJ_bsAimPrev select 2)) / _f] } };
+        KJ_bsAimPrev = [_a select 0, _a select 1, _a select 2, time];
+        KJ_bsHaloAt = time + KJ_beamT_haloTick;
+        [_c, _a, 0, 1, _g] call KJ_beam_fnHalo
+    };
+    if (time >= KJ_bsTick) then {
+        KJ_bsTick = time + KJ_beamT_fxTick;
+        [_c, KJ_beamDir, KJ_beamLen, true] call KJ_beam_fnBurn;
+        _g = (KJ_beamT_mouthFire select 0) * (0.85 + random 0.3);
+        _f = KJ_beamT_mouthFire select 1;
+        [[(_c select 0) + (_d select 0) * _f, (_c select 1) + (_d select 1) * _f, (_c select 2) + (_d select 2) * _f], _g, _g * 0.7, 0.22, KJ_beamC_fire, 0.9] call KJ_beam_fnGlow;
+        [_c, 2, 2, 6, 3] call KJ_beam_fnSparks;
+        [_a, (9 + random 5) * KJ_beamT_burnRadius / 10, 5 * KJ_beamT_burnRadius / 10, 0.25, KJ_beamC_impact, 1] call KJ_beam_fnGlow;
+        [_a, 5, 1.5, 9, 7] call KJ_beam_fnSparks;
+        [_a, 3, 12, 4, 0.15, 0.5, 5] call KJ_beam_fnPuff;
+        if (!(isNull KJ_bsHit)) then { KJ_bsHit setPosASL [_a select 0, _a select 1, (_a select 2) + 3] };
+        [[_a select 0, _a select 1], 0.4, "trail"] call KJ_beam_fnIgnite
+    };
+};
+
+// [kaiju, aim [x, y, z above sea level]] call KJ_beam_fnAim : the head drives the breath. With the
+// engine's aim layer (kjVersion 4) his head, neck and upper body turn to the aim; else, when his moves
+// class has the ANIM lane's hold clips (GarBeamHoldL / C / R, 18 degrees each way, leaning in), the one
+// nearest the aim is played and the moves blend over 2 s; else nothing (the breath still leaves from the
+// real mouth).
+// KJ_beamAimLog: [[time, how, yaw, pitch], ...] each change of how.
+KJ_beam_fnAim = {
+    private ["_k", "_a", "_c", "_dx", "_dy", "_dz", "_yaw", "_pit", "_how", "_mv", "_h", "_mo", "_m", "_d", "_ey", "_ep", "_ag", "_cy", "_cp"];
+    _k = _this select 0;
+    _a = _this select 1;
+    _c = getPosASL _k;
+    _dx = (_a select 0) - (_c select 0);
+    _dy = (_a select 1) - (_c select 1);
+    _h = KJ_beamT_aimFrom;
+    _dz = (_a select 2) - ((_c select 2) + _h);
+    // where the aim lies from his body: off his facing (+ = to his right) and up or down
+    _yaw = [getDir _k, _dx atan2 _dy] call KJ_beam_fnTurn;
+    _pit = _dz atan2 (sqrt (_dx * _dx + _dy * _dy));
+    _how = "none";
+    if (KJ_beamAimNative) then {
+        _how = "layer";
+        // the aim layer turns the head over the clip's own pose, so it is steered by what is still
+        // wrong: the angle between the mouth's own line now and the line from the mouth to the aim is
+        // added to where the layer is now (kjAimGet), every KJ_beamT_aimStep seconds, eased
+        if (time >= KJ_beamAimNext) then {
+            KJ_beamAimNext = time + KJ_beamT_aimStep;
+            _mo = _k call KJ_beam_fnMouth;
+            _m = _mo select 0;
+            _d = _mo select 1;
+            _dx = (_a select 0) - (_m select 0);
+            _dy = (_a select 1) - (_m select 1);
+            _dz = (_a select 2) - (_m select 2);
+            _ey = [(_d select 0) atan2 (_d select 1), _dx atan2 _dy] call KJ_beam_fnTurn;
+            _ep = (_dz atan2 (sqrt (_dx * _dx + _dy * _dy))) - ((_d select 2) atan2 (sqrt (((_d select 0) ^ 2) + ((_d select 1) ^ 2))));
+            _ag = call compile "kjAimGet _k";
+            _cy = 0;
+            _cp = 0;
+            if ((count _ag) >= 2) then { _cy = _ag select 0; _cp = _ag select 1 };
+            _cy = _cy + _ey;
+            _cp = _cp + _ep;
+            if (_cy > (KJ_beamT_aimMax select 0)) then { _cy = KJ_beamT_aimMax select 0 };
+            if (_cy < (0 - (KJ_beamT_aimMax select 0))) then { _cy = 0 - (KJ_beamT_aimMax select 0) };
+            if (_cp > (KJ_beamT_aimMax select 1)) then { _cp = KJ_beamT_aimMax select 1 };
+            if (_cp < (0 - (KJ_beamT_aimMax select 1))) then { _cp = 0 - (KJ_beamT_aimMax select 1) };
+            call compile format ["kjAim [_k, %1, %2, %3]", _cy, _cp, KJ_beamT_aimEase];
+            KJ_beamAimCmd = [_cy, _cp, _ey, _ep]
+        }
+    } else {
+        if ((count KJ_beamHolds) == 3) then {
+            _how = "clips";
+            _mv = KJ_beamHolds select 1;
+            if (_yaw < (0 - (KJ_beamT_holdSide))) then { _mv = KJ_beamHolds select 0 };
+            if (_yaw > KJ_beamT_holdSide) then { _mv = KJ_beamHolds select 2 };
+            // (a hold clip lasts one 2.4 s cycle and playMove queues first in, first out: queue one
+            // cycle at a time, again as it runs out, or the next one at once when the aim changes side)
+            if ((_mv != KJ_beamHoldNow) or (time >= KJ_beamHoldAt)) then { KJ_beamHoldNow = _mv; KJ_beamHoldAt = time + KJ_beamT_holdCycle; _k playMove _mv }
+        }
+    };
+    if ((count KJ_beamAimLog) == 0) then { KJ_beamAimLog = [[time, _how, _yaw, _pit]] } else { if (((KJ_beamAimLog select ((count KJ_beamAimLog) - 1)) select 1) != _how) then { KJ_beamAimLog = KJ_beamAimLog + [[time, _how, _yaw, _pit]] } };
+    KJ_beamAimNow = [_yaw, _pit];
 };
 
 KJ_beamFnsLoaded = true;

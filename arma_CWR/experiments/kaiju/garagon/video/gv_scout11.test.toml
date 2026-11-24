@@ -1,0 +1,8 @@
+# [garagon] Candidate stills for the v2 review clip (video lane experiment). Written by gen_gvscout.py.
+# Run it through garagon/video/run-gvid.ps1 -Name gv_scout11. Needs the mount tmp/@udgaragon.
+tags = ["kaiju", "experiment", "video", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1020
+assert_timeout = 600
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080", "--mods-dir", "..", "--mod", "@udgaragon"]

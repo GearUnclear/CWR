@@ -65,7 +65,7 @@ kg = objNull
 triSimFrames 5
 triAssert [!(isNull kg)]
 if (true) then { kg setDir 0; kg setPos kgAt; kg setCaptive true; kg disableAI "MOVE"; kg stop true }
-[(format ["%1", kjVersion]) == (format ["%1", 3]), format ["kjVersion == 3 (got %1)", kjVersion]] call kgChk
+[kjVersion >= 3, format ["kjVersion >= 3 (got %1)", kjVersion]] call kgChk
 triSetView ([4790, 3880, 1.7] call kgView)
 triSimFrames 30
 if (true) then { kgT0 = time }

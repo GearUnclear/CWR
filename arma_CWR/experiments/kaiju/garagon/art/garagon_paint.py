@@ -258,19 +258,23 @@ def bake_pass(obj, mats, sizes, what, log, scale=1.0, samples=1):
 # ---------------------------------------------------------------------------------------------------
 # paint recipes (sRGB values written straight to the sheet)
 # ---------------------------------------------------------------------------------------------------
-HIDE_DARK = srgb((0.12, 0.11, 0.125))
-HIDE_MID = srgb((0.30, 0.28, 0.315))
-HIDE_HI = srgb((0.50, 0.48, 0.50))
-HIDE_BROWN = srgb((0.38, 0.29, 0.22))
-CREVICE = srgb((0.06, 0.05, 0.055))
-SAND = srgb((0.63, 0.58, 0.48))
-SAND_HI = srgb((0.76, 0.72, 0.62))
-SAND_DARK = srgb((0.34, 0.30, 0.24))
+# round 4: charcoal-brown hide (red over green over blue, as the sheet samples: about 0.40 0.345 0.33
+# in its studio light), warm rust speckle; round 3 was grey-lavender (blue over red) and read blue at dusk
+HIDE_DARK = srgb((0.115, 0.094, 0.084))
+HIDE_MID = srgb((0.27, 0.243, 0.234))
+HIDE_HI = srgb((0.45, 0.41, 0.39))
+HIDE_BROWN = srgb((0.43, 0.295, 0.19))
+HIDE_SPECK = srgb((0.56, 0.38, 0.22))
+CREVICE = srgb((0.058, 0.046, 0.04))
+SAND = srgb((0.65, 0.545, 0.42))
+SAND_HI = srgb((0.82, 0.71, 0.55))
+SAND_DARK = srgb((0.38, 0.29, 0.20))
 MOUTH = srgb((0.58, 0.22, 0.22))
 MOUTH_DARK = srgb((0.24, 0.07, 0.08))
-IVORY = srgb((0.88, 0.83, 0.70))
-STONE = srgb((0.80, 0.74, 0.61))
-STONE_DARK = srgb((0.34, 0.29, 0.23))
+IVORY = srgb((0.88, 0.82, 0.68))
+IVORY_BASE = srgb((0.55, 0.45, 0.33))
+STONE = srgb((0.80, 0.72, 0.61))
+STONE_DARK = srgb((0.40, 0.34, 0.27))
 EYE_WHITE = srgb((0.78, 0.74, 0.64))
 LID = srgb((0.16, 0.145, 0.16))
 PUPIL = srgb((0.06, 0.05, 0.04))
@@ -308,7 +312,11 @@ def paint_hide(P, N, ao):
     col = mix(HIDE_DARK, HIDE_MID, np.clip(v * 1.5, 0, 1))
     col = mix(col, HIDE_HI, np.clip((dome - 0.55) * 1.6 * (0.6 + 0.4 * cid), 0, 1) * 0.55)
     brown = gsdf.smoothstep(0.1, 0.5, NOISE.value(P / 0.55 + 3.0) + 0.4 * blotch)
-    col = mix(col, HIDE_BROWN, brown * 0.7 * (0.4 + 0.6 * dome))
+    col = mix(col, HIDE_BROWN, brown * 0.28 * (0.4 + 0.6 * dome))
+    # warm speckle: small rust flecks on the pebble tops (the sheet's brown-orange grit)
+    s1, s2, sid = gsdf.cellular(P, 0.16, seed=29)
+    speck = gsdf.smoothstep(0.62, 0.9, sid) * (1.0 - gsdf.smoothstep(0.05, 0.11, s1))
+    col = mix(col, HIDE_SPECK, speck * (0.22 + 0.32 * dome))
     col = col * relief[:, None]
     col = mix(col, CREVICE, np.maximum(crev * 0.6, big_crev * 0.4))
     # earth on the feet
@@ -334,30 +342,39 @@ def paint_belly(P, N, ao):
 
 
 def paint_bone(P, N, ao, sub):
+    # round 4: bone, not crackle glaze. Ivory (tusks, claws, teeth): fine lengthwise grain, a few pits,
+    # browner and darker toward the root (low AO there). Stone-bone (brows, cheek spikes, horn): broad
+    # facet tones, sandy speckle, no crack lines.
     grain = NOISE.value(P / np.array([0.5, 0.5, 0.08]))
-    f1, f2, cid = gsdf.cellular(P, 0.38, seed=11)
-    crack = 1.0 - gsdf.smoothstep(0.0, 0.06, f2 - f1)
-    base = np.where(sub[:, None] == 1, IVORY, STONE)
-    col = base * (0.86 + 0.12 * grain[:, None] + 0.08 * (cid[:, None] - 0.5))
-    stone = (sub == 2).astype(np.float32)
-    col = mix(col, STONE_DARK, crack * (0.25 + 0.5 * stone))
+    fine = NOISE.value(P / 0.04)
+    f1, f2, cid = gsdf.cellular(P, 0.55, seed=11)
+    p1, p2, pid = gsdf.cellular(P, 0.09, seed=13)
+    pits = gsdf.smoothstep(0.75, 0.95, pid) * (1.0 - gsdf.smoothstep(0.02, 0.05, p1))
+    ivory = (sub == 1)
+    base = np.where(ivory[:, None], IVORY, STONE)
+    col = base * (0.88 + 0.08 * grain[:, None] + 0.04 * fine[:, None] + np.where(ivory, 0.03, 0.12)[:, None] * (cid[:, None] - 0.5))
+    root = 1.0 - gsdf.smoothstep(0.3, 0.75, ao)
+    col = mix(col, IVORY_BASE, root * 0.55)
+    col = mix(col, STONE_DARK, pits * np.where(ivory, 0.25, 0.4))
     return col
 
 
 def paint_fin(P, N, ao):
-    # pale quarry stone: broad facets of slightly different tone, granular speckle, a few dark cracks,
-    # and the stone darkening and browning toward the hide it grows from (low AO there)
-    f1, f2, cid = gsdf.cellular(P, 1.6, seed=17)
-    crack = 1.0 - gsdf.smoothstep(0.0, 0.035, f2 - f1)
-    crack *= gsdf.smoothstep(0.1, 0.5, NOISE.value(P / 1.1 + 4.0) + 0.3)
+    # round 4: pale quarry stone, no crack network (round 3's read as crackle glaze). Broad tone
+    # patches, faint bedding strata, granular speckle, a few pits; the facet shading itself comes from the
+    # faceted geometry. The stone browns toward the hide it grows from (low AO there).
+    f1, f2, cid = gsdf.cellular(P, 1.4, seed=17)
+    strata = NOISE.value(P / np.array([2.5, 2.5, 0.35]) + 2.0)
     g1, g2, gid = gsdf.cellular(P, 0.12, seed=19)
-    speck = gsdf.smoothstep(0.55, 0.95, gid)
+    speck = gsdf.smoothstep(0.6, 0.95, gid)
+    p1, p2, pid = gsdf.cellular(P, 0.3, seed=21)
+    pits = gsdf.smoothstep(0.8, 0.97, pid) * (1.0 - gsdf.smoothstep(0.03, 0.08, p1))
     grain = NOISE.value(P / 0.05)
-    facet = 0.80 + 0.18 * cid + 0.06 * grain
+    facet = 0.82 + 0.14 * cid + 0.05 * grain + 0.06 * (strata - 0.5)
     col = STONE[None, :] * facet[:, None]
-    col = mix(col, STONE_DARK, speck * 0.35 + crack * 0.7)
+    col = mix(col, STONE_DARK, speck * 0.32 + pits * 0.55)
     base = 1.0 - gsdf.smoothstep(0.35, 0.8, ao)
-    col = mix(col, HIDE_BROWN * 0.8, base * 0.6)
+    col = mix(col, HIDE_BROWN * 0.8, base * 0.55)
     return np.clip(col, 0, 1)
 
 

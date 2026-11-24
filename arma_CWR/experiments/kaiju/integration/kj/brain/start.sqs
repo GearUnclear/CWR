@@ -101,6 +101,10 @@ KJB_has = { KJB_clone switchMove _this; (getMove KJB_clone) == _this }
 ? "DedBeamLower" call KJB_has : KJB_mLower = "DedBeamLower"
 ; [garagon] the tail sweep, on a creature whose moves class has it
 ? "GarTailSweep" call KJB_has : KJB_mTail = "GarTailSweep"
+; [garagon] the beat before the breath (plant, roar, head sweep, chest heave), on a creature whose moves class has it
+? KJB_BEAT_MOVE call KJB_has : KJB_mBeat = KJB_BEAT_MOVE
+; [garagon] the roar after the breath, out of the beam hold with no lower first (gar_moves_extra.hpp)
+? "GarRoarEnd" call KJB_has : KJB_mRoarEnd = "GarRoarEnd"
 deleteVehicle KJB_clone
 #moved
 ? KJB_mTurnR == "" : KJB_mTurnL = ""
@@ -139,6 +143,33 @@ KJB_walkSpeed = KJB_stride / KJB_strideSecs
 ? not (isNil "KJ_animSwatSecs") : KJB_swatSecs = KJ_animSwatSecs + 0.5
 ; [garagon] and the tail sweep, when the creature has the move, a tail path and the crush feature's tail.sqs
 ? not (isNil "KJ_animTailSecs") : KJB_tailSecs = KJ_animTailSecs + 0.5
+
+; ---- [garagon] the wide stance (creature data: how far out to the side the walk puts his feet)
+KJB_stanceHalf = 0
+? not (isNil "KJ_animWalkFalls") : { if ((abs ((_x select 2) select 0)) > KJB_stanceHalf) then { KJB_stanceHalf = abs ((_x select 2) select 0) } } forEach KJ_animWalkFalls
+KJB_wide = false
+? (KJB_stanceHalf / KJB_H) >= KJB_WIDE_AT : KJB_wide = true
+? KJB_WIDE_STEER == "off" : KJB_wide = false
+? KJB_WIDE_STEER == "on" : KJB_wide = true
+
+; ---- [garagon] the beat before the breath: on for the spine breath (kjBreath "spine") or a creature with the beat clip
+KJB_beatOn = (KJ_breath == "spine") or (KJB_mBeat != "")
+? (format ["%1", KJB_BEAT]) == "true" : KJB_beatOn = true
+? (format ["%1", KJB_BEAT]) == "false" : KJB_beatOn = false
+; how long the beat plays and when in it the roar is heard: the beat clip's own entry in the timing table
+; (KJ_animClips: its length, and its roar_start event against the roar clip's), else the roar clip's
+KJB_beatSecs = KJB_ROAR_SECS
+? not (isNil "KJ_animRoarSecs") : KJB_beatSecs = KJ_animRoarSecs
+KJB_beatRoar = 0
+_bm = KJB_mBeat
+? (_bm != "") and (not (isNil "KJ_animClips")) : { if ((_x select 0) == _bm) then { KJB_beatSecs = _x select 1; { if ((_x select 0) == "roar_start") then { KJB_beatRoar = _x select 1 } } forEach (_x select 4) } } forEach KJ_animClips
+; (the anim lane's own names for it, when the shared clip list does not carry it)
+? (_bm != "") and (not (isNil "KJ_animGarBeatSecs")) : KJB_beatSecs = KJ_animGarBeatSecs
+? (_bm != "") and (not (isNil "KJ_animGarBeat")) : { if ((_x select 0) == "roar_start") then { KJB_beatRoar = _x select 1 } } forEach KJ_animGarBeat
+; the roar sound is set to the roar clip's mouth opening: in the beat it is heard that much later
+? (KJB_beatRoar > 0) and (not (isNil "KJ_animRoarStart")) : KJB_beatRoar = KJB_beatRoar - KJ_animRoarStart
+? KJB_beatRoar < 0 : KJB_beatRoar = 0
+? KJB_wide or KJB_beatOn : ["start", format ["[garagon] wide stance %1 (feet %2 m out, %3 of his height; steer budget %4 m a planted foot), beat %5 (clip %6, %7 s, roar heard %8 s in)", KJB_wide, KJB_stanceHalf, KJB_stanceHalf / KJB_H, KJB_STEER_SLIDE, KJB_beatOn, KJB_mBeat, KJB_beatSecs, KJB_beatRoar]] call KJB_fnLog
 
 ; ---- the ground probe (dry land or sea)
 KJB_probe = "HeliHEmpty" createVehicle [60, 60, 0]

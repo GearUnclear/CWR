@@ -1,4 +1,4 @@
-﻿"""Garagon, the Quarry Demon: the whole model from nothing (Blender 4.3, headless).
+"""Garagon, the Quarry Demon: the whole model from nothing (Blender 4.3, headless).
 
   blender --background --factory-startup --python build_garagon.py -- --out <dir>
           [--step 0.2] [--tris 12000] [--paint 0|1] [--texscale 1.0] [--render blockout|day|none]
@@ -278,9 +278,9 @@ mesh.materials.append(mat)
 # ---------------------------------------------------------------------------------------------------
 PIV = D.pivots()
 height = float(V[:, 2].max())
-crown = G.trace_many(np.array([[0.0, -9.4, 46.0]]), np.array([[0.0, 0.0, -1.0]]), 12.0)[0]
+crown = G.trace_many(np.array([D.PH((0.0, -9.4, 46.0))]), np.array([[0.0, 0.0, -1.0]]), 12.0)[0]
 throat_hit = G.trace_many(np.array([D.P((0.0, -20.0, 26.9))]), np.array([[0.0, 1.0, 0.0]]), 18.0)[0]
-mouth_pt = np.array(D.P((0.0, -14.6, 32.3)))
+mouth_pt = np.array(D.PH((0.0, -14.6, 32.3)))
 pts = {"mouth": mouth_pt, "furnace": mouth_pt, "throat": throat_hit + np.array([0.0, 0.35, 0.0]), "head_top": crown}
 for s_, sign in (("l", 1.0), ("r", -1.0)):
     side = "l" if sign > 0 else "p"

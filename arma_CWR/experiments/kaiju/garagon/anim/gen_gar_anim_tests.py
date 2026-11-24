@@ -74,10 +74,69 @@ def tail_sweep_lines(timing):
     return L
 
 
+def beat_lines(timing):
+    """GarBeat (fix round) from the idle, photographed at its beats; then GarBeat chained straight into
+    DedBeamRise; then the aim holds left, centre and right, each kept by queued cycles; then the lower."""
+    by = {c["move"]: c for c in timing["clips"]}
+    if "GarBeat" not in by:
+        return []
+    b, r, hold, low = by["GarBeat"], by["DedBeamRise"], by["DedBeamHold"], by["DedBeamLower"]
+    h = timing["height_m"]
+    ev = {e["name"]: e["t"] for e in b["events"]}
+    front34 = [150, 2.1 * h, 0.2 * h, 0.47 * h]
+    ahead = [180, 2.3 * h, 0.3 * h, 0.62 * h]            # he faces south: bearing 180 is dead ahead of him
+    side = [95, 2.2 * h, 0.06 * h, 0.46 * h]
+    L = ["// ---- GarBeat (%.1f s): plant, roar, head sweep left to right, chest heave" % b["secs"],
+         "call daHold", "triSimFrames 40",
+         'if (true) then { daT0 = time; daP0 = getPosASL ded; ded playMove "GarBeat" }',
+         'logInfo format ["DEDA play GarBeat %1 from %2", time, getMove ded]',
+         "triSimUntil { time > daT0 + 0.5 }",
+         'triAssertEq [getMove ded, "garbeat"]']
+    for i, (name, label, view) in enumerate((("planted", "planted", front34), ("roar_full", "roar", front34),
+                                             ("look_left", "look_left", ahead), ("look_right", "look_right", ahead),
+                                             ("heave", "heave_side", side))):
+        L.append("triSimUntil { time > daT0 + %.2f }" % ev[name])
+        T.shot(L, "beat_%d_%s" % (i + 1, label), view)
+    L.append("triSimUntil { time > daT0 + %.2f }" % (b["secs"] + 1.8))
+    L.append('logInfo format ["DEDA after GarBeat %1 %2 moved %3", time, getMove ded, (getPosASL ded) distance daP0]')
+    L.append('triAssertEq [getMove ded, "dedidle"]')
+    # chained: the beat runs straight on into the rise (the move graph has the edge), then the aim holds
+    L += ["// ---- GarBeat then DedBeamRise, then the aim holds (GarBeamHoldL / C / R, queued cycles)",
+          "call daHold", "triSimFrames 40",
+          'if (true) then { daT0 = time; ded playMove "GarBeat"; ded playMove "DedBeamRise" }',
+          "triSimUntil { time > daT0 + %.2f }" % (b["secs"] + 1.2),
+          'logInfo format ["DEDA beat then %1 at %2", getMove ded, time]',
+          'triAssertEq [getMove ded, "dedbeamrise"]',
+          "triSimUntil { time > daT0 + %.2f }" % (b["secs"] + r["secs"] + 1.5),
+          'triAssertEq [getMove ded, "dedbeamhold"]']
+    T.shot(L, "aim_1_centre", ahead)
+    # one queued cycle at a time (a playMove queue is first in, first out): wait for the move to come up,
+    # let the 2 s aim blend finish, photograph, queue one more cycle so he stays, then the next aim
+    for i, (mv, label) in enumerate((("GarBeamHoldL", "left"), ("GarBeamHoldC", "centre_again"), ("GarBeamHoldR", "right"))):
+        L.append('if (true) then { daT1 = time; ded playMove "%s" }' % mv)
+        L.append('triSimUntil { (getMove ded == "%s") or (time > daT1 + %.1f) }' % (mv.lower(), 2.0 * hold["secs"] + 1.0))
+        L.append('logInfo format ["DEDA aim %s came up after %%1 s: %%2", time - daT1, getMove ded]' % mv)
+        L.append('triAssertEq [getMove ded, "%s"]' % mv.lower())
+        L.append('if (true) then { daT1 = time; ded playMove "%s" }' % mv)
+        L.append("triSimUntil { time > daT1 + 2.1 }")
+        T.shot(L, "aim_%d_%s" % (i + 2, label), ahead)
+        if mv == "GarBeamHoldR":
+            T.shot(L, "aim_%d_%s_side" % (i + 3, label), front34)
+    # left alone he falls back to the centre hold (DedBeamActions), then the lower takes him home
+    L.append('if (true) then { daT1 = time }')
+    L.append('triSimUntil { (getMove ded == "dedbeamhold") or (time > daT1 + %.1f) }' % (3.0 * hold["secs"] + 2.0))
+    L.append('logInfo format ["DEDA aim fallback after %1 s: %2", time - daT1, getMove ded]')
+    L.append('triAssertEq [getMove ded, "dedbeamhold"]')
+    L.append('if (true) then { daT1 = time; ded playMove "DedBeamLower" }')
+    L.append("triSimUntil { time > daT1 + %.2f }" % (low["secs"] + 2.5))
+    L.append('triAssertEq [getMove ded, "dedidle"]')
+    return L
+
+
 def clips_test(timing):
     L = T.clips_test(timing)
     at = next(i for i, ln in enumerate(L) if ln.startswith("// ---- death"))
-    L = L[:at] + tail_sweep_lines(timing) + L[at:]
+    L = L[:at] + tail_sweep_lines(timing) + beat_lines(timing) + L[at:]
     return garagonize(L, "Garagon clips: every move played on the creature and photographed at its key moments")
 
 

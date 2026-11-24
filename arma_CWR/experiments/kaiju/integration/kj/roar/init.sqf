@@ -56,6 +56,22 @@ if (isNil "KJR_ROAR_SHAKE") then { KJR_ROAR_SHAKE = 0.55 };  // the roar shakes 
 if (isNil "KJR_ROAR_SHAKE_R") then { KJR_ROAR_SHAKE_R = 12 };// and not at all past this
 if (isNil "KJR_ROAR_SHAKE_T") then { KJR_ROAR_SHAKE_T = 5 }; // s
 if (isNil "KJR_STOMP_SCALE") then { KJR_STOMP_SCALE = 1.6 }; // a stomp against a walking step
+// ---- [garagon] the thud footfall: one low burst of dust at the foot, gone before the next footfall,
+// ---- and one short heavy jolt of the camera, instead of the rolling ring and the long tremor.
+// ---- "auto": the creature addon's kjStepStyle ("thud" or "ring") when it has one, else "thud" for a
+// ---- wide-stance creature (its walk puts a foot KJR_THUD_WIDE of its height or more out to the
+// ---- side: Garagon 0.25; Dedushka 0.17 and the Hound 0.20 keep the ring). A mission may force it.
+if (isNil "KJR_STEP_STYLE") then { KJR_STEP_STYLE = "auto" };
+if (isNil "KJR_THUD_WIDE") then { KJR_THUD_WIDE = 0.22 };
+if (isNil "KJR_THUD_N") then { KJR_THUD_N = 16 };           // puffs in the ring of the burst
+if (isNil "KJR_THUD_UP") then { KJR_THUD_UP = 5 };           // and puffs kicked up from under the sole
+if (isNil "KJR_THUD_LIFE") then { KJR_THUD_LIFE = 1.5 };     // s a puff lives (plus up to 0.6): gone before the next footfall (2.9 s)
+if (isNil "KJR_THUD_SIZE") then { KJR_THUD_SIZE = 0.2 };     // the largest a puff grows, in heights (Garagon: 8 m)
+if (isNil "KJR_THUD_OUT") then { KJR_THUD_OUT = 0.25 };      // how fast the dust is thrown out, in heights a second (dragged to a stop)
+if (isNil "KJR_THUD_ALPHA") then { KJR_THUD_ALPHA = 0.7 };   // how thick it is at its thickest
+if (isNil "KJR_THUD_SHAKE") then { KJR_THUD_SHAKE = 0.9 };   // the jolt's strength inside KJR_SHAKE_FULL (falls to nothing at KJR_SHAKE_R)
+if (isNil "KJR_THUD_T") then { KJR_THUD_T = 0.45 };          // s the jolt lasts
+if (isNil "KJR_THUD_HZ") then { KJR_THUD_HZ = 4 };           // and its rate: low and heavy, a thud, not a buzz
 
 // ---- presence without sight ----------------------------------------------------
 if (isNil "KJR_TICK") then { KJR_TICK = 1 };                 // s between presence passes
@@ -101,11 +117,56 @@ if (isNil "KJ_coreReady") then { call compile preprocessFile "kj\init.sqf" };
 
 // [kaiju] call KJR_fnSize : reads his height once.
 KJR_fnSize = {
-    private ["_h"];
+    private ["_h", "_w", "_say"];
     if (!(isNil "KJ_height")) then { KJR_H = KJ_height };
     _h = (typeOf (_this select 0)) GetVehicleParam "kjHeight";
     if (!(isNil "_h")) then { KJR_H = call _h };
+    // [garagon] the footfall's style (KJR_STEP_STYLE): the addon's word, else the width of the walk's stance
+    KJR_thud = false;
+    if (KJR_STEP_STYLE == "thud") then { KJR_thud = true };
+    if (KJR_STEP_STYLE == "auto") then {
+        _h = format ["%1", (typeOf (_this select 0)) GetVehicleParam "kjStepStyle"];
+        if (_h == "thud") then { KJR_thud = true } else {
+            if ((_h != "ring") and (!(isNil "KJ_animWalkFalls"))) then {
+                _w = 0;
+                { if ((abs ((_x select 2) select 0)) > _w) then { _w = abs ((_x select 2) select 0) } } forEach KJ_animWalkFalls;
+                if ((_w / KJR_H) >= KJR_THUD_WIDE) then { KJR_thud = true }
+            }
+        }
+    };
+    _say = "ring";
+    if (KJR_thud) then { _say = "thud" };
+    logInfo format ["KJROAR size: height %1 m, footfall %2", KJR_H, _say];
     KJR_sized = true
+};
+
+// [garagon] [[x, y], radius, strength] call KJR_fnDustBurst : the thud footfall's dust. One low burst
+// at the edge of the foot, thrown out along the ground and dragged to a stop, thinning fast: gone
+// before the next foot lands, so the legs and feet show between footfalls. Returns the puffs made.
+KJR_fnDustBurst = {
+    private ["_c", "_r", "_s", "_n", "_i", "_a", "_v", "_g", "_sz", "_al"];
+    _c = _this select 0;
+    _r = _this select 1;
+    _s = _this select 2;
+    _n = KJR_THUD_N;
+    _sz = KJR_THUD_SIZE * KJR_H * _s;
+    _al = KJR_THUD_ALPHA;
+    _i = 0;
+    while { _i < _n } do {
+        _a = (360 / _n) * _i + random 14;
+        _v = KJR_THUD_OUT * KJR_H * (0.6 + random 0.5) * _s;
+        _g = 0.5 + random 0.08;
+        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.6, [(_c select 0) + _r * sin _a, (_c select 1) + _r * cos _a, 0.6], [_v * sin _a, _v * cos _a, 0.6 + random 0.8], 0, 1.3, 1, 1.2, [0.4 * _sz, 0.85 * _sz, _sz], [[_g, _g * 0.93, _g * 0.8, 0.2 * _al], [_g, _g * 0.93, _g * 0.8, _al], [_g, _g * 0.93, _g * 0.8, 0.3 * _al], [_g, _g * 0.93, _g * 0.8, 0]], [0], 0.4, 0.2, "", "", ""];
+        _i = _i + 1
+    };
+    // the puff kicked up from under the sole: a short lift, no column that hangs
+    _i = 0;
+    while { _i < KJR_THUD_UP } do {
+        _a = random 360;
+        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.4, [(_c select 0) + 0.5 * _r * sin _a, (_c select 1) + 0.5 * _r * cos _a, 1], [1.5 * sin _a, 1.5 * cos _a, 2.5 + random 1.5], 0, 1.3, 1, 0.8, [0.4 * _sz, 0.75 * _sz, 0.9 * _sz], [[_g, _g * 0.93, _g * 0.8, 0.2 * _al], [_g, _g * 0.93, _g * 0.8, 0.8 * _al], [_g, _g * 0.93, _g * 0.8, 0.25 * _al], [_g, _g * 0.93, _g * 0.8, 0]], [0], 0.4, 0.2, "", "", ""];
+        _i = _i + 1
+    };
+    _n + KJR_THUD_UP
 };
 
 // call KJR_fnEar : who is listening. The player (or the vehicle he sits in),

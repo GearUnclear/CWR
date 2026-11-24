@@ -1,4 +1,4 @@
-﻿"""Views of Garagon for judging against the concept sheet (Blender 4.3, headless; called by
+"""Views of Garagon for judging against the concept sheet (Blender 4.3, headless; called by
 build_garagon.py or run on a saved .blend:
 
   blender -b --factory-startup garagon.blend --python render_garagon.py -- <out_dir> [engine] [views]
@@ -19,11 +19,11 @@ VIEWS = {
     "front": ((0.0, -140.0, 20.5), (0.0, 0.0, 20.5), 46.0, True, (768, 1024)),
     "side": ((140.0, 1.2, 20.5), (0.0, 1.2, 20.5), 53.0, True, (768, 1024)),
     "q3": ((30.0, -50.0, 21.0), (0.5, -2.0, 19.0), 32.0, False, (768, 1024)),
-    "head": ((9.0, -30.0, 37.0), (0.4, -11.5, 34.2), 50.0, False, (768, 768)),
+    "head": ((9.0, -28.0, 37.4), (0.4, -9.5, 34.6), 50.0, False, (768, 768)),
     "back": ((-44.0, 52.0, 14.0), (0.0, 3.0, 18.0), 32.0, False, (768, 1024)),
     "feet": ((6.0, -24.0, 1.7), (7.0, -2.0, 6.0), 22.0, False, (768, 768)),
-    "headfront": ((3.0, -38.0, 37.5), (0.0, -12.0, 35.0), 60.0, False, (768, 768)),
-    "headside": ((30.0, -12.0, 36.0), (0.0, -10.0, 34.5), 55.0, False, (768, 768)),
+    "headfront": ((3.0, -36.0, 37.5), (0.0, -10.0, 35.0), 60.0, False, (768, 768)),
+    "headside": ((30.0, -10.0, 36.0), (0.0, -8.0, 34.5), 55.0, False, (768, 768)),
     "finsback": ((-26.0, 34.0, 44.0), (0.0, 4.0, 30.0), 35.0, False, (768, 768)),
 }
 

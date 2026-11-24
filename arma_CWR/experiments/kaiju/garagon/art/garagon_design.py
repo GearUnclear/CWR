@@ -62,10 +62,13 @@ def mirror_name(n):
     return n
 
 
+HEAD_BONES = ("hlava", "ded_jaw")
+
+
 def pivots():
     out = {}
     for k, v in PIVOTS_L.items():
-        v = P(v)
+        v = PH(v) if k in HEAD_BONES else P(v)
         out[k] = np.array(v, dtype=np.float64)
         m = mirror_name(k)
         if m != k:
@@ -91,6 +94,33 @@ def lerp(a, b, t):
     return tuple(float(a[i] + t * (b[i] - a[i])) for i in range(3))
 
 
+# Round 4 (upright suit stance): the head is moved as one piece, back over the chest and a little up,
+# and shortened front to back (the snout read long). PH() applies it to a head point after P(). Every
+# head number below (head primitives, cuts, eyes, tusks, teeth, brows, cheek spikes, the mouth points)
+# goes through PH, so the head stays one piece.
+HEAD_SHIFT = (0.0, 2.2, 0.0)     # metres (x, y = back, z = up)
+HEAD_YSC = 0.90                   # front-to-back scale of the head about HEAD_PIVOT_Y
+HEAD_PIVOT_Y = -9.8
+
+
+HEAD_PITCH = 9.0                  # degrees nose down about the moved head joint (the face looked up)
+
+
+def _ph_move(p, w):
+    q = P(p)
+    y = HEAD_PIVOT_Y + (q[1] - HEAD_PIVOT_Y) * HEAD_YSC
+    return (float(q[0] + w * HEAD_SHIFT[0]), float(q[1] + w * (y - q[1] + HEAD_SHIFT[1])), float(q[2] + w * HEAD_SHIFT[2]))
+
+
+def PH(p, w=1.0):
+    """A head point (design numbers) into build space: P(), then the head move and pitch, weight w (0..1)."""
+    q = _ph_move(p, w)
+    piv = _ph_move((0.0, -6.2, 33.0), 1.0)          # the hlava joint, moved
+    a = math.radians(HEAD_PITCH * w)
+    dy, dz = q[1] - piv[1], q[2] - piv[2]
+    return (q[0], float(piv[1] + dy * math.cos(a) - dz * math.sin(a)), float(piv[2] + dy * math.sin(a) + dz * math.cos(a)))
+
+
 # ------------------------------------------------------------------------------------------------
 # the body field: smooth unions of primitives
 #   ("ell", centre, radii, euler_deg or None)   ellipsoid
@@ -104,11 +134,14 @@ BODY = [
     ("belly", ("ell", (0.0, 0.8, 18.4), (7.4, 5.8, 6.8), None), 3.0, "zebra", "C"),
     ("lowback", ("ell", (0.0, 5.0, 19.6), (6.4, 4.4, 7.0), (-24.0, 0.0, 0.0)), 3.0, "zebra", "C"),
     ("chest", ("ell", (0.0, 0.0, 24.6), (8.4, 6.2, 6.2), None), 3.0, "hrudnik", "C"),
-    ("hump", ("ell", (0.0, 1.8, 29.6), (7.8, 4.8, 5.0), (-32.0, 0.0, 0.0)), 3.0, "hrudnik", "C"),
-    ("trap", ("ell", (5.0, -0.8, 31.4), (4.4, 4.0, 3.4), (0.0, -22.0, 0.0)), 2.5, "hrudnik", "L"),
-    # ---- neck and head: the neck as wide as the head, the head low and forward
-    ("neck", ("cone", (0.0, -0.4, 29.2), (0.0, -6.0, 32.8), 7.2, 5.2), 2.5, "krk", "C"),
-    ("throat", ("cone", (0.0, -4.0, 26.4), (0.0, -9.6, 29.4), 5.2, 3.1), 2.0, "krk", "C"),
+    # round 4: the hump lower and further back (it rose behind the head and read as a 45 degree hunch);
+    # gorilla shoulders: a big trapezius mass sloping from the neck to the shoulder, broad deltoids
+    ("hump", ("ell", (0.0, 3.2, 27.6), (7.8, 4.8, 5.0), (-22.0, 0.0, 0.0)), 3.0, "hrudnik", "C"),
+    ("trap", ("ell", (5.6, 0.4, 30.4), (5.0, 4.6, 3.6), (0.0, -26.0, 0.0)), 2.5, "hrudnik", "L"),
+    # ---- neck and head: a thick neck as wide as the head but low at the back, so the head sits on top
+    ("neck", ("ell", (0.0, -1.5, 30.0), (7.2, 5.2, 4.0), None), 2.5, "krk", "C"),
+    ("neckhead", ("cone", (0.0, -3.0, 31.4), (0.0, -5.6, 33.2), 5.0, 3.6), 2.0, "krk", "C"),
+    ("throat", ("cone", (0.0, -4.0, 26.4), (0.0, -7.6, 29.4), 5.2, 3.3), 2.0, "krk", "C"),
     ("cranium", ("ell", (0.0, -9.8, 35.6), (4.3, 3.9, 3.1), None), 1.6, "hlava", "C"),
     ("browshelf", ("ell", (0.0, -12.5, 36.7), (3.9, 1.3, 0.95), None), 0.7, "hlava", "C"),
     ("nose", ("ell", (0.0, -14.4, 34.7), (2.0, 1.3, 1.15), None), 0.7, "hlava", "C"),
@@ -119,7 +152,7 @@ BODY = [
     ("jaw", ("ell", (0.0, -11.0, 30.5), (4.6, 4.6, 1.9), (17.0, 0.0, 0.0)), 1.0, "ded_jaw", "C"),
     ("chin", ("ell", (0.0, -13.6, 29.5), (2.9, 1.9, 1.4), (17.0, 0.0, 0.0)), 0.8, "ded_jaw", "C"),
     # ---- arms (left; mirrored): high round shoulders, huge forearms, hands forward at hip height
-    ("deltoid", ("ell", (9.2, -1.8, 28.4), (4.0, 4.1, 3.8), None), 2.5, "lbiceps", "L"),
+    ("deltoid", ("ell", (9.6, -1.6, 28.2), (4.4, 4.4, 4.1), None), 2.5, "lbiceps", "L"),
     ("upperarm", ("cone", J["lbiceps"], J["lloket"], 3.0, 2.8), 1.5, "lbiceps", "L"),
     ("forearm", ("cone", J["lloket"], J["lruka"], 3.4, 2.6), 1.5, "lloket", "L"),
     ("forebulge", ("ell", lerp(J["lloket"], J["lruka"], 0.35), (3.9, 3.6, 4.4), (42.0, 0.0, -12.0)), 1.6, "lloket", "L"),
@@ -172,12 +205,28 @@ BELLY_GROOVE = (1.7, 0.09)                  # (spacing m, depth m)
 
 # paint volumes (ellipsoids): a surface point inside is that region, softened over `soft` metres
 PAINT = {
-    "belly": [((0.0, -2.6, 18.2), (6.0, 6.4, 9.4), None, 1.4),
-              ((0.0, -5.0, 25.4), (5.4, 5.6, 4.4), None, 1.3),
-              ((0.0, -8.6, 28.2), (3.9, 4.2, 2.4), None, 0.9),
-              ((0.0, -11.6, 28.9), (3.2, 3.6, 1.6), (17.0, 0.0, 0.0), 0.6)],
+    # (centre, radii, rotation, soft m, head weight: how far the volume follows the head move)
+    # round 4: wider and down to the groin, so the tan belly reads from the throat to the groin
+    "belly": [((0.0, -2.6, 17.4), (6.6, 6.4, 9.0), None, 1.4, 0.0),
+              ((0.0, -2.0, 10.6), (4.4, 6.4, 3.2), None, 1.0, 0.0),
+              ((0.0, -5.0, 25.4), (6.0, 5.6, 4.6), None, 1.3, 0.0),
+              ((0.0, -8.6, 28.2), (4.2, 4.2, 2.6), None, 0.9, 0.6),
+              ((0.0, -11.6, 28.9), (3.2, 3.6, 1.6), (17.0, 0.0, 0.0), 0.6, 1.0)],
 }
 EYES_L = [((2.45, -12.0, 35.95), 0.5)]       # eyeball centre, radius
+
+# round 4 head parts (garagon_parts.head_parts)
+TUSK_SCALE = 0.76        # tusk length / round 3
+TUSK_R = 0.82            # tusk radii / round 3
+BROW_IN = (0.6, 36.35)  # inner end of the brow plate (x, z), traced onto the face from the front
+BROW_OUT = (3.1, 36.85)   # outer end (x, z)
+BROW_LIFT = 0.3         # the outer end lifted off the trace (m): the scowl angle
+BROW_H = 0.85            # plate height scale (m)
+BROW_THICK = 0.6        # half thickness (m)
+BROW_OUT_M = 0.35         # how far the plate stands off the face (m)
+# cheek spikes: (up, length m, back), roots in a short row down the cheek
+CHEEK_SPIKES = ((1.6, 3.4, 0.3), (1.2, 4.4, 0.42), (0.8, 5.3, 0.55), (0.4, 5.9, 0.66), (0.0, 6.0, 0.72),
+                (-0.35, 5.5, 0.7), (-0.65, 4.6, 0.6), (-0.9, 3.6, 0.5))
 
 # ------------------------------------------------------------------------------------------------
 # the dorsal line for the fins: interior path points, the outward direction, and how far apart the
@@ -185,10 +234,10 @@ EYES_L = [((2.45, -12.0, 35.95), 0.5)]       # eyeball centre, radius
 # ------------------------------------------------------------------------------------------------
 SPINE = [
     # (interior point, outward direction, half gap between the rows m)
-    ((0.0, -3.8, 33.2), (0.0, 0.3, 1.0), 1.0),
-    ((0.0, -1.0, 31.8), (0.0, 0.4, 1.0), 1.6),
-    ((0.0, 1.6, 30.0), (0.0, 0.6, 1.0), 1.8),
-    ((0.0, 4.0, 26.0), (0.0, 0.9, 0.85), 1.6),
+    ((0.0, -3.4, 33.4), (0.0, 0.45, 1.0), 1.0),
+    ((0.0, -0.8, 31.6), (0.0, 0.6, 1.0), 1.6),
+    ((0.0, 1.8, 29.4), (0.0, 0.8, 0.9), 1.8),
+    ((0.0, 4.2, 25.6), (0.0, 1.0, 0.75), 1.6),
     ((0.0, 6.4, 20.6), (0.0, 1.0, 0.55), 1.2),
     ((0.0, 8.6, 16.0), (0.0, 0.9, 0.6), 1.0),
     ((0.0, 11.2, 12.4), (0.0, 0.45, 0.9), 0.8),
@@ -199,13 +248,21 @@ SPINE = [
 
 
 def fin_height(s):
-    """Fin height (m) along the dorsal line, s = 0 at the neck, 1 at the tail tip."""
-    pts = [(0.0, 4.6), (0.07, 8.4), (0.15, 11.0), (0.27, 9.6), (0.42, 7.2), (0.58, 5.0), (0.74, 3.4), (0.90, 2.2), (1.0, 1.4)]
+    """Fin height (m) along the dorsal line, s = 0 at the neck, 1 at the tail tip. Round 4: one clean
+    saw-tooth row on the midline, biggest over the shoulders, tapering to the tail."""
+    pts = [(0.0, 4.8), (0.1, 8.8), (0.2, 10.4), (0.3, 9.6), (0.42, 7.5), (0.55, 5.6), (0.68, 4.3), (0.8, 3.1), (0.92, 2.2), (1.0, 1.5)]
     xs, ys = zip(*pts)
     return float(np.interp(s, xs, ys))
 
 
-FINS_PER_ROW = 9
+FIN_COUNT = 13           # main row, on the midline
+FIN_BASE = 0.95          # base length / spacing (a little over 1 overlaps the bases)
+FIN_FLANK = (1, 2)    # main fins (by order from the neck) that get a smaller fin each side
+FIN_FLANK_H = 0.78      # flank fin height / its main fin
+FIN_UP_S = (0.0, 0.12, 0.28, 0.45, 0.62, 1.0)   # where along the line, and how far (degrees) a tooth
+FIN_UP_DEG = (0.0, 8.0, 32.0, 30.0, 12.0, 0.0)  # turns up toward the head off square to the back
+FIN_FLANK_TILT = 28.0    # degrees each flank fin leans out from the midline
+FIN_FLANK_OUT = 2.4      # metres each flank fin stands off the midline
 N_BANDS = 7
 
 
@@ -226,22 +283,28 @@ def _mirror_prim(prim):
     raise ValueError(kind)
 
 
-def _lift_prim(prim):
+def _lift_prim(prim, head=False):
+    if not head:
+        if prim[0] == "ell":
+            return ("ell", P(prim[1]), prim[2], prim[3])
+        return ("cone", P(prim[1]), P(prim[2]), prim[3], prim[4])
     if prim[0] == "ell":
-        return ("ell", P(prim[1]), prim[2], prim[3])
-    return ("cone", P(prim[1]), P(prim[2]), prim[3], prim[4])
+        r = prim[2]
+        rot = prim[3] if prim[3] is not None else (0.0, 0.0, 0.0)
+        return ("ell", PH(prim[1]), (r[0], r[1] * HEAD_YSC, r[2]), (rot[0] + HEAD_PITCH, rot[1], rot[2]))
+    return ("cone", PH(prim[1]), PH(prim[2]), prim[3], prim[4])
 
 
 def cuts():
-    return [(n, _lift_prim(p), k) for n, p, k in CUTS]
+    return [(n, _lift_prim(p, head=True), k) for n, p, k in CUTS]
 
 
 def paint_volumes(name):
-    return [(P(c), r, rot, soft) for c, r, rot, soft in PAINT[name]]
+    return [(PH(c, hw), r, rot, soft) for c, r, rot, soft, hw in PAINT[name]]
 
 
 def eyes_l():
-    return [(P(c), r) for c, r in EYES_L]
+    return [(PH(c), r) for c, r in EYES_L]
 
 
 def spine():
@@ -251,7 +314,7 @@ def spine():
 def body_entries():
     out = []
     for name, prim, k, bone, side in BODY:
-        prim = _lift_prim(prim)
+        prim = _lift_prim(prim, head=bone in HEAD_BONES)
         out.append((name + ("_l" if side == "L" else ""), prim, k, bone))
         if side == "L":
             out.append((name + "_r", _mirror_prim(prim), k, mirror_name(bone)))

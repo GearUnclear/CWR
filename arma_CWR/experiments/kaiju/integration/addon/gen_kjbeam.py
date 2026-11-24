@@ -11,10 +11,16 @@ Writes into <out_dir>:
                     impact flash, sparks). The engine wants exactly one face in a billboard.
   kjbeam_null.p3d   a model with nothing to see (one hair-thin face) and the memory point
                     "kjfire": the body of the light, fire and probe classes.
-  kjbeam_breath.p3d [garagon] one 50 m piece of Garagon's breath: THICK. A fat white core (an
-                    eight sided prism, 2.4 m), four crossed blue-white glow planes 15 m wide, and a
-                    soft pale blue sheath of four more planes 30 m wide. Fullbright like the beam.
+  kjbeam_breath.p3d [garagon] one 50 m piece of Garagon's breath: only its hot CORE now, a thin
+                    white-blue eight sided prism (radius 1.1 m), opaque and fullbright. The glow
+                    round it is drawn by the script as soft particles (kjeamns.sqf,
+                    KJ_beam_fnHalo, sprites kjbeam_soft.p3d), not by crossed alpha planes (see the
+                    note at build_breath).
+  kjbeam_soft.p3d   [garagon] the soft sprite of that particle glow (a falloff with no hot centre).
                     (Dedushka's three files above are written byte for byte as before.)
+  [diagnostics, only with the environment variable KJBEAM_DIAG=1] kjbeam_diag_old.p3d (the
+                    round 3 breath piece: 2.4 m core, 4 halo planes 15 m, 4 sheath planes 30 m),
+                    kjbeam_diag_core.p3d, kjbeam_diag_halo.p3d, kjbeam_diag_sheath.p3d (its parts).
   tex\*.png         the textures; build-kjbeam.ps1 turns each into a PAA.
   kjbeam_gen.json   what was written (sizes, texture formats).
 
@@ -52,12 +58,15 @@ HALO_PLANES = 3
 
 
 # --- [garagon] the breath piece: thick, slow, theatrical, blue-white --------------------------
+# Round 3 (kept for the diagnostics): a 2.4 m opaque core inside crossed alpha planes.
 BREATH_CORE_RADIUS = 2.4
 BREATH_CORE_SIDES = 8
 BREATH_HALO_WIDTH = 15.0
 BREATH_HALO_PLANES = 4
 BREATH_SHEATH_WIDTH = 30.0
 BREATH_SHEATH_PLANES = 4
+# Fix round (2026-11-23): only a thin hot core; the glow is particles (no self-hiding planes).
+BREATH_CORE2_RADIUS = 1.1
 
 
 def tex(name):
@@ -106,25 +115,54 @@ def build_seg(path, core_radius, halo_width):
     return mw.write_mlod_file(path, [v.lod])
 
 
-def build_breath(path):
-    """[garagon] the thick breath: a fat core, a bright inner glow and a wide soft sheath."""
+def build_breath_round3(path, core=True, halo=True, sheath=True):
+    """[garagon] the round 3 breath (diagnostics only): a fat core, a bright inner glow and a wide soft sheath."""
     z0, z1 = -SEG_LEN / 2 - SEG_OVERLAP, SEG_LEN / 2 + SEG_OVERLAP
     v = Lod(1.0)
     n = BREATH_CORE_SIDES
     ring = [(BREATH_CORE_RADIUS * math.cos(math.radians(360.0 * i / n)),
              BREATH_CORE_RADIUS * math.sin(math.radians(360.0 * i / n))) for i in range(n)]
-    for i in range(n):
-        (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % n]
-        v.quad([(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)],
-               [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)], tex("kjbeam_bcore"), GLOW_FLAGS)
-    for width, planes, turn, name in ((BREATH_HALO_WIDTH, BREATH_HALO_PLANES, 0.0, "kjbeam_bhalo"),
-                                      (BREATH_SHEATH_WIDTH, BREATH_SHEATH_PLANES, 0.5, "kjbeam_bsheath")):
+    if core:
+        for i in range(n):
+            (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % n]
+            v.quad([(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)],
+                   [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)], tex("kjbeam_bcore"), GLOW_FLAGS)
+    parts = []
+    if halo:
+        parts.append((BREATH_HALO_WIDTH, BREATH_HALO_PLANES, 0.0, "kjbeam_bhalo"))
+    if sheath:
+        parts.append((BREATH_SHEATH_WIDTH, BREATH_SHEATH_PLANES, 0.5, "kjbeam_bsheath"))
+    for width, planes, turn, name in parts:
         h = width / 2
         for i in range(planes):
             a = math.radians(180.0 * (i + turn) / planes)
             cx, cy = math.cos(a) * h, math.sin(a) * h
             v.quad([(-cx, -cy, z0), (cx, cy, z0), (cx, cy, z1), (-cx, -cy, z1)],
                    [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], tex(name), GLOW_FLAGS)
+    v.lod.properties.append(("lodnoshadow", "1"))
+    return mw.write_mlod_file(path, [v.lod])
+
+
+def build_breath(path):
+    """[garagon] the breath piece of the fix round: only the hot core, a thin opaque white-blue prism.
+
+    Why no glow planes any more: the round 3 piece drew a dark stair-stepped sliver along one edge.
+    The engine draws a face with an alpha texture blended, with an alpha test at 1/255 and WITH depth
+    writes (Graphics/Rendering/BuildRenderPassDescriptor.hpp, the IsAlpha path; a model face cannot ask
+    for NoZWrite). Crossed planes cross on the beam's axis, so on one side of the axis the plane drawn
+    first lies in front of the others; its nearly clear outer part writes depth there and hides the
+    glow of every plane behind it. That side of the beam loses its glow (a dark band), and each 50 m
+    piece is drawn in its own order, so the band steps at every piece. The glow is now soft particles
+    (no depth writes, sorted), which cannot hide each other."""
+    z0, z1 = -SEG_LEN / 2 - SEG_OVERLAP, SEG_LEN / 2 + SEG_OVERLAP
+    v = Lod(1.0)
+    n = BREATH_CORE_SIDES
+    ring = [(BREATH_CORE2_RADIUS * math.cos(math.radians(360.0 * i / n)),
+             BREATH_CORE2_RADIUS * math.sin(math.radians(360.0 * i / n))) for i in range(n)]
+    for i in range(n):
+        (xa, ya), (xb, yb) = ring[i], ring[(i + 1) % n]
+        v.quad([(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)],
+               [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)], tex("kjbeam_bcore"), GLOW_FLAGS)
     v.lod.properties.append(("lodnoshadow", "1"))
     return mw.write_mlod_file(path, [v.lod])
 
@@ -168,6 +206,15 @@ def build_glow(path):
     v = Lod(1.0)
     v.quad([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)],
            [(0, 1), (1, 1), (1, 0), (0, 0)], tex("kjbeam_glow"), GLOW_FLAGS, both=False)
+    v.lod.properties.append(("lodnoshadow", "1"))
+    return mw.write_mlod_file(path, [v.lod])
+
+
+def build_soft(path):
+    """[garagon] the sprite of the breath's particle glow: like kjbeam_glow, with a soft texture."""
+    v = Lod(1.0)
+    v.quad([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)],
+           [(0, 1), (1, 1), (1, 0), (0, 0)], tex("kjbeam_soft"), GLOW_FLAGS, both=False)
     v.lod.properties.append(("lodnoshadow", "1"))
     return mw.write_mlod_file(path, [v.lod])
 
@@ -216,6 +263,20 @@ def png_glow(path):
     img.save(path)
 
 
+def png_soft(path):
+    """[garagon] a soft round falloff with no hot centre (the glow sprite's hot centre made a row of
+    them read as beads along the breath): the overlapping sprites melt into one smooth glow."""
+    n = 64
+    img = Image.new("RGBA", (n, n))
+    px = img.load()
+    for y in range(n):
+        for x in range(n):
+            d = math.hypot((x + 0.5) / n - 0.5, (y + 0.5) / n - 0.5) * 2.0
+            a = 0.0 if d >= 1.0 else 0.85 * math.exp(-((d / 0.5) ** 2)) * (1.0 - d) ** 0.8
+            px[x, y] = (255, 255, 255, int(round(max(0.0, min(1.0, a)) * 255)))
+    img.save(path)
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit("usage: python gen_kjbeam.py <out_dir>")
@@ -226,10 +287,16 @@ def main():
     summary["models"]["kjbeam_glow.p3d"] = build_glow(os.path.join(out, "kjbeam_glow.p3d"))
     summary["models"]["kjbeam_null.p3d"] = build_null(os.path.join(out, "kjbeam_null.p3d"))
     summary["models"]["kjbeam_breath.p3d"] = build_breath(os.path.join(out, "kjbeam_breath.p3d"))
+    summary["models"]["kjbeam_soft.p3d"] = build_soft(os.path.join(out, "kjbeam_soft.p3d"))
+    if os.environ.get("KJBEAM_DIAG") == "1":
+        for name, parts in (("old", (True, True, True)), ("core", (True, False, False)),
+                            ("halo", (False, True, False)), ("sheath", (False, False, True))):
+            fn = "kjbeam_diag_%s.p3d" % name
+            summary["models"][fn] = build_breath_round3(os.path.join(out, fn), *parts)
     for name, fn, fmt in (("kjbeam_core", png_core, "DXT1"), ("kjbeam_halo", png_halo, "ARGB8888"),
                           ("kjbeam_glow", png_glow, "ARGB8888"),
                           ("kjbeam_bcore", png_bcore, "DXT1"), ("kjbeam_bhalo", png_bhalo, "ARGB8888"),
-                          ("kjbeam_bsheath", png_bsheath, "ARGB8888")):
+                          ("kjbeam_bsheath", png_bsheath, "ARGB8888"), ("kjbeam_soft", png_soft, "ARGB8888")):
         p = os.path.join(out, "tex", name + ".png")
         fn(p)
         summary["textures"].append({"png": p, "paa": name + ".paa", "format": fmt})

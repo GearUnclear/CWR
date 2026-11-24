@@ -317,7 +317,7 @@ if (-not $NoProbe -and (Test-Path -LiteralPath (Join-Path $DataDir 'BIN'))) {
                 # The held states (beam, dormant) answer every stance request with themselves on purpose;
                 # the checker calls that a stance loop.
                 $found = @($out | Where-Object { $_ -match '^\s+(STANCE|SELF|COST|MISSING|UNREACH|BAD|NO )' -or $_ -match '^\s+[A-Z]{3,} ' })
-                $bad = @($found | Where-Object { $_ -notmatch 'STANCE LOOP (DedBeamRise|DedBeamHold|DedDormant):' })
+                $bad = @($found | Where-Object { $_ -notmatch 'STANCE LOOP (DedBeamRise|DedBeamHold|DedDormant|GarBeamHold[LCR]):' })
                 $states = ($out | Where-Object { $_ -match 'states \(move ids\)' } | Select-Object -First 1)
                 Write-Host "    $($c.moves): $states; move graph $($found.Count) findings, $($found.Count - $bad.Count) expected (held states), $($bad.Count) real"
                 if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "    $_" }; throw "the move graph check of $($c.moves) failed (log: $work\check_$($c.moves).log)" }

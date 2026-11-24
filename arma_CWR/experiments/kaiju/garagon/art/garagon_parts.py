@@ -1,4 +1,4 @@
-﻿"""Garagon's separate hard parts (numpy only): dorsal fins, brow ridges, tusks, teeth, cheek spikes,
+"""Garagon's separate hard parts (numpy only): dorsal fins, brow ridges, tusks, teeth, cheek spikes,
 head horn, eyes and claws. Each part is a closed triangle mesh with its bone and its kind.
 
 Build space: x = his left, y = back (he faces -y), z = up, metres.
@@ -139,9 +139,10 @@ def fin_outline(L, Hf, rng, jag=0.12, base_depth=1.2, lean=0.15, second=True):
     return np.array(pts)
 
 
-def slab(outline, thick, inner=0.5, ridge_lift=1.15):
+def slab(outline, thick, inner=0.5, ridge_lift=1.15, rng=None, jitter=0.0):
     """A faceted stone slab from a 2D outline (u, v): outer ring at w = 0, an inner ring shrunk toward
-    the centre at w = +-thick (tapering upward), and a cap fan on each side."""
+    the centre at w = +-thick (tapering upward), and a cap fan on each side. `jitter` (round 4) varies
+    the inner ring per point and per side, so the facets are uneven like split stone."""
     n = len(outline)
     vmin, vmax = outline[:, 1].min(), outline[:, 1].max()
     cen = np.array([np.mean(outline[:, 0]) * 0.6, vmin + 0.32 * (vmax - vmin)])
@@ -150,10 +151,13 @@ def slab(outline, thick, inner=0.5, ridge_lift=1.15):
     for side in (1.0, -1.0):
         ring = []
         for u, v in outline:
-            p = cen + inner * (np.array([u, v]) - cen)
+            jit = rng is not None and jitter > 0
+            inn = inner * (1.0 + jitter * rng.uniform(-1.0, 1.0)) if jit else inner
+            p = cen + inn * (np.array([u, v]) - cen)
             taper = 1.0 - 0.65 * max(0.0, (p[1] - vmin) / max(vmax - vmin, 1e-6))
+            tw = 1.0 + 0.5 * jitter * rng.uniform(-1.0, 1.0) if jit else 1.0
             ring.append(len(verts))
-            verts.append((p[0], p[1], side * thick * taper))
+            verts.append((p[0], p[1], side * thick * taper * tw))
         c = len(verts)
         taper_c = 1.0 - 0.65 * max(0.0, (cen[1] - vmin) / max(vmax - vmin, 1e-6))
         verts.append((cen[0], cen[1], side * thick * taper_c * ridge_lift))
@@ -217,13 +221,121 @@ def dorsal_surface(log=print):
     return s, surf, dirs, tang, gaps
 
 
+def fin_outline_r4(L, Hf, rng, lean=0.18, base_depth=1.5):
+    """Round 4 outline: one clean stone tooth (u along the spine toward the tail, v outward): a
+    triangle leaning back, with one small chipped step on each edge. Base sunk base_depth."""
+    peak_u = (lean + rng.uniform(-0.04, 0.04)) * L
+    a = np.array([-0.5 * L, 0.0])
+    b = np.array([peak_u, Hf])
+    c = np.array([0.5 * L, 0.0])
+    pts = [(-0.5 * L, -base_depth), tuple(a)]
+    e = b - a
+    nrm = _norm(np.array([-e[1], e[0]]))
+    t1 = rng.uniform(0.42, 0.55)
+    pts.append(tuple(a + t1 * e + 0.05 * Hf * nrm))
+    pts.append(tuple(a + (t1 + 0.06) * e - 0.012 * Hf * nrm))
+    pts.append(tuple(b))
+    e = c - b
+    nrm = _norm(np.array([-e[1], e[0]]))
+    t2 = rng.uniform(0.35, 0.5)
+    pts.append(tuple(b + t2 * e + 0.035 * Hf * nrm))
+    pts.append(tuple(b + (t2 + 0.07) * e - 0.01 * Hf * nrm))
+    pts.append(tuple(c))
+    pts.append((0.5 * L, -base_depth))
+    return np.array(pts)
+
+
+def _fin_at(a, arc, s, surf, dirs, tang, gaps):
+    k = int(np.searchsorted(arc, a).clip(1, len(arc) - 1))
+    t0 = (a - arc[k - 1]) / max(arc[k] - arc[k - 1], 1e-9)
+    p = surf[k - 1] + t0 * (surf[k] - surf[k - 1])
+    sv = s[k - 1] + t0 * (s[k] - s[k - 1])
+    tv = _norm(tang[k])
+    outv = _norm(dirs[k] - (dirs[k] @ tv) * tv)
+    gap = gaps[k - 1] + t0 * (gaps[k] - gaps[k - 1])
+    return p, sv, tv, outv, gap
+
+
 def fins(log=print):
+    """Round 4: one saw-tooth row of chunky faceted stone teeth on the midline, each tooth's base length
+    in step with its height (big triangles over the shoulders, small ones down the tail), plus a smaller
+    flank tooth each side of the biggest shoulder teeth so the crest shows from the front."""
+    rng = np.random.default_rng(7)
+    s, surf, dirs, tang, gaps = dorsal_surface(log)
+    arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(surf, axis=0), axis=1))])
+    total = arc[-1] * 0.985
+    n = D.FIN_COUNT
+    # spacing in step with height: iterate the centres
+    Ls = np.full(n, total / n)
+    for _ in range(12):
+        cen = np.cumsum(Ls) - 0.5 * Ls
+        sv = np.interp(cen, arc, s)
+        h = np.array([D.fin_height(x) for x in sv])
+        Ls = total * h / h.sum()
+    cen = np.cumsum(Ls) - 0.5 * Ls
+    out = []
+    mains = []
+    for i in range(n):
+        p, sv, tv, outv, gap = _fin_at(cen[i], arc, s, surf, dirs, tang, gaps)
+        # turn the tooth up toward the head where the back is steep (the sheet's back teeth point up and
+        # back, not straight back); the sunk base covers the tilt
+        up = math.radians(float(np.interp(sv, D.FIN_UP_S, D.FIN_UP_DEG)))
+        tv, outv = _norm(math.cos(up) * tv + math.sin(up) * outv), _norm(math.cos(up) * outv - math.sin(up) * tv)
+        wv = _norm(np.cross(tv, outv))
+        hgt = D.fin_height(sv) * rng.uniform(0.95, 1.05)
+        L = D.FIN_BASE * Ls[i]
+        lean = float(np.interp(sv, [0.0, 0.15, 0.35, 0.55, 1.0], [-0.35, -0.4, -0.2, 0.05, 0.3]))
+        outline = fin_outline_r4(L, hgt, rng, lean=lean, base_depth=1.2 + 0.16 * hgt)
+        thick = 0.2 * L + 0.05 * hgt + 0.2
+        loc, tri = slab(outline, thick=thick, inner=0.6, ridge_lift=1.12, rng=rng, jitter=0.12)
+        origin = p - 0.35 * outv
+        out.append(Part("fin_m%02d" % i, place(loc, origin, tv, outv, wv), tri, None, "fin"))
+        out[-1].s = sv
+        out[-1].origin = origin - 0.8 * outv
+        mains.append(out[-1])
+        if i in D.FIN_FLANK:
+            for side in (1.0, -1.0):
+                tilt = math.radians(D.FIN_FLANK_TILT) * side
+                outv2 = _norm(math.cos(tilt) * outv + math.sin(tilt) * wv)
+                wv2 = _norm(np.cross(tv, outv2))
+                h2 = hgt * D.FIN_FLANK_H * rng.uniform(0.92, 1.05)
+                L2 = 0.62 * L
+                ol = fin_outline_r4(L2, h2, rng, lean=lean, base_depth=1.4 + 0.16 * h2)
+                th2 = 0.2 * L2 + 0.05 * h2 + 0.2
+                loc2, tri2 = slab(ol, thick=th2, inner=0.6, ridge_lift=1.12, rng=rng, jitter=0.12)
+                o2 = p + side * D.FIN_FLANK_OUT * wv + 0.22 * L * tv
+                hit2 = G.trace_to_surface(o2 + 12.0 * outv2, -outv2, max_t=20.0)
+                o2 = (hit2 if hit2 is not None else o2) - 0.6 * outv2
+                out.append(Part("fin_%s%02d" % ("l" if side > 0 else "r", i), place(loc2, o2, tv, outv2, wv2), tri2, None, "fin"))
+                out[-1].s = sv + 1e-4 * side
+                out[-1].origin = o2 - 0.8 * outv
+                out[-1].main = mains[-1]
+    # bands by order along the line of the main teeth: kj_glow7 at the neck, kj_glow1 at the tail end
+    order = sorted(range(len(mains)), key=lambda j: mains[j].s)
+    for rank, j in enumerate(order):
+        mains[j].band = D.N_BANDS - int(rank * D.N_BANDS / len(mains))
+    for p in out:
+        if getattr(p, "main", None) is not None:
+            p.band = p.main.band
+    labs = G.bone_labels(np.array([p.origin for p in out]))
+    for p, b in zip(out, labs):
+        p.bone = "hrudnik" if (b == "krk" and p.s > 0.12) else b
+    for p in out:
+        if getattr(p, "main", None) is not None:
+            p.bone = p.main.bone
+    log("fins: %d (main %d), heights %s, bases %s, bands %s" % (
+        len(out), len(mains), [round(D.fin_height(m.s), 1) for m in mains], [round(float(x), 1) for x in Ls],
+        [m.band for m in mains]))
+    return out
+
+
+def fins_round3(log=print):
     rng = np.random.default_rng(5)
     s, surf, dirs, tang, gaps = dorsal_surface(log)
     arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(surf, axis=0), axis=1))])
     total = arc[-1]
     out = []
-    n = D.FINS_PER_ROW
+    n = 9
     for row, side in enumerate((1.0, -1.0)):
         for i in range(n):
             f = (i + 0.5 + (0.0 if side > 0 else 0.5)) / (n + 0.5)
@@ -271,39 +383,58 @@ def head_parts(log=print):
     rng = np.random.default_rng(9)
     for side in (1.0, -1.0):
         sx = "l" if side > 0 else "r"
-        # tusk: from the outer front of the lower jaw, up past the upper lip, tip curling in
-        base = np.array(D.P((3.0 * side, -13.7, 30.3)))
-        path = bezier(base, D.P((3.75 * side, -15.4, 32.8)), D.P((3.25 * side, -15.2, 35.4)), 7)
-        v, t = tube(path, [0.82, 0.78, 0.7, 0.58, 0.44, 0.26, 0.0], sides=8)
+        # tusk: from the outer front of the lower jaw, up past the upper lip, tip curling in. Round 4: about
+        # a quarter smaller (they read oversized and boar-like), the same curve.
+        base = np.array(D.PH((3.0 * side, -13.7, 30.3)))
+        path = bezier(base, D.PH((3.75 * side, -15.4, 32.8)), D.PH((3.25 * side, -15.2, 35.4)), 7)
+        path = [base + D.TUSK_SCALE * (q - base) for q in path]
+        v, t = tube(path, [r * D.TUSK_R for r in (0.82, 0.78, 0.7, 0.58, 0.44, 0.26, 0.0)], sides=8)
         out.append(Part("tusk_" + sx, v, t, "ded_jaw", "bone"))
-        # brow ridge: an angled pale slab over each eye, rising to the temple
-        hits = G.trace_many(np.array([D.P((0.9 * side, -22.0, 36.55)), D.P((3.4 * side, -22.0, 36.9))]), np.array([[0, 1.0, 0], [0, 1.0, 0]]), 16.0)
+        # brow plate (round 4): a big angular beige slab over each eye, low and forward at the inner end
+        # over the nose bridge, rising to the temple, so the face scowls as on the sheet
+        # traced along the head's own forward axis (the head is pitched nose down, D.HEAD_PITCH)
+        pa = math.radians(D.HEAD_PITCH)
+        hfwd = np.array([0.0, -math.cos(pa), -math.sin(pa)])
+        o_in = np.array(D.PH((D.BROW_IN[0] * side, -12.0, D.BROW_IN[1]))) + 10.0 * hfwd
+        o_out = np.array(D.PH((D.BROW_OUT[0] * side, -12.0, D.BROW_OUT[1]))) + 10.0 * hfwd
+        hits = G.trace_many(np.array([o_in, o_out]), np.array([-hfwd, -hfwd]), 18.0)
         if np.isnan(hits).any():
             raise RuntimeError("brow trace missed the forehead: %s" % hits)
         a, b = hits[0], hits[1]
-        b = b + np.array([0.0, -0.2, 0.4])
+        b = b + np.array([0.0, 0.1, D.BROW_LIFT])
         L = np.linalg.norm(b - a)
         u = _norm(b - a)
-        # its outward direction: forward and up, square to its length
-        fwd = _norm(np.array([0.0, -0.95, 0.25]))
-        outv = _norm(fwd - (fwd @ u) * u)
+        # round 4: the plate faces forward (its broad side to the front, as on the sheet), its height
+        # running up the forehead, its thickness standing out forward
+        upf = _norm(np.array([0.0, 0.3 - math.sin(pa), 1.0]))
+        outv = _norm(upf - (upf @ u) * u)
         w = _norm(np.cross(u, outv))
-        outline = np.array([(-0.55 * L, -0.7), (-0.55 * L, 0.35), (-0.25 * L, 0.85), (0.2 * L, 1.0), (0.55 * L, 0.8),
-                            (0.68 * L, 0.2), (0.55 * L, -0.7)])
-        loc, tri = slab(outline, thick=0.62, inner=0.5, ridge_lift=1.05)
-        out.append(Part("brow_" + sx, place(loc, 0.5 * (a + b) + 0.05 * outv, u, outv, w), tri, "hlava", "bone"))
-        # cheek spike fan: five spikes pointing back and out from the cheek
-        for k, (up, ln, back) in enumerate(((1.1, 3.0, 0.45), (0.55, 4.0, 0.65), (0.02, 4.6, 0.8), (-0.5, 4.1, 0.7), (-1.0, 3.1, 0.5))):
+        hb = D.BROW_H
+        outline = np.array([(-0.56 * L, -0.8 * hb), (-0.64 * L, 0.15 * hb), (-0.3 * L, 0.72 * hb), (0.28 * L, 1.0 * hb),
+                            (0.7 * L, 0.78 * hb), (0.76 * L, 0.05 * hb), (0.5 * L, -0.8 * hb)])
+        loc, tri = slab(outline, thick=D.BROW_THICK, inner=0.48, ridge_lift=1.08)
+        fw = w if w[1] < 0 else -w
+        out.append(Part("brow_" + sx, place(loc, 0.5 * (a + b) + D.BROW_OUT_M * fw, u, outv, w), tri, "hlava", "bone"))
+        # cheek spike fan (round 4): more and longer spikes, their roots in a short row down the cheek,
+        # fanning back and out
+        for k, (up, ln, back) in enumerate(D.CHEEK_SPIKES):
             d0 = _norm(np.array([side * 1.0, back, up]))
-            start = np.array(D.P((2.0 * side, -9.4, 33.3 + 0.15 * up)))
+            start = np.array(D.PH((2.0 * side, -9.2 + 0.25 * up, 33.1 + 0.42 * up)))
             hit = G.trace_to_surface(start + 8.0 * d0, -d0, max_t=10.0)
             if hit is None:
                 hit = start + 2.5 * d0
-            dirv = _norm(np.array([side * 0.85, back + 0.45, up * 0.85]))
-            base = hit - 0.35 * dirv
+            dirv = _norm(np.array([side * 1.0, 0.7 * back + 0.3, up * 0.75]))
+            # trim a spike that runs into the shoulder (its tip poked out of the trapezius as a pale chip)
+            ts = np.linspace(0.8, ln, 24)
+            inside = G.field(hit[None, :] + ts[:, None] * dirv[None, :]) < 0.35
+            if inside.any():
+                ln = float(ts[np.argmax(inside)]) - 0.3
+                if ln < 1.6:
+                    continue
+            base = hit - 0.4 * dirv
             tip = hit + ln * dirv
-            mid = 0.5 * (base + tip) + np.array([0, 0, 0.12 * ln])
-            v, t = tube([base, mid, tip], [0.5 + 0.05 * ln, 0.34, 0.0], sides=5, flat=0.85)
+            mid = 0.5 * (base + tip) + np.array([0, 0, 0.1 * ln])
+            v, t = tube([base, mid, tip], [0.42 + 0.06 * ln, 0.32 + 0.02 * ln, 0.0], sides=5, flat=0.8)
             out.append(Part("cheekspike_%s%d" % (sx, k), v, t, "hlava", "bone"))
         # eyeball
         c, r = G.EYE_L
@@ -311,7 +442,7 @@ def head_parts(log=print):
         v, t = uv_sphere(c, r, 10, 7)
         out.append(Part("eye_" + sx, v, t, "hlava", "eye"))
     # head horn: a small pale nub on the crown
-    v, t = tube(bezier(D.P((0.0, -9.4, 38.5)), D.P((0.0, -9.1, 39.5)), D.P((0.0, -8.4, 40.1)), 4), [0.75, 0.55, 0.32, 0.0], sides=6)
+    v, t = tube(bezier(D.PH((0.0, -9.4, 38.5)), D.PH((0.0, -9.1, 39.5)), D.PH((0.0, -8.4, 40.1)), 4), [0.75, 0.55, 0.32, 0.0], sides=6)
     out.append(Part("horn", v, t, "hlava", "bone"))
     out += teeth(log)
     return out
@@ -355,7 +486,7 @@ def teeth(log=print):
         for k, ang in enumerate(angles):
             a = math.radians(ang)
             d = np.array([math.sin(a), -math.cos(a), 0.0])
-            start = np.array(D.P((mouth_c[0], mouth_c[1], z)))
+            start = np.array(D.PH((mouth_c[0], mouth_c[1], z)))
             hit = G.trace_to_surface(start, d, max_t=6.0)
             if hit is None:
                 continue
