@@ -22,6 +22,9 @@ class ParamEntry;
 class TLVertexTable;
 class Shape;
 class LightList;
+class Skeleton;
+class WeightInfo;
+class LODShape;
 
 namespace Kaiju
 {
@@ -45,6 +48,8 @@ struct Traits
     float pace = 1;             // rate of every move that travels (0.2..2), 1 = stock
     float bodySink = 0;         // metres the dead body is set into the ground (a fall clip that leaves it hanging)
     bool lodPin = false;        // the drawn LOD follows distance alone, not the frame load
+    int glowLook = 0;           // glow bands: 0 = look 2 (self-lit, white above 1), 1 = look 3 (shaded icy blue)
+    float glowShade = 0.55f;    // look 3: share of the facet shading a lit band keeps (0..1)
 };
 
 enum Gait
@@ -136,6 +141,24 @@ using StockLightFn = void (*)(const Object& obj, TLVertexTable& dst, const Shape
                               const LightList& lights, int spec, int material, int from, int to);
 bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
                  const LightList& lights, int spec, int material, int from, int to, StockLightFn stock);
+
+// ---- aim layer (KaijuAim.cpp, kjVersion 4)
+// Units that carry an aim layer (kjAim or kjAimBones was called on them).
+extern int GAimCount;
+// Largest skeleton the aim layer handles (Man::Animate's matrix array).
+constexpr int kAimMaxBones = 128;
+// Matrix of skeleton bone `bone` in the current pose (rest model space to
+// posed model space), for the caller's `ctx`.
+using AimPosedFn = Matrix4 (*)(const void* ctx, int bone);
+// The aim move of every bone of the unit's skeleton this moment: the final
+// matrix of bone k is out[k] * posed(k); moved[k] false means identity (out[k]
+// is then left as it was). False when the unit has no aim now (no record, no
+// bones, or an angle of 0), so the caller does nothing.
+bool AimMoves(const Object* obj, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape, AimPosedFn posed,
+              const void* ctx, Matrix4* out, bool* moved, int nBones);
+// True when any bone of the unit can be moved by its aim layer (cheap: no
+// pose). For callers that want to skip the posed matrices.
+bool AimMayMove(const Object* obj);
 
 // ---- damage, footfalls
 // Called at the end of Object::LocalDammage, before HitBy. May lower the

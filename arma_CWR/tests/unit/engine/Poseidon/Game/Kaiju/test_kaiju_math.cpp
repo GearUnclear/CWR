@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Game/Kaiju/Kaiju.hpp>
+#include <Poseidon/Game/Kaiju/KaijuAim.hpp>
 #include <cmath>
 
 using namespace Poseidon::Kaiju;
@@ -414,4 +415,192 @@ TEST_CASE("Kaiju glow band look: stone at 0, lit at 1, white hot at 2", "[kaiju]
     REQUIRE(GlowLiftVisibility(0.4f, 0) == Catch::Approx(0.4f));
     REQUIRE(GlowLiftVisibility(0.4f, 1) == Catch::Approx(1));
     REQUIRE(GlowLiftVisibility(0.0f, 0.5f) == Catch::Approx(0.5f));
+}
+
+namespace
+{
+// What a band vertex comes out as on the screen: texture times colour, plus the add (0..1 a channel).
+void Shown(const float tex[3], const float col[3], const float add[3], float out[3])
+{
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = tex[i] * col[i] + add[i];
+    }
+}
+} // namespace
+
+TEST_CASE("Kaiju glow band look 3 keeps facets and icy blue below white", "[kaiju][glow]")
+{
+    const float c[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    const float pale[3] = {kGlow3TexMax[0], kGlow3TexMax[1], kGlow3TexMax[2]};
+    // off: nothing changes
+    {
+        const GlowLook3 l = GlowLook3At(0, c, 0.95f, kGlow3Shade, 0);
+        const float lit[3] = {0.6f, 0.5f, 0.4f};
+        float col[3], add[3];
+        GlowLook3Vertex(l, lit, 1, 1, col, add);
+        for (int i = 0; i < 3; i++)
+        {
+            REQUIRE(col[i] == Catch::Approx(lit[i]));
+            REQUIRE(add[i] == 0);
+        }
+    }
+    const float strengths[] = {0.5f, 0.95f, 1.3f, 1.6f, 2.0f};
+    const float lights[] = {0.95f, 0.45f, 0.05f}; // day, dusk, night
+    float lastRedShare = 2;
+    for (float s : strengths)
+    {
+        float redShare = 0;
+        for (float light : lights)
+        {
+            const GlowLook3 l = GlowLook3At(s, c, light, kGlow3Shade, light < 0.1f ? 1.0f : 0.0f);
+            float bright[3], dark[3];
+            {
+                const float lit[3] = {light, light, light};
+                float col[3], add[3];
+                GlowLook3Vertex(l, lit, 1, 1, col, add);
+                Shown(pale, col, add, bright);
+            }
+            {
+                const float lit[3] = {light * 0.45f, light * 0.45f, light * 0.45f};
+                float col[3], add[3];
+                GlowLook3Vertex(l, lit, 0, 1, col, add);
+                Shown(pale, col, add, dark);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                // the brightest facet of the palest fin stays under white
+                REQUIRE(bright[i] <= kGlow3Ceiling + 1e-3f);
+                // the face turned from the light stays clearly darker: the facets read
+                REQUIRE(dark[i] < 0.85f * bright[i]);
+            }
+            // icy blue: blue over red on every face
+            REQUIRE(bright[2] > bright[0] + (s >= 0.9f ? 0.05f : 0.0f));
+            REQUIRE(dark[2] > dark[0]);
+            redShare = bright[0] / bright[2];
+        }
+        // the colour saturates as the strength rises (less red against blue)
+        REQUIRE(redShare <= lastRedShare + 1e-4f);
+        lastRedShare = redShare;
+    }
+    float tint1[3], tint2[3];
+    GlowIcyTint(c, 1, tint1);
+    GlowIcyTint(c, 2, tint2);
+    REQUIRE(tint1[2] == Catch::Approx(1));
+    REQUIRE(tint2[2] == Catch::Approx(1));
+    REQUIRE(tint2[0] < tint1[0]);
+    REQUIRE(tint1[0] < kGlowBandR);
+    // at night the lit band reads (well above the unlit stone)
+    {
+        const GlowLook3 l = GlowLook3At(1, c, 0.05f, kGlow3Shade, 1);
+        const float lit[3] = {0.05f, 0.05f, 0.05f};
+        float col[3], add[3], shown[3];
+        GlowLook3Vertex(l, lit, 1, 1, col, add);
+        Shown(pale, col, add, shown);
+        REQUIRE(shown[2] > 0.6f);
+    }
+    // the facet term: half Lambert
+    REQUIRE(GlowFacet(1) == Catch::Approx(1));
+    REQUIRE(GlowFacet(-1) == Catch::Approx(0));
+    REQUIRE(GlowFacet(0) == Catch::Approx(0.5f));
+    // look 3 is off by default, so look 2 stays what kj_glow and gar_glow measured
+    Traits t;
+    REQUIRE(t.glowLook == 0);
+    REQUIRE(t.glowShade == Catch::Approx(kGlow3Shade));
+}
+
+TEST_CASE("Kaiju aim ramp eases from where it is to the new angle", "[kaiju][aim]")
+{
+    AimRamp r;
+    float v[2];
+    r.ValueAt(0, v);
+    REQUIRE(v[0] == 0);
+    REQUIRE(v[1] == 0);
+    r.Set(10, 20, -10, 2);
+    r.ValueAt(10, v);
+    REQUIRE(v[0] == Catch::Approx(0));
+    r.ValueAt(11, v);
+    REQUIRE(v[0] == Catch::Approx(10));
+    REQUIRE(v[1] == Catch::Approx(-5));
+    REQUIRE(r.SecondsLeft(11) == Catch::Approx(1));
+    r.ValueAt(12.5f, v);
+    REQUIRE(v[0] == Catch::Approx(20));
+    REQUIRE(v[1] == Catch::Approx(-10));
+    REQUIRE(r.SecondsLeft(13) == 0);
+    // a new aim halfway through starts from the value shown, no jump
+    r.Set(20, -20, 0, 2);
+    r.Set(21, 40, 0, 2);
+    r.ValueAt(21, v);
+    REQUIRE(v[0] == Catch::Approx(0).margin(1e-4));
+    // eased: slow at both ends
+    r.Set(30, 0, 0, 0);
+    r.Set(30, 100, 0, 10);
+    r.ValueAt(31, v);
+    REQUIRE(v[0] < 10);
+    r.ValueAt(39, v);
+    REQUIRE(v[0] > 90);
+    REQUIRE(ClampAim(200, kAimMaxYaw) == kAimMaxYaw);
+    REQUIRE(ClampAim(-200, kAimMaxPitch) == -kAimMaxPitch);
+}
+
+TEST_CASE("Kaiju aim bone move turns about its joint and carries the bones below", "[kaiju][aim]")
+{
+    const float deg = 3.14159265f / 180.0f;
+    const Vector3 neck(0, 30, 1), head(0, 34, 6);
+    // the joint stays where it is
+    const Matrix4 m = AimBoneMove(neck, 20 * deg, 10 * deg);
+    const Vector3 p = m.FastTransform(neck);
+    REQUIRE(p.X() == Catch::Approx(neck.X()).margin(1e-4));
+    REQUIRE(p.Y() == Catch::Approx(neck.Y()).margin(1e-4));
+    REQUIRE(p.Z() == Catch::Approx(neck.Z()).margin(1e-4));
+    // + yaw turns a point ahead of the joint to his right (+x), + pitch lifts it
+    const Matrix4 yaw = AimBoneMove(VZero, 30 * deg, 0);
+    const Vector3 ahead = yaw.FastTransform(Vector3(0, 0, 10));
+    REQUIRE(ahead.X() == Catch::Approx(5).margin(1e-3));
+    REQUIRE(ahead.Z() == Catch::Approx(8.660f).margin(1e-3));
+    const Matrix4 pitch = AimBoneMove(VZero, 0, 30 * deg);
+    const Vector3 up = pitch.FastTransform(Vector3(0, 0, 10));
+    REQUIRE(up.Y() == Catch::Approx(5).margin(1e-3));
+    // a chain: the head's joint rides with the neck's turn, so the head stays on the neck
+    const Matrix4 neckMove = AimBoneMove(neck, 15 * deg, 0);
+    const Matrix4 headMove = neckMove * AimBoneMove(head, 15 * deg, 0);
+    const Vector3 a = neckMove.FastTransform(head), b = headMove.FastTransform(head);
+    REQUIRE(a.X() == Catch::Approx(b.X()).margin(1e-4));
+    REQUIRE(a.Z() == Catch::Approx(b.Z()).margin(1e-4));
+    // the mouth ahead of the head turns by the sum of the two shares (30 degrees)
+    const Vector3 mouth(0, 33, 14);
+    const Vector3 turned = headMove.FastTransform(mouth);
+    const Vector3 before = mouth - head, after = turned - headMove.FastTransform(head);
+    const float angle = std::atan2(after.X(), after.Z()) - std::atan2(before.X(), before.Z());
+    REQUIRE(std::fabs(angle) == Catch::Approx(30 * deg).margin(1e-3));
+}
+
+TEST_CASE("Kaiju aim skeleton table: every bone hangs from the root", "[kaiju][aim]")
+{
+    REQUIRE(AimNameIs(AimDefaultParent("hlava"), "krk"));
+    REQUIRE(AimNameIs(AimDefaultParent("HLAVA"), "krk"));
+    REQUIRE(AimNameIs(AimDefaultParent("ded_jaw"), "hlava"));
+    REQUIRE(AimDefaultParent("bricho") == nullptr);
+    REQUIRE(AimDefaultParent("no_such_bone") == nullptr);
+    const char* bones[] = {"lruka",     "pruka",     "zbran",     "lprsty", "pprsty",
+                           "ded_tail3", "ded_hang2", "ded_rib_l", "roura"};
+    for (const char* b : bones)
+    {
+        const char* name = b;
+        int depth = 0;
+        while (AimDefaultParent(name) && depth < 20)
+        {
+            name = AimDefaultParent(name);
+            depth++;
+        }
+        REQUIRE(AimNameIs(name, "bricho"));
+    }
+    // the arms ride on the chest, so a turned chest carries them
+    REQUIRE(AimNameIs(AimDefaultParent("lrameno"), "hrudnik"));
+    float sum = 0;
+    for (const AimShare& s : kAimDefaultBones)
+    {
+        sum += s.share;
+    }
+    REQUIRE(sum == Catch::Approx(1));
 }

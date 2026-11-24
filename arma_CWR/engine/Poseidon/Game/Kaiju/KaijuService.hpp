@@ -86,6 +86,33 @@ struct BandMap
 
 constexpr int kMaxGlowBands = 16;
 
+// One bone of a unit's aim layer (kjAimBones). KaijuAim.cpp.
+struct AimBone
+{
+    RString name;
+    float share = 0;       // share of the yaw and pitch this bone turns by (about its own pivot)
+    bool hasPivot = false; // pivot given by the script (rest model space), else found from the skin
+    Vector3 pivot;
+    RString parent; // parent given by the script, else the skeleton table's
+};
+
+// A unit's aim layer: the bones and the ramp, plus what was resolved against
+// one skeleton and model (bone indices, the chain above every bone, pivots).
+struct AimState
+{
+    std::vector<AimBone> bones;
+    AimRamp ramp;
+    int version = 0; // bumped when the bones change
+
+    const void* skeleton = nullptr; // resolved for
+    const void* shape = nullptr;
+    int resolvedVersion = -1;
+    std::vector<int> boneIndex;     // per aim bone: skeleton bone index or -1
+    std::vector<Vector3> restPivot; // per aim bone: pivot in rest model space
+    std::vector<int> pivotFrom;     // per aim bone: 0 none, 1 given, 2 shared skin, 3 nearest skin, 4 bone centre
+    std::vector<std::vector<int8_t>> chain; // per skeleton bone: aim bones above it and itself, root first
+};
+
 struct Unit
 {
     OLink<Object> obj;
@@ -95,6 +122,9 @@ struct Unit
     std::vector<GlowBand> bands;
     int bandVersion = 0;
     std::vector<BandMap> bandMaps;
+
+    // aim layer (KaijuAim.cpp)
+    std::unique_ptr<AimState> aim;
 
     // steer
     bool steer = false;
@@ -175,6 +205,21 @@ GlowBand* FindBand(Object* obj, const char* name, bool create);
 bool SetBand(Object* obj, const char* name, float target, float seconds, const float rgb[3], float delay);
 // Current strength and colour of a band (its queue advanced to now).
 void BandNow(GlowBand& band, float& strength, float rgb[3]);
+
+// ---- aim layer (KaijuAim.cpp)
+// Sets the bones of the unit's aim layer (an empty list removes the layer).
+// Returns the number of bones kept.
+int SetAimBones(Object* obj, const std::vector<AimBone>& bones);
+// Ramps the aim to (yaw, pitch) degrees over seconds; uses the default bones
+// when none were set. False for an object that is not a Man.
+bool SetAim(Object* obj, float yawDeg, float pitchDeg, float seconds);
+// The aim state of the unit, or nullptr.
+AimState* FindAim(const Object* obj);
+// Current yaw and pitch in degrees (the ramp at now).
+void AimNow(const AimState& aim, float out[2]);
+// Resolves the aim bones of a unit against its skeleton and model now
+// (normally done at the first draw), so a script can read them back.
+void ResolveAimFor(Object* obj);
 
 bool Roar(Object* obj, const char* sound, float revealRadius, float fearRadius, float fearSeconds, int& revealed,
           int& fled);

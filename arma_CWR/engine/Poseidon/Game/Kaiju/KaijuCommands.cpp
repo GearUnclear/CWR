@@ -8,6 +8,7 @@
 #include <Poseidon/Game/Kaiju/KaijuService.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
+#include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
@@ -30,8 +31,10 @@ namespace
 // feature level: 1 = far draw, shake, traits, light, emitter, steer, hits,
 // knockback, footfalls; 2 = the traits glow, farGlow, plantBlend, pace and
 // bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses;
-// 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave).
-constexpr float kApiVersion = 3.0f;
+// 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave); 4 = the glow band
+// look 3 (traits glowLook, glowShade) and the aim layer (kjAim, kjAimBones,
+// kjAimGet, config aimBones[]).
+constexpr float kApiVersion = 4.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -604,6 +607,152 @@ GameValue GlowSelGet(const GameState* state, GameValuePar oper)
     array[4] = (float)b->lastVerts;
     return value;
 }
+// kjAim [unit, yawDeg, pitchDeg, seconds] -> bool. Version 4.
+// Ramps the aim layer (eased, game time) to yaw (+ = to his right) and pitch
+// (+ = up), shared out over the aim bones (kjAimBones; default zebra, hrudnik,
+// krk, hlava). [unit, 0, 0, seconds] brings him back to the clip's own pose.
+GameValue Aim(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 3 || a.Size() > 4 || !IsObj(a[0]) || !IsNum(a[1]) || !IsNum(a[2]) || (a.Size() > 3 && !IsNum(a[3])))
+    {
+        return false;
+    }
+    const float seconds = a.Size() > 3 ? (float)a[3] : 0.0f;
+    return SetAim(GetObject(a[0]), a[1], a[2], seconds);
+}
+
+// kjAimBones [unit, [["bone", share], ["bone", share, pivot], ["bone", share, pivot, "parent"], ...]]
+// -> number of bones kept. Version 4. pivot: [] (found from the skin), a rest model offset
+// [right, forward, up], or a memory point name (its rest position). parent: the bone it hangs
+// from when that is not the skeleton table's. An empty list removes the aim layer.
+GameValue AimBonesCmd(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() != 2 || !IsObj(a[0]) || !IsArr(a[1]))
+    {
+        return 0.0f;
+    }
+    Object* obj = GetObject(a[0]);
+    if (!dyn_cast<Man>(obj))
+    {
+        return 0.0f;
+    }
+    const GameArrayType& list = a[1];
+    std::vector<AimBone> bones;
+    for (int i = 0; i < list.Size(); i++)
+    {
+        if (!IsArr(list[i]))
+        {
+            return 0.0f;
+        }
+        const GameArrayType& e = list[i];
+        if (e.Size() < 2 || e.Size() > 4 || !IsStr(e[0]) || !IsNum(e[1]))
+        {
+            return 0.0f;
+        }
+        AimBone b;
+        b.name = GameStringType(e[0]);
+        b.share = e[1];
+        if (e.Size() > 2)
+        {
+            if (IsArr(e[2]))
+            {
+                const GameArrayType& p = e[2];
+                if (p.Size() == 3 && IsNum(p[0]) && IsNum(p[1]) && IsNum(p[2]))
+                {
+                    b.hasPivot = true;
+                    b.pivot = Vector3((float)p[0], (float)p[2], (float)p[1]);
+                }
+                else if (p.Size() != 0)
+                {
+                    return 0.0f;
+                }
+            }
+            else if (IsStr(e[2]))
+            {
+                LODShape* shape = obj->GetShape();
+                const int level = shape ? shape->FindMemoryLevel() : -1;
+                Shape* memory = level >= 0 ? shape->Level(level) : nullptr;
+                const int index = memory ? memory->PointIndex(GameStringType(e[2])) : -1;
+                if (index < 0)
+                {
+                    return 0.0f;
+                }
+                memory->SaveOriginalPos();
+                b.hasPivot = true;
+                b.pivot = memory->OrigPos(index);
+            }
+            else
+            {
+                return 0.0f;
+            }
+        }
+        if (e.Size() > 3)
+        {
+            if (!IsStr(e[3]))
+            {
+                return 0.0f;
+            }
+            b.parent = GameStringType(e[3]);
+        }
+        bones.push_back(b);
+    }
+    return (float)SetAimBones(obj, bones);
+}
+
+// kjAimGet unit -> [yawNow, pitchNow, yawTarget, pitchTarget, secondsLeft,
+//                   [[bone, share, skeletonIndex, [right, forward, up] or [], pivotFrom], ...]] or [].
+// Version 4. pivotFrom: 0 not found, 1 given, 2 the joint ring of the skin, 3 the nearest skin,
+// 4 the bone's centre.
+GameValue AimGet(const GameState* state, GameValuePar oper)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+    Object* obj = GetObject(oper);
+    ResolveAimFor(obj);
+    AimState* aim = FindAim(obj);
+    if (!aim)
+    {
+        return value;
+    }
+    float now[2];
+    AimNow(*aim, now);
+    GameValue bones = state->CreateGameValue(GameArray);
+    GameArrayType& list = bones;
+    for (int i = 0; i < (int)aim->bones.size(); i++)
+    {
+        const bool resolved = i < (int)aim->boneIndex.size();
+        GameValue entry = state->CreateGameValue(GameArray);
+        GameArrayType& e = entry;
+        e.Resize(5);
+        e[0] = aim->bones[i].name;
+        e[1] = aim->bones[i].share;
+        e[2] = (float)(resolved ? aim->boneIndex[i] : -1);
+        GameValue pivot = state->CreateGameValue(GameArray);
+        const int from = resolved ? aim->pivotFrom[i] : 0;
+        if (from > 0)
+        {
+            GameArrayType& p = pivot;
+            p.Resize(3);
+            const Vector3 v = aim->restPivot[i];
+            p[0] = v.X();
+            p[1] = v.Z();
+            p[2] = v.Y();
+        }
+        e[3] = pivot;
+        e[4] = (float)from;
+        list.Add(entry);
+    }
+    array.Resize(6);
+    array[0] = now[0];
+    array[1] = now[1];
+    array[2] = aim->ramp.to[0];
+    array[3] = aim->ramp.to[1];
+    array[4] = aim->ramp.SecondsLeft(Glob.time.toFloat());
+    array[5] = bones;
+    return value;
+}
 } // namespace
 
 INIT_MODULE(KaijuCommands, 3)
@@ -632,4 +781,7 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameBool, "kjGlowSel", GlowSel, GameArray));
     GGameState.NewFunction(GameFunction(GameScalar, "kjGlowWave", GlowWave, GameArray));
     GGameState.NewFunction(GameFunction(GameArray, "kjGlowSelGet", GlowSelGet, GameArray));
+    GGameState.NewFunction(GameFunction(GameBool, "kjAim", Aim, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjAimBones", AimBonesCmd, GameArray));
+    GGameState.NewFunction(GameFunction(GameArray, "kjAimGet", AimGet, GameObject));
 }

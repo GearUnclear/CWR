@@ -12,6 +12,9 @@
 // the texture through the vertex specular colour, and the band's fog
 // visibility is lifted with its strength. This is the software T&L path, the
 // one a skinned Man takes in every pass (near, far, both).
+//
+// That is look 2, the default. Look 3 (trait glowLook 1, kjVersion 4) keeps
+// the facets and stays below white; see LightBandRun3 and GlowLook3At.
 
 #include <Poseidon/Game/Kaiju/KaijuService.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
@@ -143,7 +146,52 @@ struct BandDraw
 {
     GlowBandLook look;
     Color color;
+    float strength = 0;
+    float night = 0;
+    bool look3 = false; // trait glowLook 1
+    float shade = kGlow3Shade;
 };
+
+// Look 3 (glowLook 1): the band keeps a facet term from the main light, its
+// colour saturates toward icy blue with the strength, and what is added on top
+// of the texture is capped so the brightest facet stays under white.
+void LightBandRun3(TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, int spec, int from, int to,
+                   const BandDraw& bd, float weight)
+{
+    LightSun* sun = GScene ? GScene->MainLight() : nullptr;
+    if (!sun)
+    {
+        return;
+    }
+    Vector3 sunDir = worldToModel.Rotate(sun->Direction());
+    sunDir.Normalize();
+    const Color litTop = sun->AmbientPrecalc() + sun->DiffusePrecalc();
+    const float litMax = std::max(litTop.R(), std::max(litTop.G(), litTop.B()));
+    const float c[3] = {bd.color.R(), bd.color.G(), bd.color.B()};
+    const GlowLook3 l = GlowLook3At(bd.strength, c, litMax, bd.shade, bd.night);
+    const bool liftFog = (spec & IsAlphaFog) == 0;
+    const float lift = l.fogLift * weight;
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        const PackedColor pc = v[i].color;
+        const float lit[3] = {pc.R8() / 255.0f, pc.G8() / 255.0f, pc.B8() / 255.0f};
+        const float facet = GlowFacet(src.Norm(i) * sunDir);
+        float col[3], add[3];
+        GlowLook3Vertex(l, lit, facet, weight, col, add);
+        v[i].color = PackedColor(toInt(255.0f * Clamp01(col[0])), toInt(255.0f * Clamp01(col[1])),
+                                 toInt(255.0f * Clamp01(col[2])), pc.A8());
+        const PackedColor ps = v[i].specular;
+        int a = ps.A8();
+        if (liftFog)
+        {
+            a = toInt(255.0f * GlowLiftVisibility(a / 255.0f, lift));
+        }
+        v[i].specular = PackedColor(std::min(255, ps.R8() + toInt(255.0f * add[0])),
+                                    std::min(255, ps.G8() + toInt(255.0f * add[1])),
+                                    std::min(255, ps.B8() + toInt(255.0f * add[2])), std::min(255, std::max(0, a)));
+    }
+}
 
 void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
                   const LightList& lights, int spec, int material, int from, int to, const BandDraw& bd, float weight)
@@ -174,6 +222,11 @@ void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const
 
     if (bd.look.emit <= 0 && bd.look.heat <= 0)
     {
+        return;
+    }
+    if (bd.look3)
+    {
+        LightBandRun3(dst, src, worldToModel, spec, from, to, bd, weight);
         return;
     }
     GlowBandLook l = bd.look;
@@ -298,6 +351,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
         BandNow(u->bands[b], s, rgb);
         draw[b].look = GlowBandLookAt(s, night);
         draw[b].color = Color(rgb[0], rgb[1], rgb[2], 1);
+        draw[b].strength = s;
+        draw[b].night = night;
+        draw[b].look3 = u->traits.glowLook == 1;
+        draw[b].shade = u->traits.glowShade;
     }
 
     int i = from;

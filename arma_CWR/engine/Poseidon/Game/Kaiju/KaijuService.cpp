@@ -28,6 +28,7 @@ int GTraitCount = 0;
 int GFarCount = 0;
 int GSteerCount = 0;
 float GGridRadius = 0;
+int GAimCount = 0;
 
 void EnsureKaijuCommandsLinked(); // KaijuCommands.cpp; keeps its INIT_MODULE in the link
 
@@ -106,7 +107,7 @@ void RemoveUnit(const Object* obj)
 
 void Recount()
 {
-    int far = 0, steer = 0;
+    int far = 0, steer = 0, aim = 0;
     float grid = 0;
     for (auto& u : s_units)
     {
@@ -119,11 +120,16 @@ void Recount()
             steer++;
         }
         grid = std::max(grid, u->traits.gridRadius);
+        if (u->aim && !u->aim->bones.empty())
+        {
+            aim++;
+        }
     }
     GTraitCount = (int)s_units.size();
     GFarCount = far;
     GSteerCount = steer;
     GGridRadius = grid;
+    GAimCount = aim;
 }
 
 bool SetTrait(Object* obj, const char* name, float value)
@@ -196,6 +202,14 @@ bool SetTrait(Object* obj, const char* name, float value)
     else if (NameIs(name, "lodPin"))
     {
         t.lodPin = value > 0.5f;
+    }
+    else if (NameIs(name, "glowLook"))
+    {
+        t.glowLook = value > 0.5f ? 1 : 0;
+    }
+    else if (NameIs(name, "glowShade"))
+    {
+        t.glowShade = Clamp01(value);
     }
     else
     {
@@ -277,6 +291,14 @@ bool GetTrait(const Object* obj, const char* name, float& value)
     {
         value = t->lodPin ? 1.0f : 0.0f;
     }
+    else if (NameIs(name, "glowLook"))
+    {
+        value = (float)t->glowLook;
+    }
+    else if (NameIs(name, "glowShade"))
+    {
+        value = t->glowShade;
+    }
     else
     {
         return false;
@@ -291,10 +313,10 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
     {
         return;
     }
-    static const char* const names[] = {"farDraw",       "farContrast",   "wadeDepth", "obstacleBlind",
-                                        "noSpeedDamage", "damageCeiling", "hitReport", "stepShake",
-                                        "gridRadius",    "nearMip",       "glow",      "farGlow",
-                                        "plantBlend",    "pace",          "bodySink",  "lodPin"};
+    static const char* const names[] = {"farDraw",       "farContrast", "wadeDepth",  "obstacleBlind", "noSpeedDamage",
+                                        "damageCeiling", "hitReport",   "stepShake",  "gridRadius",    "nearMip",
+                                        "glow",          "farGlow",     "plantBlend", "pace",          "bodySink",
+                                        "lodPin",        "glowLook",    "glowShade"};
     for (const char* name : names)
     {
         const ParamEntry* e = cls->FindEntry(name);
@@ -303,6 +325,21 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
             float value = *e;
             SetTrait(obj, name, value);
         }
+    }
+    // aim layer bones (kjVersion 4): aimBones[] = {"zebra", 0.15, "hrudnik", 0.25, ...};
+    const ParamEntry* aim = cls->FindEntry("aimBones");
+    if (aim && aim->IsArray())
+    {
+        std::vector<AimBone> bones;
+        for (int i = 0; i + 1 < aim->GetSize(); i += 2)
+        {
+            AimBone b;
+            RStringB name = (*aim)[i];
+            b.name = name;
+            b.share = (*aim)[i + 1];
+            bones.push_back(b);
+        }
+        SetAimBones(obj, bones);
     }
 }
 

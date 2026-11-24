@@ -17,8 +17,9 @@ limits: `D:\Arma_CWA_worktrees\kaiju-notes\features\engine\NOTES.md` and its `wi
 
 - Game dir: `D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi` (`PoseidonGame.exe`). Built from the
   kaiju worktree (origin/main `3df39c30` plus the uncommitted engine changes).
-- Since 2026-11-22 21:05 it is the Garagon engine lane's build (kjVersion 3, built in
-  `build\gar-rwdi`); the exe before it is kept in `kaiju-notes\garagon\engine\backup\1122-205037\`.
+- Since 2026-11-23 11:51 it is the Garagon engine lane's build 15 (kjVersion 4, built in
+  `build\gar-rwdi`); the exe before it (kjVersion 3) is kept in `kaiju-notes\garagon\engine\backup\1123-114206\`,
+  the one before that (kjVersion 2) in `backup\1122-205037\`.
 - Run a test on it by pointing the pipeline runner at it:
   `run-tri.ps1 -Test <test> -Tag <tag> -GameDir D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi`
 - The engine agent rebuilds this folder while it works. A build cannot replace an exe that is running,
@@ -50,7 +51,7 @@ if (KJ_native) then { kjShake [_pos, 1.5, 60, 400, 2.5] } else { [_pos] exec "kj
 Never put a kaiju command on an unguarded line, or in a line whose guard is evaluated after the
 command is parsed (for example as an argument of another command on the same line).
 
-`kjVersion` is 3 since the glow bands of 2026-11-22 (Garagon's fins: `kjGlowSel`, `kjGlowWave`,
+`kjVersion` is 4 since 2026-11-23 (Garagon fix round: the glow band look 3 with the traits `glowLook` and `glowShade`, and the aim layer `kjAim`, `kjAimBones`, `kjAimGet`, config `aimBones[]`; see "Version 4" below). It was 3 from the glow bands of 2026-11-22 (Garagon's fins: `kjGlowSel`, `kjGlowWave`,
 `kjGlowSelGet`; see "Glow bands" below). It was 2 from the finishing round of 2026-11-12 (1 before): 2 adds the traits `glow`,
 `farGlow`, `plantBlend`, `pace`, `bodySink` and `lodPin`, the rate of `kjSteer`, `kjGround`, the LOD in
 `kjFarState`, and the church collapse. A
@@ -325,6 +326,99 @@ limits: `kaiju-notes\garagon\engine\NOTES.md`.
   `kaiju-notes\garagon\engine\NOTES.md` (the test is
   `experiments\kaiju\garagon\engine\tests\gar_glow.test.sqf` on the test unit `UDGarFinTest`, mount
   `tmp\@gar_engine`, built by `garagon\engine\build-gar-engine.ps1`).
+
+## Version 4 (Garagon fix round, 2026-11-23): glow look 3 and the aim layer
+
+Both are off by default. A unit that never sets `glowLook` draws its bands exactly as in version 3 (look 2),
+and a unit that never calls `kjAim` / `kjAimBones` (and has no `aimBones[]` in its `class Kaiju`) is never
+touched by the aim layer. Dedushka, the Hound and stock content are unchanged. Source:
+`Game\Kaiju\KaijuGlow.cpp` (look 3), `Game\Kaiju\KaijuAim.cpp` and `KaijuAim.hpp` (aim), the hooks in
+`Man::Animate` (`SoldierOldSimProxy.cpp`), `Man::AnimatePoint` and `Man::AnimateMatrix` (`SoldierOld.cpp`).
+Evidence and limits: `kaiju-notes\garagon\engine\NOTES.md`.
+
+PROVEN in game on `dist\gar-rwdi` (2026-11-23): `gar_aim` on Garagon's real model, 0 checks failed (read at
+the same clip moment: yaw 25 turns the breath 25.0 degrees to his right, -25 with pitch -12 gives -25.2 and
+-11.9, pitch 15 gives 14.9, at 0 `gar_breath` is exactly where the clip has it, `gar_throat` in the neck turns
+too, a 4 s sweep tracks); `gar_look3_real` (Garagon) and `gar_look3` (the banded test unit) by day, at dusk
+and by night, at 110 m and 1 km, 0 checks failed, frames judged by eye: every strength 0.5 to 2 is icy blue
+with facets, never white; `gar_glow` (look 2 numbers unchanged) and `kj_engine` (with the version 4 checks)
+pass. NOT proven: the `aimBones[]` config path, a memory point name as a pivot.
+
+### Glow look 3: `kjSet [unit, "glowLook", 1]`, `kjSet [unit, "glowShade", 0..1]`
+
+| Trait | Value | What it does |
+|---|---|---|
+| `glowLook` | 0 (default) or 1 | 0: look 2, as in version 3 (at strength 1 the band is self-lit and unshaded, white is added above 1). 1: look 3. |
+| `glowShade` | 0..1, default 0.55 | Look 3 only: the share of facet shading a lit band keeps. 0 is flat (every face alike), 1 is full (a face turned from the light goes dark). |
+
+Look 3, per band vertex:
+
+- A facet term from the main light (the sun, or the moon at night) against the face's normal, half Lambert,
+  so the faces of a fin differ at any time of day, also at night with no light near.
+- The colour the texture is multiplied by goes from the engine's own lit colour toward the band colour
+  times the facet term (80 percent of the way at strength 1 and above, so the sun's own shading still shows).
+- The band colour saturates as the strength rises: the default `[0.70, 0.85, 1.0]` becomes about
+  `[0.61, 0.80, 1.0]` at 1 and `[0.46, 0.73, 1.0]` at 2. It never moves toward white.
+- The band colour times the facet term is added on top of the texture (0.32 of it at 1, 0.62 at 2, before the cap), scaled
+  once per band so that the brightest facet of a pale texture (channels up to 0.74) facing the sun stays at
+  or under 0.94 (240 of 255). The darker facets keep their share: the cap scales them all alike.
+- The fog lift of version 3 is kept (a lit band reads further off than the body).
+- The ramps, the queue, `kjGlowWave`, `kjGlowSelGet` and the far pass are as in version 3; `glowLook` only
+  changes how a lit band is drawn.
+
+No halo is drawn by the engine. A soft halo needs an extra additive pass or geometry the model does not
+have; neither is cheap and safe on the software T&L path, so it is left to script particles (`kjEmitter`
+or `drop`) if the breath lane wants one.
+
+The `class Kaiju` block takes both: `glowLook = 1; glowShade = 0.55;`.
+
+### The aim layer: `kjAim`, `kjAimBones`, `kjAimGet`
+
+A yaw and pitch laid over whatever clip is playing, shared out over a chain of bones, so the head, neck and
+upper body turn toward the beam while the clip plays on underneath. The skin of every LOD (visual, geometry,
+fire geometry, shadow) and every memory point follow it: `kjPoint`, `kjLight` and `kjEmitter` on a head
+point (`gar_breath`, `gar_breath_dir`, `ded_mouth`, `ded_furnace` on Garagon) turn with the head.
+
+- `kjAim [unit, yawDeg, pitchDeg, seconds]` returns true, or false on a malformed argument or an object that
+  is not a Man. Yaw + = to his right, pitch + = up, in degrees relative to the clip's own pose (not to the
+  world). `seconds` (optional, default 0 = at once) is an eased ramp from the angle shown now; game time.
+  Yaw is held to +-90, pitch to +-60. `kjAim [unit, 0, 0, s]` brings him back to the clip's pose. When no
+  bones were set, the first `kjAim` uses `zebra` 0.15, `hrudnik` 0.25, `krk` 0.3, `hlava` 0.3 (sum 1: the
+  head turns the full angle).
+- `kjAimBones [unit, [entry, ...]]` returns the number of bones kept (0 on a malformed argument). Each entry
+  is `["bone", share]`, `["bone", share, pivot]` or `["bone", share, pivot, "parent"]`:
+  - `bone`: a bone of the unit's skeleton (SKELETON.md names), at most 16. `share`: the part of the angle it
+    turns by, about its own joint (-2..2). The head's total turn is the sum of the shares on its way up.
+  - `pivot` (optional): `[]` = found from the skin (below), a rest model offset `[right, forward, up]` in
+    metres from his feet (the `kjPoint` convention), or a memory point name (its rest position).
+  - `parent` (optional): the bone it hangs from, when that is not the skeleton table's.
+  - An empty list removes the aim layer.
+  - Every bone below an aim bone is carried by it: the arms ride on `hrudnik`, the jaw on `hlava`. The
+    parent table is SKELETON.md's chain (`bricho` > `zebra` > `hrudnik` > `krk` > `hlava` > `ded_jaw`;
+    `hrudnik` > `lrameno`/`prameno` > arms; `hrudnik` > `ded_rib_l/r`, `ded_hang1`, `roura`; `krk` >
+    `ded_hang2`; legs and tail from `bricho`).
+- `kjAimGet unit` returns `[yawNow, pitchNow, yawTarget, pitchTarget, secondsLeft, bones]` or `[]` when the
+  unit has no aim layer. `bones`: `[["bone", share, skeletonIndex, [right, forward, up], pivotFrom], ...]`;
+  `skeletonIndex` -1 = no such bone in his skeleton (the entry does nothing); `pivotFrom` 1 given, 2 the
+  joint ring of the skin (vertices weighted to the bone and a bone above it), 3 the seam (a model weighted
+  one bone a vertex: the bone's vertices nearest its parent's), 4 the bone's centre, 0 none.
+- Config: `class Kaiju { aimBones[] = {"zebra", 0.15, "hrudnik", 0.25, "krk", 0.3, "hlava", 0.3}; };`
+  (pairs of name and share, pivots from the skin). Then `kjAim` alone is enough. Built, not proven in game
+  (no creature addon has the block yet).
+- How: each aim bone turns by its share about its joint where the clip has put it this frame, and that
+  move is laid on the bone and every bone below it, root first, so a joint further up carries the ones
+  below and nothing comes apart. The engine's own head and weapon aiming (`_headTrans`, `_gunTrans`) is
+  not reused: it blends one matrix toward identity per bone about one axis point (which shears a body this
+  size), it is driven by the AI's look direction every frame, and the creature move classes leave its bone
+  lists empty.
+- State is per unit and dropped by `kjClear`; it is not saved with a game.
+
+Use from a script (the breath lane), inside a block the stock binary never parses:
+
+```
+if (kjVersion >= 4) then { kjAim [_g, _yaw, _pitch, 0.6] }
+_o = kjPoint [_g, "gar_breath"]; _d = kjPoint [_g, "gar_breath_dir"]   // fire along _d minus _o
+```
 
 ## Not built
 
