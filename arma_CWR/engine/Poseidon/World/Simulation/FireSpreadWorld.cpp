@@ -1440,8 +1440,10 @@ class FireWorld
         _flameBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_FLAMES", 60.0f);
         _footOn = EnvFloat("POSEIDON_XP_FIRESPREAD_FOOTSTATS", 0.0f) > 0.5f;
         _wanderDeg = std::max(0.0f, EnvFloat("POSEIDON_XP_FIRESPREAD_WANDER", kWindWanderDeg));
-        // The physics plan's master switch (Params::heat), off by default.
-        _heat = EnvFloat("POSEIDON_XP_FIRESPREAD_HEAT", 0.0f) > 0.5f;
+        // The physics plan's master switch (Params::heat), on by default in the
+        // game since 2026-11-23 (owner); POSEIDON_XP_FIRESPREAD_HEAT=0 turns it
+        // off, which keeps the pre-physics fire (the m11probeA reference).
+        _heat = EnvFloat("POSEIDON_XP_FIRESPREAD_HEAT", 1.0f) > 0.5f;
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -11914,7 +11916,7 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
     if (!strcmpi(name, "heat"))
     {
         // The physics plan's master switch (Params::heat; true or 1 on,
-        // false or 0 off; POSEIDON_XP_FIRESPREAD_HEAT), default off
+        // false or 0 off; POSEIDON_XP_FIRESPREAD_HEAT), default on
         bool on = false;
         if (a[1].GetType() == GameBool)
             on = static_cast<GameBoolType>(a[1]);

@@ -96,7 +96,7 @@ bool TaaVeil();
 // popped tongues, beds, tails and debris in and out at 15 Hz.
 bool LodHold();
 // (physics plan) The heat physics switch (Params::heat; fireSpreadSet "heat",
-// POSEIDON_XP_FIRESPREAD_HEAT), default off; false with the fire lane off.
+// POSEIDON_XP_FIRESPREAD_HEAT), default on ("0" off); false with the fire lane off.
 // (steps 12 and 13) On: parked vehicles burn by their parts and wrecks from
 // what they hold (FireWreckFuel.hpp); a near blast's damage to a soft
 // vehicle's parts is no longer divided by its hit point's vertex count twice

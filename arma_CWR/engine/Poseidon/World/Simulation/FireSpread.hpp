@@ -934,7 +934,9 @@ struct Params
     // (GridEmberChance, Bug C), the moisture classes (step 5), the fuel cover
     // and bridging test (step 7), and the loss term, backing floor and
     // dormant edge (step 6: LossCut). Script: fireSpreadSet ["heat", true];
-    // env POSEIDON_XP_FIRESPREAD_HEAT=1.
+    // env POSEIDON_XP_FIRESPREAD_HEAT. The game turns it on by default
+    // (FireWorld reads the env with default 1; "0" off); a bare grid, as the
+    // unit tests build it, stays off unless set.
     bool heat = false;
     // (physics step 14) with heat on, burnt cells' heavy fuel holds over and
     // can relight the fine fuel beside it (FireHoldover.hpp). A test aid
