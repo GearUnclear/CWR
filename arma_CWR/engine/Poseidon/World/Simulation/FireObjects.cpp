@@ -36,7 +36,7 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
     WreckTimeline w;
     w.cls = c.cls;
     w.fuelBurning = c.fuelBurning;
-    w.ammo = c.ammo && c.cls == WreckClass::Armour;
+    w.ammo = c.cls == WreckClass::Armour && (c.keyed ? c.propellant : c.ammo);
     w.sizeK = std::clamp(c.sizeK, 0.3f, 1.0f);
     switch (c.cls)
     {
@@ -65,21 +65,20 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
             w.heatReachM = U(3.0f, 4.0f);
             if (c.cls == WreckClass::Tanker)
             {
-                // The tank opened: what the fireball did not take pours out
-                // and burns as a pool (petrol at about 2.4 MW a square metre,
-                // its level falling 4 to 5 mm a minute).
-                const float loadM3 = std::max(c.fuelCargoL, 0.0f) / 1000.0f;
-                const float ballM3 =
-                    std::min(kTankerBallMaxKg, std::max(kTankerBallMinKg, 0.2f * loadM3 * 740.0f)) / 740.0f;
-                const float poolM3 = std::max(loadM3 - ballM3, 0.3f * loadM3);
-                const float area = std::max(kPoolAreaMinM2, 100.0f * std::clamp(poolM3 / kPoolFullM3, 0.0f, 1.0f));
+                // (tanker fix) The tank holed: a leak-fed pool (petrol at
+                // about 2.4 MW a square metre, its level falling 4 to 5 mm a
+                // minute) as big as the leak keeps alight, 25 to 40 m2 at its
+                // height, burning 10 to 20 min as the tank drains to its
+                // lowest hole; its flames Thomas's for it (9 to 14 m), its
+                // heat 1.5 to 3 m off its edge all round (downwind further,
+                // under its lying flames: PoolHeatLeanM). Where it lies and
+                // what it lights is its spill's (TankerSpillOf).
+                const float area = U(kSpillPoolMinM2, kSpillPoolMaxM2);
                 w.poolAreaM2 = area;
-                const float d = std::sqrt(4.0f * area / 3.14159265f);
-                const float q = 2400.0f * area; // kW
-                w.poolFlameM = std::max(2.0f, (0.235f * std::pow(q, 0.4f) - 1.02f * d) * U(0.92f, 1.15f));
-                const float minutes = poolM3 / (area * 0.0045f);
-                w.poolSec = std::clamp(60.0f * minutes * U(0.85f, 1.15f), 300.0f, 900.0f);
-                w.poolReachM = U(15.0f, 25.0f) * std::sqrt(area / 100.0f);
+                w.poolFlameM = ThomasPoolFlameM(std::sqrt(4.0f * area / 3.14159265f)) * U(0.9f, 1.1f);
+                w.poolSec = U(kSpillPoolMinSec, kSpillPoolMaxSec);
+                w.poolReachM = U(kSpillReachMinM, kSpillReachMaxM);
+                w.poolAspect = U(kSpillAspectMin, kSpillAspectMax);
             }
             break;
         case WreckClass::Armour:
@@ -101,7 +100,32 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
             w.glowEndSec = U(2400.0f, 3600.0f);
             w.emberK = 1.0f;
             w.heatReachM = U(3.0f, 4.0f);
-            if (w.ammo)
+            if (w.ammo && c.keyed)
+            {
+                // (ex) a main gun's separate propellant charges (the blast
+                // consult: from a slow fire 1 to 3 jet episodes, 10 to 20 m,
+                // 3 to 10 s each, starting 5 to 15 min on; an HE round now
+                // and then)
+                w.jets = 1 + static_cast<int>(r.U() * 3.0f);
+                float at = U(300.0f, 900.0f);
+                for (int i = 0; i < w.jets; ++i)
+                {
+                    w.jetAt[i] = at;
+                    w.jetSec[i] = U(3.0f, 10.0f);
+                    w.jetM[i] = U(10.0f, 20.0f);
+                    at += w.jetSec[i] + U(5.0f, 120.0f);
+                }
+                const float b = r.U();
+                w.blasts = b < 0.3f ? 0 : (b < 0.8f ? 1 : 2);
+                for (int i = 0; i < w.blasts; ++i)
+                {
+                    w.blastAt[i] = U(60.0f, 1200.0f);
+                    w.blastKg[i] = 3.0f;
+                }
+                if (w.blasts == 2 && w.blastAt[1] < w.blastAt[0])
+                    std::swap(w.blastAt[0], w.blastAt[1]);
+            }
+            else if (w.ammo)
             {
                 // Propellant charges flaring from the hatches (white-yellow,
                 // 5 to 20 m, 2 to 10 s each, several), and now and then a
@@ -126,7 +150,10 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
                 const float b = r.U();
                 w.blasts = b < 0.3f ? 0 : (b < 0.8f ? 1 : 2);
                 for (int i = 0; i < w.blasts; ++i)
+                {
                     w.blastAt[i] = U(120.0f, 1800.0f);
+                    w.blastKg[i] = 3.0f;
+                }
             }
             break;
         default: // a car or jeep
@@ -193,6 +220,39 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
               &w.smoulderEndSec, &w.smokeEndSec, &w.hotEndSec, &w.glowEndSec, &w.tyreCatchSec})
             *t *= k;
     }
+    // (ex) a keyed cook-off's ammunition truck and crackle (drawn after
+    // every other draw, so the rest of its timeline is as it was)
+    if (c.keyed && c.ammoCargo && c.cls != WreckClass::Armour)
+    {
+        w.ammoLoad = true;
+        w.jets = 3 + static_cast<int>(r.U() * 4.0f);
+        float at = U(180.0f, 600.0f);
+        for (int i = 0; i < w.jets; ++i)
+        {
+            w.jetAt[i] = at;
+            w.jetSec[i] = U(2.0f, 6.0f);
+            w.jetM[i] = U(4.0f, 10.0f);
+            at += w.jetSec[i] + U(20.0f, 240.0f);
+        }
+        w.blasts = kAmmoBlastsMin + static_cast<int>(r.U() * static_cast<float>(kAmmoBlastsMax - kAmmoBlastsMin + 1));
+        w.blasts = std::min(w.blasts, kWreckBlastsMax);
+        float t = U(300.0f, 1200.0f);
+        for (int i = 0; i < w.blasts; ++i)
+        {
+            w.blastAt[i] = t;
+            const float k = r.U();
+            w.blastKg[i] = k < kAmmoClusterShare ? U(10.0f, 50.0f) : 0.5f + 6.5f * k * k;
+            t += t < 1800.0f ? U(5.0f, 60.0f) : U(120.0f, 600.0f);
+        }
+    }
+    if (c.keyed && (c.smallArms || c.ammoCargo))
+    {
+        w.crackleAt = U(180.0f, 480.0f);
+        w.cracklePeakAt = w.crackleAt + U(60.0f, 180.0f);
+        w.cracklePeakEnd = w.cracklePeakAt + U(300.0f, 600.0f);
+        w.crackleEndSec = std::max(U(1200.0f, 2400.0f), w.cracklePeakEnd + 600.0f);
+        w.cracklePeakPerMin = U(kCracklePeakMin, kCracklePeakMax);
+    }
     // (followups) its char's dose: its flames over their peak (a tanker's
     // pool engulfing it), integrated to its flames' end
     {
@@ -215,6 +275,25 @@ WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed)
         }
     }
     return w;
+}
+
+float WreckCrackleRate(const WreckTimeline& w, float t)
+{
+    if (w.crackleEndSec <= 0.0f || t < w.crackleAt || t >= w.crackleEndSec)
+        return 0.0f;
+    // about 20 a minute at first, rising to its peak, holding, falling to
+    // 30 a minute over 5 min, then to nothing at its end
+    const float peak = w.cracklePeakPerMin, tail = w.cracklePeakEnd + 300.0f;
+    float perMin = 0.0f;
+    if (t < w.cracklePeakAt)
+        perMin = 20.0f + (peak - 20.0f) * Smooth(w.crackleAt, w.cracklePeakAt, t);
+    else if (t < w.cracklePeakEnd)
+        perMin = peak;
+    else if (t < tail)
+        perMin = 30.0f + (peak - 30.0f) * (1.0f - Smooth(w.cracklePeakEnd, tail, t));
+    else
+        perMin = 30.0f * (1.0f - Smooth(tail, w.crackleEndSec, t));
+    return perMin / 60.0f;
 }
 
 float WreckBodyFlameAt(const WreckTimeline& w, float t)
@@ -285,14 +364,25 @@ WreckState WreckStateAt(const WreckTimeline& w, float t, float diameterM)
     // Its pool: a car's thin spill under and round it (its heat is in the
     // body's: a spill burns far slower than a deep pool), a tanker's deep
     // pool burning at 2.4 MW a square metre, shrinking over its last minute.
-    if (w.poolAreaM2 > 0.0f && t < w.poolSec)
+    // (tanker fix) A tanker's is leak-fed: it grows over its first minute and
+    // shrinks as the leak slows (TankerPoolAreaAt), its flames Thomas's at
+    // that area (its own draw's share of them), alight at once.
+    if (w.cls == WreckClass::Tanker && w.poolAreaM2 > 0.0f && t < w.poolSec)
     {
-        const float on = Smooth(0.0f, w.cls == WreckClass::Tanker ? 6.0f : 3.0f, t);
+        const float a = TankerPoolAreaAt(w, t);
+        const float full = ThomasPoolFlameM(std::sqrt(4.0f * w.poolAreaM2 / 3.14159265f));
+        const float k = full > 0.0f ? w.poolFlameM / full : 1.0f;
+        const float on = Smooth(0.0f, 1.5f, t);
+        s.poolAreaM2 = a;
+        s.poolFlameM = a > 0.05f ? k * ThomasPoolFlameM(std::sqrt(4.0f * a / 3.14159265f)) * on : 0.0f;
+        s.poolMW = 0.001f * kPoolKwPerM2 * a * on;
+    }
+    else if (w.poolAreaM2 > 0.0f && t < w.poolSec)
+    {
+        const float on = Smooth(0.0f, 3.0f, t);
         const float off = 1.0f - Smooth(w.poolSec - 60.0f, w.poolSec, t);
         s.poolFlameM = w.poolFlameM * on * (0.35f + 0.65f * off);
         s.poolAreaM2 = w.poolAreaM2 * (0.4f + 0.6f * off);
-        if (w.cls == WreckClass::Tanker)
-            s.poolMW = 2.4f * s.poolAreaM2 * on * off;
     }
     // Smoke (followups: the consult's timeline): the flaming body's by what
     // burns, its tyres' from their catch (the densest and blackest), the
@@ -395,17 +485,267 @@ WreckDay WreckDayOf(float m1h)
     d.debris = DayChance(kDebrisTyp, kDebrisWorst, m1h);
     d.debrisDelaySec = DayTime(kDebrisDelayTypSec, kDebrisDelayWorstSec, m1h);
     d.smoulderSec = DayTime(kSmoulderTypSec, kSmoulderWorstSec, m1h);
-    d.tankerRing = kTankerRingTyp + (kTankerRingWorst - kTankerRingTyp) * s;
-    d.rain = DayChance(kRainTyp, kRainWorst, m1h);
-    d.frag = DayChance(kFragTyp, kFragWorst, m1h);
     d.blastFrag = DayChance(kBlastFragTyp, kBlastFragWorst, m1h);
+    d.poolEmberRate = kPoolEmberWorst * s;
     // Past the grass's moisture of extinction nothing lights.
     if (m1h >= 0.12f)
     {
-        d.pig = d.fireballFull = d.debris = d.rain = d.frag = d.blastFrag = 0.0f;
-        d.heatMeanSec = d.poolMeanSec = d.tankerRing = 0.0f;
+        d.pig = d.fireballFull = d.debris = d.blastFrag = d.poolEmberRate = 0.0f;
+        d.heatMeanSec = d.poolMeanSec = 0.0f;
     }
     return d;
+}
+
+// ---- A fuel tanker's spill (tanker fix) ----
+float TankerPoolAreaAt(const WreckTimeline& w, float t)
+{
+    if (w.poolAreaM2 <= 0.0f || t <= 0.0f || t >= w.poolSec)
+        return 0.0f;
+    const float grow = 1.0f - std::exp(-t / kSpillGrowSec);
+    const float shrinkTo = std::max(w.poolSec - 60.0f, kSpillFallToSec + 1.0f);
+    const float fall = 1.0f - kSpillFallShare * Smooth(kSpillFallFromSec, kSpillFallToSec, t) -
+                       kSpillShrinkShare * Smooth(kSpillFallToSec, shrinkTo, t);
+    const float off = 1.0f - Smooth(w.poolSec - 60.0f, w.poolSec, t);
+    return w.poolAreaM2 * grow * std::max(fall, 0.0f) * off;
+}
+
+SpillRunState SpillRunAt(const WreckTimeline& w, const SpillRun& run, float t)
+{
+    SpillRunState s;
+    if (run.lenM <= 0.0f || t <= 0.0f || t >= w.poolSec)
+        return s;
+    const float shrink = 1.0f - (1.0f - kSpillRunEndShare) * Smooth(kSpillRunFallFromSec, kSpillRunFallToSec, t);
+    const float off = 1.0f - Smooth(w.poolSec - 60.0f, w.poolSec, t);
+    const float len = std::min(run.lenM, run.speedMps * t) * shrink * off;
+    if (len < 0.2f)
+        return s;
+    s.halfL = 0.5f * len;
+    s.halfW = 0.5f * run.widthM;
+    s.cx = run.x0 + run.dx * s.halfL;
+    s.cz = run.z0 + run.dz * s.halfL;
+    s.flameM = kRunFlameShare * ThomasPoolFlameM(run.widthM) * Smooth(0.0f, 1.5f, t) * (0.5f + 0.5f * off);
+    return s;
+}
+
+TankerSpill TankerSpillOf(const WreckTimeline& w, const SpillGround& g, float windX, float windZ, float m1h,
+                          std::uint32_t seed)
+{
+    TankerSpill sp;
+    ObjRand r(seed * 2246822519U + 0x165667b1U);
+    auto U = [&](float a, float b) { return a + (b - a) * r.U(); };
+    auto add = [&](float x, float z, float at, float chance, ObjectIgniteKind kind)
+    {
+        if (sp.events >= kSpillEventsMax)
+            return;
+        SpillEvent& e = sp.ev[sp.events++];
+        e.x = x;
+        e.z = z;
+        e.atSec = std::max(at, 0.0f);
+        e.chance = chance;
+        e.kind = kind;
+    };
+    const float s = std::clamp(DayShare(m1h), 0.0f, 1.0f);
+    // The truck's frame: along its axis (u) and across it (n).
+    const float ul = std::sqrt(g.ux * g.ux + g.uz * g.uz);
+    const float ux = ul > 1e-4f ? g.ux / ul : 1.0f, uz = ul > 1e-4f ? g.uz / ul : 0.0f;
+    const float nx = -uz, nz = ux;
+    // The hit side: the holes face the bursts.
+    const float side = r.U() < 0.5f ? -1.0f : 1.0f;
+    sp.sideX = side * nx;
+    sp.sideZ = side * nz;
+    // The tank behind the cab.
+    const float tx = g.x - ux * 0.2f * g.halfL, tz = g.z - uz * 0.2f * g.halfL;
+    // The fall and how much the slope counts (0 flat, 1 a 4% slope or more).
+    const float dl = std::sqrt(g.downX * g.downX + g.downZ * g.downZ);
+    const float fx = dl > 1e-4f ? g.downX / dl : 0.0f, fz = dl > 1e-4f ? g.downZ / dl : 0.0f;
+    const float slopeK =
+        dl > 1e-4f ? std::clamp((g.slope - kSpillSlopeFlat) / (kSpillSlopeFull - kSpillSlopeFlat), 0.0f, 1.0f) : 0.0f;
+    // The wind (unit, and how strong against the typical day's 4.5 m/s).
+    const float wl = std::sqrt(windX * windX + windZ * windZ);
+    const float wdx = wl > 0.5f ? windX / wl : 0.0f, wdz = wl > 0.5f ? windZ / wl : 0.0f;
+    const float windK = std::clamp(wl / 4.5f, 0.0f, 1.0f);
+    // Its pool at its height: an ellipse along the truck on the flat, turned
+    // toward the fall on a slope; on the hit side, bulging 1 to 2.5 m out from
+    // under the truck, and on a slope 1 to 3 m downslope.
+    const float area = std::max(w.poolAreaM2, 1.0f), asp = std::max(w.poolAspect, 1.0f);
+    const float pl = std::sqrt(area * asp / 3.14159265f), pw = std::sqrt(area / (asp * 3.14159265f));
+    {
+        const float along = ux * fx + uz * fz >= 0.0f ? 1.0f : -1.0f;
+        float ax = ux * along * (1.0f - slopeK) + fx * slopeK, az = uz * along * (1.0f - slopeK) + fz * slopeK;
+        const float al = std::sqrt(ax * ax + az * az);
+        ax = al > 1e-4f ? ax / al : ux;
+        az = al > 1e-4f ? az / al : uz;
+        sp.poolUx = ax;
+        sp.poolUz = az;
+    }
+    const float bulge = U(1.0f, 2.5f) * (1.0f - 0.5f * slopeK);
+    const float across = std::max(0.0f, g.halfW + bulge - pw);
+    const float downOff = U(1.0f, 3.0f) * slopeK;
+    sp.poolX = tx + sp.sideX * across + fx * downOff;
+    sp.poolZ = tz + sp.sideZ * across + fz * downOff;
+    ObjectFire pool;
+    pool.shape = ObjectFireShape::Pool;
+    pool.x = sp.poolX;
+    pool.z = sp.poolZ;
+    pool.ux = sp.poolUx;
+    pool.uz = sp.poolUz;
+    pool.halfL = pl;
+    pool.halfW = pw;
+    ObjectFire truck;
+    truck.x = g.x;
+    truck.z = g.z;
+    truck.ux = ux;
+    truck.uz = uz;
+    truck.halfL = g.halfL;
+    truck.halfW = g.halfW;
+    // Its runs.
+    int runs = 0;
+    if (slopeK > 0.0f)
+        runs = std::clamp(1 + static_cast<int>(r.U() * (0.5f + 2.5f * slopeK)), 1, kSpillRunsMax);
+    else
+        runs = r.U() < 0.5f ? 1 : 0;
+    bool rutTaken = false;
+    for (int k = 0; k < runs; ++k)
+    {
+        SpillRun& run = sp.run[k];
+        const float base = slopeK > 0.0f ? std::atan2(fz, fx) : std::atan2(sp.sideZ, sp.sideX) + U(-1.2f, 1.2f);
+        // (a soft limit at two spreads: a hard clamp sent two runs down one line)
+        float ang = base + 2.0f * kSpillRunSpreadRad * std::tanh(0.5f * r.N());
+        float dx = std::cos(ang), dz = std::sin(ang);
+        bool rut = false;
+        const float cu = dx * ux + dz * uz;
+        if (slopeK > 0.0f && !rutTaken && std::fabs(cu) > kSpillRutCos)
+        {
+            // a wheel rut along the fall carries one of them on
+            rut = rutTaken = true;
+            dx = cu > 0.0f ? ux : -ux;
+            dz = cu > 0.0f ? uz : -uz;
+            ang = std::atan2(dz, dx);
+        }
+        float len = slopeK > 0.0f ? U(kSpillRunMinM, kSpillRunMaxLenM) * (0.5f + 0.5f * slopeK)
+                                  : U(kSpillRunFlatMinM, kSpillRunFlatMaxM);
+        len = std::min(len * (rut ? kSpillRutK : 1.0f), kSpillRunMaxM);
+        const float e = ObjectEdgeAlong(pool, dx, dz) * U(0.7f, 0.95f);
+        run.x0 = sp.poolX + dx * e;
+        run.z0 = sp.poolZ + dz * e;
+        run.dx = dx;
+        run.dz = dz;
+        run.lenM = len;
+        run.widthM = U(kSpillRunMinWideM, kSpillRunMaxWideM);
+        run.speedMps = U(kSpillRunMinMps, kSpillRunMaxMps);
+    }
+    sp.runs = runs;
+    const float fuel = DayChance(kSpillFuelTyp, kSpillFuelWorst, m1h);
+    const float kindle = DayTime(kSpillKindleTypSec, kSpillKindleWorstSec, m1h);
+    // The fireball's mist: a few patches near the truck, stretched downwind.
+    {
+        const float u = r.U();
+        const float R = (3.0f + 2.0f * u) * (1.0f - s) + (4.0f + 4.0f * u) * s;
+        const int n = 3 + static_cast<int>(std::lround(3.0f * s));
+        const float cx = g.x + wdx * 0.4f * R * windK, cz = g.z + wdz * 0.4f * R * windK;
+        const float ax = wl > 0.5f ? wdx : ux, az = wl > 0.5f ? wdz : uz;
+        const float stretch = 1.0f + 0.5f * windK;
+        const float chance = DayChance(kMistTyp, kMistWorst, m1h);
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = 6.2831853f * r.U(), rr = R * std::sqrt(r.U());
+            const float la = rr * std::cos(a) * stretch, lc = rr * std::sin(a);
+            add(cx + la * ax - lc * az, cz + la * az + lc * ax, U(0.3f, 3.0f), chance, ObjectIgniteKind::Fireball);
+            sp.mist++;
+        }
+    }
+    // Its splash: one or two clumps in the fan away from the hits and
+    // downwind, a few on the hit side close in.
+    {
+        float fanX = -sp.sideX + 0.7f * windK * wdx, fanZ = -sp.sideZ + 0.7f * windK * wdz;
+        const float fl = std::sqrt(fanX * fanX + fanZ * fanZ);
+        fanX = fl > 1e-3f ? fanX / fl : -sp.sideX;
+        fanZ = fl > 1e-3f ? fanZ / fl : -sp.sideZ;
+        sp.fanX = fanX;
+        sp.fanZ = fanZ;
+        const float fan = std::atan2(fanZ, fanX), hit = std::atan2(sp.sideZ, sp.sideX);
+        const int clumps = r.U() < 0.6f ? 1 : 2;
+        const float clump[2] = {fan + U(-1.0f, 1.0f) * kSplashFanRad, fan + U(-1.0f, 1.0f) * kSplashFanRad};
+        const int n = kSplashMin + static_cast<int>(r.U() * (3.0f + 2.0f * s));
+        const float chance = DayChance(kSplashTyp, kSplashWorst, m1h);
+        for (int i = 0; i < n; ++i)
+        {
+            float ang = 0.0f, d = 0.0f;
+            if (r.U() < kSplashNearShare)
+            {
+                ang = hit + U(-0.9f, 0.9f);
+                d = U(kSplashNearMinM, kSplashNearMaxM);
+            }
+            else
+            {
+                ang = clump[i % clumps] +
+                      std::clamp(r.N() * kSplashClumpRad, -2.0f * kSplashClumpRad, 2.0f * kSplashClumpRad);
+                d = std::clamp(kSplashMedianM * std::exp(kSplashSigma * r.N()), kSplashMinM, kSplashMaxM);
+            }
+            const float cx = std::cos(ang), cz = std::sin(ang);
+            const float e = ObjectEdgeAlong(truck, cx, cz) + d;
+            add(tx + cx * e, tz + cz * e, U(0.2f, 2.5f), chance, ObjectIgniteKind::Rain);
+            sp.splash++;
+        }
+        // a few burning pieces the same way
+        const int pieces = static_cast<int>(r.U() * static_cast<float>(kSpillPiecesMax + 1));
+        const float smoulder = DayTime(kSmoulderTypSec, kSmoulderWorstSec, m1h);
+        const float pc = DayChance(kSpillPieceTyp, kSpillPieceWorst, m1h);
+        for (int i = 0; i < std::min(pieces, kSpillPiecesMax); ++i)
+        {
+            const float ang = fan + std::clamp(r.N() * kSpillPieceRad, -2.0f * kSpillPieceRad, 2.0f * kSpillPieceRad);
+            const float cx = std::cos(ang), cz = std::sin(ang);
+            const float e = ObjectEdgeAlong(truck, cx, cz) + U(kSpillPieceMinM, kSpillPieceMaxM);
+            add(g.x + cx * e, g.z + cz * e, U(0.5f, 3.0f) + smoulder * U(0.3f, 1.7f), pc, ObjectIgniteKind::Debris);
+            sp.pieces++;
+        }
+    }
+    // Where its pool's edge meets the grass: 1 to 3 places toward the hit side
+    // and downslope (now and then any way), each a short line of 1 to 3
+    // points, as the growing pool reaches them.
+    {
+        float bx = sp.sideX * (1.0f - slopeK) + fx * slopeK, bz = sp.sideZ * (1.0f - slopeK) + fz * slopeK;
+        const float bl = std::sqrt(bx * bx + bz * bz);
+        bx = bl > 1e-4f ? bx / bl : sp.sideX;
+        bz = bl > 1e-4f ? bz / bl : sp.sideZ;
+        const float base = std::atan2(bz, bx);
+        const int n = 1 + static_cast<int>(r.U() * 3.0f);
+        for (int i = 0; i < std::min(n, 3); ++i)
+        {
+            float ang = base + std::clamp(r.N() * 0.8f, -1.6f, 1.6f);
+            if (r.U() < 0.25f)
+                ang = 6.2831853f * r.U();
+            const float cx = std::cos(ang), cz = std::sin(ang);
+            const float q = U(0.35f, 0.95f);
+            const float e = ObjectEdgeAlong(pool, cx, cz) * q;
+            const float at = -kSpillGrowSec * std::log(std::max(1.0f - q * q, 0.05f));
+            const int m = 1 + static_cast<int>(r.U() * 3.0f);
+            const float step = U(1.2f, 2.0f);
+            for (int j = 0; j < std::min(m, 3); ++j)
+            {
+                const float o = (static_cast<float>(j) - 0.5f * static_cast<float>(m - 1)) * step;
+                add(sp.poolX + cx * e - cz * o, sp.poolZ + cz * e + cx * o, at + kindle * U(0.4f, 1.6f), fuel,
+                    ObjectIgniteKind::Rain);
+                sp.edgePoints++;
+            }
+        }
+    }
+    // Along each run, a point or two at its sides, and its tip as it stalls.
+    for (int k = 0; k < sp.runs; ++k)
+    {
+        const SpillRun& run = sp.run[k];
+        const int m = 1 + static_cast<int>(r.U() * 2.0f);
+        for (int j = 0; j <= std::min(m, 2); ++j)
+        {
+            const bool tip = j == std::min(m, 2);
+            const float a = tip ? run.lenM : U(0.25f, 0.9f) * run.lenM;
+            const float o = tip ? 0.0f : (r.U() < 0.5f ? -1.0f : 1.0f) * (0.5f * run.widthM + U(0.0f, 0.4f));
+            add(run.x0 + run.dx * a - run.dz * o, run.z0 + run.dz * a + run.dx * o,
+                a / std::max(run.speedMps, 0.05f) + kindle * U(0.4f, 1.6f), fuel, ObjectIgniteKind::Rain);
+            sp.runPoints++;
+        }
+    }
+    return sp;
 }
 
 } // namespace Poseidon::firespread

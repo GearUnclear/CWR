@@ -662,9 +662,17 @@ void Car::Simulate(float deltaT, SimulationImportance prec)
         _engineOff = true;
     }
 
+    // (fire lane, #229 blast realism) a near blast that holed its tank or
+    // took its engine without lighting it leaves it disabled, not burning
+    // (Transport::BlastTank; with the realism off never set)
+    const bool fuseHit = GetHit(Type()->_fuelHit) >= 0.9f || GetHit(Type()->_engineHit) >= 0.9f;
+    if (!fuseHit)
+    {
+        _blastSpared = false;
+    }
     if (
         // tank is going to explode
-        GetHit(Type()->_fuelHit) >= 0.9f || GetHit(Type()->_engineHit) >= 0.9f)
+        fuseHit && !_blastSpared)
     {
         if (IsLocal() && _explosionTime > Glob.time + 60)
         {
@@ -2215,6 +2223,39 @@ float Car::GetEnvironVol(float& freq) const
 {
     freq = 1;
     return _speed.SquareSize() / Square(Type()->GetMaxSpeedMs());
+}
+
+void Car::FireHeatDamage(float wheels, float body, bool glassOut, float total)
+{
+    if (!IsLocal() || IsDammageDestroyed())
+    {
+        return;
+    }
+    // raised, never lowered; wheels under the 0.9 that stops it (IsAbleToMove)
+    const auto raise = [this](const HitPoint& h, float v)
+    {
+        const int i = h.GetIndex();
+        if (i >= 0 && i < _hit.Size() && v > _hit[i])
+        {
+            ChangeHit(i, floatMin(v, 1.0f));
+        }
+    };
+    const float w = floatMin(wheels, 0.85f);
+    for (const HitPoint* h : {&Type()->_wheelLFHit, &Type()->_wheelRFHit, &Type()->_wheelLF2Hit, &Type()->_wheelRF2Hit,
+                              &Type()->_wheelLMHit, &Type()->_wheelRMHit, &Type()->_wheelLBHit, &Type()->_wheelRBHit})
+    {
+        raise(*h, w);
+    }
+    raise(Type()->_bodyHit, floatMin(body, 0.85f));
+    if (glassOut)
+    {
+        raise(Type()->_glassLHit, 1.0f);
+        raise(Type()->_glassRHit, 1.0f);
+    }
+    if (total > GetTotalDammage() + 1e-3f)
+    {
+        SetTotalDammage(floatMin(total, 0.85f));
+    }
 }
 
 bool Car::IsAbleToMove() const

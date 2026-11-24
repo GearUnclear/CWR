@@ -289,10 +289,13 @@ const float kBurnTrunkAllFrom = 0.85;    // burnt out: from this burn to 1
 const float kBurnCharMax = 0.97;         // the char covers at most this much of the bark's colour
 const float kBurnObjectSpec = 0.08;      // charred and sooted surfaces keep this share of their specular
 const float kBurnDetailFar = 120.0;      // streaks and fine raggedness fade out by here (m)
-const vec3 kBurnLeafBrown = vec3(0.10, 0.05, 0.02); // scorched leaves (linear albedo) ...
+const vec3 kBurnLeafBrown = vec3(0.14, 0.105, 0.07); // scorched leaves, a dry tan-grey (linear albedo, the mean) ...
 const float kBurnLeafScorch = 0.12;      // ... from this burn ...
 const float kBurnLeafGone = 0.86;        // ... and gone above this one (a burnt-out cell is 1)
 const float kBurnLeafGoneJitter = 0.04;  // the threshold wanders by this much from clump to clump
+const float kBurnLeafBrownMax = 0.85;    // the tan covers at most this much of the leaf's own colour (the char all) ...
+const float kBurnLeafGrainMean = 0.13;   // ... and keeps its texture's light and dark against this mean luminance (linear)
+const float kBurnLeafScorchJitter = 0.2; // the burn a clump starts to scorch at wanders by this much (burnLeaves)
 
 // The burn an object reads at world xz: the map at the fragment and on a
 // ring kBurnObjectReach round it (kBurnObjectRing of the strongest), so a
@@ -323,16 +326,48 @@ bool burnLeafGone(float b, vec3 p) {
     return b > kBurnLeafGone + (n - 0.5) * 2.0 * kBurnLeafGoneJitter;
 }
 
-// Scorched leaves (display-space albedo): toward a dry brown, then toward
-// black as the cell burns out, keeping the texture's light and dark.
+// Scorched leaves (display-space albedo): toward a dry tan-grey, clump by
+// clump (the onset wanders with a noise of about half a metre), then toward
+// black as the cell burns out, keeping the texture's light and dark (the
+// tan covers at most kBurnLeafBrownMax of the leaf, the char all of it).
 vec3 burnLeaves(vec3 albedo, float b, vec3 p) {
-    float scorch = smoothstep(kBurnLeafScorch, 0.6, b);
+    float nc = puddleNoise(vec2(p.x + 0.6 * p.y, p.z - 0.4 * p.y) * 2.0 + vec2(41.9, 13.7));
+    float scorch = smoothstep(kBurnLeafScorch, 0.6, b + (nc - 0.5) * kBurnLeafScorchJitter);
     if (scorch <= 0.0) return albedo;
     float n = puddleNoise(vec2(p.x - 0.5 * p.y, p.z + 0.3 * p.y) * 0.7 + vec2(3.7, 29.1));
-    float grain = clamp(dot(toLinear(albedo), kLuma) / 0.06, 0.5, 1.6);
-    vec3 dry = mix(kBurnLeafBrown, kBurnCharcoal, smoothstep(0.6, kBurnLeafGone, b)) * (0.7 + 0.6 * n) * grain;
+    float black = smoothstep(0.6, kBurnLeafGone, b);
+    float grain = clamp(dot(toLinear(albedo), kLuma) / kBurnLeafGrainMean, 0.35, 2.2);
+    grain = mix(grain, clamp(grain, 0.6, 1.4), black);
+    vec3 dry = mix(kBurnLeafBrown, kBurnCharcoal, black) * (0.7 + 0.6 * (0.5 * n + 0.5 * nc)) * grain;
     g_burnSpec = min(g_burnSpec, mix(1.0, kBurnObjectSpec, scorch));
-    return mix(albedo, toDisplay(dry), scorch);
+    return mix(albedo, toDisplay(dry), scorch * mix(kBurnLeafBrownMax, 1.0, black));
+}
+
+// The face the char is drawn on, set by the object main where every fragment
+// of the draw still runs: its own unit normal (the triangle's plane, from the
+// screen derivatives of the position, turned to the side of the shading
+// normal) and the drawn object's origin (world xz, z 1; 0 without one). Zero
+// leaves burnAlongFace as it was.
+vec3 g_burnFaceN = vec3(0.0);
+vec3 g_burnAnchor = vec3(0.0);
+
+// The along-face coordinate (m) of world point p, horizontally (a roof or a
+// floor takes x, a little z): the char's noise and streaks run along it.
+// Measured from the object's own origin along the face's own plane (G1, the
+// white house on the burnt Cancon street): from the world origin some 5 km
+// away, a turn of the direction of a few hundredths of a radian moved s by
+// hundreds of metres. The interpolated normal turns that much across a
+// house wall's triangles toward its window and door reveals, so the soot's
+// noise drew fans of thin lines from every window corner; and walls whose
+// triangles are a little out of one plane each took another stretch of the
+// noise, in wedges. An offset from the origin keeps every house its own.
+float burnAlongFace(vec3 p, vec3 n) {
+    vec3 f = dot(g_burnFaceN, g_burnFaceN) > 0.5 ? g_burnFaceN : n;
+    vec2 t = vec2(-f.z, f.x) + vec2(1e-3, 3.7e-4);
+    t *= inversesqrt(dot(t, t));
+    if (g_burnAnchor.z < 0.5)
+        return dot(p.xz, t);
+    return dot(p.xz - g_burnAnchor.xy, t) + 97.0 * fract(dot(g_burnAnchor.xy, vec2(0.0123, 0.0179)));
 }
 
 // A charred object's display-space albedo in burn `b` at world position p
@@ -343,9 +378,10 @@ vec3 burnLeaves(vec3 albedo, float b, vec3 p) {
 // whole tree once it has burnt out. Sets g_burnSpec (soot is matt).
 vec3 burnObject(sampler2D map, vec3 albedo, float b, vec3 p, vec3 n, bool vegetation) {
     float above = p.y - burnGroundY(map, p.xz, p.y - 1.0);
-    // Along the face, horizontally (a roof or a floor takes x, a little z).
-    vec2 t = vec2(-n.z, n.x) + vec2(1e-3, 3.7e-4);
-    float s = dot(p.xz, t * inversesqrt(dot(t, t)));
+    // Along the face, horizontally (burnAlongFace); a trunk's round faces keep
+    // the world's own (its char's top wanders round it).
+    vec2 tw = vec2(-n.z, n.x) + vec2(1e-3, 3.7e-4);
+    float s = vegetation ? dot(p.xz, tw * inversesqrt(dot(tw, tw))) : burnAlongFace(p, n);
     float near = 1.0 - smoothstep(0.5 * kBurnDetailFar, kBurnDetailFar, length(vWorldRel));
     float ragged = 0.65 * puddleNoise(vec2(s * 0.6, 3.1)) + 0.35 * mix(0.5, puddleNoise(vec2(s * 1.9, 17.3)), near);
     float top;
@@ -569,8 +605,16 @@ const int kPlantSlotFloats = 32;           // FireSpreadWorld.hpp kPlantSlotFloa
 const int kPlantProbes = 16;               // ... kPlantProbes
 const float kPlantKeyNear = 0.06;          // ... kPlantKeyNearM
 const float kPlantClockWrap = 628.31853;   // ... kPlantClockWrap
-const vec3 kPlantEmber = vec3(1.0, 0.3, 0.05); // a burning leaf's glow (display-linear) ...
-const float kPlantEmberGlow = 0.35;           // ... at this light on the burning sweep's edge
+const vec3 kPlantEmber = vec3(1.0, 0.3, 0.05); // a burning leaf's glow (linear) ...
+const float kPlantEmberNits = 40.0;           // ... its luminance on its specks (cd/m2) at full glow, on the rig's scale
+const float kPlantEmberBandM = 0.12;          // ... over this much of the leaves (m) just before the sweep takes them
+const float kPlantOrderPerH = 0.42;           // the sweep's order climbs about this much over the plant's height
+const float kPlantSpeckM = 0.06;              // the glow's specks: noise cells this size (m) ...
+const float kPlantSpeckCrawl = 3.0;           // ... wandering this far (cells) and back, slowly ...
+const float kPlantSpeckShare = 0.15;          // ... their mean cover, where a pixel is wider than one
+const float kPlantDayGlow = 0.0;              // the glow by day, a share of it by night (the owner: hidden by day)
+const float kPlantScorchTopClump = 0.25;      // the scorch's top wanders clump by clump by this share of it ...
+const float kPlantScorchTopSoft = 0.25;       // ... over a soft edge this tall (m), at least two pixels
 const float kPlantStrandPx = 0.8;             // a kept stem is at least this many pixels' noise wide
 
 // The plant whose foot is at world xz: its slot's first texel in the atlas,
@@ -613,13 +657,32 @@ float plantSince(float contact) {
     return mod(litBurnHeat.z - contact, kPlantClockWrap);
 }
 
+// A burning leaf's glow (scene light, as the ground's embers': kPlantEmberNits
+// on the rig's scale, litBurnLight.x, so by day it is lost in the sun, and
+// hidden by day besides, kPlantDayGlow) at q, the fragment's place from its
+// plant's foot (m), on a leaf of texture luminance leafLum (about 1 on its
+// mean): fine specks that crawl and pulse slowly, never a flat sheet; an even
+// share of them where a pixel is wider than a speck.
+vec3 plantEmberGlow(vec3 q, float pixM, float leafLum) {
+    float t = litBurnHeat.z;
+    vec2 crawl = vec2(sin(t * 0.07), cos(t * 0.06)) * kPlantSpeckCrawl;
+    vec2 s = vec2(q.x + 0.6 * q.y, q.z - 0.5 * q.y) / kPlantSpeckM;
+    float n = 0.65 * puddleNoise(s + crawl + vec2(23.7, 3.1)) + 0.35 * puddleNoise(s * 2.3 - crawl * 1.6 + vec2(7.9, 61.3));
+    float fine = 1.0 - smoothstep(0.5 * kPlantSpeckM, 1.5 * kPlantSpeckM, pixM);
+    float speck = mix(kPlantSpeckShare, smoothstep(0.58, 0.72, n), fine);
+    float pulse = 0.8 + 0.2 * sin(t * 2.3 + n * 6.2832);
+    float day = mix(1.0, kPlantDayGlow, clamp(litBurnRect.w - 1.0, 0.0, 1.0));
+    return kPlantEmber * (kPlantEmberNits * 3.14159265 * 1.6 * litBurnLight.x * day * speck * leafLum * pulse);
+}
+
 // A plant's leaf fragment at world p (origin: its foot) in its own fire: the
-// display-space albedo scorched brown from the ground up to a soft ragged top
-// (rising from the flames' height to its own, higher on the lee side), and,
-// while it flares or torches, burnt away clump by clump in a ragged sweep
-// from its windward base to its lee top (its scorched leaves charring
-// toward its scorchChar over the sweep's first third; each going clump brown,
-// then black and glowing on the sweep's edge, then gone: false, discard), the
+// display-space albedo scorched a dry tan from the ground up to a top ragged
+// clump by clump (rising from the flames' height to its own, higher on the
+// lee side), and, while it flares or torches, burnt away clump by clump in a
+// ragged sweep from its windward base to its lee top (its scorched leaves
+// charring toward its scorchChar over the sweep's first third; each going
+// clump tan, then black and glowing in specks on the sweep's edge, by dusk
+// and night only (plantEmberGlow), then gone: false, discard), the
 // clumps it keeps charred toward its keptChar (thin strands, its stems, for a
 // thicket or a reed clump; pixM, the fragment's footprint in metres, keeps
 // them about a pixel wide at least). Sets g_burnSpec and g_fireEmit.
@@ -634,9 +697,17 @@ bool plantLeaves(sampler2D map, ivec2 at, vec3 p, vec3 origin, float pixM, inout
     float top = plantField(map, at, 7);
     float rise = max(plantField(map, at, 8), 0.1);
     float ragged = puddleNoise(vec2(p.x + 0.5 * p.y, p.z - 0.3 * p.y) * 0.6 + vec2(17.3, 5.9));
+    float clump = max(plantField(map, at, 18), 0.2);
+    // Its top broken clump by clump (a noise at the clumps' size), never a
+    // straight line.
+    float nc = puddleNoise(vec2(p.x + 0.6 * p.y, p.z - 0.4 * p.y) / clump + vec2(41.9, 13.7));
     float topNow = top * mix(0.35, 1.0, smoothstep(0.0, rise, since)) * (1.0 + 0.2 * side) * (0.8 + 0.4 * ragged);
-    float brown = (1.0 - smoothstep(topNow - 0.5, topNow + 0.3, above)) * smoothstep(0.0, 1.5, since);
+    topNow += (smoothstep(0.3, 0.7, nc) - 0.5) * 2.0 * kPlantScorchTopClump * top;
+    float soft = max(kPlantScorchTopSoft, 2.0 * pixM);
+    float brown = (1.0 - smoothstep(topNow - 0.6 * soft, topNow + 0.4 * soft, above)) * smoothstep(0.0, 1.5, since);
     float black = 0.0;
+    // The leaf texture's own light and dark (linear, about 1 on its mean).
+    float leafLum = dot(toLinear(albedo), kLuma) / kBurnLeafGrainMean;
     float b0 = plantField(map, at, 11), b1 = plantField(map, at, 12);
     if (b1 > b0) {
         // In its flames its scorched leaves char (a dark lattice) over the
@@ -647,7 +718,6 @@ bool plantLeaves(sampler2D map, ivec2 at, vec3 p, vec3 origin, float pixM, inout
         float order = 0.6 * (0.7 * u + 0.3 * (0.5 + 0.5 * side)) +
                       0.4 * puddleNoise(vec2(p.x - 0.4 * p.y, p.z + 0.7 * p.y) * 0.8 + vec2(3.1, 61.7));
         float f = sweep - order; // over 0: the sweep has passed
-        float clump = max(plantField(map, at, 18), 0.2);
         float nk = puddleNoise(vec2(p.x + 0.6 * p.y, p.z - 0.4 * p.y) / clump + vec2(11.3, 47.9));
         // What it keeps: its highest clumps, or (a skeleton of stems) a band
         // round the noise's median, never under kPlantStrandPx pixels wide.
@@ -659,8 +729,14 @@ bool plantLeaves(sampler2D map, ivec2 at, vec3 p, vec3 origin, float pixM, inout
             if (f > 0.0) return false;
             brown = max(brown, smoothstep(-0.3, -0.12, f));
             black = max(charring, smoothstep(-0.12, -0.02, f));
-            float edge = smoothstep(-0.1, -0.04, f) * (1.0 - smoothstep(-0.02, 0.0, f));
-            g_fireEmit = max(g_fireEmit, kPlantEmber * (kPlantEmberGlow * plantField(map, at, 19) * edge));
+            // Its glow: specks on the last kPlantEmberBandM before the sweep
+            // takes it (f in metres, about), at least two pixels deep.
+            float toGo = -f * h / kPlantOrderPerH;
+            float band = max(kPlantEmberBandM, 2.0 * pixM);
+            float edge = smoothstep(0.0, 0.2 * band, toGo) * (1.0 - smoothstep(0.4 * band, band, toGo));
+            if (edge > 0.0)
+                g_fireEmit = max(g_fireEmit, plantEmberGlow(p - origin, pixM, clamp(leafLum, 0.0, 2.0)) *
+                                                 (plantField(map, at, 19) * edge));
         } else {
             brown = max(brown, smoothstep(-0.3, -0.05, f));
             black = max(charring, plantField(map, at, 15) * smoothstep(-0.05, 0.15, f));
@@ -669,10 +745,14 @@ bool plantLeaves(sampler2D map, ivec2 at, vec3 p, vec3 origin, float pixM, inout
     float scorch = max(brown, black);
     if (scorch <= 0.0) return true;
     float n = puddleNoise(vec2(p.x - 0.5 * p.y, p.z + 0.3 * p.y) * 0.7 + vec2(3.7, 29.1));
-    float grain = clamp(dot(toLinear(albedo), kLuma) / 0.06, 0.5, 1.6);
-    vec3 dry = mix(kBurnLeafBrown, kBurnCharcoal, black) * (0.7 + 0.6 * n) * grain;
+    // The texture's light and dark kept (the char's a little less), its tone
+    // wandering over a metre or so and clump by clump; the tan covers at most
+    // kBurnLeafBrownMax of the leaf, the char all of it.
+    float grain = clamp(leafLum, 0.35, 2.2);
+    grain = mix(grain, clamp(grain, 0.6, 1.4), black);
+    vec3 dry = mix(kBurnLeafBrown, kBurnCharcoal, black) * (0.7 + 0.6 * (0.5 * n + 0.5 * nc)) * grain;
     g_burnSpec = min(g_burnSpec, mix(1.0, kBurnObjectSpec, scorch));
-    albedo = mix(albedo, toDisplay(dry), scorch);
+    albedo = mix(albedo, toDisplay(dry), scorch * mix(kBurnLeafBrownMax, 1.0, black));
     return true;
 }
 
@@ -736,6 +816,268 @@ ivec2 burnBuildingAt(sampler2D map, vec2 xz) {
     return at;
 }
 
+// ---- A burning house's rooms seen from outside (the inside task, 2026-11-22) ----
+// A house whose openings the fire knows (FireRoom.hpp) carries its rooms and
+// openings in one or two extra feet of the plant table (FireSpreadWorld.cpp
+// WriteBuildingRooms; its main slot's field 17 says how many), found by
+// their offset from its origin and marked kRoomMark: the first holds its
+// clock (2: when written, its room grid, its openings' count), its walls'
+// plan in its own frame from its origin (3..6: x0, x1, z0, z1), its upper
+// floor's height and its rubble now and kRoomLookSec on (7), its rooms' fire
+// and smoke layer now and kRoomLookSec on (8..15: FireRoom.hpp PackRoom), its
+// first kRoomExtOpenings openings (16..29: PackOpening) and how many stand on
+// each side (30); the second the rest (2..29). The look (the Fable
+// consultant's, squad-1122\inside\consult.txt): an opening's lower part is
+// the clear view into its room, its upper part (over the neutral plane, the
+// smoke layer's share) its outflow; a growing room a low patch of glow behind
+// smoke-stained glass; flashed over the lower part a steady bright yellow
+// orange and the upper part black smoke streaming with flame; with the roof
+// open the ground floor's openings all flame, the upper floor's out; the
+// rubble a dull red low in the ground floor's openings. Its rooms' inner faces
+// take the same (lit low, smoke high); the panes glow, the frames stay dark.
+// Luminances on the rig's scale (litBurnLight.x: by day lost in the sun but a
+// flashed over room's, by night bright); colours linear at luminance 1.
+const float kRoomMark = 7778.0;              // FireSpreadWorld.cpp kRoomMark
+const vec2 kRoomExt0 = vec2(0.37, 0.61);    // ... kRoomExtDX/DZ
+const vec2 kRoomExt1 = vec2(-0.43, 0.29);
+const int kRoomExtOpenings = 7;             // ... kRoomExtOpenings
+const float kRoomLookSec = 2.0;             // ... kBuildingLookSec
+const vec3 kRoomCore = vec3(2.146, 0.753, 0.0685);  // a flame-filled room's core, (255, 160, 50)
+const vec3 kRoomEdge = vec3(3.497, 0.357, 0.0168);  // its edges and streaks, (255, 90, 15)
+const vec3 kRoomSmoky = vec3(3.96, 0.218, 0.021);   // seen through smoke, (200, 50, 10)
+const vec3 kRoomEmberC = vec3(4.08, 0.184, 0.006);  // the rubble's embers, (255, 60, 5)
+const vec3 kRoomSmokeC = vec3(0.018, 0.015, 0.013); // the smoke filling it (linear albedo)
+const float kRoomFlashNits = 5000.0; // flashed over: the clear lower part (cd/m2) ...
+const float kRoomStreakRel = 0.6;    // ... the flame streaks in its outflow, a share of it
+const float kRoomGrowRel = 0.06;     // ... a growing fire's patch through the glass (300 cd/m2)
+const float kRoomPreRel = 0.024;     // ... the dull rolling glow behind the smoke before flashover
+const float kRoomOpenRel = 0.5;      // ... the roof open: the ground floor's flames
+const float kRoomRubbleRel = 0.016;  // ... the rubble low in the opening (80 cd/m2)
+const float kRoomInnerNits = 4000.0; // a room's inner faces: lit at flashover, times their albedo
+// The look's luminances against the flames' own on the screen (the fire's
+// light scale, litBurnLight.x, puts a sunlit wall at about 1/1.6; the flames'
+// pass draws theirs on its own): tuned by eye so a flashed over window by day
+// stands about as bright as the sunlit wall and a growing fire's glow is lost
+// in the sun, by day and by night alike.
+const float kRoomGain = 0.2;
+// By day a flashed over room's opening stands about as bright as the sunlit
+// wall round it (the consult: flames read by colour and motion, no brighter
+// than the wall): kRoomDayBoost times the night's gain, while a growing
+// fire's glow stays lost in the sun (it keeps the night's).
+const float kRoomDayBoost = 3.0;
+const float kRoomGlassGlow = 0.3; // a real window's dark glass and shutters: this share of the look
+const float kRoomSootFan = 0.9;       // the soot fan over an opening that has poured smoke
+
+ivec2 roomFoot(sampler2D map, vec2 origin, vec2 off) {
+    ivec2 at = burnPlantAt(map, origin + off);
+    if (at.x < 0 || abs(plantField(map, at, kPlantSlotFloats - 1) - kRoomMark) > 0.5) return ivec2(-1);
+    return at;
+}
+// A room's fire and layer now, eased from the last write toward the next.
+vec2 roomState(sampler2D map, ivec2 e0, int room, float k) {
+    int v = int(plantField(map, e0, 8 + room) + 0.5);
+    vec2 a = vec2(float(v & 63), float((v >> 6) & 63)) / 63.0;
+    vec2 b = vec2(float((v >> 12) & 63), float((v >> 18) & 63)) / 63.0;
+    return mix(a, b, k);
+}
+// A slow and a quick sine, 0..1: a flame's puffing.
+float roomFlick(float t, float hz, float ph) {
+    return 0.5 + 0.3 * sin(6.2832 * (hz * t + ph)) + 0.2 * sin(6.2832 * (hz * 2.37 * t + 1.7 * ph + 0.31));
+}
+
+// What a room shows at height v (0 its floor or its opening's sill .. 1 its
+// ceiling or its opening's head) and across it at u (-1..1): its light
+// (relative: 1 the flashed over room's clear view, kRoomFlashNits) and how
+// much smoke hides what is behind (0..1). fire, layer: the room's; upper: on
+// the upper floor; ph a phase of its own; seen: 1 an opening (the view into
+// the room: a flame-filled volume, its outflow streaming), 0 an inner face
+// (the room's light on it: softer, lit from below).
+vec4 roomLook(float fire, float layer, float rubble, bool upper, float u, float v, float ph, vec3 p, float seen) {
+    float t = litBurnHeat.z;
+    float g = clamp(fire / 0.3, 0.0, 1.0);
+    float f = clamp((fire - 0.3) / 0.7, 0.0, 1.0);
+    float neutral = 1.0 - layer; // the smoke layer's underside
+    float below = 1.0 - smoothstep(neutral - 0.08, neutral + 0.08, v);
+    bool open = layer < 0.05;
+    vec3 e = vec3(0.0);
+    // a fire growing in a corner: a low patch, flickering 2 to 4 Hz, deep
+    float pu = 2.0 * fract(ph * 7.31) - 1.0;
+    float patch = exp(-1.8 * (u - 0.6 * pu) * (u - 0.6 * pu) - 6.0 * (v - 0.1) * (v - 0.1));
+    float lick = puddleNoise(vec2(u * 2.4 + ph * 5.0, v * 1.6 - t * 1.2));
+    float growFl = (0.55 + 0.45 * roomFlick(t, 3.1, ph)) * mix(0.6, 1.2, lick);
+    float dim = 1.0 / mix(1.0, kRoomDayBoost, clamp(litBurnRect.w - 1.0, 0.0, 1.0)); // (the night's gain by day)
+    e += kRoomEdge * (kRoomGrowRel * g * (1.0 - f) * patch * growFl * mix(0.25, 1.0, below) * dim);
+    // before flashover the smoke at the pane: a dull rolling orange behind it
+    float roll = (0.4 + 0.6 * roomFlick(t, 0.7, ph + 0.4)) * puddleNoise(vec2(u * 1.3 + ph * 9.0, v * 1.7 - t * 0.35));
+    e += kRoomSmoky * (kRoomPreRel * g * (1.0 - f) * layer * (1.0 - below) * roll * dim);
+    // flashed over: the clear lower part a flame-filled volume (brightest low,
+    // its folds drifting up), the outflow black smoke streaked with tongues
+    float puff = 0.8 + 0.2 * roomFlick(t, 1.7, ph + 0.7);
+    vec2 bq = vec2(u * 1.3 + ph * 17.0, v * 1.5 - t * 0.8);
+    float folds = 0.6 * puddleNoise(bq) + 0.4 * puddleNoise(bq * 2.3 + vec2(3.1, -t * 0.6));
+    float body = mix(1.0, 0.45 + 0.75 * smoothstep(0.2, 0.85, folds), mix(0.6, 1.0, seen));
+    float grad = mix(1.0, 0.6, clamp(v / max(neutral, 0.2), 0.0, 1.0));
+    vec2 sq = vec2(u * 2.8 + ph * 13.0, v * 0.9 - t * 1.7);
+    float streak = smoothstep(0.5, 0.85, 0.65 * puddleNoise(sq) + 0.35 * puddleNoise(sq * 2.3 + vec2(5.1, t * 0.9)));
+    float outflow = (1.0 - below) * streak * seen;
+    if (!open)
+        e += f * puff * (kRoomCore * (below * body * grad) + kRoomEdge * (kRoomStreakRel * outflow));
+    // the roof open: no outflow; the ground floor's flames over the whole
+    // opening from the floor up, its inner faces lit from below
+    vec2 sq2 = vec2(u * 2.4 + ph * 11.0, v * 0.8 - t * 1.4);
+    float tongues = smoothstep(0.35, 0.8, puddleNoise(sq2) * (1.25 - 0.75 * v) + 0.2 * puddleNoise(sq2 * 2.1));
+    // (an inner face: lit from the flames low in the room, flickering, its top dark)
+    float lowLit = (1.0 - v) * (1.0 - v) * (0.6 + 0.4 * puddleNoise(vec2(u * 1.7 + ph * 7.0, t * 0.9)));
+    float lit = mix(0.6 * lowLit, mix(0.12, 1.0, tongues), seen);
+    if (open) e += kRoomCore * (kRoomOpenRel * f * lit * (0.75 + 0.25 * roomFlick(t, 1.1, ph)));
+    // the rubble, low and breathing slowly (the ground floor's)
+    if (!upper && rubble > 0.0) {
+        float heap = 1.0 - smoothstep(0.1, mix(0.45, 0.32, seen), v);
+        float br = 0.5 + 0.5 * roomFlick(t, 0.3, ph + 0.2);
+        float vein = mix(1.0, smoothstep(0.35, 0.75, puddleNoise(p.xz * 2.1 + p.y * 1.3 + vec2(t * 0.02, 0.0))), 0.6);
+        e += kRoomEmberC * (kRoomRubbleRel * rubble * heap * br * vein);
+    }
+    // smoke hiding what is behind: the layer above its underside (thinner where flame streaks)
+    float smoke = open ? 0.0 : layer * (1.0 - below) * (1.0 - 0.6 * f * streak * seen);
+    return vec4(e, clamp(smoke, 0.0, 1.0));
+}
+
+// A building fragment (p, n, `above` its ground) of a house whose rooms burn:
+// in one of its openings, on its rooms' inner faces, or the soot fan over an
+// opening. Adds to g_fireEmit, darkens albedo with the smoke. False: a burnt
+// out window's frame, glass or shutter in the shell (discard).
+bool burnInterior(sampler2D map, ivec2 at, inout vec3 albedo, vec3 p, vec3 n, float above, float wallM) {
+    vec2 origin = vec2(plantField(map, at, 0), plantField(map, at, 1));
+    ivec2 e0 = roomFoot(map, origin, kRoomExt0);
+    if (e0.x < 0) return true;
+    int meta = int(plantField(map, e0, 2) + 0.5);
+    float k = clamp(mod(litBurnHeat.z - float(meta & 8191) * 0.1, kPlantClockWrap) / kRoomLookSec, 0.0, 1.0);
+    int nx = ((meta >> 13) & 3) + 1, nz = ((meta >> 15) & 1) + 1, floors = ((meta >> 16) & 1) + 1;
+    vec4 box = vec4(plantField(map, e0, 3), plantField(map, e0, 4), plantField(map, e0, 5), plantField(map, e0, 6));
+    int rv = int(plantField(map, e0, 7) + 0.5);
+    float floorM = float(rv & 255) * 0.05;
+    float rubble = mix(float((rv >> 8) & 255), float((rv >> 16) & 255), k) / 255.0;
+    vec2 ax = vec2(plantField(map, at, 11), plantField(map, at, 12));
+    vec2 az = vec2(-ax.y, ax.x);
+    vec2 lp = p.xz - origin;
+    float lx = dot(lp, ax), lz = dot(lp, az);
+    float nlx = dot(n.xz, ax), nlz = dot(n.xz, az);
+    bool gutted = plantField(map, at, 16) > 0.5;
+    float scale = 3.14159265 * 1.6 * litBurnLight.x * mix(1.0, kRoomDayBoost, clamp(litBurnRect.w - 1.0, 0.0, 1.0));
+    float lum = dot(toLinear(albedo), kLuma);
+    // On an outer wall: its openings on that side.
+    int side = abs(n.y) > 0.5 ? -1 : (nlz > 0.7 ? 0 : (nlz < -0.7 ? 1 : (nlx > 0.7 ? 2 : (nlx < -0.7 ? 3 : -1))));
+    if (side >= 0) {
+        float plane = side == 0 ? box.w : (side == 1 ? box.z : (side == 2 ? box.y : box.x));
+        float across = side < 2 ? lz : lx;
+        float outM = (side == 0 || side == 2) ? across - plane : plane - across;
+        if (outM > -0.45 && outM < 0.35) {
+            float along = side < 2 ? lx : lz;
+            int counts = int(plantField(map, e0, 30) + 0.5);
+            int start = 0;
+            for (int s = 0; s < side; ++s) start += (counts >> (5 * s)) & 31;
+            int count = (counts >> (5 * side)) & 31;
+            ivec2 e1 = ivec2(-1);
+            float fan = 0.0;
+            for (int j = 0; j < count; ++j) {
+                int i = start + j;
+                if (i >= kRoomExtOpenings && e1.x < 0) {
+                    e1 = roomFoot(map, origin, kRoomExt1);
+                    if (e1.x < 0) break;
+                }
+                ivec2 ef = i < kRoomExtOpenings ? e0 : e1;
+                int fi = i < kRoomExtOpenings ? 16 + 2 * i : 2 + 2 * (i - kRoomExtOpenings);
+                float aMid = plantField(map, ef, fi);
+                int ov = int(plantField(map, ef, fi + 1) + 0.5);
+                bool painted = ((ov >> 2) & 1) == 1;
+                int room = (ov >> 3) & 7;
+                float halfW = max(float((ov >> 6) & 31) * 0.05, 0.1);
+                float y0 = float((ov >> 11) & 127) * 0.1;
+                float hgt = max(float((ov >> 18) & 63) * 0.05, 0.1);
+                float u = (along - aMid) / halfW;
+                float v = (above - y0) / hgt;
+                vec2 st = roomState(map, e0, room, k);
+                // the soot fan over it, from its head up, widening (once its smoke has poured out)
+                float rise = above - (y0 + hgt);
+                if (rise > -0.05 && above < wallM + 0.6) {
+                    float wide = abs(u) / (1.0 + 0.45 * max(rise, 0.0) / halfW);
+                    fan = max(fan, (1.0 - smoothstep(0.7, 1.15, wide)) * smoothstep(-0.05, 0.2, rise) *
+                                       clamp(st.x * 2.5, 0.0, 1.0));
+                }
+                if (abs(u) > 1.0 || v < 0.0 || v > 1.0) continue;
+                // (inside 2) the burnt shell: a real window's frames, glass and
+                // shutters are burnt out (an empty opening onto the shell); a
+                // painted one is a charred black hole with the rubble's glow
+                if (gutted) {
+                    if (!painted) return false;
+                    albedo = mix(albedo, toDisplay(kBurnSoot), kBurnSootMax);
+                    g_burnSpec = min(g_burnSpec, kBurnObjectSpec);
+                    vec4 shell = roomLook(0.0, 0.0, rubble, room >= nx * nz, u, v, 0.37 * float(i), p, 1.0);
+                    g_fireEmit += shell.rgb * (kRoomFlashNits * kRoomGain * scale);
+                    return true;
+                }
+                // in the opening: a painted window's dark panes take the room's
+                // look; a real window's own faces (frames, glass, shutters)
+                // stay dark against it, its dark glass glowing a little (its
+                // clear panes show the room itself: its inner faces, below)
+                float pane = painted ? 1.0 - smoothstep(0.04, 0.2, lum)
+                                     : kRoomGlassGlow * (1.0 - smoothstep(0.03, 0.15, lum));
+                float ph = fract(aMid * 0.137 + float(i) * 0.311 + origin.x * 0.0173);
+                vec4 look = roomLook(st.x, st.y, rubble, room >= nx * nz, u, v, ph, p, 1.0);
+                g_fireEmit += look.rgb * (kRoomFlashNits * kRoomGain * scale * pane);
+                // smoke-stained, then black with smoke behind the glass; the frames sooted
+                float stain = clamp(st.y * 1.2, 0.0, 1.0) * 0.6 + look.a * 0.4;
+                albedo = mix(albedo, toDisplay(kRoomSmokeC), clamp(stain, 0.0, 1.0) * max(pane, 0.4) * 0.9);
+                g_burnSpec = min(g_burnSpec, mix(1.0, kBurnObjectSpec, stain));
+                return true;
+            }
+            if (fan > 0.0) {
+                float c = kRoomSootFan * fan * (0.85 + 0.3 * puddleNoise(vec2(along, above) * 1.3 + vec2(7.0, 3.0)));
+                albedo = mix(albedo, toDisplay(kBurnSoot), clamp(c, 0.0, 1.0) * kBurnSootMax);
+                g_burnSpec = min(g_burnSpec, mix(1.0, kBurnObjectSpec, c));
+            }
+            return true;
+        }
+    }
+    // Inside its walls under its eaves: its rooms' inner faces (seen through
+    // its openings; the roof over them is not one).
+    if (above > wallM + 0.05) return true;
+    // (its walls' own inner sides, the burnt shell's included, stand on the
+    // walls' plan: taken when they face in)
+    if (lx < box.x - 0.05 || lx > box.y + 0.05 || lz < box.z - 0.05 || lz > box.w + 0.05) return true;
+    // (an outer face that missed its wall's test: on the walls' plan, facing out)
+    float edge = min(min(lx - box.x, box.y - lx), min(lz - box.z, box.w - lz));
+    if (abs(n.y) < 0.5 && edge < 0.35 &&
+        dot(n.xz, ax * (0.5 * (box.x + box.y) - lx) + az * (0.5 * (box.z + box.w) - lz)) <= 0.0)
+        return true;
+    float uu = (lx - 0.5 * (box.x + box.y)) / max(box.y - box.x, 0.5);
+    float ww = (lz - 0.5 * (box.z + box.w)) / max(box.w - box.z, 0.5);
+    bool up = floors > 1 && above >= floorM;
+    int ix = clamp(int(floor((uu + 0.5) * float(nx))), 0, nx - 1);
+    int iz = clamp(int(floor((ww + 0.5) * float(nz))), 0, nz - 1);
+    int room = ((up ? 1 : 0) * nz + iz) * nx + ix;
+    vec2 st = roomState(map, e0, room, k);
+    if (st.x <= 0.0 && rubble <= 0.0) return true;
+    float base = up ? floorM : 0.0;
+    float roomH = max((up ? wallM : (floors > 1 ? floorM : wallM)) - base, 1.5);
+    float v = clamp((above - base) / roomH, 0.0, 1.0);
+    // its smoke layer comes down from the ceiling to a quarter of the room
+    float layer = st.y * 0.75;
+    float ph = fract(float(room) * 0.271 + origin.y * 0.0131);
+    vec4 look = roomLook(st.x, layer, rubble, up, 2.0 * fract(uu * float(nx) + 0.5) - 1.0, v, ph, p, 0.0);
+    // the room's light on its faces: their own colour, lit
+    g_fireEmit += look.rgb * toLinear(albedo) * (kRoomInnerNits * kRoomGain * scale);
+    // a room that has burnt: its walls and ceiling sooted black high up, the
+    // plaster burnt clean low down (the consult: the far wall seen through the
+    // opening once the roof is gone)
+    float burnt = max(clamp((st.x - 0.3) * 3.0, 0.0, 1.0), rubble > 0.0 ? 1.0 : 0.0);
+    float sootUp = burnt * smoothstep(0.2, 0.65, v) * (0.75 + 0.25 * puddleNoise(p.xz * 1.3 + p.y * 0.7));
+    albedo = mix(albedo, toDisplay(kBurnSoot), clamp(sootUp, 0.0, 1.0) * kBurnSootMax);
+    albedo = mix(albedo, toDisplay(kRoomSmokeC), look.a * 0.95);
+    g_burnSpec = min(g_burnSpec, mix(1.0, kBurnObjectSpec, look.a));
+    return true;
+}
+
 // A building's fragment at world p (normal n) in its own fire: the
 // display-space albedo sooted from its eaves down as far as its fire has
 // gone (a ragged edge), with fans of soot above its windows, charred all
@@ -789,8 +1131,7 @@ bool burnBuilding(sampler2D map, ivec2 at, inout vec3 albedo, vec3 p, vec3 n) {
             return true;
         }
     }
-    vec2 t = vec2(-n.z, n.x) + vec2(1e-3, 3.7e-4);
-    float s = dot(p.xz, t * inversesqrt(dot(t, t)));
+    float s = burnAlongFace(p, n);
     float near = 1.0 - smoothstep(0.5 * kBurnDetailFar, kBurnDetailFar, length(vWorldRel));
     float ragged = 0.65 * puddleNoise(vec2(s * 0.6, 3.1)) + 0.35 * mix(0.5, puddleNoise(vec2(s * 1.9, 17.3)), near);
     // Smoke pushing out under the roof stains the walls from the eaves down
@@ -801,11 +1142,13 @@ bool burnBuilding(sampler2D map, ivec2 at, inout vec3 albedo, vec3 p, vec3 n) {
                                    (1.0 - smoothstep(wallM + 0.6, wallM + 1.6, above))
                              : 0.0;
     // Fans above the windows: from each window head up to the wall tops,
-    // widening as they rise.
+    // widening as they rise ((the inside task) over its real openings
+    // instead where they are known: burnInterior).
+    bool rooms = plantField(map, at, 17) > 0.5;
     float u = s / kBuildingFanM + 0.3 * puddleNoise(vec2(s * 0.15, 5.0));
     float across = abs(fract(u) - 0.5) / (0.18 + 0.12 * max(above - kBuildingFanHead, 0.0));
     float fan = (1.0 - smoothstep(0.6, 1.0, across)) * smoothstep(kBuildingFanHead - 0.3, kBuildingFanHead + 0.2, above) *
-                (1.0 - smoothstep(wallM, wallM + 1.0, above)) * clamp(windows * 1.5, 0.0, 1.0);
+                (1.0 - smoothstep(wallM, wallM + 1.0, above)) * clamp(windows * 1.5, 0.0, 1.0) * (rooms ? 0.0 : 1.0);
     cover = max(cover, 0.9 * fan);
     // Charred all over as it burns out, the faces turned up (the roof's
     // rubble, the wall tops) first.
@@ -838,6 +1181,8 @@ bool burnBuilding(sampler2D map, ivec2 at, inout vec3 albedo, vec3 p, vec3 n) {
         g_fireEmit = max(g_fireEmit, kEmberColour * (kEmberNits * 3.14159265 * 1.6 * kBuildingGlowShare * glow *
                                                      buildingGlowByDay() * max(0.04 * lit, low * veins)));
     }
+    // (the inside task) its rooms burning, seen through its openings
+    if (rooms && !burnInterior(map, at, albedo, p, n, above, wallM)) return false;
     return true;
 }
 

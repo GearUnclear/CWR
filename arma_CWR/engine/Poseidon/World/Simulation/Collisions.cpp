@@ -1110,7 +1110,7 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
         }
     }
     // A burst in dry grass can start a fire (FIRE-SPREAD; no-op when off).
-    firespread::NotifyExplosion(pos, type->indirectHit, type->indirectHitRange);
+    firespread::NotifyExplosion(pos, type->hit, type->indirectHit, type->indirectHitRange);
     const float maxRadius = type->indirectHitRange * 4;
     const float hit = type->indirectHit;
     int xMin, xMax, zMin, zMax;
@@ -1743,6 +1743,10 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
     float objectSize = toRadius;
     Vector3Val objectPos = to;
     Vector3Val sensorPos = from;
+    // (ex, #229 blast realism) a blast's shielding (ExplosionDammage's
+    // ObjIntersectIFire) is the land's and the objects' only: the fire's
+    // smoke blocks sight, not a blast (with the realism off, the stock's)
+    const bool shieldOnly = isect == ObjIntersectIFire && firespread::BlastRealism();
 
     Vector3 objDir = objectPos - sensorPos;
     float dist2 = objDir.SquareSize();
@@ -1820,7 +1824,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
 
         if (minVis < 1e-3)
         {
-            return minVis * firespread::SmokeSight(from, to);
+            return minVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
         }
     }
 
@@ -1911,7 +1915,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
         }
     }
 
-    return minVis * context.objVis * firespread::SmokeSight(from, to);
+    return minVis * context.objVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
 }
 
 void Landscape::IsInside(StaticArrayAuto<OLink<Object>>& objects, Object* ignore, Vector3Par pos, ObjIntersect isect)

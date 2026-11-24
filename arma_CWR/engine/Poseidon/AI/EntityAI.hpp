@@ -583,6 +583,31 @@ class EntityAI: public Entity
 	float DirectLocalHit(int component, float val) override;
 	void ChangeHit( int i, float newHit);
 	float LocalHit( Vector3Par pos, float val, float valRange ) override;
+	// (fire lane, #229 blast realism: firespread::BlastRealism) A soft
+	// vehicle's fuel tank hit point (Car, Motorcycle; -1 none): only these
+	// take a near blast's fragment and overpressure laws (FireBlast.hpp), and
+	// a blast's roll on the tank (BlastTank; Transport's) decides whether it
+	// is holed and whether it catches (tankIndex -1: no tank in reach).
+	// crossed: a hit point reached 0.9 in this blast; fuseBefore: its stock
+	// fuse's hit points (BlastFuseHit: its tank, its engine) were at 0.9
+	// before it (a direct hit's, which keeps the stock's fuse).
+	virtual int BlastTankIndex() const {return -1;}
+	virtual bool BlastFuseHit() const {return false;}
+	virtual void BlastTank(int tankIndex, Vector3Par posModel, float kg, float distM, bool shaped, bool crossed, bool fuseBefore) {}
+	// (fire lane, heat physics step 12: firespread::HeatPhysics) A parked
+	// vehicle's parts burning (FireWreckFuel.hpp VehicleHeatDamageOf): its
+	// wheels' hit points raised to wheels (tyres), its body's to body, its
+	// glass broken, its damage raised to total; never lowered, and never to a
+	// level that stops it (the fire's wreck goes through SetDammage). Local
+	// only. Car's; the rest take nothing.
+	virtual void FireHeatDamage(float wheels, float body, bool glassOut, float total) {}
+	// (heat physics, people) the fire's burns (DoDammage with
+	// firespread::kBurnAmmo, FireBurn.hpp): its hit points raised by the
+	// burned skin's share of val. Man's; the rest take only the total.
+	virtual void FireBurnHits(float val) {}
+	protected:
+	float BlastLocalHit(const Shape *hitShape, Vector3Par pos, float val, float valRange, int tankIndex);
+	public:
 	void DoDammage
 	(
 		EntityAI *owner, Vector3Par pos,

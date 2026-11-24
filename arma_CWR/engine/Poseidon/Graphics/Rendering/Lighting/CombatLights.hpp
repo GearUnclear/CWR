@@ -349,6 +349,15 @@ constexpr float kFuelDurationPerS = 0.45f;
 constexpr float kFuelFlameK = 1900.0f;
 constexpr float kFuelRiseShare = 0.2f;
 constexpr float kFuelColumnLife = 20.0f;
+// (fire lane, #229 blast realism) An unpressurised tank torn open (a car's,
+// a truck's, armour's) throws its fuel as a coarse spray, not the flashing
+// aerosol of a pressure vessel (the D = 5.8 M^(1/3), t = 0.45 M^(1/3) above is
+// the CCPS/TNO BLEVE correlation): a smaller, lazier, buoyant ball, D =
+// kSprayDiameterPerS x M^(1/3) across for kSprayDurationPerS x M^(1/3) s (a
+// car's 5 to 10 kg 3.8 to 4.7 m for 1.3 to 1.6 s, a truck's 8 to 20 kg 4.4 to
+// 6 m for 1.5 to 2 s: the squad's 3 to 5 m for 1 to 2 s for a car).
+constexpr float kSprayDiameterPerS = 2.2f;
+constexpr float kSprayDurationPerS = 0.75f;
 struct Detonation
 {
     float chargeKg = kReferenceChargeKg; // TNT equivalent; a deflagration's fuel burnt
@@ -371,6 +380,8 @@ Detonation DetonationFromBlastSize(float blastSize);
 // stock's kMaxFuelKg; a fuel tanker's more with the fire lane on,
 // FireSpreadWorld.hpp WreckFireballMaxKg).
 Detonation DeflagrationFromFuel(float fuelKg, float maxKg = kMaxFuelKg);
+// The same fuel burning as a spray's fireball (kSprayDiameterPerS).
+Detonation SprayFireballFromFuel(float fuelKg, float maxKg = kMaxFuelKg);
 // The gas temperature (K) `age` seconds after the detonation: the flash's
 // peakK falling with flashTime onto the afterburn's burnK, held burnTime, then
 // falling to soot (kSootK) with kGlowFallTime. A deflagration rises to its

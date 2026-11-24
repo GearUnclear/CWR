@@ -3507,6 +3507,79 @@ TEST_CASE("a gutted house keeps its walls, gables and chimney (carried to the gr
     CHECK_FALSE(PlanBurntShell(walls, false).ok);
 }
 
+TEST_CASE("a house's window flames stand on its measured walls, a few cm proud, never past its corners (H3)",
+          "[firespread]")
+{
+    // The test house's walls' plan: its upright faces from the foot (x -3..3,
+    // z -4..4), not its roof's overhang nor its window pane (glass, 4.01).
+    const std::vector<ShellFace> f = GuttedTestHouse();
+    const ShellPlan plan = PlanBurntShell(f, false);
+    REQUIRE(plan.ok);
+    CHECK(plan.wallBox[0] == Approx(-3.0f));
+    CHECK(plan.wallBox[1] == Approx(3.0f));
+    CHECK(plan.wallBox[2] == Approx(-4.0f));
+    CHECK(plan.wallBox[3] == Approx(4.0f));
+
+    // Its shape's box is bigger, and off the walls' middle (an eave and a
+    // porch at +z: x -3.6..3.6, z -4.4..5.6, the box's middle at z 0.6).
+    const float boxHx = 3.6f, boxHz = 5.0f, midX = 0.0f, midZ = 0.6f;
+    const WallFrame w = WallFrameOf(plan.wallBox, midX, midZ, 1.0f, boxHx, boxHz);
+    REQUIRE(w.measured);
+    CHECK(w.hx == Approx(3.0f));
+    CHECK(w.hz == Approx(4.0f));
+    CHECK(w.ox == Approx(0.0f).margin(1e-5));
+    CHECK(w.oz == Approx(-0.6f));
+    // on the +z wall (z 4 in the model: 3.4 from the box's middle), proud of it by kWindowProudM
+    float lx = 0.0f, lz = 0.0f;
+    WindowOnWall(w, 0, 0.0f, lx, lz);
+    CHECK(lx == Approx(0.0f).margin(1e-5));
+    CHECK(lz == Approx(3.4f + kWindowProudM));
+    // the -z wall, the +x and -x walls
+    WindowOnWall(w, 1, 0.0f, lx, lz);
+    CHECK(lz == Approx(-4.6f - kWindowProudM));
+    WindowOnWall(w, 2, 0.25f, lx, lz);
+    CHECK(lx == Approx(3.0f + kWindowProudM));
+    CHECK(lz == Approx(-0.6f + 0.25f * 8.0f));
+    WindowOnWall(w, 3, 0.0f, lx, lz);
+    CHECK(lx == Approx(-3.0f - kWindowProudM));
+    // a flame (1 m wide) at a wall's end is kept kWindowCornerM in: never past the corner
+    for (int side = 0; side < 4; ++side)
+        for (const float along : {-0.5f, -0.45f, 0.45f, 0.5f})
+        {
+            WindowOnWall(w, side, along, lx, lz);
+            if (side < 2)
+                CHECK(std::fabs(lx - w.ox) <= w.hx - kWindowCornerM + 1e-4f);
+            else
+                CHECK(std::fabs(lz - w.oz) <= w.hz - kWindowCornerM + 1e-4f);
+        }
+    // a scaled object: its walls scale with it
+    const WallFrame w2 = WallFrameOf(plan.wallBox, midX, midZ, 1.5f, 1.5f * boxHx, 1.5f * boxHz);
+    REQUIRE(w2.measured);
+    CHECK(w2.hx == Approx(4.5f));
+    CHECK(w2.oz == Approx(-0.9f));
+
+    // No plan, or one not to be trusted: the footprint's frame, the old placement (0.08 m out of the box).
+    const WallFrame none = WallFrameOf(nullptr, midX, midZ, 1.0f, boxHx, boxHz);
+    CHECK_FALSE(none.measured);
+    CHECK(none.hx == Approx(boxHx));
+    CHECK(none.hz == Approx(boxHz));
+    WindowOnWall(none, 0, 0.2f, lx, lz);
+    CHECK(lx == Approx(0.2f * 2.0f * boxHx));
+    CHECK(lz == Approx(boxHz + 0.08f));
+    const float tiny[4] = {-0.5f, 0.5f, -4.0f, 4.0f}; // a post, not the walls
+    CHECK_FALSE(WallFrameOf(tiny, midX, midZ, 1.0f, boxHx, boxHz).measured);
+    const float past[4] = {-3.0f, 3.0f, -4.0f, 8.0f}; // past the box
+    CHECK_FALSE(WallFrameOf(past, midX, midZ, 1.0f, boxHx, boxHz).measured);
+    const float flat[4] = {1.0f, 1.0f, -4.0f, 4.0f}; // empty
+    CHECK_FALSE(WallFrameOf(flat, midX, midZ, 1.0f, boxHx, boxHz).measured);
+    // a wall shorter than two corner margins: its one window at its middle
+    WallFrame narrow;
+    narrow.hx = 0.5f;
+    narrow.hz = 3.0f;
+    WindowOnWall(narrow, 0, 0.4f, lx, lz);
+    CHECK(lx == Approx(0.0f).margin(1e-5));
+}
+
 TEST_CASE("a gutted house's wall tops and gables break as thick stepped masonry: gables cut to stumps, now and "
           "then one kept tall with purlin pockets (v2, the Columns break)",
           "[firespread]")
@@ -3865,4 +3938,428 @@ TEST_CASE("the shell tops' break is picked by POSEIDON_XP_FIRESPREAD_SHELLTOPS, 
     const ShellTops byDefault = PlanBurntTops(f, plan, 77U);
     const ShellTops ragged = PlanBurntTops(f, plan, 77U, ShellTopsStyle::Ragged);
     REQUIRE(byDefault.quads.size() == ragged.quads.size());
+}
+
+// ---- The physics plan's Phase 0 (RESOLVE-PLAN section 4, steps 1 and 2) ----
+
+namespace
+{
+// A field of grass and a fire in it, no spotting, no wander (a fixed wind).
+FireGrid* Phase0Grass(Params p)
+{
+    p.spotting = false;
+    p.windWanderDeg = 0.0f;
+    return new FireGrid(
+        p,
+        [](float, float)
+        {
+            Fuel f;
+            f.model = 1;
+            return f;
+        },
+        [](float, float) { return 0.0f; });
+}
+// The flaming cells' cached head rates (row by row over the grid's bounds).
+std::vector<float> FlamingRates(const FireGrid& g)
+{
+    std::vector<float> out;
+    float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    if (!g.Bounds(x0, z0, x1, z1))
+        return out;
+    const float cm = g.GetParams().cellM;
+    const std::int32_t i0 = static_cast<std::int32_t>(std::floor(x0 / cm)),
+                       i1 = static_cast<std::int32_t>(std::floor(x1 / cm));
+    const std::int32_t j0 = static_cast<std::int32_t>(std::floor(z0 / cm)),
+                       j1 = static_cast<std::int32_t>(std::floor(z1 / cm));
+    for (std::int32_t j = j0; j <= j1; ++j)
+        for (std::int32_t i = i0; i <= i1; ++i)
+            if (const Cell* c = g.CellAtIndex(i, j))
+                if (c->state == CellState::Burning)
+                    out.push_back(c->hRate);
+    return out;
+}
+} // namespace
+
+TEST_CASE("Bug A: a moisture change reaches cells with a cached head fire in a fixed wind", "[firespread][physics0]")
+{
+    Params p;
+    p.moisture = Dry();
+    std::unique_ptr<FireGrid> g(Phase0Grass(p));
+    REQUIRE(g->IgniteLine(0.0f, -40.0f, 0.0f, 40.0f) > 0); // a mature line
+    for (int k = 0; k < 4 * 60; ++k)
+        g->Tick(0.25f, 5.0f, 0.0f);
+    const std::vector<float> before = FlamingRates(*g);
+    REQUIRE(before.size() > 4);
+    CHECK(*std::min_element(before.begin(), before.end()) > 0.0f);
+    // Rain: m1h 0.35, past every model's extinction moisture.
+    Moisture wet = Dry();
+    wet.m1h = wet.m10h = wet.m100h = 0.35f;
+    g->SetMoisture(wet);
+    REQUIRE_FALSE(g->Surface(1).burns);
+    g->Tick(0.25f, 5.0f, 0.0f); // one step, the same wind
+    const std::vector<float> after = FlamingRates(*g);
+    REQUIRE_FALSE(after.empty());
+    // Every flaming cell solved its head again on the wet fuel (rate 0), not
+    // the dry one it had cached.
+    CHECK(*std::max_element(after.begin(), after.end()) == 0.0f);
+    CHECK(g->GetParams().moisture.m1h == 0.35f);
+
+    // The same moisture set again changes nothing (fireSpreadSet's other
+    // names set it again on each call).
+    Params q;
+    q.moisture = Dry();
+    std::unique_ptr<FireGrid> a(Phase0Grass(q)), b(Phase0Grass(q));
+    REQUIRE(a->Ignite(4.0f, 4.0f));
+    REQUIRE(b->Ignite(4.0f, 4.0f));
+    for (int k = 0; k < 4 * 90; ++k)
+    {
+        if (k % 7 == 0)
+            b->SetMoisture(Dry());
+        const float wx = 5.0f + 0.04f * static_cast<float>(k % 3); // under the 0.1 m/s re-solve threshold
+        a->Tick(0.25f, wx, 0.0f);
+        b->Tick(0.25f, wx, 0.0f);
+    }
+    CHECK(a->GetStats().ignitions == b->GetStats().ignitions);
+    CHECK(FlamingRates(*a) == FlamingRates(*b));
+}
+
+TEST_CASE("Bug B probe: a moisture crossing closes every front at once and the counters show it",
+          "[firespread][physics0]")
+{
+    Params p;
+    p.moisture = Dry();
+    std::unique_ptr<FireGrid> g(Phase0Grass(p));
+    REQUIRE(g->IgniteLine(0.0f, -40.0f, 0.0f, 40.0f) > 0); // a mature line
+    for (int k = 0; k < 4 * 60; ++k)
+        g->Tick(0.25f, 5.0f, 0.0f);
+    const Stats s0 = g->GetStats();
+    REQUIRE(s0.front > 4);
+    CHECK(s0.moistureDeletes == 0);
+    CHECK(s0.frontClosed >= s0.frontClosedNoOffer);
+    Moisture wet = Dry();
+    wet.m1h = wet.m10h = wet.m100h = 0.35f;
+    g->SetMoisture(wet);
+    g->Tick(0.25f, 5.0f, 0.0f);
+    const Stats& s1 = g->GetStats();
+    // (today's behaviour, unchanged: the plan's step 6 gives it a dormant edge)
+    CHECK(s1.front == 0);
+    CHECK(s1.moistureDeletes == 1);
+    CHECK(s1.moistureDeleteCells == s0.front);
+    CHECK(s1.frontClosedNoOffer - s0.frontClosedNoOffer == s0.front);
+    // Dry again: no new crossing.
+    g->SetMoisture(Dry());
+    g->Tick(0.25f, 5.0f, 0.0f);
+    CHECK(g->GetStats().moistureDeletes == 1);
+}
+
+TEST_CASE("Bug C: one ember ignition formula behind the heat switch", "[firespread][physics0]")
+{
+    CHECK_FALSE(Params().heat);
+    for (float m : {0.02f, 0.04f, 0.06f, 0.075f, 0.12f, 0.19f, 0.25f, 0.31f})
+    {
+        INFO("m1h " << m);
+        CHECK(GridEmberChance(m, false) == GridEmberChanceLegacy(m));
+        CHECK(GridEmberChance(m, true) == EmberIgnitionChance(m));
+        CHECK(EmberPig(m) == EmberIgnitionChance(m));
+    }
+    // The legacy grid formula lights more than the world's at the same moisture.
+    CHECK(GridEmberChanceLegacy(0.06f) == Approx(0.838f).margin(0.002f));
+    CHECK(EmberIgnitionChance(0.06f) == Approx(0.747f).margin(0.002f));
+    CHECK(GridEmberChanceLegacy(0.25f) > 0.0f);
+    CHECK(EmberIgnitionChance(0.25f) == 0.0f);
+}
+
+TEST_CASE("receptor shadow-mode log line format", "[firespread][physics0]")
+{
+    ReceptorEvent e;
+    e.kind = "vehicle";
+    e.id = 3;
+    e.patch = 2;
+    e.x = 4844.44f;
+    e.z = 10078.0f;
+    e.fluxKwM2 = 12.345f;
+    e.ftp = 678.9f;
+    e.igniteSec = 41.3f;
+    e.simTime = 40.0f;
+    CHECK(ReceptorEventLine(e) == "UDFIRE;event=receptor;kind=vehicle;id=3;patch=2;x=4844.4;z=10078.0;q=12.35;"
+                                  "ftp=678.9;ign=41.3;pass=-1.0;simt=40.0");
+}
+
+namespace
+{
+// The headless core probe's map: grass with patches of tall grass and brush,
+// a bare strip with a gap, conifers in about one cell in eleven, rolling ground.
+Fuel CoreProbeFuel(float x, float z)
+{
+    Fuel f;
+    const int i = static_cast<int>(std::floor(x / 8.0f)), j = static_cast<int>(std::floor(z / 8.0f));
+    const std::uint32_t h = static_cast<std::uint32_t>(i) * 73856093u ^ static_cast<std::uint32_t>(j) * 19349663u;
+    f.model = 1;
+    if (h % 7u == 0u)
+        f.model = 3;
+    else if (h % 13u == 0u)
+        f.model = 5;
+    if (x > 300.0f && x < 316.0f && (z < 40.0f || z > 120.0f))
+        f.model = 0;
+    if (h % 11u == 0u)
+    {
+        f.canopy = true;
+        f.canopyBaseM = 1.5f;
+        f.treeHeightM = 12.0f;
+        f.conifer = true;
+    }
+    return f;
+}
+float CoreProbeHeight(float x, float z)
+{
+    return 6.0f * std::sin(x / 90.0f) + 4.0f * std::cos(z / 70.0f);
+}
+// FNV-1a over every known cell's index and state, and a caught cell's
+// igniteTime (ms), row by row over the grid's bounds.
+std::uint64_t CoreProbeHash(const FireGrid& g)
+{
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](std::int64_t v)
+    {
+        for (int b = 0; b < 8; ++b)
+        {
+            h ^= static_cast<std::uint64_t>((v >> (8 * b)) & 0xff);
+            h *= 1099511628211ull;
+        }
+    };
+    float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    if (!g.Bounds(x0, z0, x1, z1))
+        return h;
+    const float cm = g.GetParams().cellM;
+    const std::int32_t i0 = static_cast<std::int32_t>(std::floor(x0 / cm)),
+                       i1 = static_cast<std::int32_t>(std::floor(x1 / cm));
+    const std::int32_t j0 = static_cast<std::int32_t>(std::floor(z0 / cm)),
+                       j1 = static_cast<std::int32_t>(std::floor(z1 / cm));
+    for (std::int32_t j = j0; j <= j1; ++j)
+        for (std::int32_t i = i0; i <= i1; ++i)
+        {
+            const Cell* c = g.CellAtIndex(i, j);
+            if (!c || c->state == CellState::Unknown)
+                continue;
+            mix(i);
+            mix(j);
+            mix(static_cast<std::int64_t>(c->state));
+            if (c->state == CellState::Burning || c->state == CellState::Burnt)
+                mix(static_cast<std::int64_t>(std::llround(static_cast<double>(c->igniteTime) * 1000.0)));
+        }
+    return h;
+}
+struct CoreProbeResult
+{
+    std::uint64_t hash = 0;
+    Stats stats;
+};
+CoreProbeResult RunCoreProbe(bool heat)
+{
+    Params p;
+    p.moisture = Dry();
+    p.windWanderDeg = 0.0f;
+    p.heat = heat;
+    FireGrid g(p, CoreProbeFuel, CoreProbeHeight);
+    g.IgniteLine(0.0f, 40.0f, 0.0f, 120.0f);
+    g.Ignite(60.0f, -60.0f);
+    for (int k = 0; k < 4 * 600; ++k)
+        g.Tick(0.25f, 5.0f, 1.5f);
+    CoreProbeResult r;
+    r.hash = CoreProbeHash(g);
+    r.stats = g.GetStats();
+    return r;
+}
+// The pinned hash (MSVC x64): with the heat switch off it changes only with a
+// deliberate change to the spread, and is then pinned anew (beside a new
+// fs_probe reference).
+constexpr std::uint64_t kCoreProbeHashOff = 0x6befff12ad4b169dull;
+
+// ---- (physics step 16) fs_probe-H's unit half: the heat-on core probe ----
+// The same rolling map with the heat physics' own inputs: patchy cover
+// (bridging test), olives and pines (holdovers), a 2 m wall and a 6.4 m
+// bare road strip (gap crossing), and a moisture day: dry, damp (the loss
+// closes the back and flanks, dormant edges), past the persistence limit's
+// loss (dormant), dry again (they wake); holdovers, and in the last phase
+// their relight hazard raised (the p14 test aid) so relights are hashed too.
+Fuel CoreProbeHFuel(float x, float z)
+{
+    Fuel f = CoreProbeFuel(x, z);
+    const int i = static_cast<int>(std::floor(x / 8.0f)), j = static_cast<int>(std::floor(z / 8.0f));
+    const std::uint32_t h = static_cast<std::uint32_t>(i) * 2654435761u ^ static_cast<std::uint32_t>(j) * 40503u;
+    if (f.model && h % 5u == 0u)
+        f.cover = 0.45f; // patchy: the bridging test decides
+    if (f.canopy && h % 3u == 0u)
+    {
+        f.conifer = false;
+        f.olive = true;
+        f.treeHeightM = 5.0f;
+    }
+    if (z >= 196.0f && z < 204.0f && x > 60.0f && x < 260.0f)
+    {
+        WallPiece w;
+        w.x0 = 60.0f;
+        w.z0 = 200.0f;
+        w.x1 = 260.0f;
+        w.z1 = 200.0f;
+        w.topM = 2.0f;
+        w.halfThickM = 0.3f;
+        f.walls.push_back(w);
+    }
+    if (x > 200.0f && x < 300.0f && std::fabs(z + 20.0f) < 4.0f)
+    {
+        // a 6.4 m road's bare running surface through the cell
+        f.roadOffX = 0.0f;
+        f.roadOffZ = -20.0f - z;
+        f.roadDirX = 1.0f;
+        f.roadDirZ = 0.0f;
+        f.roadHalfM = 3.2f;
+        f.cover = std::min(f.cover, 0.2f);
+    }
+    return f;
+}
+struct CoreProbeHResult
+{
+    std::uint64_t hash = 0;
+    Stats stats;
+    std::size_t holds = 0;
+    int holdEvents = 0, relights = 0;
+};
+CoreProbeHResult RunCoreProbeH()
+{
+    Params p;
+    p.moisture = Dry();
+    p.windWanderDeg = 0.0f;
+    p.heat = true;
+    FireGrid g(p, CoreProbeHFuel, CoreProbeHeight);
+    g.SetHoldoverEnv(nullptr, nullptr, 0, 0.0f);
+    g.IgniteLine(0.0f, 40.0f, 0.0f, 120.0f);
+    g.Ignite(60.0f, -60.0f);
+    CoreProbeHResult r;
+    std::vector<HoldoverEvent> ev;
+    auto moist = [](float m1h)
+    {
+        Moisture m = Dry();
+        m.m1h = m1h;
+        m.m10h = m1h + 0.01f;
+        m.m100h = m1h + 0.02f;
+        return m;
+    };
+    for (int k = 0; k < 4 * 900; ++k)
+    {
+        const float t = 0.25f * static_cast<float>(k);
+        if (k == 4 * 300)
+            g.SetMoisture(moist(0.115f));
+        else if (k == 4 * 420)
+            g.SetMoisture(moist(0.14f));
+        else if (k == 4 * 540)
+            g.SetMoisture(Dry());
+        else if (k == 4 * 600)
+            g.SetHoldoverRelightK(400.0f);
+        // the wind backs from west to south-west after 450 s
+        const float wx = t < 450.0f ? 5.0f : 4.0f, wz = t < 450.0f ? 1.5f : 3.0f;
+        g.Tick(0.25f, wx, wz);
+        g.TakeHoldoverEvents(ev);
+    }
+    for (const HoldoverEvent& e : ev)
+    {
+        r.holdEvents++;
+        r.relights += e.relight ? 1 : 0;
+    }
+    std::uint64_t h = CoreProbeHash(g);
+    auto mix = [&h](std::int64_t v)
+    {
+        for (int b = 0; b < 8; ++b)
+        {
+            h ^= static_cast<std::uint64_t>((v >> (8 * b)) & 0xff);
+            h *= 1099511628211ull;
+        }
+    };
+    // the holdovers (their cells and seconds left), their events, the failure counters
+    float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    if (g.Bounds(x0, z0, x1, z1))
+        for (float z = std::floor(z0 / 8.0f) * 8.0f + 4.0f; z <= z1; z += 8.0f)
+            for (float x = std::floor(x0 / 8.0f) * 8.0f + 4.0f; x <= x1; x += 8.0f)
+            {
+                const float left = g.HoldoverLeftAt(x, z);
+                if (left >= 0.0f)
+                    mix(std::llround(static_cast<double>(left)));
+            }
+    for (const HoldoverEvent& e : ev)
+    {
+        mix(std::llround(e.t * 10.0));
+        mix(std::llround(static_cast<double>(e.nx)));
+        mix(std::llround(static_cast<double>(e.nz)));
+        mix(e.relight ? 1 : 0);
+    }
+    r.stats = g.GetStats();
+    for (const long long v : {static_cast<long long>(r.stats.frontClosed), static_cast<long long>(r.stats.lossRefusals),
+                              static_cast<long long>(r.stats.dormant), static_cast<long long>(r.stats.wakes),
+                              static_cast<long long>(r.stats.bridgeFails), static_cast<long long>(r.stats.cornerFails),
+                              static_cast<long long>(r.stats.gapFaces), static_cast<long long>(r.stats.gapSpots),
+                              static_cast<long long>(r.stats.wallBlocks), static_cast<long long>(r.stats.torchBrands),
+                              static_cast<long long>(r.stats.torchSpots), static_cast<long long>(r.stats.holdMade)})
+        mix(v);
+    r.hash = h;
+    r.holds = g.HoldoverCount();
+    return r;
+}
+// Pinned (MSVC x64) by physics step 16 (squad-1122\p16\probe-H\README.txt):
+// later heat-on work is checked against it and pins it anew on purpose.
+constexpr std::uint64_t kCoreProbeHashHeat = 0x25242a9169e15d7aull;
+} // namespace
+
+// The headless core probe (HEAT-FIELD-DESIGN.md section 5): FireGrid on a
+// synthetic map, fixed wind and moisture, 600 s, hashing every cell's state
+// and its quantized igniteTime. Run it alone with the tag [coreprobe].
+TEST_CASE("headless core probe: 600 s on a synthetic map, hash pinned", "[firespread][coreprobe]")
+{
+    const CoreProbeResult a = RunCoreProbe(false);
+    const CoreProbeResult b = RunCoreProbe(false);
+    INFO("hash 0x" << std::hex << a.hash << std::dec << " ignitions " << a.stats.ignitions << " burnt " << a.stats.burnt
+                   << " front " << a.stats.front << " spots " << a.stats.spots << " embers " << a.stats.embers
+                   << " torching " << a.stats.torching << " closed " << a.stats.frontClosed << "/"
+                   << a.stats.frontClosedNoOffer);
+    CHECK(a.hash == b.hash); // deterministic
+    CHECK(a.stats.ignitions > 300);
+    CHECK(a.stats.torching > 0);
+    CHECK(a.stats.frontClosed > 0);
+    CHECK(a.stats.moistureDeletes == 0);
+#if defined(_MSC_VER)
+    CHECK(a.hash == kCoreProbeHashOff);
+#endif
+    // The switch on reaches only the grid's ember chance today.
+    const CoreProbeResult h = RunCoreProbe(true);
+    INFO("heat on: hash 0x" << std::hex << h.hash << std::dec << " ignitions " << h.stats.ignitions << " spots "
+                            << h.stats.spots << " embers " << h.stats.embers);
+    CHECK(h.stats.ignitions > 300);
+    CHECK(h.hash != a.hash); // (its embers: fewer spot fires)
+}
+
+// fs_probe-H, the unit half (physics step 16): the heat-on core with
+// moisture, the loss, cover, gaps and holdovers, deterministic and pinned.
+// Run it alone with the tag [probeH].
+TEST_CASE("headless core probe, heat on: 900 s, moisture day, cover, gaps, holdovers, hash pinned",
+          "[firespread][coreprobe][probeH]")
+{
+    const CoreProbeHResult a = RunCoreProbeH();
+    const CoreProbeHResult b = RunCoreProbeH();
+    INFO("probe-H hash 0x" << std::hex << a.hash << std::dec << " ignitions " << a.stats.ignitions << " burnt "
+                           << a.stats.burnt << " closed " << a.stats.frontClosed << " refused " << a.stats.lossRefusals
+                           << " dormant " << a.stats.dormant << " wakes " << a.stats.wakes << " bridge "
+                           << a.stats.bridgeFails << " corner " << a.stats.cornerFails << " gapfaces "
+                           << a.stats.gapFaces << " gapspots " << a.stats.gapSpots << " wall " << a.stats.wallBlocks
+                           << " torch " << a.stats.torchBrands << "/" << a.stats.torchSpots << " holds made "
+                           << a.stats.holdMade << " alive " << a.holds << " events " << a.holdEvents << " relights "
+                           << a.relights);
+    CHECK(a.hash == b.hash); // deterministic
+    CHECK(a.stats.ignitions > 300);
+    CHECK(a.stats.frontClosed > 0);
+    CHECK(a.stats.wakes > 0);
+    CHECK(a.stats.bridgeFails + a.stats.cornerFails > 0);
+    CHECK(a.stats.gapFaces > 0);
+    CHECK(a.stats.holdMade > 0);
+#if defined(_MSC_VER)
+    CHECK(a.hash == kCoreProbeHashHeat);
+#endif
 }

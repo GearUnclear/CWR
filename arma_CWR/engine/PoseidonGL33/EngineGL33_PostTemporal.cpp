@@ -30,6 +30,7 @@
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <algorithm>
 
@@ -164,6 +165,8 @@ void EngineGL33::PostTemporal(const PostFrame& f)
     Set4(p.progTaa, "prevProj", reproj.prevP11, reproj.prevP22, 0.0f, 0.0f);
     Set4(p.progTaa, "reactive", rm::kTaaReactiveLow, rm::kTaaReactiveHigh, rm::kTaaReactiveMaxAlpha,
          _taa.opaqueCopied ? 1.0f : 0.0f);
+    // The fire lane's veil rule (POSEIDON_XP_FIRESPREAD_TAAVEIL); 0 leaves the mask as it was.
+    Set4(p.progTaa, "veil", Poseidon::firespread::TaaVeil() ? 1.0f : 0.0f, rm::kTaaVeilLow, rm::kTaaVeilHigh, 0.0f);
     DrawTo(p.histFbo[dst], f.w, f.h);
 
     // This frame is the next one's history.

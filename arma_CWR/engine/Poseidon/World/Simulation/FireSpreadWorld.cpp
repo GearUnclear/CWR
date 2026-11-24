@@ -1,8 +1,15 @@
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireBlast.hpp>
 #include <Poseidon/World/Simulation/FireBuildingShell.hpp>
+#include <Poseidon/World/Simulation/FireBurn.hpp>
+#include <Poseidon/World/Simulation/FireHeatWorld.hpp>
+#include <Poseidon/World/Simulation/FireHouseState.hpp>
+#include <Poseidon/World/Simulation/FireMoisture.hpp>
+#include <Poseidon/World/Simulation/FireSave.hpp>
 #include <Poseidon/World/Simulation/FirePlume.hpp>
 #include <Poseidon/World/Simulation/FireShell.hpp>
 #include <Poseidon/World/Simulation/FireSpread.hpp>
+#include <Poseidon/World/Simulation/FireWreckFuel.hpp>
 
 #include <Evaluator/express.hpp>
 #include <Poseidon/AI/AI.hpp>
@@ -19,6 +26,7 @@
 #include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
 #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
 #include <Poseidon/Graphics/Textures/TextureBank.hpp>
+#include <Poseidon/Network/Network.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Entities/Vehicles/Air/Airplane.hpp>
 #include <Poseidon/World/Entities/Vehicles/Air/Helicopter.hpp>
@@ -63,6 +71,36 @@ bool Enabled()
         return v && v[0] != '\0' && std::strcmp(v, "0") != 0;
     }();
     return on;
+}
+
+bool BlastRealism()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_BLAST");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
+}
+
+bool LodHold()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_LODHOLD");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
+}
+
+bool TaaVeil()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_TAAVEIL");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
 }
 
 namespace
@@ -244,8 +282,20 @@ struct PlantFire
     double candidate = 1.0e30, contact = -1.0, torchFront = -1.0;
     float kwM = 0.0f, flameM = 0.0f, dirX = 0.0f, dirZ = 1.0f, midflame = 0.0f;
     bool scheduled = false, flared = false, torched = false, final = false;
+    // (step 14, heat on) its contact came from its own ledgers (its leaves
+    // browning by heat, a burning wreck beside it) before any drawn front
+    // reached it: the front's reach still sets its bark (OfferPlant)
+    bool heatContact = false;
+    float heatTopM = -1.0f;     // the scorch top its ledger last gave (m; < 0 none yet)
+    float heatTopDrawn = -1.0f; // (step 16) the top last written to its slot (m; not saved: < 0 writes it again)
+    float flareOffSec = 0.0f;   // its ledger's flare this long after its contact (its sweep's times move by it)
+    int heatLevelLogged = 0;
     PlantLook look;
 };
+inline bool HeatPlantKind(PlantKind k)
+{
+    return k == PlantKind::Thicket || k == PlantKind::Leafy || k == PlantKind::Reed || k == PlantKind::Olive;
+}
 // A plant table starts with kPlantSlotsStart slots and doubles while more
 // than a third are taken (PlantTable), to kPlantSlotsMax; a plant's look is final
 // kPlantFinalSec after its contact (every sweep and rise long over), within
@@ -272,6 +322,9 @@ struct Building
     float ax = 1.0f, az = 0.0f, bx = 0.0f, bz = 1.0f;
     float hx = 1.0f, hz = 1.0f;
     float h = 3.0f, wallM = 2.0f;
+    // (H3) the walls its window flames stand on (FireShell.hpp WallFrameOf:
+    // its burnt shell's measured walls, else its footprint)
+    WallFrame walls;
     bool veg = false;
     std::uint32_t seed = 0;
     double passAt = -1.0, lastPass = -1.0e9;
@@ -284,6 +337,14 @@ struct Building
     // a change of that factor never jumps it
     double tb = -1.0e9;
     BuildingTimeline tl;
+    // (b911, steps 9 and 10) with Params::heat on, caught by heat and burning
+    // as its House (FireHouseState.hpp): its drawn timeline kept for its
+    // afterglow only (tl is then its live one, rebuilt each frame), its
+    // footprint's diameter, each look room's House zone, by its openings' wall
+    bool physics = false;
+    BuildingTimeline tl0;
+    float footD = 6.0f;
+    std::int8_t roomZone[kRoomsMax] = {};
     bool live = false, destroyed = false, embersDone = false, heatDone = false, over = false, waiting = false;
     int slots[4] = {-1, -1, -1, -1};
     float lookDone = 0.0f; // the share of its burnt look last written (WriteBuildingLook)
@@ -292,6 +353,22 @@ struct Building
     // the collision cut while its roof falls, 1 what the fire took hidden too
     int shellStage = -1;
     float nowHeat = 0.0f; // how hard its rooms burn now (0..1; Gameplay: a man inside)
+    // (the inside task) its openings (FireRoom.hpp, from its shape: in its
+    // own frame from its origin, the object's position: side, along its
+    // wall a0..a1, y0..y1 over its ground), its walls' plan in that frame
+    // (x0, x1, z0, z1), its rooms, and its look's two extra feet in the
+    // plant table (its rooms and openings for the shader, burnInterior):
+    // none without openings (its stock windows are drawn as before)
+    struct Open
+    {
+        int side = 0, room = 0;
+        float a0 = 0.0f, a1 = 0.0f, y0 = 0.0f, y1 = 0.0f;
+        OpeningKind kind = OpeningKind::Glass;
+    };
+    std::vector<Open> open;
+    float wallsBox[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    RoomGrid rooms;
+    int xslots[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
     // The point (x, z) in its own frame (lx along its x axis, lz along its z).
     void Local(float x, float z, float& lx, float& lz) const
     {
@@ -438,6 +515,11 @@ class FireSound
         }
     }
     long long PopsPlayed() const { return _popsPlayed; }
+    // (ex) A round cooking off at pos (a wreck's crackle; WreckCrackleRate):
+    // one of the pops, sharper and louder than a grass fire's, within
+    // kRoundReach of the camera.
+    static constexpr float kRoundReach = 400.0f;
+    void Round(Vector3Par pos, Vector3Par cam);
 
   private:
     struct Emitter
@@ -674,6 +756,20 @@ void FireSound::Update(float dt, const std::vector<BurningView>& views, Vector3P
     }
 }
 
+void FireSound::Round(Vector3Par pos, Vector3Par cam)
+{
+    if (pos.Distance2(cam) > kRoundReach * kRoundReach || !Load() || _popOggs.empty())
+        return;
+    const Vector3 at(pos.X() + (Rand() - 0.5f) * 2.0f, pos.Y() + Rand() * 1.5f, pos.Z() + (Rand() - 0.5f) * 2.0f);
+    const size_t which =
+        std::min(static_cast<size_t>(Rand() * static_cast<float>(_popOggs.size())), _popOggs.size() - 1);
+    Ref<IWave>& slot = _pops[_nextPop];
+    _nextPop = (_nextPop + 1) % kPops;
+    Release(slot);
+    slot = Open(_popOggs[which], at, 1.5f + 1.5f * Rand(), 1.2f + 0.4f * Rand(), false);
+    _popsPlayed += slot ? 1 : 0;
+}
+
 // A tree's kind as the fire reads it (FireWorld::KindOf).
 enum class TreeKind : std::uint8_t
 {
@@ -883,6 +979,10 @@ float s_wreckGlowScale = 1.0f;
 // (smoketrim) a test aid: 0 the full world pass set-up at each return from
 // the screen pass (KeepWorldPassSetup; fireSpreadSet "keeppass")
 bool s_keepPass = true;
+// (heat physics, people) the hot ground the AI reads (HotGroundLive): the
+// fire's mask while one is built, and the game time it was built at
+const HotMask* s_hotMask = nullptr;
+float s_hotAt = -1e9f;
 
 class FireWorld
 {
@@ -904,12 +1004,26 @@ class FireWorld
             p.moisture = _moisture;
             p.windWanderDeg = _wanderDeg;
             p.windWanderSeed = kWanderSeed;
+            p.heat = _heat;
             _grid = std::make_unique<FireGrid>(
                 p, [this](float x, float z) { return FuelAt(x, z); },
                 [](float x, float z) { return GLandscape ? GLandscape->SurfaceY(x, z) : 0.0f; });
+            // (Params::heat, route) a brand landing on a roof, a parked car or
+            // a bush is the receptor's (the grid asks only with the heat on)
+            _grid->SetBrandHook([this](float x, float z, double t)
+                                { return _heat && HeatBrandLand(x, z, t + _heatIdle); });
+            // (step 15) a client's grid is the server's replica; another world:
+            // the sync starts again
+            _grid->SetReplica(Replica());
+            MpReset();
+            _mpEpoch++;
+            // (dynamic moisture) a new grid takes the field's table
+            _mPushed = false;
+            PushMoisture();
             _smoke = SmokeField();
             _texFuel.clear();
             _texShare.clear();
+            _texCover.clear();
             _roadWidth.clear();
             _fleeUntil.clear();
             _plants.clear();
@@ -932,9 +1046,13 @@ class FireWorld
             _bldLive.clear();
             // (fire-objects)
             _objectFires.clear();
+            ClearRoomLooks();
             _objPending.clear();
             _wrecks.clear();
             _wreckLooks.clear();
+            _fireWrecked.clear();
+            _tankHoles.clear();
+            HeatShadowReset();
         }
         return *_grid;
     }
@@ -943,6 +1061,13 @@ class FireWorld
     {
         if (_grid)
             _grid->Clear();
+        // (step 15) the server's clients start again from nothing
+        if (_mpRole == 1)
+        {
+            _mpEpoch++;
+            _mpTxGrid.Clear();
+            _mpTxObj.Clear();
+        }
         _smoke = SmokeField();
         _smokeLive = 0.0f;
         // The plume's puffs already out live on; its sources and light go.
@@ -981,6 +1106,10 @@ class FireWorld
             b.hz = keep.hz;
             b.h = keep.h;
             b.wallM = keep.wallM;
+            b.walls = keep.walls;
+            b.open = keep.open;
+            std::copy(std::begin(keep.wallsBox), std::end(keep.wallsBox), std::begin(b.wallsBox));
+            b.rooms = keep.rooms;
             b.veg = keep.veg;
             b.seed = keep.seed;
         }
@@ -995,9 +1124,20 @@ class FireWorld
         RollBuildingRunSeed();
         // (fire-objects)
         _objectFires.clear();
+        ClearRoomLooks();
         _objPending.clear();
         _wrecks.clear();
-        _wreckLooks.clear();
+        if (_heat)
+        {
+            // (step 13, B5) a burnt wreck stays burnt: its char kept, its glow gone
+            for (auto& kv : _wreckLooks)
+                kv.second.glow = 0.0f;
+        }
+        else
+            _wreckLooks.clear();
+        _fireWrecked.clear();
+        _tankHoles.clear();
+        HeatShadowReset();
     }
 
     Moisture& MoistureRef() { return _moisture; }
@@ -1056,6 +1196,74 @@ class FireWorld
             _grid->SetWander(_wanderDeg);
     }
     float WanderDeg() const { return _wanderDeg; }
+    // The physics plan's master switch (Params::heat; fireSpreadSet "heat",
+    // POSEIDON_XP_FIRESPREAD_HEAT): kept here and handed to each new grid.
+    void SetHeat(bool on)
+    {
+        _heat = on;
+        if (_grid)
+            _grid->SetHeat(on);
+        // (dynamic moisture) off: the fixed moisture again; on: the field's
+        // from the next simulation step
+        MoistureModeChanged();
+    }
+    bool Heat() const { return _heat; }
+    // (physics plan, Phase 0 step 4) the debug heat overlay (fireSpreadSet
+    // "heatOverlay"): the receptor patches coloured by the flux on them, and
+    // a lattice of ground probes round (x, z) (centre false: ahead of the
+    // camera). Drawn only, never read by the fire.
+    void SetHeatOverlay(bool on, bool centre = false, float x = 0.0f, float z = 0.0f)
+    {
+        _heatOverlay = on;
+        _heatOverlayCentre = centre;
+        _heatOverlayX = x;
+        _heatOverlayZ = z;
+    }
+    bool HeatOverlayOn() const { return _heatOverlay; }
+
+    // ---- (dynamic moisture, physics step 5; FireMoisture.hpp) ----
+    // The field drives the fuel moisture with the heat switch on, unless a
+    // script (fireSpreadSet "m1h", "mlive", ["moisture", "fixed"]) or the env
+    // (POSEIDON_XP_FIRESPREAD_M1H, _MLIVE) pinned the fixed moisture: then
+    // everything runs as with the switch off (fs_probe pins m1h).
+    bool MoistureModel() const { return _heat && !_mPinned; }
+    void PinMoisture(bool pinned)
+    {
+        if (pinned == _mPinned)
+            return;
+        _mPinned = pinned;
+        MoistureModeChanged();
+    }
+    MoistureDriver& Driver() { return _md; }
+    // The field to the clock's moment from the engine's inputs (SimulateWorld,
+    // every frame with the model on, a fire or not), and its table to the grid.
+    void StepMoisture();
+    void PushMoisture();
+    void MoistureModeChanged()
+    {
+        _mPushed = false;
+        if (!MoistureModel() && _grid)
+        {
+            _grid->ClearMoistureClasses();
+            _grid->SetMidflameFactor(1.0f);
+        }
+    }
+    // The fuel moisture at a world point: its cell's class (the grid's, else
+    // from the ground there, open), or the fixed moisture with the model off.
+    MoistureSample MoistureAt(float x, float z) const;
+    int MoistureClassAt(float x, float z) const;
+    // The fine dead fuel moisture the world's receivers read at a point: the
+    // field's with the model on; off, the fixed one as each read it before
+    // (grid: the grid's, rain-wetted; else the script's).
+    float FineM1hAt(float x, float z, bool grid) const
+    {
+        if (MoistureModel() && _md.Ready())
+            return MoistureAt(x, z).m1h;
+        return grid && _grid ? _grid->GetParams().moisture.m1h : _moisture.m1h;
+    }
+    // Building timber's equilibrium moisture today (the model off: -1).
+    float TimberMoistureNow(bool indoor) const { return MoistureModel() && _md.Ready() ? _md.Timber(indoor) : -1.0f; }
+    std::string MoistureLine() const;
 
     void Simulate(float dt);
     float Sight(Vector3Par from, Vector3Par to)
@@ -1071,6 +1279,9 @@ class FireWorld
     }
     bool Active() const { return _grid && (_grid->Active() || _smokeLive > 0.0f); }
     Fuel FuelProbe(float x, float z) { return FuelAt(x, z); }
+    // (physics step 7, debug: fireSpreadFuel [x, z, 1]) the fuel at a point in
+    // both modes, as a log line (UDFIRE;event=fuelprobe).
+    void LogFuelProbe(float x, float z);
     bool BurnMap(BurnMapView& out)
     {
         if (!_grid || _burnSize == 0)
@@ -1166,10 +1377,28 @@ class FireWorld
     // reach now; false when it is not a wreck the fire burns (not a vehicle,
     // on the water). A test wreck (fireSpreadWreck) has no vehicle.
     bool AddWreck(const Object* vehicle, float ballR);
-    std::uint64_t AddTestWreck(float x, float z, WreckClass cls, float dirRad, bool fuel, bool ammo, float ballR,
-                               float firstJetSec = -1.0f);
+    std::uint64_t AddTestWreck(float x, float z, WreckClass cls, float dirRad, bool fuel, int ammo, float ballR,
+                               float firstJetSec = -1.0f, float holeMm = 0.0f);
+    // (steps 12 and 13, heat on) A wreck that comes without a fireball or a
+    // fuel blast: the fire made it (its cab or fuel caught), or a holed
+    // tank's leak caught (WreckQuiet, Smokes.cpp). A blast's roll that holed
+    // a tank (RollBlastTank): when, how often, when it is due to catch; a
+    // tanker wrecked then burns its load through those holes. The test aid
+    // fireSpreadSet "tankcatch": a holed tank always catches at once.
+    bool WreckQuietOf(const Object* o) const;
+    void NoteTankHole(const Object* o, int outcome, float delaySec);
+    void SetTankCatch(bool on) { _tankCatch = on; }
+    bool TankCatch() const { return _tankCatch; }
     void SetWreckBlast(bool on) { _wreckBlast = on; }
     bool WreckBlast() const { return _wreckBlast; }
+    // (ex) A burst's ignition point (NotifyBlastAt; its chance already
+    // drawn): a hot fragment's, after its smoulder.
+    bool BlastLight(float x, float z, float delaySec)
+    {
+        Ensure();
+        return ObjectLight(x, z, 1.0f, delaySec, ObjectIgniteKind::Fragment, 0);
+    }
+    int PendingIgnitions() const { return static_cast<int>(_objPending.size()); }
     // The radiant flux (kW/m2) the object fires throw on a point: each a
     // point source at its flames' middle, kObjectRadiantShare of its heat
     // radiated, no nearer than its footprint's half size.
@@ -1178,6 +1407,26 @@ class FireWorld
     void ThrowEmbers(const EmberThrow& e);
     // The wrecks for the scenes (fireSpreadWrecks).
     std::string WrecksLine() const;
+    // ---- (physics step 15) saving (FireSave.hpp; the image's blocks above SimulateWorld) ----
+    // Anything to save: a grid that has burnt or knows cells, a wreck, a
+    // parked vehicle's receptor, a brand waiting.
+    bool HasSaveState() const;
+    void SaveImage(SaveWriter& w);
+    bool LoadImage(SaveReader& r);
+    // A load's start: no fire (a new grid at the loaded world's first use).
+    void ResetForLoad();
+    // ---- (physics step 15) multiplayer (the section above SimulateWorld) ----
+    // Each frame: the role (0 single player, 1 the server, 2 a client), the
+    // server's sync every kMpSyncSec, a client's ask for a snapshot.
+    void MpFrame(float dt);
+    void MpReceive(int kind, const unsigned char* data, std::size_t n);
+    void MpSnapshotTo(int dpnid);
+    // (a client whose server runs the heat model: it sends the syncs)
+    bool Replica() const { return _mpRole == 2 && _mpActive; }
+    int MpRole() const { return _mpRole; }
+    void MpVehicleDamage(Object* o, float wheels, float body, bool glassOut, float total);
+    void MpVehicleWreck(Object* o);
+    void MpTankHole(const Object* o, int outcome, float delaySec);
 
   private:
     FireWorld()
@@ -1186,9 +1435,13 @@ class FireWorld
         _moisture.m10h = _moisture.m1h + 0.01f;
         _moisture.m100h = _moisture.m1h + 0.02f;
         _moisture.mLive = EnvFloat("POSEIDON_XP_FIRESPREAD_MLIVE", 0.9f);
+        // (dynamic moisture) an env moisture pins the fixed moisture
+        _mPinned = std::getenv("POSEIDON_XP_FIRESPREAD_M1H") || std::getenv("POSEIDON_XP_FIRESPREAD_MLIVE");
         _flameBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_FLAMES", 60.0f);
         _footOn = EnvFloat("POSEIDON_XP_FIRESPREAD_FOOTSTATS", 0.0f) > 0.5f;
         _wanderDeg = std::max(0.0f, EnvFloat("POSEIDON_XP_FIRESPREAD_WANDER", kWindWanderDeg));
+        // The physics plan's master switch (Params::heat), off by default.
+        _heat = EnvFloat("POSEIDON_XP_FIRESPREAD_HEAT", 0.0f) > 0.5f;
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -1200,7 +1453,17 @@ class FireWorld
         _smokeTable->Add(10000.0f, HWhite);
     }
 
-    Fuel FuelAt(float x, float z);
+    Fuel FuelAt(float x, float z) { return FuelAtMode(x, z, _heat); }
+    // (physics step 7) heat: the continuous cover (Fuel::cover, sub-samples
+    // over the cell's square) and the corrected texture classes
+    // (TextureCover); off, the dithered all-or-nothing cell as before.
+    Fuel FuelAtMode(float x, float z, bool heat);
+    // (Params::heat) The burnable share of a texture's ground, by its corner
+    // materials' codes (CodeCover) or, for a plain texture, its own.
+    float TextureCover(Texture* tex);
+    // (Params::heat) The burnable share at a point: the textures' covers as a
+    // continuous field between the 50 m squares' centres.
+    float CoverField(float x, float z);
     // The nearest road within kRoadReachM (false: none, or only tracks).
     bool RoadNear(float x, float z, RoadHit& out);
     float RoadWidth(const RoadLink* link);
@@ -1224,6 +1487,13 @@ class FireWorld
     int BuildingSlotReserve() const;
     void OfferPlant(int idx, const BurningView& v, double caught, float cellM, float wdx, float wdz, float wind10);
     void ReachPlant(PlantFire& pf, float wdx, float wdz, const Vector3& cam);
+    // (step 14, heat on) a plant's flare from start (its foliage's ledger, or
+    // the old rule's contact), its look from its ledgers, and each heat step's
+    // pass over the plant receptors (and the plants round each burning wreck)
+    void StartFlare(PlantFire& pf, double start, float wdx, float wdz);
+    void HeatPlantLook(PlantFire& pf, float dtSec);
+    void HeatPlantStep();
+    std::unordered_set<std::uint64_t> _heatPfWrecks;
     void WritePlant(const PlantFire& pf);
     void UpdatePlants(const std::vector<BurningView>& views, float wdx, float wdz, float wind10, const Vector3& cam);
     // ---- Buildings (buildings builder) ----
@@ -1243,9 +1513,30 @@ class FireWorld
     void PassBuilding(int idx, const char* why, float chance);
     void CatchBuilding(int idx, double delaySec, bool roofFirst, const char* why);
     void BuildingFires(const Building& b, float tb, const BuildingPhase& ph, float wind10, float wdx, float wdz);
+    // (b911, step 11) its embers into the heat field (FireHouseState.hpp
+    // HouseEmbersAt) on its flames over the walls or its body
+    void HouseEmbersOn(const House& h, bool body, float tb, const Building& b, ObjectFire& part) const;
+    // Its phase now: its House's (b911) or its drawn timeline's.
+    BuildingPhase PhaseNow(Building& b);
     void BuildingReach(int idx);
     void BuildingEmbers(int idx, float wind10, float wdx, float wdz);
     void WriteBuildingLook(Building& b, float tb, const BuildingPhase& ph);
+    // (the inside task) A burning house's rooms as seen from outside, draw
+    // only: each opening's flames (its room's, out of its upper part),
+    // its light, its smoke and the eaves' (RoomLooks, into _roomFires,
+    // _roomLights and _roomSmoke every frame), its rooms and openings for the
+    // shader (WriteBuildingRooms: its two extra feet in the plant table).
+    void RoomLooks(const Building& b, float tb, const BuildingPhase& ph, float wind10);
+    void RoomShares(const Building& b, float share[kRoomsMax], int& first) const;
+    void WriteBuildingRooms(Building& b, float tb, const BuildingPhase& ph);
+    void CollectBuildingFeet(std::vector<PlantFootRef>& out, const Building* skip, int skipExt);
+    void ClearRoomLooks()
+    {
+        _roomFires.clear();
+        _roomLights.clear();
+        _roomSmoke.clear();
+    }
+    void EmitRoomSmoke(float dt, Vector3Par cam, float w10, float dirX, float dirZ, LODShapeWithShadow* shape);
     // (shell geometry) its burnt shell from its roof's fall on: stage 0 at
     // the fall, stage 1 once the roof is down (FireBuildingShell.hpp)
     void StageBuildingShell(Building& b, float tb);
@@ -1271,8 +1562,9 @@ class FireWorld
     // and its strength (0..1), as a grass cell's StrengthAt gives them.
     float BuildingHeatAt(float x, float z, float& flameM) const;
     // The ember ignition chance and the day's index (FireDayIndex) now.
-    float PigNow() const { return EmberIgnitionChance(_moisture.m1h); }
-    float DayNow() const;
+    // (dynamic moisture: at the point, FineM1hAt)
+    float PigNow(float x, float z) const { return EmberIgnitionChance(FineM1hAt(x, z, false)); }
+    float DayNow(float x, float z) const;
     std::string BuildingsLine() const;
     // (script) a building near (x, z): its state, or one set alight now
     std::string BuildingState(float x, float z, bool ignite, bool roofFirst);
@@ -1338,6 +1630,7 @@ class FireWorld
     float _smokeLive = 0.0f;
     std::unordered_map<const Texture*, std::uint8_t> _texFuel;
     std::unordered_map<const Texture*, float> _texShare;
+    std::unordered_map<const Texture*, float> _texCover;     // (Params::heat) TextureCover
     std::unordered_map<const LODShape*, TreeKind> _treeKind; // KindOf's verdicts
     std::unordered_map<const RoadLink*, float> _roadWidth;   // RoadWidth's, by link
     std::unordered_map<const void*, float> _fleeUntil;
@@ -1411,6 +1704,23 @@ class FireWorld
     float _windX = 0.0f, _windZ = 0.0f;
     static constexpr std::uint32_t kWanderSeed = 0x77a2d1c5u;
     float _wanderDeg = kWindWanderDeg; // the wind's wander (deg, standard deviation; 0 none)
+    bool _heat = false;                // the physics plan's master switch (Params::heat)
+    int _moistureDeletesLogged = 0;    // (Bug B probe) the grid's moisture crossings logged so far
+    // (Params::heat, physics step 8) A wall FuelAt sees: a stone or brick
+    // wall (by its shape's name) as the grid's occluder, its footprint's
+    // centre line, top and thickness (false for anything else; once an
+    // object). The gap crossings taken from the grid each frame (logged).
+    bool WallPieceOf(Object* obj, const LODShape* shape, WallPiece& out);
+    std::unordered_map<const Object*, std::pair<bool, WallPiece>> _wallOf;
+    std::vector<GapEvent> _gapEvents;
+    // (dynamic moisture) the driver of the moisture field, whether a script
+    // or the env pinned the fixed moisture (_moisture), whether the grid has
+    // the driver's table, and what tells a load or another world
+    MoistureDriver _md;
+    bool _mPinned = false;
+    bool _mPushed = false;
+    const Landscape* _mLand = nullptr;
+    double _mGlobTime = -1.0;
     float _flameBudget = 60.0f, _smokeBudget = kPlumeRate;
     float _smokeCredit = 0.0f;
     // The plume (EmitPlume): its sources this frame, the fire's heat release
@@ -1502,6 +1812,33 @@ class FireWorld
     // flames drawn, for the stats line; the sound's views (the cells' and
     // theirs).
     std::vector<ObjectFire> _objectFires;
+    // (the inside task) this frame's room looks (RoomLooks: draw only, never
+    // read by the gameplay), the object fires as drawn (Draw), the rooms'
+    // smoke's own puff credit and random source (never the game's)
+    std::vector<ObjectFire> _roomFires;
+    struct RoomLight
+    {
+        std::uint64_t id = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f, cd = 0.0f, core = 1.0f, hz = 1.5f, amp = 0.25f;
+        std::uint32_t seed = 0;
+    };
+    std::vector<RoomLight> _roomLights;
+    struct RoomSmoke
+    {
+        std::uint64_t key = 0;
+        float x = 0.0f, z = 0.0f, groundY = 0.0f; // where it leaves (a perimeter's middle)
+        float ux = 1.0f, uz = 0.0f;               // along its opening, or the house's x axis
+        float halfL = 0.0f, halfW = 0.0f;         // an opening's half width; a perimeter's half extents
+        float outX = 0.0f, outZ = 0.0f;           // an opening's outward normal
+        float baseM = 2.0f, riseM = 0.0f;         // its height over the ground; a roof field's rise to the ridge
+        float climbM = 0.0f;                      // (inside 2) its climb near the house: to over the ridge
+        float smoke = 0.0f, black = 1.0f, mw = 1.0f, bornM = 1.2f;
+        int kind = 0; // 0 an opening, 1 the eaves all round, 2 the roof's tiles
+    };
+    std::vector<RoomSmoke> _roomSmoke;
+    std::vector<const ObjectFire*> _drawObj;
+    float _roomCredit = 0.0f, _roomPuffRate = 0.0f;
+    ObjRand _roomRand{0x51f15e3dU};
     struct ObjectPending
     {
         float x = 0.0f, z = 0.0f;
@@ -1544,14 +1881,41 @@ class FireWorld
         float halfL = 2.0f, halfW = 0.9f, heightM = 1.5f, diamM = 2.5f;
         float gone = 0.0f;
         int blastsDone = 0;
-        float ballR = 0.0f; // its fuel fireball's radius (m; 0 none)
+        float crackleCredit = 0.0f; // (ex) its rounds' pops due
+        float ballR = 0.0f;         // its fuel fireball's radius (m; 0 none)
         double flashUntil = -1.0;
         float flashX = 0.0f, flashZ = 0.0f;
         int lit[kObjectIgniteKinds] = {};
         float firstLitAge = -1.0f;
         ObjRand rng;
+        // (tanker fix) a tanker's spill: where its pool lies, its runs, and
+        // the places its burning fuel lights the grass (TankerSpillOf)
+        bool spilled = false;
+        TankerSpill spill;
+        // (step 13, heat on) what it holds, burning (FireWreckFuel.hpp): its
+        // flames, smoke, heat, char and glow; its timeline keeps only its
+        // ammunition's cook-off. Stepped at kWreckFuelStepSec of its clock.
+        bool inv = false;
+        WreckFuel fuel;
+        double invAcc = 0.0;
+        bool flameOutLogged = false;
     };
     std::vector<Wreck> _wrecks;
+    // (step 13, F5) With the wrecks full, the one to go: heat on, a smoking
+    // shell before a flaming one, the oldest first, its glow zeroed; off, the
+    // oldest born (as before).
+    void EvictWreck();
+    void BuildWreckFuelFor(Wreck& w, const WreckConfig& cfg, float fuelL, float loadL, const Object* o, bool canvasTop,
+                           float holeMm);
+    WreckState WreckStateNow(const Wreck& w) const;
+    struct TankHole
+    {
+        double holedAt = -1.0, catchAt = -1.0;
+        int holes = 0;
+    };
+    std::unordered_map<const Object*, TankHole> _tankHoles;
+    std::unordered_set<const Object*> _fireWrecked;
+    bool _tankCatch = false;
     // (followups) Each wreck's look for the renderer (WreckLookOf), by its
     // vehicle: its char and its shell's glow, set by UpdateWrecks while it
     // burns and kept (its char, no glow) once its fire is over, while its
@@ -1564,10 +1928,190 @@ class FireWorld
     std::unordered_map<const Object*, WreckLook> _wreckLooks;
     bool _wreckBlast = false;
     std::uint64_t _objectIds = 0;
-    void UpdateWrecks(float dt);
+    void UpdateWrecks(float dt, float wx, float wz);
     void WreckBox(Wreck& w, const Object* o);
     ObjectFire WreckBodyOf(const Wreck& w) const;
     void WreckFireball(Wreck& w, float ballR);
+    void WreckSpill(Wreck& w);
+
+    // ---- (physics plan, Phase 0 step 4) the heat field in shadow mode (FireHeatWorld.hpp) ----
+    // With Params::heat on, at each kHeatStepSec of the grid's clock: one
+    // HeatField from what burns, the receptors (every building the fire
+    // knows, the parked vehicles and the bushes near the front) stepped on
+    // it and logged; nothing it computes is read by the fire.
+    void HeatShadowReset();
+    void HeatShadowFrame(float dt);
+    void HeatShadowRun(double simT);
+    void HeatShadowReceptors();
+    // (step 12) after each heat step: each parked vehicle's damage from its
+    // burning parts (drivable with tyres or canvas alone), a wreck once its
+    // cab or fuel catches (no fireball); each frame, its burning parts' fires.
+    void HeatVehicleStep();
+    void HeatVehicleFires();
+    // (b911, steps 9 to 11) the heat in charge of buildings: every building
+    // the fire knows as a receptor now (a script's start needs its own at
+    // once), the catches by heat after each step (CatchBuilding at the first
+    // flame), a direct start (a script's arson, a fireball), the house a
+    // building burns as (nullptr: none, its drawn timeline).
+    void HeatRegisterBuildings();
+    void HeatCatchPoll();
+    bool HeatIgnite(int idx, Growth g, bool attic, bool breakGlass, const char* why);
+    const House* HeatHouse(const Building& b) const;
+    // (b911) its state from its House this frame: tb, its live timeline, its phase
+    BuildingPhase HeatBuildingPhase(Building& b, const House& h);
+    void HeatOverlayDraw();
+    // (route) A heat step in parts over the frames (HeatShadowRun captures
+    // its cells and objects at the step, HeatShadowWork does the rest within
+    // a frame's budget, any split giving the same result): its flame panels,
+    // the field, the receptors, then (HeatShadowFinish) the vehicles' damage,
+    // the catches, the brands and debris, the grass round burning houses.
+    // HeatShadowWork returns true once the step is done.
+    bool HeatShadowWork(Clock::time_point t0, double budgetMs);
+    void HeatShadowFinish();
+    // (route) A brand landing at (x, z) at sim time t: true when a receptor
+    // took it (a building under it, registered on first sight; a parked
+    // vehicle; a bush near the front).
+    bool HeatBrandLand(float x, float z, double t);
+    // (route) The brands, debris and grass ledgers of a finished step: each
+    // onto its receptor or the grid's grass; the grass round each building
+    // burning by heat as receptors.
+    void HeatRouteBrands();
+    void HeatGroundRings();
+    struct HeatCellSnap
+    {
+        std::int32_t i = 0, j = 0;
+        float x = 0.0f, z = 0.0f, y = 0.0f, residenceSec = 0.0f, midflame = 0.0f;
+        std::uint8_t builtSides = 0;
+        CellFlameNow f;
+        bool torch = false;
+        float tx = 0.0f, tz = 0.0f, treeH = 0.0f, torchM = 0.0f;
+    };
+    std::vector<HeatCellSnap> _heatSnap;
+    std::size_t _heatSnapNext = 0;
+    int _heatPhase = 0; // 0 idle, 1 panels, 2 the field, 3 the receptors, 4 finish
+    double _heatJobT = 0.0;
+    float _heatWind10 = 0.0f, _heatWx = 0.0f, _heatWz = 0.0f;
+    std::vector<BrandDrop> _heatBrands;
+    std::vector<GroundLit> _heatGroundLit;
+    std::vector<int> _heatGroundObj;                // by building: its grass ring's receptor (-1 none, -2 none to make)
+    std::unordered_set<std::uint64_t> _heatScanned; // land squares scanned for a brand's building
+    long long _heatBrandsLand = 0, _heatBrandsGrass = 0, _heatDebrisGrass = 0, _heatGroundQueued = 0;
+    long long _heatObjBrands = 0;
+    double _heatRouteAt = 0.0;
+    HeatShadow _heatShadow;
+    double _heatNextT = kHeatStepSec, _heatLastSim = -1.0;
+    // (step 13) the heat clock runs on while the grid stands still (no
+    // front, no burning cell): the grid's sim time plus _heatIdle, so a lone
+    // wreck or a parked vehicle burning on is still stepped.
+    double _heatIdle = 0.0;
+    bool _heatOverlay = false, _heatOverlayCentre = false;
+    float _heatOverlayX = 0.0f, _heatOverlayZ = 0.0f;
+    // (physics step 14) the holdovers this frame (the smoke, the logs), their
+    // events, and what they read (per moisture class, as the field steps)
+    std::vector<HoldoverView> _holdViews;
+    std::vector<HoldoverEvent> _holdEvents;
+    std::vector<float> _holdM1000, _holdTempC;
+    long long _holdEnvSteps = -1;
+    int _holdEnvSpins = -1;
+    void PushHoldoverEnv(float rainDensity);
+    std::size_t _heatBldSeen = 0, _heatPfSeen = 0;
+    std::vector<int> _heatBldObj, _heatPfObj; // by building and plant fire: its receptor (-1 none)
+    std::vector<double> _heatBldFlame;        // by building: today's first flame (fire clock; -1 not caught)
+    struct HeatVehicle
+    {
+        OLink<Object> obj;
+        int recv = -1;
+        bool gone = false;
+        // (step 12) its place and box at registration, its class; a wreck
+        // the fire made (when), handed on to its wreck (consumed); its damage
+        // logged so far
+        float x = 0.0f, z = 0.0f, y = 0.0f, ux = 0.0f, uz = 1.0f, halfL = 2.0f, halfW = 0.9f, heightM = 1.8f;
+        float px = 0.0f, pz = 0.0f;
+        VehicleClass cls = VehicleClass::Car;
+        bool wrecked = false, consumed = false;
+        double wreckedAt = -1.0;
+        float loggedTotal = -1.0f;
+        int loggedParts = 0;
+        bool loggedDrivable = true;
+    };
+    std::vector<HeatVehicle> _heatVeh;
+    std::unordered_map<const Object*, int> _heatVehByObj;
+    std::vector<HeatOverlayPoint> _heatPts, _heatGround;
+    // its cost: the frames' heat time since the last cost line (ms), the
+    // most in one frame, and the whole run's
+    double _heatMsSum = 0.0, _heatMsMax = 0.0, _heatMsRun = 0.0, _heatCostAt = 0.0;
+    long long _heatFrames = 0, _heatFramesRun = 0;
+
+    // ---- (heat physics, people; FireBurn.hpp) burns and the hot ground ----
+    // At each heat step: the hot ground from the step's sources and the
+    // front's spread ahead (HotMaskBuild); then each person on foot whose
+    // owner is this machine samples the field and steps his burn ledger, the
+    // damage it adds going through Object::DoDammage (kBurnAmmo) on the owner
+    // (HeatPeopleStep). The AI reads the mask in its path planner (OperMap,
+    // AIUnit::VerifyPath) and, each second, a man in heat or with flame due
+    // makes for his refuge (HeatAi), and rejoins his group once his ground
+    // and his leader's are cool (HeatRejoin).
+    void HotMaskBuild();
+    void HeatPeopleStep();
+    void HeatAi(Man* man, AIUnit* unit, float flux, float windX, float windZ);
+    void HeatRejoin();
+    HotMask _hot;
+    struct PersonBurn
+    {
+        BurnLedger l;
+        std::uint32_t stamp = 0;
+        float flux = 0.0f;
+        float loggedDamage = 0.0f;
+        bool inHeat = false, deadLogged = false;
+        int steps = 0;
+        std::uint32_t top = 0; // its strongest source at the last sample (id, kW/m2)
+        float topKw = 0.0f;
+    };
+    std::unordered_map<const void*, PersonBurn> _people; // by man (the key never read through)
+    std::uint32_t _burnStamp = 0;
+    struct FledMan
+    {
+        OLink<Object> man;
+        double at = 0.0;
+        float tx = 0.0f, tz = 0.0f;
+    };
+    std::unordered_map<const void*, FledMan> _fireFled;
+    std::unordered_map<const void*, double> _groupFledUntil; // a group's formation moving out (fire clock)
+    std::unordered_map<const void*, int> _groupFledCmd;      // and the move it was given (its id)
+
+    // ---- (physics step 15) multiplayer ----
+    int MpRoleNow() const;
+    void MpReset();
+    void MpWrite(SaveWriter& w, bool snapshot);
+    void MpObjects(SaveWriter& body, int& n);
+    bool MpApply(SaveReader& r);
+    void MpApplyObject(std::uint64_t key, const std::vector<unsigned char>& data, bool drop);
+    void MpRebuildHot();
+    void MpSendEvent(const SaveWriter& w);
+    void MpEvent(SaveReader& r);
+    static void PutWreckBody(SaveWriter& w, const Wreck& wr);
+    static void GetWreckBody(SaveReader& r, Wreck& wr);
+    // the server's: the fire's epoch (a clear, another world: the clients
+    // start again), its channels, its sync count; a client's: its channels,
+    // the last sync applied and whether it has a base, the server's epoch
+    // seen, its buildings' compartments and its vehicles' parts as sent, the
+    // hot ground's blocks
+    int _mpRole = 0;
+    bool _mpActive = false; // (a client) the server's syncs come: its fire is their replica
+    std::uint32_t _mpEpoch = 1, _mpSeq = 0, _mpLastSeq = 0, _mpSeenEpoch = 0;
+    bool _mpBase = false;
+    SyncSender _mpTxGrid, _mpTxObj;
+    SyncReceiver _mpRxGrid, _mpRxObj;
+    double _mpClock = 0.0, _mpSyncAt = -1e9, _mpAskAt = -1e9, _mpStatAt = 0.0;
+    long long _mpBytesOut = 0, _mpBytesIn = 0;
+    std::size_t _mpPeak = 0;
+    int _mpSyncs = 0, _mpSnapshots = 0, _mpLost = 0;
+    std::unordered_map<int, House> _mpHouses;
+    std::unordered_map<int, VehicleFire> _mpVehFires;
+    std::unordered_map<std::uint64_t, std::vector<unsigned char>> _mpHotBlocks;
+    // its cost: the mask's build and the people's step (ms), since the last line
+    double _hotMsSum = 0.0, _hotMsMax = 0.0, _peopleMsSum = 0.0, _peopleMsMax = 0.0, _peopleCostAt = 0.0;
+    int _hotSteps = 0, _peopleSampled = 0, _burnLogs = 0, _burnFled = 0, _burnRejoined = 0;
 };
 
 std::uint8_t FireWorld::TextureFuel(Texture* tex)
@@ -1643,6 +2187,95 @@ float FireWorld::SquareShare(int i, int j)
     i = std::clamp(i, 0, r - 1);
     j = std::clamp(j, 0, r - 1);
     return TextureShare(GLandscape->GetTexture(GLandscape->GetTexture(j, i)));
+}
+
+namespace
+{
+// (Params::heat, physics step 7) The burnable share of one corner material
+// by its two-letter code (-1: not known), after the game's own surface
+// classes (CONFIG.BIN CfgSurfaces: GrassAbel tt, GrassHigh tv, Grass tn,
+// Forest pl, SandAbel pi, Sand ps, RockAbel sh, Rock s?, BetonAbel bt,
+// Runway rw) and, where the config has none, the texture's look: p4 and pb
+// scrub and bush ground, s3 rock with grass and moss in its cracks, mt dark
+// wet earth, hl bare grey ground, b1 cobbles. The old share counted only tt
+// (and lt, ls) as fuel in a blend, so tall grass (tv) and scrub (p4, pb)
+// corners counted as bare there while the same plain textures counted as
+// full fuel.
+float CodeCover(const std::string& code)
+{
+    static const std::pair<const char*, float> kCodes[] = {
+        {"tt", 1.0f}, {"tv", 1.0f}, {"tn", 1.0f}, {"tr", 1.0f}, {"tc", 1.0f},  {"lt", 1.0f}, {"ls", 1.0f},
+        {"pl", 1.0f}, {"p4", 1.0f}, {"pb", 1.0f}, {"s3", 0.5f}, {"mt", 0.25f}, {"sh", 0.0f}, {"bt", 0.0f},
+        {"pi", 0.0f}, {"ps", 0.0f}, {"hl", 0.0f}, {"rw", 0.0f}, {"b1", 0.0f}};
+    for (const auto& kv : kCodes)
+        if (code == kv.first)
+            return kv.second;
+    // (CfgSurfaces Rock: s???????)
+    if (code.size() == 2 && code[0] == 's')
+        return 0.0f;
+    return -1.0f;
+}
+} // namespace
+
+// (Params::heat) A blend's share is its corners' covers over four (a corner
+// whose code is not known counts as the texture's own class); a plain
+// texture's its code's. The village ground ("bah": CfgSurfaces' Village
+// class, the beaten and paved ground of the villages' streets and yards) and
+// a ploughed field ("pol") carry no fuel: TextureFuel, by name and sound,
+// counts them as grass (N6, the paved street of Cancon burning).
+float FireWorld::TextureCover(Texture* tex)
+{
+    if (!tex)
+        return 1.0f;
+    auto it = _texCover.find(tex);
+    if (it != _texCover.end())
+        return it->second;
+    std::string name = (const char*)tex->GetName();
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::size_t slash = name.find_last_of("\\/");
+    std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
+    const std::size_t dot = base.find('.');
+    if (dot != std::string::npos)
+        base = base.substr(0, dot);
+    const float own = TextureFuel(tex) != 0 ? 1.0f : 0.0f;
+    float cover = own;
+    if (base == "bah" || base == "pol")
+        cover = 0.0f;
+    else if (base.size() == 2 && CodeCover(base) >= 0.0f)
+        cover = CodeCover(base);
+    else if (base.size() == 8 && std::all_of(base.begin(), base.end(), [](unsigned char c) { return std::isalnum(c); }))
+    {
+        float sum = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            const float c = CodeCover(base.substr(2 * k, 2));
+            sum += c >= 0.0f ? c : own;
+        }
+        cover = 0.25f * sum;
+    }
+    _texCover.emplace(tex, cover);
+    LOG_INFO(Script, "UDFIRE;event=texcover;name={};cover={:.2f}", name.c_str(), cover);
+    return cover;
+}
+
+float FireWorld::CoverField(float x, float z)
+{
+    // As the old share's field: between the 50 m squares' centres, smoothstep weights.
+    const int r = LandRange;
+    auto square = [this, r](int i, int j)
+    {
+        i = std::clamp(i, 0, r - 1);
+        j = std::clamp(j, 0, r - 1);
+        return TextureCover(GLandscape->GetTexture(GLandscape->GetTexture(j, i)));
+    };
+    const float u = x * InvLandGrid - 0.5f, v = z * InvLandGrid - 0.5f;
+    const int i0 = static_cast<int>(std::floor(u)), j0 = static_cast<int>(std::floor(v));
+    float fu = u - i0, fv = v - j0;
+    fu = fu * fu * (3.0f - 2.0f * fu);
+    fv = fv * fv * (3.0f - 2.0f * fv);
+    return (square(i0, j0) * (1 - fu) + square(i0 + 1, j0) * fu) * (1 - fv) +
+           (square(i0, j0 + 1) * (1 - fu) + square(i0 + 1, j0 + 1) * fu) * fv;
 }
 
 // A tree's kind from its shape's name (the islands' trees are named in
@@ -1768,7 +2401,54 @@ bool FireWorld::RoadNear(float x, float z, RoadHit& out)
     return found;
 }
 
-Fuel FireWorld::FuelAt(float x, float z)
+namespace
+{
+// (Params::heat, physics step 8) A wall that does not burn, by its shape's
+// name (lower case): Abel's and Cain's zed_* (Czech for wall, the cemetery's
+// zed_kamenna, 2 m of stone), anything named a wall. Wooden fences (newplot,
+// ohrada: BuildingKind::Fence) are fuel and receptors, wire and pillars no
+// barrier.
+bool WallOccluderName(const std::string& n)
+{
+    return n.find("zed") != std::string::npos || n.find("wall") != std::string::npos;
+}
+// The wall's footprint (its centre line, grown by its half thickness)
+// crosses the square half wide round (x, z): the segment clipped to it.
+bool WallCrossesSquare(const WallPiece& w, float x, float z, float half)
+{
+    const float g = half + w.halfThickM;
+    float t0 = 0.0f, t1 = 1.0f;
+    const float dx = w.x1 - w.x0, dz = w.z1 - w.z0;
+    const float p[4] = {-dx, dx, -dz, dz};
+    const float q[4] = {w.x0 - (x - g), (x + g) - w.x0, w.z0 - (z - g), (z + g) - w.z0};
+    for (int k = 0; k < 4; ++k)
+    {
+        if (std::fabs(p[k]) < 1e-9f)
+        {
+            if (q[k] < 0.0f)
+                return false;
+            continue;
+        }
+        const float r = q[k] / p[k];
+        if (p[k] < 0.0f)
+            t0 = std::max(t0, r);
+        else
+            t1 = std::min(t1, r);
+        if (t0 > t1)
+            return false;
+    }
+    return true;
+}
+const char* GapHowName(GapHow h)
+{
+    return h == GapHow::Contact     ? "contact"
+           : h == GapHow::Radiation ? "radiation"
+           : h == GapHow::Ember     ? "ember"
+                                    : "face";
+}
+} // namespace
+
+Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
 {
     Fuel f;
     if (!GLandscape)
@@ -1796,6 +2476,31 @@ Fuel FireWorld::FuelAt(float x, float z)
         }
     }
     f.model = TextureFuel(tex);
+    const float cellM = _grid ? _grid->GetParams().cellM : 8.0f;
+    const float half = 0.5f * cellM;
+    // (Params::heat, physics step 7) The cell's cover from kCoverSub x
+    // kCoverSub points over its square (the query point its centre): each the
+    // textures' cover there (CoverField), none on a road's bare running
+    // surface or (below, with the map objects) a building's footprint and
+    // apron. The cell burns as one front at that share (its intensity, the
+    // bridging test) instead of the dither's all or nothing.
+    constexpr int kCoverSub = 4;
+    float subCover[kCoverSub * kCoverSub] = {};
+    bool subBare[kCoverSub * kCoverSub] = {};
+    auto subX = [&](int k) { return x - half + (static_cast<float>(k % kCoverSub) + 0.5f) * cellM / kCoverSub; };
+    auto subZ = [&](int k) { return z - half + (static_cast<float>(k / kCoverSub) + 0.5f) * cellM / kCoverSub; };
+    if (heat)
+    {
+        const bool roadNear = f.roadHalfM > 0.0f;
+        for (int k = 0; k < kCoverSub * kCoverSub; ++k)
+        {
+            subCover[k] = CoverField(subX(k), subZ(k));
+            RoadHit rh;
+            if (roadNear && RoadNear(subX(k), subZ(k), rh) && rh.dist < rh.halfBare)
+                subBare[k] = true;
+        }
+    }
+    else
     {
         // The burnable share as a continuous field between the 50 m squares'
         // centres (smoothstep weights), against a threshold that varies per
@@ -1833,8 +2538,6 @@ Fuel FireWorld::FuelAt(float x, float z)
     bool forestConifer = false;
     // The plants standing in the cell (its square round the query point, the
     // cell's centre) that flare, and how much of it each kind of bush covers.
-    const float cellM = _grid ? _grid->GetParams().cellM : 8.0f;
-    const float half = 0.5f * cellM;
     std::vector<Plant> plants;
     float coverThicket = 0.0f, coverLeafy = 0.0f, coverReed = 0.0f, thicketH = 0.0f;
     auto plantOf = [&](const Object* obj, const LODShape* shape, PlantClass cls)
@@ -1940,16 +2643,48 @@ Fuel FireWorld::FuelAt(float x, float z)
                     const int bi = RegisterBuilding(obj, shape, mt);
                     if (bi >= 0 && _bld[static_cast<std::size_t>(bi)].Inside(x, z, kBuildingApronM))
                         built = true;
+                    if (heat && bi >= 0)
+                        for (int k = 0; k < kCoverSub * kCoverSub; ++k)
+                            if (_bld[static_cast<std::size_t>(bi)].Inside(subX(k), subZ(k), kBuildingApronM))
+                                subBare[k] = true;
                 }
                 else if (mt == MapFence)
+                {
                     RegisterBuilding(obj, shape, mt); // (a wooden fence: no apron, the grass burns to its foot)
+                    // (Params::heat, physics step 8) a stone or brick wall
+                    // whose footprint crosses the cell's square: an occluder
+                    WallPiece wp;
+                    if (heat && WallPieceOf(obj, shape, wp) && WallCrossesSquare(wp, x, z, half))
+                        f.walls.push_back(wp);
+                }
             }
         }
     if (built)
     {
         f.model = 0;
         f.built = true;
+        f.cover = 0.0f;
         return f;
+    }
+    if (heat)
+    {
+        // (Params::heat) The cell's cover; under kCoverMin it is bare (a
+        // front does not carry), a grass corner of a mostly bare square burns
+        // as grass. A forest block's litter covers its ground whatever the
+        // texture says (only roads and buildings bare there).
+        float sum = 0.0f, ground = 0.0f;
+        for (int k = 0; k < kCoverSub * kCoverSub; ++k)
+            if (!subBare[k])
+            {
+                sum += subCover[k];
+                ground += 1.0f;
+            }
+        constexpr float kSubs = static_cast<float>(kCoverSub * kCoverSub);
+        f.cover = (forest ? ground : sum) / kSubs;
+        if (f.cover < kCoverMin)
+            f.model = 0;
+        else if (f.model == 0)
+            f.model = 1;
     }
     {
         const std::uint64_t key = PlantCellKey(x, z, cellM);
@@ -2001,6 +2736,63 @@ Fuel FireWorld::FuelAt(float x, float z)
     return f;
 }
 
+void FireWorld::LogFuelProbe(float x, float z)
+{
+    if (!GLandscape)
+        return;
+    Texture* tex = nullptr;
+    float dX = 0.0f, dZ = 0.0f;
+    GLandscape->SurfaceY(x, z, &dX, &dZ, &tex);
+    const Fuel off = FuelAtMode(x, z, false), on = FuelAtMode(x, z, true);
+    RoadHit road;
+    const bool hasRoad = RoadNear(x, z, road);
+    LOG_INFO(Script,
+             "UDFIRE;event=fuelprobe;x={:.1f};z={:.1f};tex={};env={};fm={};share={:.2f};texcover={:.2f};field={:.2f};"
+             "off={};on={};cover={:.2f};built={};road={:.2f};roadhalf={:.2f};slope={:.3f}",
+             x, z, tex ? (const char*)tex->GetName() : "none", tex ? (const char*)tex->GetSoundEnv() : "none",
+             static_cast<int>(TextureFuel(tex)), TextureShare(tex), TextureCover(tex), CoverField(x, z),
+             static_cast<int>(off.model), static_cast<int>(on.model), on.cover, on.built ? 1 : 0,
+             hasRoad ? road.dist : -1.0f, hasRoad ? road.halfBare : 0.0f, std::sqrt(dX * dX + dZ * dZ));
+}
+
+bool FireWorld::WallPieceOf(Object* obj, const LODShape* shape, WallPiece& out)
+{
+    const auto it = _wallOf.find(obj);
+    if (it != _wallOf.end())
+    {
+        out = it->second.second;
+        return it->second.first;
+    }
+    WallPiece w;
+    bool ok = false;
+    std::string n = (const char*)shape->GetName();
+    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (GLandscape && WallOccluderName(n))
+    {
+        const Vector3 lo = shape->Min(), hi = shape->Max();
+        const float sc = obj->Scale();
+        const float hx = 0.5f * (hi.X() - lo.X()) * sc, hz = 0.5f * (hi.Z() - lo.Z()) * sc;
+        const Vector3 mid = obj->PositionModelToWorld((lo + hi) * 0.5f);
+        const Vector3 axis = hx >= hz ? obj->DirectionAside() : obj->Direction();
+        const float al = std::sqrt(axis.X() * axis.X() + axis.Z() * axis.Z());
+        const float ux = al > 1e-4f ? axis.X() / al : 1.0f, uz = al > 1e-4f ? axis.Z() / al : 0.0f;
+        const float halfLen = std::max(hx, hz);
+        const float top = mid.Y() + 0.5f * (hi.Y() - lo.Y()) * sc - GLandscape->SurfaceY(mid.X(), mid.Z());
+        w.x0 = mid.X() - ux * halfLen;
+        w.z0 = mid.Z() - uz * halfLen;
+        w.x1 = mid.X() + ux * halfLen;
+        w.z1 = mid.Z() + uz * halfLen;
+        w.topM = std::clamp(top, 0.0f, 10.0f);
+        w.halfThickM = std::max(std::min(hx, hz), 0.05f);
+        ok = halfLen >= 0.75f && w.topM >= kWallMinTopM;
+        LOG_INFO(Script, "UDFIRE;event=wall;shape={};x={:.1f};z={:.1f};len={:.1f};top={:.2f};thick={:.2f};occluder={}",
+                 n.c_str(), mid.X(), mid.Z(), 2.0f * halfLen, w.topM, 2.0f * w.halfThickM, ok ? 1 : 0);
+    }
+    _wallOf.emplace(obj, std::make_pair(ok, w));
+    out = w;
+    return ok;
+}
+
 void FireWorld::Simulate(float dt)
 {
     if (!_grid || dt <= 0.0f)
@@ -2009,27 +2801,81 @@ void FireWorld::Simulate(float dt)
     _clock += dt;
     if (ShellsPending())
         DrainShells();
-    // Rain wets the fine fuel past every model's extinction moisture.
-    Moisture m = _moisture;
-    if (GLandscape && GLandscape->GetRainDensity() > 0.05f)
+    if (!MoistureModel())
     {
-        m.m1h = std::max(m.m1h, 0.35f);
-        m.m10h = std::max(m.m10h, 0.35f);
-        m.m100h = std::max(m.m100h, 0.35f);
+        // Rain wets the fine fuel past every model's extinction moisture.
+        // (With the moisture model on, the field wets and dries it with its
+        // lags instead: StepMoisture, before this.)
+        Moisture m = _moisture;
+        if (GLandscape && GLandscape->GetRainDensity() > 0.05f)
+        {
+            m.m1h = std::max(m.m1h, 0.35f);
+            m.m10h = std::max(m.m10h, 0.35f);
+            m.m100h = std::max(m.m100h, 0.35f);
+        }
+        if (m.m1h != _grid->GetParams().moisture.m1h)
+            _grid->SetMoisture(m);
+        // (physics step 14) the holdovers' rain with the moisture pinned
+        if (_heat && GLandscape)
+            _grid->SetHoldoverEnv(nullptr, nullptr, 0, RainRateMmH(GLandscape->GetRainDensity()));
     }
-    if (m.m1h != _grid->GetParams().moisture.m1h)
-        _grid->SetMoisture(m);
     float wx = 0.0f, wz = 0.0f;
     BaseWind(wx, wz);
     _grid->Tick(dt, wx, wz);
+    if (_heat)
+    {
+        // (physics step 8) the gaps crossed this frame: how, how long after
+        // the near side's flames reached the near edge, the gap, the intensity
+        _gapEvents.clear();
+        _grid->TakeGapEvents(_gapEvents);
+        for (const GapEvent& e : _gapEvents)
+            if (e.how == GapHow::Face)
+                LOG_INFO(Script,
+                         "UDFIRE;event=gapface;wall={};simt={:.2f};x={:.1f};z={:.1f};late={:.2f};gap={:.1f};I={:.0f};"
+                         "cos={:.2f};p100={:.3f};thrown={}",
+                         e.wall ? 1 : 0, e.t, e.x, e.z, e.delaySec, e.gapM, e.intensityKwM, e.cosHead, e.per100,
+                         e.thrown ? 1 : 0);
+            else
+                LOG_INFO(Script,
+                         "UDFIRE;event=gapcross;how={};wall={};simt={:.2f};x={:.1f};z={:.1f};delay={:.2f};gap={:.1f};"
+                         "I={:.0f};q={:.0f}",
+                         GapHowName(e.how), e.wall ? 1 : 0, e.t, e.x, e.z, e.delaySec, e.gapM, e.intensityKwM,
+                         e.qPeakKwM2);
+        // (physics step 14) the holdovers now, their relights and rain-outs
+        _holdViews.clear();
+        _grid->CollectHoldovers(_holdViews);
+        _holdEvents.clear();
+        _grid->TakeHoldoverEvents(_holdEvents);
+        for (const HoldoverEvent& e : _holdEvents)
+            LOG_INFO(Script,
+                     "UDFIRE;event=holdover;what={};fuel={};simt={:.1f};daytime={:.2f};x={:.1f};z={:.1f};nx={:.1f};"
+                     "nz={:.1f};age={:.0f};m1h={:.3f};wind={:.2f};chance={:.5f};rain={:.1f};alive={}",
+                     e.relight ? "relight" : "rainout", HoldoverFuelName(e.fuel), e.t,
+                     24.0f * Glob.clock.GetTimeOfDay(), e.x, e.z, e.nx, e.nz, e.ageSec, e.m1h, e.windMs, e.chance,
+                     e.rainMm, _grid->HoldoverCount());
+    }
     Wind(wx, wz);
     const auto t1 = Clock::now();
     _stats.msGrid = MsSince(t0);
+    {
+        // (Bug B probe, a log line only) a moisture crossing that closed the
+        // front's cells at once (every front in that fuel, all over the map)
+        const firespread::Stats& gs = _grid->GetStats();
+        if (gs.moistureDeletes > _moistureDeletesLogged)
+            LOG_INFO(Script,
+                     "UDFIRE;event=frontfail;kind=moisture;crossings={};cells={};front={};m1h={:.3f};simt={:.1f}",
+                     gs.moistureDeletes, gs.moistureDeleteCells, gs.front, _grid->GetParams().moisture.m1h, gs.simTime);
+        _moistureDeletesLogged = gs.moistureDeletes;
+    }
 
     _grid->CollectBurning(_views);
     // ---- Object fires (fire-objects): this frame's from their owners, and their draws ----
     _objectFires.clear();
-    UpdateWrecks(dt);
+    ClearRoomLooks();
+    UpdateWrecks(dt, wx, wz);
+    // (step 12) the parked vehicles' burning parts (heat on)
+    if (_heat)
+        HeatVehicleFires();
     // (buildings builder) the buildings' passes, catches and fires
     const auto tb0 = Clock::now();
     UpdateBuildings(dt);
@@ -2107,6 +2953,17 @@ void FireWorld::Simulate(float dt)
             _smoke.src[k] += src;
             _smoke.woody[k] += src * (wood ? 0.3f : 0.0f);
         }
+        // (physics step 14) the holdovers smouldering: a thread of white smoke
+        // each, kHoldoverSmokeShare of their cell's flaming smoke (the p14 consult)
+        for (const HoldoverView& h : _holdViews)
+        {
+            const int bx = SmokeField::Block(h.x), bz = SmokeField::Block(h.z);
+            if (!_heat || h.quenched || !_smoke.In(bx, bz))
+                continue;
+            const int k = _smoke.Idx(bx, bz);
+            const float fuel = h.model >= 4 ? (h.model <= 7 ? kSmokeShrub : kSmokeTimber) : kSmokeTimber;
+            _smoke.src[k] += kHoldoverSmokeShare * kSmokeGrassK * std::sqrt(std::max(h.intensityKwM, 1.0f)) * fuel;
+        }
         _smoke.Step(dt, wx * 0.8f, wz * 0.8f);
         float live = 0.0f;
         for (float d : _smoke.d)
@@ -2148,6 +3005,12 @@ void FireWorld::Simulate(float dt)
 
     Gameplay(dt, wx, wz);
     UpdateBurnMap(dt);
+    // (physics plan, Phase 0 step 4) the heat field and its receptors in shadow mode: logs only
+    // (step 15: a client's is the server's: its receptors, catches and burns come in its records)
+    if (_heat && !Replica())
+        HeatShadowFrame(dt);
+    if (_heatOverlay)
+        HeatOverlayDraw();
     _stats.msPlay = MsSince(t3);
     _stats.msTotal = MsSince(t0);
     _stats.msTotalMax = std::max(_stats.msTotalMax, _stats.msTotal);
@@ -2293,6 +3156,12 @@ constexpr float kDebrisLodRad = 2.0f * kLodRad;
 // detail is lowered (kBudgetRate levels a second), under kBudgetLow raised
 // again, so the budget is met before any cell is cut.
 constexpr float kBudgetHigh = 0.85f, kBudgetLow = 0.6f, kBudgetRate = 1.5f, kBudgetBiasMax = 4.0f;
+// (flicker2, LodHold) A whole level keeps a quarter of the tongues (LodKeep
+// halves both a cell's rows and the tongues along them), so the level below
+// draws up to kLodLevelGrowth times as many; a bias within kLodLevelEdge
+// under a whole level counts as at it (its faded tongues are under the
+// draw's least gain, 0.004, there).
+constexpr float kLodLevelGrowth = 4.0f, kLodLevelEdge = 0.004f;
 // The glow points on fresh burnt ground: tiny, low and dim (kGlowM tall,
 // kGlowHeat of a flame's light): kSparklePerCell a cell for kSparkleSecMin
 // to Max just behind the band (the stalk bases glowing: the consult's red
@@ -3107,7 +3976,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     {
         Afterburn& r = it->second;
         const float age = static_cast<float>(_clock - r.caught);
-        if (age > r.v.crossSec + kAfterKeepSec)
+        // (physics step 14, F3) a cell whose heavy fuel holds over keeps its
+        // record while it smoulders (its logs and stump glow on: Holdover)
+        if (age > r.v.crossSec + kAfterKeepSec && !(_heat && _grid->HoldoverLeftAt(r.v.x, r.v.z) > 0.0f))
         {
             it = _after.erase(it);
             continue;
@@ -3179,6 +4050,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             return false;
         };
         // the glow sparkle just behind the band
+        // (physics step 14, F3) its holdover's seconds left (< 0 none): its logs,
+        // its trunk's foot and one smoulder point glow on until it is out
+        const float holdLeft = _heat ? _grid->HoldoverLeftAt(v.x, v.z) : -1.0f;
         const LodSet sparkleLod = kind(kSparklePerCell);
         for (int k = 0; k < kSparklePerCell && ok; ++k)
         {
@@ -3267,6 +4141,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                             : (log ? span(key + 12U, 0.3f, 1.0f) : span(key + 12U, 0.2f, 0.6f));
                 d.h1 = 0.1f;
                 d.glow = twig ? span(key + 13U, 300.0f, 600.0f) : span(key + 13U, 300.0f, 900.0f);
+                if (log && holdLeft > 0.0f)
+                    d.glow = std::max(d.glow, age + holdLeft - d.born - d.life);
                 d.base = log ? span(key + 14U, 0.6f, 1.2f) : span(key + 14U, 0.2f, 0.4f);
                 ok = debris(v, age, key, d, midflame, windRise, measured);
             }
@@ -3283,6 +4159,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                     d.h0 = span(key + 12U, 0.3f, 1.0f);
                     d.h1 = 0.15f;
                     d.glow = span(key + 13U, 600.0f, 1200.0f);
+                    if (holdLeft > 0.0f)
+                        d.glow = std::max(d.glow, age + holdLeft - d.born - d.life);
                     d.base = 0.4f;
                     ok = debris(v, age, key, d, midflame, windRise, measured);
                 }
@@ -3315,6 +4193,29 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 d.base = 0.4f;
                 ok = debris(v, age, key, d, midflame, windRise, measured);
             }
+        }
+        // (physics step 14, F3) its holdover's smoulder point (a stump, a
+        // root crown, the needle mound at a tree's foot, a patch of duff):
+        // a dull glow from the end of its band until it is out (the last
+        // piece, so no other piece's slot moves when it goes)
+        if (ok && holdLeft > 0.0f)
+        {
+            const std::uint32_t key = cell * 2654435761U + 47U;
+            Debris d;
+            d.gain = rangeFade;
+            if (v.treeH > 0.0f)
+            {
+                d.ox = v.treeOX + span(key + 1U, -0.3f, 0.3f);
+                d.oz = v.treeOZ + span(key + 2U, -0.3f, 0.3f);
+            }
+            else
+                place(key, d);
+            d.cellTime = true;
+            d.born = tr * 1.2f;
+            d.life = 0.0f;
+            d.glow = std::max(age + holdLeft - d.born, 1.0f);
+            d.base = 0.4f;
+            ok = debris(v, age, key, d, midflame, windRise, false);
         }
     }
     _stats.afterKept = static_cast<int>(_after.size());
@@ -3481,8 +4382,17 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     // past it, within the renderer's 24576 with the beds' 8000) nor take its
     // lowered level of detail (_lodBias), only their own distance's.
     sheetCap = kMaxSheets + kObjSheetReserve;
+    // (the inside task) the object fires as drawn: a part kept for its
+    // gameplay only is not; the burning rooms' openings are (RoomLooks)
+    _drawObj.clear();
     for (const ObjectFire& of : _objectFires)
+        if (of.look)
+            _drawObj.push_back(&of);
+    for (const ObjectFire& of : _roomFires)
+        _drawObj.push_back(&of);
+    for (const ObjectFire* ofp : _drawObj)
     {
+        const ObjectFire& of = *ofp;
         if (static_cast<int>(_sheets.size()) >= sheetCap)
             break;
         const float odx = of.x - cam.X(), odz = of.z - cam.Z();
@@ -3610,7 +4520,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 const std::uint32_t key = okey * 15485863U + static_cast<std::uint32_t>(j) * 32452843U + 977U;
                 const float qa = std::fmod(0.5f + kR2X * static_cast<float>(j), 1.0f);
                 const float a = (2.0f * qa - 1.0f) * 0.9f * of.halfL;
-                const float fy = of.y + of.halfW * (1.0f + 0.9f * Hash01(key + 1U));
+                // (the inside task: a room's flames leave its opening's upper part)
+                const float fy = of.y + of.halfW * (of.room ? of.faceFoot0 + of.faceSpan * Hash01(key + 1U)
+                                                            : 1.0f + 0.9f * Hash01(key + 1U));
                 const float fx = of.x + a * of.ux + of.faceX * 0.1f, fz = of.z + a * of.uz + of.faceZ * 0.1f;
                 const float share = 0.7f + 0.45f * Hash01(key + 2U);
                 const float Lown = L * share, Lt = Lref * share;
@@ -3655,7 +4567,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         const LodSet set = FlameLodSet(mainN + fillN, lod);
         const float puffHz = ColumnPuffHz(D, Lref);
         const float puffPhase = Hash01(okey + 41U);
-        const float axisTilt = ObjectFlameTilt(wind10, L);
+        // ((tanker fix) a fuel pool's by the pool-fire law: 50 to 70 degrees in a wind)
+        const float axisTilt = of.poolTilt ? PoolFlameTiltRad(wind10, D) : ObjectFlameTilt(wind10, L);
         const float axisTan = std::tan(axisTilt), axisY = of.y + kObjNeckShare * L;
         const float windRise = LickWindFactor(0.5f * wind10);
         for (int j = 0; j < mainN + fillN; ++j)
@@ -3697,7 +4610,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             const float Lnow = volume ? Lown : Lown * (1.0f + kFlarePuffStretch * (puff - 0.5f) * 2.0f);
             if (Lnow < 0.05f)
                 continue;
-            const float tilt = ObjectFlameTilt(wind10, Lnow) * (main ? 1.0f : 0.7f);
+            const float tilt = (of.poolTilt ? axisTilt : ObjectFlameTilt(wind10, Lnow)) * (main ? 1.0f : 0.7f);
             const FlameStyle style = Hash01(key + 3U) < 0.7f ? FlameStyle::Bushy : FlameStyle::Tongues;
             const float width = (main ? kObjMainWiden : kObjFillWiden) * FlameFrameWidth(static_cast<int>(style), Lnow);
             const float heat = std::min(1.0f, of.heat * (main ? 0.9f + 0.1f * Hash01(key + 4U) : 1.0f)) *
@@ -3714,7 +4627,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 FlameSheet& f = _sheets.back();
                 const float lean = std::max(fy + f.height - axisY, 0.0f) * axisTan;
                 const float ax = of.x + wdx * lean, az = of.z + wdz * lean;
-                const float converge = (main ? kObjConverge : kObjConvergeFill) * (pool ? kObjPoolConverge : 1.0f);
+                const float converge =
+                    (main ? kObjConverge : kObjConvergeFill) * (pool ? kObjPoolConverge : 1.0f) * of.convergeK;
                 f.leanX += (ax - (fx + f.leanX)) * converge;
                 f.leanZ += (az - (fz + f.leanZ)) * converge;
                 f.volumeK = of.absorb;
@@ -3759,12 +4673,27 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         _foot.EndFrame();
     // The level of detail follows the budget: lowered while the tongues fill
     // most of it (or a cell was cut), raised again when they need far less.
+    // (flicker2, LodHold) The tongues of a level fade out across it but are
+    // drawn (and counted) until it is passed, so the count falls only as the
+    // bias reaches a whole level, by up to kLodLevelGrowth: the bias comes
+    // back below a whole level only when the count there times that still
+    // fits under kBudgetLow. Without it the bias swung across the level every
+    // frame (count over kBudgetHigh below it, under kBudgetLow at it), and
+    // the tongues, beds, tails and debris cut at the full budget popped in
+    // and out at 15 Hz (the owner's flicker, clipC 1:00).
     {
         const float used = static_cast<float>(_sheets.size()) / static_cast<float>(kMaxSheets);
         if (used > kBudgetHigh || _stats.sheetCut > 0)
             _lodBias = std::min(kBudgetBiasMax, _lodBias + kBudgetRate * dt);
         else if (used < kBudgetLow)
-            _lodBias = std::max(0.0f, _lodBias - kBudgetRate * dt);
+        {
+            const float lower = std::max(0.0f, _lodBias - kBudgetRate * dt);
+            const float level = std::floor(_lodBias + kLodLevelEdge);
+            if (LodHold() && lower < level && used * kLodLevelGrowth >= kBudgetLow)
+                _lodBias = std::max(lower, level);
+            else
+                _lodBias = lower;
+        }
     }
     _stats.sheets = static_cast<int>(_sheets.size());
     _stats.sheetCells = cellsDrawn;
@@ -4029,6 +4958,8 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
     // glow a dim one.
     for (const ObjectFire& of : _objectFires)
     {
+        if (!of.look)
+            continue;
         const bool flame = of.flameM > 0.05f && of.heat > 0.0f;
         if ((!flame && of.glow < 0.02f) ||
             of.shape == ObjectFireShape::Ball) // (a fireball's light is the stock detonation's)
@@ -4077,6 +5008,34 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
         hc.z = of.z;
         hc.cd = c.cd * gust * (1.0f + kHaloFastAmp * LightFlicker(t, okey + 1U));
         hc.ember = std::clamp(of.glow, 0.0f, 1.0f);
+        _lightCells.push_back(hc);
+    }
+    // (the inside task) A burning room's light out of each opening: its glow
+    // and its flames together (RoomLooks), puffing on its own phase.
+    for (const RoomLight& rl : _roomLights)
+    {
+        const float dx = rl.x - cam.X(), dz = rl.z - cam.Z();
+        if (dx * dx + dz * dz > kLightReachM * kLightReachM)
+            continue;
+        Cand c;
+        c.kind = kObjectKind;
+        c.id = idOf(kObjectKind, rl.id);
+        c.cd = rl.cd;
+        c.x = rl.x;
+        c.y = rl.y;
+        c.z = rl.z;
+        c.core = rl.core;
+        c.swingHz = rl.hz;
+        c.swingPhase = 6.2831853f * Hash01(rl.seed + 41U);
+        c.swingAmp = rl.amp;
+        c.fastAmp = 0.08f;
+        c.seed = rl.seed * 2246822519U + 13U;
+        cands.push_back(c);
+        FlameLightCell hc;
+        hc.x = rl.x;
+        hc.z = rl.z;
+        hc.cd = c.cd * gust * (1.0f + kHaloFastAmp * LightFlicker(t, rl.seed + 1U));
+        hc.ember = 0.0f;
         _lightCells.push_back(hc);
     }
     _stats.lightCells = static_cast<int>(_lightCells.size());
@@ -4769,8 +5728,8 @@ void FireWorld::EmitPlume(float dt, const std::vector<BurningView>& views, Vecto
         for (const Flare& fl : _flares)
             put(fl.p.x, fl.p.z, FlareHeat(fl, cellM), fl.p.y + 0.5f * fl.p.h);
         // (fire-objects) the object fires light their own smoke
-        for (const ObjectFire& of : _objectFires)
-            if (of.flameM > 0.05f)
+        for (const ObjectFire* ofp : _drawObj)
+            if (const ObjectFire& of = *ofp; of.flameM > 0.05f)
                 put(of.x, of.z,
                     2.0f * of.heat * of.flameM * std::max(2.0f * std::max(of.halfL, of.halfW), 1.0f) / cellM,
                     of.y + 0.5f * of.flameM);
@@ -4788,7 +5747,10 @@ void FireWorld::EmitPlume(float dt, const std::vector<BurningView>& views, Vecto
     LODShapeWithShadow* shape = GLOB_SCENE->Preloaded(CloudletBasic);
     // (followups) the object fires' own columns first, on their own budget
     if (shape && dt > 0.0f)
+    {
         EmitObjectPlumes(dt, cam, w10, dirX, dirZ, shape);
+        EmitRoomSmoke(dt, cam, w10, dirX, dirZ, shape);
+    }
     if (!shape || _plumeSrc.empty() || smoke <= 0.0f || dt <= 0.0f)
         return;
     // The fire's size on the screen: born puffs at least kPlumeMinPx across.
@@ -5030,6 +5992,161 @@ void FireWorld::EmitObjectPlumes(float dt, Vector3Par cam, float w10, float dirX
     // a column no longer burning keeps no credit
     for (auto it = _objColCredit.begin(); it != _objColCredit.end();)
         it = it->second.frame != _objColFrame ? _objColCredit.erase(it) : std::next(it);
+}
+
+// ---- (the inside task) Smoke pouring out of a burning house ----
+// A burning room's smoke leaves the upper part of its openings and rolls up
+// the wall, the eaves and the tiles seep smoke all round before the roof
+// opens (the consult, squad-1122\inside\consult.txt, 3): each a stream of
+// small dark puffs on the plume's law from where it leaves (RoomLooks'
+// _roomSmoke), up to kRoomPuffPerSource a second each (fewer for thin smoke,
+// the eaves and the tiles up to kRoomPuffEavesK times more), nearest first
+// within kRoomSmokeRangeM (past it the house's own column carries its smoke),
+// all of them at most kRoomPuffRateMax a second: with fewer each is born
+// larger, so its cover holds. They live kRoomPuffLifeSec (the house's column
+// carries the smoke on); their draws are their own (_roomRand), never the
+// game's.
+constexpr float kRoomPuffRateMax = 120.0f, kRoomPuffPerSource = 8.0f, kRoomPuffEavesK = 4.0f;
+constexpr float kRoomPuffSmokeFull = 1.0f, kRoomPuffLifeSec = 22.0f, kRoomSmokeRangeM = 400.0f;
+// (inside 2: the owner, "a house burning like that is totally smoked out")
+// Near the house its smoke hugs the walls: for its first kRoomNearSec it
+// drifts kRoomNearDrift of the wind's speed and climbs kRoomNearRiseMps
+// (an opening's up the wall from its head, the eaves' and the tiles' up the
+// roof) to over the ridge (RoomSmoke::climbM), then goes on with the plume.
+constexpr float kRoomNearSec = 8.0f, kRoomNearDrift = 0.3f, kRoomNearRiseMps = 0.7f;
+// Its puffs show at once where they leave (kRoomPuffInSec: the plume's own
+// fade in over 1.5 s left the first metres of a window's smoke clear).
+constexpr float kRoomPuffInSec = 0.2f;
+void FireWorld::EmitRoomSmoke(float dt, Vector3Par cam, float w10, float dirX, float dirZ, LODShapeWithShadow* shape)
+{
+    _roomPuffRate = 0.0f;
+    if (_roomSmoke.empty() || dt <= 0.0f)
+    {
+        _roomCredit = 0.0f;
+        return;
+    }
+    std::vector<float> rate(_roomSmoke.size(), 0.0f);
+    float want = 0.0f;
+    for (std::size_t i = 0; i < _roomSmoke.size(); ++i)
+    {
+        const RoomSmoke& s = _roomSmoke[i];
+        const float dx = s.x - cam.X(), dz = s.z - cam.Z();
+        if (s.smoke <= 0.0f || dx * dx + dz * dz > kRoomSmokeRangeM * kRoomSmokeRangeM)
+            continue;
+        rate[i] = kRoomPuffPerSource *
+                  std::clamp(std::sqrt(s.smoke / kRoomPuffSmokeFull), 0.3f, s.kind == 0 ? 1.0f : kRoomPuffEavesK);
+        want += rate[i];
+    }
+    if (want <= 0.0f)
+    {
+        _roomCredit = 0.0f;
+        return;
+    }
+    const float scale = want > kRoomPuffRateMax ? kRoomPuffRateMax / want : 1.0f;
+    const float grow = std::sqrt(1.0f / scale); // fewer puffs: each larger, the same cover
+    _roomPuffRate = want * scale;
+    _roomCredit = std::min(_roomCredit + _roomPuffRate * dt, 2.0f + 0.5f * _roomPuffRate);
+    while (_roomCredit >= 1.0f)
+    {
+        _roomCredit -= 1.0f;
+        // a source by its puffs a second
+        float r = _roomRand.U() * want, acc = 0.0f;
+        std::size_t i = 0;
+        for (; i + 1 < _roomSmoke.size(); ++i)
+        {
+            acc += rate[i];
+            if (r < acc)
+                break;
+        }
+        while (i > 0 && rate[i] <= 0.0f)
+            --i;
+        const RoomSmoke& s = _roomSmoke[i];
+        if (rate[i] <= 0.0f)
+            continue;
+        // where it leaves: along its opening's head; round the eaves, just
+        // out of the walls; over the tiles, up the roof to its ridge
+        float px = s.x, pz = s.z, base = s.baseM;
+        const float vx = -s.uz, vz = s.ux; // across the house (its z axis)
+        if (s.kind == 0)
+        {
+            const float a = (2.0f * _roomRand.U() - 1.0f) * s.halfL;
+            px += s.ux * a;
+            pz += s.uz * a;
+        }
+        else if (s.kind == 1)
+        {
+            const float per = 4.0f * (s.halfL + s.halfW), at = _roomRand.U() * per;
+            float a = 0.0f, c = 0.0f;
+            if (at < 2.0f * s.halfL)
+            {
+                a = at - s.halfL;
+                c = s.halfW + 0.35f;
+            }
+            else if (at < 4.0f * s.halfL)
+            {
+                a = at - 3.0f * s.halfL;
+                c = -s.halfW - 0.35f;
+            }
+            else if (at < 4.0f * s.halfL + 2.0f * s.halfW)
+            {
+                a = s.halfL + 0.35f;
+                c = at - 4.0f * s.halfL - s.halfW;
+            }
+            else
+            {
+                a = -s.halfL - 0.35f;
+                c = at - 4.0f * s.halfL - 3.0f * s.halfW;
+            }
+            px += s.ux * a + vx * c;
+            pz += s.uz * a + vz * c;
+        }
+        else
+        {
+            const float a = (2.0f * _roomRand.U() - 1.0f) * s.halfL, c = (2.0f * _roomRand.U() - 1.0f) * s.halfW;
+            px += s.ux * a + vx * c;
+            pz += s.uz * a + vz * c;
+            // a gable roof's ridge along the house's long side
+            const float k =
+                s.halfL >= s.halfW ? std::fabs(c) / std::max(s.halfW, 0.1f) : std::fabs(a) / std::max(s.halfL, 0.1f);
+            base += s.riseM * (1.0f - k);
+        }
+        const PlumeLaw law = MakePlumeLaw(std::max(s.mw, 0.05f), w10, base, false);
+        PlumePuffSpec spec;
+        spec.source = Vector3(px, GLandscape ? GLandscape->SurfaceY(px, pz) : s.groundY, pz);
+        spec.windX = dirX;
+        spec.windZ = dirZ;
+        spec.riseK = law.riseK;
+        spec.finalX = law.finalX;
+        spec.baseM = law.baseM;
+        spec.hugM = law.hugM;
+        const float myRate = rate[i] * scale;
+        spec.bornM = std::min(s.bornM * grow, 2.5f * s.bornM) * (0.85f + 0.3f * _roomRand.U());
+        spec.perMetre = myRate / std::max(w10, 1.0f);
+        spec.mass = s.smoke / std::max(myRate, 1e-3f);
+        spec.load = s.smoke / std::max(w10, 1.0f);
+        spec.opticK = kPlumeOpticK;
+        spec.widthM = 2.0f * std::max(s.halfL, 0.5f);
+        spec.acrossM = 0.0f;
+        spec.lateral = 0.3f * (_roomRand.U() + _roomRand.U() - 1.0f);
+        // its middle where it leaves (the law's section at its start spans
+        // half its base to its base plus kPlumeLeaveM)
+        const float thick = 0.5f * law.baseM + kPlumeLeaveM;
+        spec.vertical =
+            std::clamp(0.5f * law.baseM / std::max(thick, 0.1f) + 0.08f * (2.0f * _roomRand.U() - 1.0f), 0.0f, 1.0f);
+        spec.draw = _roomRand.U();
+        spec.woody = 1.0f;
+        spec.black = s.black;
+        spec.lifeSec = kRoomPuffLifeSec;
+        spec.overlap = kObjPuffOverlap;
+        spec.inSec = kRoomPuffInSec;
+        spec.nearSec = kRoomNearSec;
+        spec.nearDrift = kRoomNearDrift;
+        spec.nearRiseMps = kRoomNearRiseMps * (s.kind == 0 ? 1.0f : 0.7f);
+        spec.nearClimbM = std::max(s.climbM, 0.0f);
+        GLOB_WORLD->AddCloudlet(new PlumePuff(shape, spec));
+        _stats.smokePuffs++;
+        _plumeBorn++;
+    }
 }
 
 // The plume's shadow (GetPlumeShadow): the showing puffs grouped by how far
@@ -5282,6 +6399,11 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
     if (doAi)
         _aiTimer = 0.0f;
     const float wind = std::sqrt(windX * windX + windZ * windZ);
+    // (heat physics, people) the hot ground is read only while the heat is on
+    if (!_heat)
+        s_hotMask = nullptr;
+    else if (doAi)
+        HeatRejoin();
 
     for (int i = 0; i < GLOB_WORLD->NVehicles(); ++i)
     {
@@ -5303,7 +6425,9 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
                 flame = bf;
             }
         }
-        if (doDamage && s > 0.0f && man->IsLocal())
+        // (heat physics, people) with the heat on the burn ledgers do the
+        // damage instead (HeatPeopleStep), from the heat field
+        if (doDamage && s > 0.0f && man->IsLocal() && !_heat)
         {
             // In the flames: a metre-high grass fire kills in a few seconds,
             // a creeping backing fire burns more slowly.
@@ -5314,7 +6438,7 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
         // (fire-objects) In or beside an object fire's flames (within its
         // hurtM of its footprint, under their tips): burnt as in the grass
         // fire's, by its flames' length.
-        if (doDamage && man->IsLocal() && !_objectFires.empty())
+        if (doDamage && man->IsLocal() && !_objectFires.empty() && !_heat)
         {
             float orate = 0.0f;
             for (const ObjectFire& of : _objectFires)
@@ -5352,6 +6476,13 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
         auto fit = _fleeUntil.find(man);
         if (fit != _fleeUntil.end() && fit->second > _clock)
             continue;
+        if (_heat)
+        {
+            // (heat physics, people) the hot ground decides where he goes
+            const auto bit = _people.find(man);
+            HeatAi(man, unit, bit != _people.end() ? bit->second.flux : 0.0f, windX, windZ);
+            continue;
+        }
         // The flames a soldier would notice: within about 80 m round him, and
         // up to 200 m upwind, where a head fire comes from. Their heat-weighted centre.
         if (!_smoke.Valid())
@@ -5645,7 +6776,40 @@ PlantLook PlantFireLook(const PlantFire& pf)
 {
     const FlareShape s = FlareShapeOf(pf.p.cls, pf.p.h);
     const float torchSec = pf.torched ? static_cast<float>(pf.torchFront + kTorchDelaySec - pf.contact) : 0.0f;
-    return PlantLookOf(pf.kind, pf.p.h, pf.kwM, pf.flameM, pf.flared ? &s : nullptr, pf.torched, torchSec);
+    PlantLook k = PlantLookOf(pf.kind, pf.p.h, pf.kwM, pf.flameM, pf.flared ? &s : nullptr, pf.torched, torchSec);
+    // (step 14) a flare its ledger lit after its contact
+    if (pf.flared && pf.flareOffSec > 0.0f)
+    {
+        k.burn0Sec += pf.flareOffSec;
+        k.burn1Sec += pf.flareOffSec;
+    }
+    return k;
+}
+
+// (the inside task) A building's look's extra feet (its rooms and openings,
+// WriteBuildingRooms) lie this far (m) from its origin.
+constexpr float kRoomExtDX[2] = {0.37f, -0.43f}, kRoomExtDZ[2] = {0.61f, 0.29f};
+// The first extra foot carries kRoomExtOpenings openings, the second the rest.
+constexpr int kRoomExtOpenings = 7;
+// Their last field: the shader finds them by it (burnInterior).
+constexpr float kRoomMark = 7778.0f;
+
+void FireWorld::CollectBuildingFeet(std::vector<PlantFootRef>& out, const Building* skip, int skipExt)
+{
+    // every building's feet holding slots (its main foot, its extra feet),
+    // but skip's (all of them with skipExt < 0, else only that extra foot)
+    for (Building& bd : _bld)
+    {
+        const bool self = &bd == skip;
+        if (self && skipExt < 0)
+            continue;
+        const Vector3 p = bd.obj ? bd.obj->Position() : Vector3(bd.cx, bd.y, bd.cz);
+        if (bd.slots[0] >= 0)
+            out.push_back({p.X(), p.Z(), bd.slots});
+        for (int e = 0; e < 2; ++e)
+            if (bd.xslots[e][0] >= 0 && !(self && e == skipExt))
+                out.push_back({p.X() + kRoomExtDX[e], p.Z() + kRoomExtDZ[e], bd.xslots[e]});
+    }
 }
 
 void FireWorld::ClearPlants()
@@ -5657,12 +6821,17 @@ void FireWorld::ClearPlants()
     _pfSched.clear();
     _pfTable = PlantTable();
     for (Building& bd : _bld)
+    {
         std::fill(std::begin(bd.slots), std::end(bd.slots), -1);
+        for (auto& x : bd.xslots)
+            std::fill(std::begin(x), std::end(x), -1);
+    }
     ++_pfVersion;
     _pfDirty = _pfFull = false;
     _pfBumpAt = -1.0e9;
     _pfFinalAt = 0.0;
     _pfContacts = _pfFlared = _pfTorched = 0;
+    _heatPfWrecks.clear();
 }
 
 void FireWorld::WritePlant(const PlantFire& pf)
@@ -5712,12 +6881,7 @@ bool FireWorld::InsertPlant(PlantFire& pf, int reserve)
     // was, where it once cleared every building's).
     std::vector<PlantFootRef> blds, plants;
     blds.reserve(_bld.size());
-    for (Building& bd : _bld)
-        if (bd.slots[0] >= 0)
-        {
-            const Vector3 p = bd.obj ? bd.obj->Position() : Vector3(bd.cx, bd.y, bd.cz);
-            blds.push_back({p.X(), p.Z(), bd.slots});
-        }
+    CollectBuildingFeet(blds, nullptr, -1);
     plants.reserve(_pf.size());
     for (PlantFire& o : _pf)
         plants.push_back({o.p.x, o.p.z, o.slots});
@@ -5847,7 +7011,7 @@ void FireWorld::OfferPlant(int idx, const BurningView& v, double caught, float c
                            float wind10)
 {
     PlantFire& pf = _pf[idx];
-    if (pf.contact >= 0.0)
+    if (pf.contact >= 0.0 && !pf.heatContact)
         return;
     const Plant& p = pf.p;
     // How near the drawn flames must come: a bush's, a reed clump's or an
@@ -5895,11 +7059,18 @@ void FireWorld::ReachPlant(PlantFire& pf, float wdx, float wdz, const Vector3& c
     // A reach found late (its cell seen after the moment) starts now, so no
     // flare or scorch ever jumps part way in.
     const double late = _clock - pf.candidate;
-    pf.contact = late > 0.5 ? _clock : pf.candidate;
-    _pfContacts++;
+    // (step 14) a plant its heat reached first keeps that contact
+    if (!pf.heatContact)
+    {
+        pf.contact = late > 0.5 ? _clock : pf.candidate;
+        _pfContacts++;
+    }
+    pf.heatContact = false;
     const Plant& p = pf.p;
-    if (pf.kind == PlantKind::Thicket || pf.kind == PlantKind::Leafy || pf.kind == PlantKind::Reed ||
-        pf.kind == PlantKind::Olive)
+    // (step 14, heat on) a bush's flare comes from its foliage's ledger, not
+    // from the flames' length (HeatPlantStep)
+    if (!(_heat && HeatPlantKind(pf.kind)) && (pf.kind == PlantKind::Thicket || pf.kind == PlantKind::Leafy ||
+                                               pf.kind == PlantKind::Reed || pf.kind == PlantKind::Olive))
     {
         // Its flare (a bush, a reed clump or an olive), if the flames that
         // reached it are strong enough for its class; it starts as they touch it.
@@ -5923,6 +7094,8 @@ void FireWorld::ReachPlant(PlantFire& pf, float wdx, float wdz, const Vector3& c
         }
     }
     pf.look = PlantFireLook(pf);
+    if (_heat && HeatPlantKind(pf.kind))
+        HeatPlantLook(pf, 0.0f);
     WritePlant(pf);
     const float dx = p.x - cam.X(), dz = p.z - cam.Z();
     if (dx * dx + dz * dz < kPlantLogM * kPlantLogM)
@@ -5933,6 +7106,139 @@ void FireWorld::ReachPlant(PlantFire& pf, float wdx, float wdz, const Vector3& c
                  p.name.c_str(), static_cast<int>(pf.kind), p.h, p.r, p.x, p.z, pf.contact, late, pf.kwM, pf.flameM,
                  pf.flared ? 1 : 0, pf.torched ? 1 : 0, pf.look.scorchTopM, pf.look.barkWindM, pf.look.barkLeeM,
                  pf.look.goneShare, pf.look.burn0Sec, pf.look.burn1Sec);
+}
+
+void FireWorld::StartFlare(PlantFire& pf, double start, float wdx, float wdz)
+{
+    const Plant& p = pf.p;
+    const std::uint64_t pk = PlantKey(p.x, p.z);
+    Flare fl;
+    fl.p = p;
+    fl.start = start;
+    fl.midflame = pf.midflame;
+    fl.dirX = wdx;
+    fl.dirZ = wdz;
+    fl.key = static_cast<std::uint32_t>(pk ^ (pk >> 29)) * 2654435761U;
+    _flares.push_back(std::move(fl));
+    _stats.flaresTotal++;
+    pf.flared = true;
+    _pfFlared++;
+}
+
+void FireWorld::HeatPlantLook(PlantFire& pf, float dtSec)
+{
+    // its scorch from its leaf ledger (none until the lethal dose), higher on
+    // the side its heat came from; with a flare the sweep's own look stays
+    // and the scorch is the higher of the two
+    const std::size_t k = static_cast<std::size_t>(&pf - _pf.data());
+    PlantHeatState st;
+    const bool have = k < _heatPfObj.size() && _heatPfObj[k] >= 0 && _heatShadow.PlantHeat(_heatPfObj[k], st);
+    // (step 16) the drawn top follows the ledger's with kHeatScorchLagSec
+    // over dtSec (0: where it stands now)
+    const float target = have ? HeatScorchTopM(st.level, pf.p.h) : 0.0f;
+    const float top = HeatScorchLagTopM(pf.heatTopM, target, dtSec);
+    pf.look.scorchTopM = pf.flared ? std::max(pf.look.scorchTopM, top) : top;
+    pf.look.scorchRiseSec = kHeatScorchRiseSec;
+    if (have && (st.fromX != 0.0f || st.fromZ != 0.0f))
+    {
+        // the shader's side: +1 where (p - foot) . dir > 0, the scorch's top
+        // highest there: the side facing the heat
+        pf.dirX = st.fromX;
+        pf.dirZ = st.fromZ;
+    }
+    pf.heatTopM = top;
+}
+
+void FireWorld::HeatPlantStep()
+{
+    // (step 14, heat on) The plants round each burning wreck are known from
+    // its first heat step (a bush 2 to 3 m from a burning jeep on bare ground
+    // has no burning cell to register it), once each.
+    const float cellM = _grid->GetParams().cellM;
+    for (const Wreck& w : _wrecks)
+        if (_heatPfWrecks.insert(w.id).second)
+        {
+            const int ci = static_cast<int>(std::floor(w.x / cellM)), cj = static_cast<int>(std::floor(w.z / cellM));
+            for (int dj = -1; dj <= 1; ++dj)
+                for (int di = -1; di <= 1; ++di)
+                    RegisterPlantCell(ci + di, cj + dj, cellM);
+        }
+    float wdx = 0.0f, wdz = 0.0f;
+    BaseWind(wdx, wdz);
+    const float wl = std::sqrt(wdx * wdx + wdz * wdz);
+    const float wind10 = wl;
+    if (wl > 1e-3f)
+    {
+        wdx /= wl;
+        wdz /= wl;
+    }
+    else
+    {
+        wdx = 0.0f;
+        wdz = 1.0f;
+    }
+    const Vector3 cam = GLOB_SCENE && GLOB_SCENE->GetCamera() ? GLOB_SCENE->GetCamera()->Position() : Vector3(0, 0, 0);
+    for (std::size_t k = 0; k < _heatPfObj.size() && k < _pf.size(); ++k)
+    {
+        if (_heatPfObj[k] < 0)
+            continue;
+        PlantFire& pf = _pf[k];
+        PlantHeatState st;
+        if (!_heatShadow.PlantHeat(_heatPfObj[k], st))
+            continue;
+        const char* what = nullptr;
+        // Its leaves brown, or its foliage lights, before any front reached
+        // it: its contact is its heat's.
+        if (pf.contact < 0.0 && (st.scorchClock >= 0.0 || st.ignited))
+        {
+            pf.contact = st.scorchClock >= 0.0 ? st.scorchClock : st.igniteClock;
+            pf.heatContact = true;
+            if (pf.midflame <= 0.0f)
+                pf.midflame = 0.4f * wind10;
+            _pfContacts++;
+            pf.look = PlantFireLook(pf);
+            what = "scorch";
+        }
+        if (pf.contact < 0.0)
+            continue;
+        if (st.ignited && !pf.flared && st.igniteClock >= 0.0)
+        {
+            // (a flare long after its contact restarts its look's clock: the
+            // shader's wraps at kPlantClockWrap)
+            if (st.igniteClock - pf.contact > 0.5 * kPlantFinalSec)
+            {
+                pf.contact = st.igniteClock;
+                pf.final = false;
+            }
+            StartFlare(pf, st.igniteClock, wdx, wdz);
+            pf.flareOffSec = static_cast<float>(std::max(st.igniteClock - pf.contact, 0.0));
+            pf.look = PlantFireLook(pf);
+            what = "flare";
+        }
+        const float oldX = pf.dirX, oldZ = pf.dirZ;
+        HeatPlantLook(pf, kHeatStepSec);
+        // (step 16) against the top last drawn: the lagged top creeps up a
+        // little each step
+        const bool moved = std::fabs(pf.heatTopM - pf.heatTopDrawn) > 0.02f || std::fabs(pf.dirX - oldX) > 0.05f ||
+                           std::fabs(pf.dirZ - oldZ) > 0.05f;
+        if (!moved && !what)
+            continue;
+        pf.heatTopDrawn = pf.heatTopM;
+        WritePlant(pf);
+        const int lv = st.level >= kHeatScorchFull ? 3 : (st.level >= 2.0f ? 2 : (st.level >= 1.0f ? 1 : 0));
+        if (!what && lv > pf.heatLevelLogged)
+            what = "level";
+        if (!what)
+            continue;
+        pf.heatLevelLogged = std::max(pf.heatLevelLogged, lv);
+        const float dx = pf.p.x - cam.X(), dz = pf.p.z - cam.Z();
+        if (dx * dx + dz * dz < kPlantLogM * kPlantLogM)
+            LOG_INFO(Script,
+                     "UDFIRE;event=plantheat;what={};shape={};kind={};h={:.2f};x={:.1f};z={:.1f};level={:.2f};"
+                     "top={:.2f};from={:.2f},{:.2f};qpeak={:.1f};contact={:.1f};flared={};t={:.1f}",
+                     what, pf.p.name.c_str(), static_cast<int>(pf.kind), pf.p.h, pf.p.x, pf.p.z, st.level, pf.heatTopM,
+                     pf.dirX, pf.dirZ, st.qPeak, pf.contact, pf.flared ? 1 : 0, _clock);
+    }
 }
 
 void FireWorld::UpdatePlants(const std::vector<BurningView>& views, float wdx, float wdz, float wind10,
@@ -6136,6 +7442,7 @@ int FireWorld::RegisterBuilding(Object* obj, const LODShape* shape, MapType mt)
     Building b;
     b.obj = obj;
     b.name = (const char*)shape->GetName();
+    const bool firstOfShape = _bldKind.find(shape) == _bldKind.end(); // (H3: its walls logged once)
     b.kind = BuildingKindOfShape(shape, mt);
     b.hx = 0.5f * (hi.X() - lo.X()) * sc;
     b.hz = 0.5f * (hi.Z() - lo.Z()) * sc;
@@ -6168,6 +7475,95 @@ int FireWorld::RegisterBuilding(Object* obj, const LODShape* shape, MapType mt)
             obj->PositionModelToWorld(Vector3(0.0f, ShellWallTopOf(ShellSourceOf(shape)), 0.0f)).Y() - b.y;
         if (eave > 1.5f && eave < b.h)
             b.wallM = eave;
+    }
+    // (H3) its walls as its burnt shell measures them, where its window flames stand
+    b.walls = WallFrameOf(nullptr, 0.0f, 0.0f, sc, b.hx, b.hz);
+    if (b.kind != BuildingKind::Fence && b.kind != BuildingKind::Never)
+    {
+        float box[4];
+        if (ShellWallBoxOf(ShellSourceOf(shape), b.kind == BuildingKind::Church, box))
+            b.walls = WallFrameOf(box, 0.5f * (lo.X() + hi.X()), 0.5f * (lo.Z() + hi.Z()), sc, b.hx, b.hz);
+        if (firstOfShape)
+            LOG_INFO(Script,
+                     "UDFIRE;event=buildingwalls;shape={};box={:.2f}x{:.2f};walls={:.2f}x{:.2f};off={:.2f},{:.2f};"
+                     "measured={}",
+                     b.name.c_str(), 2.0f * b.hx, 2.0f * b.hz, 2.0f * b.walls.hx, 2.0f * b.walls.hz, b.walls.ox,
+                     b.walls.oz, b.walls.measured ? 1 : 0);
+    }
+    // (the inside task) its openings and rooms, in its own frame from its origin
+    if (b.kind == BuildingKind::StoneHouse || b.kind == BuildingKind::Masonry || b.kind == BuildingKind::Church)
+    {
+        std::vector<OpeningRect> rects;
+        float footY = 0.0f, box[4];
+        const bool church = b.kind == BuildingKind::Church;
+        if (ShellWallBoxOf(ShellSourceOf(shape), church, box) &&
+            ShellOpeningsOf(ShellSourceOf(shape), church, rects, footY))
+        {
+            const Vector3 o = obj->Position();
+            auto frame = [&](float mx, float my, float mz, float& lx, float& lz, float& ly)
+            {
+                const Vector3 w = obj->PositionModelToWorld(Vector3(mx, my, mz));
+                const float dx = w.X() - o.X(), dz = w.Z() - o.Z();
+                lx = dx * b.ax + dz * b.az;
+                lz = dx * b.bx + dz * b.bz;
+                ly = w.Y() - b.y;
+            };
+            float x0, z0, x1, z1, yy;
+            frame(box[0], footY, box[2], x0, z0, yy);
+            frame(box[1], footY, box[3], x1, z1, yy);
+            b.wallsBox[0] = std::min(x0, x1);
+            b.wallsBox[1] = std::max(x0, x1);
+            b.wallsBox[2] = std::min(z0, z1);
+            b.wallsBox[3] = std::max(z0, z1);
+            b.rooms =
+                RoomGridOf(b.wallsBox[1] - b.wallsBox[0], b.wallsBox[3] - b.wallsBox[2], b.wallM, kWindowUpperFromM);
+            int glass = 0, painted = 0;
+            for (const OpeningRect& r : rects)
+            {
+                // its corners: along its wall at the wall's plane
+                const bool alongX = r.side < 2;
+                const float plane = r.side == 0 ? box[3] : r.side == 1 ? box[2] : r.side == 2 ? box[1] : box[0];
+                float pa[2], pb[2], ya, yb;
+                frame(alongX ? r.a0 : plane, r.y0, alongX ? plane : r.a0, pa[0], pa[1], ya);
+                frame(alongX ? r.a1 : plane, r.y1, alongX ? plane : r.a1, pb[0], pb[1], yb);
+                Building::Open op;
+                op.side = r.side;
+                op.kind = r.kind;
+                op.a0 = std::min(alongX ? pa[0] : pa[1], alongX ? pb[0] : pb[1]);
+                op.a1 = std::max(alongX ? pa[0] : pa[1], alongX ? pb[0] : pb[1]);
+                op.y0 = std::min(ya, yb);
+                op.y1 = std::max(ya, yb);
+                const float mx = alongX ? 0.5f * (op.a0 + op.a1) : 0.5f * (b.wallsBox[0] + b.wallsBox[1]);
+                const float mz = alongX ? 0.5f * (b.wallsBox[2] + b.wallsBox[3]) : 0.5f * (op.a0 + op.a1);
+                const float u = (alongX ? mx - 0.5f * (b.wallsBox[0] + b.wallsBox[1]) : 0.0f) /
+                                std::max(b.wallsBox[1] - b.wallsBox[0], 0.5f);
+                const float w = (alongX ? 0.0f : mz - 0.5f * (b.wallsBox[2] + b.wallsBox[3])) /
+                                std::max(b.wallsBox[3] - b.wallsBox[2], 0.5f);
+                // (an opening on a side wall opens into the room at that end)
+                const float uu = alongX ? u : (r.side == 2 ? 0.49f : -0.49f);
+                const float ww = alongX ? (r.side == 0 ? 0.49f : -0.49f) : w;
+                op.room = RoomOf(b.rooms, uu, ww, 0.5f * (op.y0 + op.y1));
+                b.open.push_back(op);
+                (r.kind == OpeningKind::Glass ? glass : painted)++;
+            }
+            if (firstOfShape)
+                for (const Building::Open& op : b.open)
+                    LOG_INFO(
+                        Script,
+                        "UDFIRE;event=buildingopening;shape={};side={};a={:.2f},{:.2f};y={:.2f},{:.2f};kind={};room={}",
+                        b.name.c_str(), op.side, op.a0, op.a1, op.y0, op.y1,
+                        op.kind == OpeningKind::Glass ? "glass" : "painted", op.room);
+            if (firstOfShape)
+                LOG_INFO(Script,
+                         "UDFIRE;event=buildingopenings;shape={};n={};glass={};painted={};rooms={}x{}x{};first="
+                         "{:.2f},{:.2f},{:.2f},{:.2f},{}",
+                         b.name.c_str(), b.open.size(), glass, painted, b.rooms.nx, b.rooms.nz, b.rooms.floors,
+                         b.open.empty() ? 0.0f : b.open[0].a0, b.open.empty() ? 0.0f : b.open[0].a1,
+                         b.open.empty() ? 0.0f : b.open[0].y0, b.open.empty() ? 0.0f : b.open[0].y1,
+                         b.open.empty() ? -1 : b.open[0].side);
+        }
+        else if (firstOfShape)
+            LOG_INFO(Script, "UDFIRE;event=buildingopenings;shape={};n=0", b.name.c_str());
     }
     b.seed = static_cast<std::uint32_t>(static_cast<int>(std::floor(b.cx * 4.0f))) * 73856093U ^
              static_cast<std::uint32_t>(static_cast<int>(std::floor(b.cz * 4.0f))) * 19349663U;
@@ -6258,15 +7654,171 @@ void FireWorld::BuildingHeat(float x, float z, float radiusM)
     }
 }
 
-float FireWorld::DayNow() const
+float FireWorld::DayNow(float x, float z) const
 {
     float wx = 0.0f, wz = 0.0f;
     BaseWind(wx, wz);
-    return FireDayIndex(PigNow(), std::sqrt(wx * wx + wz * wz));
+    return FireDayIndex(PigNow(x, z), std::sqrt(wx * wx + wz * wz));
+}
+
+// ---- (dynamic moisture, physics step 5) ----
+void FireWorld::StepMoisture()
+{
+    if (!GLandscape || !GLOB_WORLD)
+        return;
+    // A load (the mission's clock back) or another island: a spin-up
+    const double gt = Glob.time.toFloat();
+    if (_mLand != GLandscape || gt < _mGlobTime - 1.0)
+        _md.Reset();
+    _mLand = GLandscape;
+    _mGlobTime = gt;
+    // The engine's own inputs: the mission's date and time, the island's
+    // latitude and climate, the weather, the fire's 10 m wind.
+    MoistureInputs in;
+    in.year = Glob.clock.GetYear();
+    in.timeInYear = Glob.clock.GetTimeInYear();
+    in.timeOfDay = Glob.clock.GetTimeOfDay();
+    in.latitudeRad = GLOB_WORLD->GetLatitude();
+    in.climate = ClimateOfWorld(Glob.header.worldname);
+    in.weather.overcast = GLandscape->GetOvercast();
+    in.weather.fog = GLandscape->GetFog();
+    in.weather.rain = GLandscape->GetRainDensity();
+    float wx = 0.0f, wz = 0.0f;
+    BaseWind(wx, wz);
+    in.weather.windMs = std::sqrt(wx * wx + wz * wz);
+    in.wetSurface = GLandscape->GetWetness().surface;
+    const int spins = _md.Spinups();
+    if (_md.Update(in))
+        _mPushed = false;
+    if (_md.Spinups() != spins)
+    {
+        const MoistureSample m = _md.Sample(OpenFlatMoistureClass());
+        LOG_INFO(Script,
+                 "UDFIRE;event=moisture;spinup={};world={};climate={};hour={:.2f};m1h={:.3f};m10h={:.3f};t={:.1f};"
+                 "rh={:.0f};worst={:.2f};damp={:.2f};wf={:.2f};classes={}",
+                 _md.Spinups(), Glob.header.worldname, static_cast<int>(in.climate), _md.Hour(), m.m1h, m.m10h,
+                 m.airTempC, m.rhPct, _md.WorstShare(), _md.DampShare(), _md.MidflameFactor(), _md.TableN());
+    }
+    PushMoisture();
+    PushHoldoverEnv(in.weather.rain);
+}
+
+void FireWorld::PushHoldoverEnv(float rainDensity)
+{
+    // (physics step 14) the heavy fuel's moisture and the fine fuel's
+    // temperature per class (each time the field steps), and the rain now
+    if (!_grid || !_heat)
+        return;
+    const float rain = RainRateMmH(rainDensity);
+    if (!MoistureModel() || !_md.Ready())
+    {
+        _grid->SetHoldoverEnv(nullptr, nullptr, 0, rain);
+        return;
+    }
+    if (_md.Steps() != _holdEnvSteps || _md.Spinups() != _holdEnvSpins || _holdM1000.empty())
+    {
+        const int n = _md.TableN();
+        _holdM1000.resize(static_cast<std::size_t>(n));
+        _holdTempC.resize(static_cast<std::size_t>(n));
+        for (int k = 0; k < n; ++k)
+        {
+            const FuelMoistureState& st = _md.State(n > 1 ? k : OpenFlatMoistureClass());
+            _holdM1000[static_cast<std::size_t>(k)] = st.m1000;
+            _holdTempC[static_cast<std::size_t>(k)] = st.fuelTempC;
+        }
+        _holdEnvSteps = _md.Steps();
+        _holdEnvSpins = _md.Spinups();
+    }
+    _grid->SetHoldoverEnv(_holdM1000.data(), _holdTempC.data(), static_cast<int>(_holdM1000.size()), rain);
+}
+
+void FireWorld::PushMoisture()
+{
+    if (!_grid || _mPushed || !MoistureModel() || !_md.Ready())
+        return;
+    _grid->SetMoistureClasses(_md.Table(), _md.TableN());
+    _grid->SetMidflameFactor(_md.MidflameFactor());
+    _mPushed = true;
+}
+
+int FireWorld::MoistureClassAt(float x, float z) const
+{
+    if (!_md.PerClass())
+        return OpenFlatMoistureClass();
+    if (_grid)
+    {
+        // a cell the grid has classed: its class (with its shade)
+        const float cm = _grid->GetParams().cellM;
+        const Cell* c = _grid->CellAtIndex(static_cast<std::int32_t>(std::floor(x / cm)),
+                                           static_cast<std::int32_t>(std::floor(z / cm)));
+        if (c && c->state != CellState::Unknown)
+            return c->mclass;
+    }
+    if (!GLandscape)
+        return OpenFlatMoistureClass();
+    // else the ground there, as open ground
+    constexpr float h = 4.0f, r = kMoistureRingM;
+    const auto y = [](float px, float pz) { return GLandscape->SurfaceY(px, pz); };
+    const float gx = (y(x + h, z) - y(x - h, z)) / (2.0f * h), gz = (y(x, z + h) - y(x, z - h)) / (2.0f * h);
+    const float ring = 0.25f * (y(x + r, z) + y(x - r, z) + y(x, z + r) + y(x, z - r));
+    return GroundMoistureClass(gx, gz, 0, y(x, z), ring);
+}
+
+MoistureSample FireWorld::MoistureAt(float x, float z) const
+{
+    if (!MoistureModel() || !_md.Ready())
+    {
+        const Moisture& m = _grid ? _grid->GetParams().moisture : _moisture;
+        MoistureSample s;
+        s.m1h = m.m1h;
+        s.m10h = m.m10h;
+        s.m100h = m.m100h;
+        s.liveWoody = m.mLive;
+        s.foliar = m.foliar;
+        s.pIgnition = EmberIgnitionChance(m.m1h);
+        return s;
+    }
+    return _md.Sample(MoistureClassAt(x, z));
+}
+
+std::string FireWorld::MoistureLine() const
+{
+    // (stats) ;moist=<classes>/<hour>/<open flat class: m1h, m10h, m100h,
+    // its EMC, air C, RH %, fuel C>/<midflame factor>/<worst>/<damp>/
+    // <live woody, herb, curing>/<timber out>/<spin-ups>; the fire's cells by
+    // their class's fine fuel (hollow, mid, ridge burning)
+    if (!MoistureModel() || !_md.Ready())
+        return std::string();
+    const FuelMoistureState& o = _md.State(OpenFlatMoistureClass());
+    const LiveFuel& l = _md.Live();
+    char buf[320];
+    std::snprintf(
+        buf, sizeof(buf), ";moist=%d/%.2f/%.3f,%.3f,%.3f,%.3f,%.1f,%.0f,%.1f/%.2f/%.2f/%.2f/%.2f,%.2f,%.2f/%.3f/%d",
+        _md.TableN(), _md.Hour(), o.m1, o.m10, o.m100, o.emc, o.airTempC, o.rhPct, o.fuelTempC, _md.MidflameFactor(),
+        _md.WorstShare(), _md.DampShare(), l.woody, l.herb, l.curing, _md.Timber(false), _md.Spinups());
+    // (p6b) ;mcls=<1 h moisture of the open hollow, ridge, north and south
+    // 25 deg faces, partial and closed canopy (mid)>/<open flat dew 0 or 1>
+    const auto m1Of = [&](float slope, float aspect, Shade shade, Topo topo)
+    {
+        MoistureSite site;
+        site.slopeDeg = slope;
+        site.aspectDeg = aspect;
+        site.shade = shade;
+        site.topo = topo;
+        return _md.State(MoistureClassOf(site)).m1;
+    };
+    char more[160];
+    std::snprintf(more, sizeof(more), ";mcls=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f/%d", m1Of(0, 0, Shade::Open, Topo::Hollow),
+                  m1Of(0, 0, Shade::Open, Topo::Ridge), m1Of(25, 0, Shade::Open, Topo::Mid),
+                  m1Of(25, 180, Shade::Open, Topo::Mid), m1Of(0, 0, Shade::Partial, Topo::Mid),
+                  m1Of(0, 0, Shade::Closed, Topo::Mid), o.dew ? 1 : 0);
+    return std::string(buf) + more;
 }
 
 void FireWorld::PassBuilding(int idx, const char* why, float chance)
 {
+    if (Replica())
+        return;
     Building& b = _bld[static_cast<std::size_t>(idx)];
     b.scheduled = false;
     b.lastPass = _clock;
@@ -6274,8 +7826,14 @@ void FireWorld::PassBuilding(int idx, const char* why, float chance)
     _bldPassed++;
     float wx = 0.0f, wz = 0.0f;
     BaseWind(wx, wz);
-    const float pig = PigNow(), wind10 = std::sqrt(wx * wx + wz * wz);
-    const float p = chance >= 0.0f ? chance : BuildingPassChance(b.kind, b.veg, pig, wind10);
+    const float pig = PigNow(b.cx, b.cz), wind10 = std::sqrt(wx * wx + wz * wz);
+    float p = chance >= 0.0f ? chance : BuildingPassChance(b.kind, b.veg, pig, wind10);
+    // (b911, step 9) with the heat on a pass is only logged: the receptors'
+    // ledgers decide the catch (HeatCatchPoll); a fireball's still rolls,
+    // and lights its House (HeatIgnite)
+    const bool heatFireball = _heat && std::strcmp(why, "fireball") == 0;
+    if (_heat && !heatFireball)
+        p = 0.0f;
     const float u = BuildingDraw(b.seed, 100 + b.passes);
     const bool caught = u < p && b.catchAt < 0.0 && !(b.obj && b.obj->IsDammageDestroyed());
     LOG_INFO(Script,
@@ -6285,6 +7843,14 @@ void FireWorld::PassBuilding(int idx, const char* why, float chance)
              FireDayIndex(pig, wind10), p, u, caught ? 1 : 0, b.passKwM, b.passFlameM, _clock);
     if (!caught)
         return;
+    if (heatFireball)
+    {
+        // the fireball's flame over it: a shed's or barn's timber alight, a
+        // house's windows blown in and the room behind alight, fast
+        const bool wood = b.kind == BuildingKind::Shed || b.kind == BuildingKind::Barn;
+        HeatIgnite(idx, wood ? Growth::UltraFast : Growth::Fast, false, true, "fireball");
+        return;
+    }
     // Its first flame inside after its delay (on its own clock: the test aid
     // POSEIDON_XP_FIRESPREAD_OBJTIME runs it faster), its fire starting in
     // the roof for kRoofFirstShare of the ember starts (embers under the
@@ -6305,6 +7871,8 @@ void FireWorld::PassBuilding(int idx, const char* why, float chance)
 
 void FireWorld::CatchBuilding(int idx, double delaySec, bool roofFirst, const char* why)
 {
+    if (Replica())
+        return; // (step 15) a client's buildings catch as the server's records say
     Building& b = _bld[static_cast<std::size_t>(idx)];
     if (b.catchAt >= 0.0 || b.kind == BuildingKind::Never)
         return;
@@ -6314,6 +7882,34 @@ void FireWorld::CatchBuilding(int idx, double delaySec, bool roofFirst, const ch
     b.catchAt = _clock;
     b.tb = -std::max(delaySec, 0.0);
     b.tl = BuildingTimelineOf(b.kind, roofFirst, u);
+    b.tl0 = b.tl;
+    b.physics = false;
+    // (b911, step 10) with the heat on a building with compartments burns as
+    // its House: no drawn flash, spread or collapse is used from here
+    if (const House* h = HeatHouse(b); h && h->firstFlameT >= 0.0f)
+    {
+        b.physics = true;
+        b.footD = 2.0f * std::sqrt(std::max(b.hx * b.hz, 0.25f));
+        const int perFloor = std::max(b.rooms.nx * b.rooms.nz, 1);
+        for (int r = 0; r < kRoomsMax; ++r)
+        {
+            int count[4] = {0, 0, 0, 0};
+            for (const Building::Open& op : b.open)
+                if (op.room == r)
+                    count[op.side & 3]++;
+            int side = r % 4;
+            int best = 0;
+            for (int k = 0; k < 4; ++k)
+                if (count[k] > best)
+                {
+                    best = count[k];
+                    side = k;
+                }
+            b.roomZone[r] = static_cast<std::int8_t>(HouseZoneOfWall(*h, side, r / perFloor));
+        }
+        b.tb = std::max(HouseTb(*h), 0.0f);
+        b.tl = HouseLiveTimeline(*h, b.kind, b.tl0, static_cast<float>(b.tb), b.footD);
+    }
     b.live = true;
     _bldLive.push_back(idx);
     _bldCaught++;
@@ -6336,7 +7932,7 @@ void FireWorld::BuildingReach(int idx)
     const bool small = b.kind == BuildingKind::Shed;
     const float grassM = small ? kHeatGrassShedM : kHeatGrassHouseM;
     const float reach = std::max(kHeatWoodM, grassM) + std::sqrt(b.hx * b.hx + b.hz * b.hz);
-    const float day = DayNow();
+    const float day = DayNow(b.cx, b.cz);
     std::vector<int> near;
     for (int k = 0; k < static_cast<int>(_bld.size()); ++k)
     {
@@ -6365,7 +7961,7 @@ void FireWorld::BuildingEmbers(int idx, float wind10, float wdx, float wdz)
     // or a pass for a building it lands on.
     // (a copy: an ignition below may register a building and move _bld)
     const Building b = _bld[static_cast<std::size_t>(idx)];
-    const float s = DayNow();
+    const float s = DayNow(b.cx, b.cz);
     float n = DayBlend(kCollapseEmbersTypical, kCollapseEmbersWorst, s);
     if (b.kind == BuildingKind::Shed)
         n *= 0.5f;
@@ -6374,7 +7970,7 @@ void FireWorld::BuildingEmbers(int idx, float wind10, float wdx, float wdz)
     const float median = DayBlend(kCollapseEmberMedianTypicalM, kCollapseEmberMedianWorstM, s);
     const float maxM = DayBlend(kCollapseEmberMaxTypicalM, kCollapseEmberMaxWorstM, s);
     const int count = static_cast<int>(std::floor(n + BuildingDraw(b.seed, 600)));
-    const float pig = PigNow();
+    const float pig = PigNow(b.cx, b.cz);
     for (int k = 0; k < count; ++k)
     {
         const float u1 = std::max(BuildingDraw(b.seed, 610 + 3 * k), 1e-4f), u2 = BuildingDraw(b.seed, 611 + 3 * k);
@@ -6388,7 +7984,12 @@ void FireWorld::BuildingEmbers(int idx, float wind10, float wdx, float wdz)
         _bldEmbersOut++;
         const int hit = BuildingAt(x, zz, kBuildingApronM);
         bool lit = false;
-        if (hit >= 0 && hit != idx)
+        if (hit >= 0 && hit != idx && _heat)
+        {
+            // (b911, step 11) with the heat on its brands reach the next
+            // building through the field's ember flux on its receptors
+        }
+        else if (hit >= 0 && hit != idx)
         {
             Building& o = _bld[static_cast<std::size_t>(hit)];
             o.passAt = _clock;
@@ -6412,6 +8013,7 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
     const std::uint64_t base =
         (1ULL << 63) | ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(&b - _bld.data())) + 1ULL) << 8);
     const float g = b.y;
+    const House* house = b.physics ? HeatHouse(b) : nullptr;
     auto put = [&](std::uint64_t part, float x, float y, float z, float ux, float uz, float halfL, float halfW,
                    float flameM, float refM, float heat, float mw)
     {
@@ -6448,25 +8050,28 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
         struct Win
         {
             float x, y, z, nx, nz, share, ux, uz;
+            int side, floor;
         };
         Win wins[kWindowsMax];
+        // (H3) on its walls as measured (b.walls), not its shape's box
         for (int side = 0; side < 4 && k < kWindowsMax; ++side)
         {
             const bool alongX = side < 2; // a face along its x axis (normal along z)
-            const float len = 2.0f * (alongX ? b.hx : b.hz);
+            const float len = 2.0f * (alongX ? b.walls.hx : b.walls.hz);
             const int n = std::clamp(static_cast<int>(std::lround(len / kWindowSpacingM)), alongX ? 1 : 0, 6);
             const float sgn = (side & 1) ? -1.0f : 1.0f;
             const float nx = (alongX ? b.bx : b.ax) * sgn, nz = (alongX ? b.bz : b.az) * sgn;
             const float ux = alongX ? b.ax : b.bx, uz = alongX ? b.az : b.bz;
-            const float off = (alongX ? b.hz : b.hx) + 0.08f;
             for (int fl = 0; fl < floors; ++fl)
                 for (int i = 0; i < n && k < kWindowsMax; ++i)
                 {
                     const float along = (static_cast<float>(i) + 0.5f) / static_cast<float>(n) - 0.5f +
                                         0.15f * (BuildingDraw(b.seed, 700 + k) - 0.5f) / static_cast<float>(n);
                     Win& w = wins[k];
-                    w.x = b.cx + nx * off + ux * along * len;
-                    w.z = b.cz + nz * off + uz * along * len;
+                    float lx = 0.0f, lz = 0.0f;
+                    WindowOnWall(b.walls, side, along, lx, lz);
+                    w.x = b.cx + b.ax * lx + b.bx * lz;
+                    w.z = b.cz + b.az * lx + b.bz * lz;
                     // (a Face part: its base the opening's middle, halfW its half height:
                     // the shared draw stands its flames' feet from the opening's head up)
                     w.y = g + 0.5f * (kWindowSillM + kWindowTopM) + kWindowUpperM * static_cast<float>(fl);
@@ -6474,6 +8079,8 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
                     w.nz = nz;
                     w.ux = ux;
                     w.uz = uz;
+                    w.side = side;
+                    w.floor = fl;
                     // the upper floor later (the fire climbs)
                     w.share = std::min(1.0f, BuildingDraw(b.seed, 720 + k) * (fl ? 1.0f : 0.8f) + 0.2f * fl);
                     if (w.share < minShare)
@@ -6488,15 +8095,29 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
         {
             const Win& w = wins[i];
             const float share = i == first ? 0.0f : w.share;
-            const float L = BuildingWindowFlameM(b.tl, share, tb) * (0.8f + 0.4f * BuildingDraw(b.seed, 740 + i));
+            // (b911, step 10) with its House: its room's flame (Eurocode 1
+            // Annex B) and its share of the room's heat release
+            float L = 0.0f, mw = 1.0f;
+            if (house)
+            {
+                const int zone = HouseZoneOfWall(*house, w.side, w.floor);
+                L = HouseRoomWindowFlameM(*house, zone, tb) * (0.8f + 0.4f * BuildingDraw(b.seed, 740 + i));
+                const HouseZone& hz = house->zones[static_cast<std::size_t>(zone)];
+                mw = std::max(hz.q * 1e-3f / static_cast<float>(std::max(hz.windows, 1)), 0.05f);
+            }
+            else
+                L = BuildingWindowFlameM(b.tl, share, tb) * (0.8f + 0.4f * BuildingDraw(b.seed, 740 + i));
             if (L < 0.05f)
                 continue;
             ObjectFire* o =
                 put(0x10 + static_cast<std::uint64_t>(i), w.x, w.y, w.z, w.ux, w.uz, 0.5f,
-                    0.5f * (kWindowTopM - kWindowSillM), L, b.tl.windowM, L / std::max(b.tl.windowM, 0.1f), 1.0f);
+                    0.5f * (kWindowTopM - kWindowSillM), L, b.tl.windowM, L / std::max(b.tl.windowM, 0.1f), mw);
             o->shape = ObjectFireShape::Face;
             o->faceX = w.nx;
             o->faceZ = w.nz;
+            // (the inside task) where its real openings are known they are
+            // drawn (RoomLooks); this stays for its people-burn zone only
+            o->look = b.open.empty();
         }
     }
     const float inset = 0.85f;
@@ -6507,7 +8128,9 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
     const float heatReach = (b.kind == BuildingKind::Shed ? kHeatGrassShedM : kHeatGrassHouseM) * full;
     auto heatOn = [&](ObjectFire* o)
     {
-        if (heatReach <= 0.5f)
+        // (route) with the heat on its grass takes its windows', roof's and
+        // collapse's heat through the field (HeatGroundRings) and its debris
+        if (heatReach <= 0.5f || _heat)
             return;
         o->heatReachM = heatReach;
         o->heatMeanSec = kBuildingHeatMeanSec / std::max(_objTime, 0.01f);
@@ -6521,8 +8144,11 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
                             : throughRoof ? g + b.wallM + 0.5f * (b.h - b.wallM)
                                           : g + b.wallM - 0.8f;
         const float k = throughRoof && !church ? 0.55f : inset;
-        heatOn(put(0x01, b.cx, baseY, b.cz, b.ax, b.az, k * b.hx, k * b.hz, ph.topM, b.tl.peakM,
-                   ph.topM / std::max(b.tl.peakM, 0.1f), ph.heatMW));
+        ObjectFire* top = put(0x01, b.cx, baseY, b.cz, b.ax, b.az, k * b.hx, k * b.hz, ph.topM, b.tl.peakM,
+                              ph.topM / std::max(b.tl.peakM, 0.1f), ph.heatMW);
+        heatOn(top);
+        if (house)
+            HouseEmbersOn(*house, false, tb, b, *top);
     }
     // A shed, a barn, a fuel station: its whole body.
     if (ph.bodyM > 0.05f && b.kind == BuildingKind::Fence)
@@ -6533,8 +8159,13 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
             ph.bodyM, b.tl.peakM, ph.bodyM / std::max(b.tl.peakM, 0.1f), ph.heatMW);
     }
     else if (ph.bodyM > 0.05f)
-        heatOn(put(0x02, b.cx, g + 0.2f, b.cz, b.ax, b.az, inset * b.hx, inset * b.hz, ph.bodyM, b.tl.peakM,
-                   ph.bodyM / std::max(b.tl.peakM, 0.1f), ph.heatMW));
+    {
+        ObjectFire* body = put(0x02, b.cx, g + 0.2f, b.cz, b.ax, b.az, inset * b.hx, inset * b.hz, ph.bodyM, b.tl.peakM,
+                               ph.bodyM / std::max(b.tl.peakM, 0.1f), ph.heatMW);
+        heatOn(body);
+        if (house)
+            HouseEmbersOn(*house, true, tb, b, *body);
+    }
     // Low inside its shell once the floor has fallen.
     if (ph.innerM > 0.05f)
         put(0x03, b.cx, g + 0.3f, b.cz, b.ax, b.az, 0.7f * b.hx, 0.7f * b.hz, ph.innerM, 2.5f, ph.innerM / 2.5f,
@@ -6558,6 +8189,195 @@ void FireWorld::BuildingFires(const Building& b, float tb, const BuildingPhase& 
     (void)wdz;
 }
 
+void FireWorld::HouseEmbersOn(const House& h, bool body, float tb, const Building& b, ObjectFire& part) const
+{
+    const HouseEmbers e = HouseEmbersAt(h, body, tb, DayNow(b.cx, b.cz));
+    if (e.rate <= 0.0f)
+        return;
+    part.emberRate = e.rate; // (its emberChance stays 0: the field's only, never the ground's draws)
+    part.emberMedianM = e.medianM;
+    part.emberSigma = e.sigma;
+    part.emberMaxM = e.capM;
+}
+
+BuildingPhase FireWorld::PhaseNow(Building& b)
+{
+    if (b.physics)
+        if (const House* h = HeatHouse(b))
+            return HeatBuildingPhase(b, *h);
+    return BuildingPhaseAt(b.tl, static_cast<float>(b.tb));
+}
+
+// (the inside task) A room's opening: its flames' feet from kRoomFlameFoot0
+// to kRoomFlameFoot1 of its half height over its middle (the outflow's upper
+// part); a glass opening's flames start kRoomFlameInM inside its wall (seen
+// through it), a painted one's kRoomFlameProudM proud of the wall. Its light
+// stands kRoomLightOutM out of it at kRoomLightUp of its height, its glow's
+// candela its luminance over its area (RoomOpeningNits) with its flames',
+// flickering at kRoomLightHz (a flashed over room's puffing; a growing
+// one's slower and deeper). Its smoke leaves its upper part, kRoomSmokePerM2
+// units a square metre of opening at a full layer and fire (black from
+// flashover, grey-brown before), born kRoomSmokeBornM a metre of its width;
+// before the roof opens the eaves' and the tiles' kRoomEavesSmoke and
+// kRoomTileSmoke units at the building's full smoke (BuildingPhase::smoke),
+// grey-brown.
+constexpr float kRoomFlameFoot0 = -0.35f, kRoomFlameFoot1 = 0.9f, kRoomFlameInM = 0.12f, kRoomFlameProudM = 0.06f;
+constexpr float kRoomLightOutM = 1.0f, kRoomLightUp = 0.3f, kRoomLightHz = 1.6f;
+constexpr float kRoomSmokePerM2 = 4.0f, kRoomSmokeBornM = 1.2f, kRoomEavesSmoke = 10.0f, kRoomTileSmoke = 6.0f;
+// (inside 2) an opening's flame stays in proportion to it: at most
+// kRoomFlamePerH of its height plus kRoomFlameAddM (m)
+constexpr float kRoomFlamePerH = 0.9f, kRoomFlameAddM = 0.6f;
+
+void FireWorld::RoomLooks(const Building& b, float tb, const BuildingPhase& ph, float wind10)
+{
+    if (b.open.empty() || tb < 0.0f)
+        return;
+    const std::uint64_t base =
+        (1ULL << 63) | ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(&b - _bld.data())) + 1ULL) << 8);
+    const Vector3 o = b.obj ? b.obj->Position() : Vector3(b.cx, b.y, b.cz);
+    const float g = b.y;
+    float share[kRoomsMax];
+    int first = 0;
+    RoomShares(b, share, first);
+    const int perFloor = b.rooms.nx * b.rooms.nz;
+    // (b911, step 10) with its House: each room its zone's, the rubble its shell's
+    const House* house = b.physics ? HeatHouse(b) : nullptr;
+    const float rubble =
+        house ? (ph.collapsed && tb >= b.tl.floorSec ? std::clamp(ph.glow, 0.0f, 1.0f) : 0.0f) : RoomRubbleAt(b.tl, tb);
+    const int nOpen = std::min(static_cast<int>(b.open.size()), kOpeningsMax);
+    for (int i = 0; i < nOpen; ++i)
+    {
+        const Building::Open& op = b.open[static_cast<std::size_t>(i)];
+        const bool upper = op.room >= perFloor;
+        const int zone = house ? b.roomZone[std::clamp(op.room, 0, kRoomsMax - 1)] : -1;
+        const RoomFire rf =
+            house ? HouseRoomFireAt(*house, zone, tb) : RoomFireAt(b.tl, share[op.room], op.room == first, upper, tb);
+        // its middle on its wall's plane, its wall's outward normal and its way along
+        const bool alongX = op.side < 2;
+        const float sgn = (op.side & 1) ? -1.0f : 1.0f;
+        const float plane = op.side == 0   ? b.wallsBox[3]
+                            : op.side == 1 ? b.wallsBox[2]
+                            : op.side == 2 ? b.wallsBox[1]
+                                           : b.wallsBox[0];
+        const float aMid = 0.5f * (op.a0 + op.a1);
+        const float lx = alongX ? aMid : plane, lz = alongX ? plane : aMid;
+        const float cx = o.X() + lx * b.ax + lz * b.bx, cz = o.Z() + lx * b.az + lz * b.bz;
+        const float nx = (alongX ? b.bx : b.ax) * sgn, nz = (alongX ? b.bz : b.az) * sgn;
+        const float ux = alongX ? b.ax : b.bx, uz = alongX ? b.az : b.bz;
+        const float wdt = op.a1 - op.a0, hgt = op.y1 - op.y0;
+        // its flames: out of its upper part, curling up the wall
+        const float L =
+            std::min((house ? HouseRoomWindowFlameM(*house, zone, tb) : RoomWindowFlameM(b.tl, share[op.room], tb)) *
+                         (0.8f + 0.4f * BuildingDraw(b.seed, 740 + i)),
+                     kRoomFlamePerH * (op.y1 - op.y0) + kRoomFlameAddM);
+        float flameCd = 0.0f;
+        if (L > 0.05f)
+        {
+            const float inset = op.kind == OpeningKind::Glass ? -kRoomFlameInM : kRoomFlameProudM;
+            ObjectFire f;
+            f.id = base | (0x40ULL + static_cast<std::uint64_t>(i));
+            f.owner = kObjectOwnerBuilding;
+            f.shape = ObjectFireShape::Face;
+            f.room = true;
+            f.x = cx + nx * inset;
+            f.z = cz + nz * inset;
+            f.y = g + 0.5f * (op.y0 + op.y1);
+            f.groundY = g;
+            f.ux = ux;
+            f.uz = uz;
+            f.halfL = 0.45f * wdt;
+            f.halfW = 0.5f * hgt;
+            f.faceX = nx;
+            f.faceZ = nz;
+            f.flameM = L;
+            f.flameRefM = std::max(b.tl.windowM, 0.3f);
+            f.heat = std::clamp(L / std::max(b.tl.windowM, 0.1f), 0.0f, 1.0f);
+            f.heatMW = 1.0f;
+            f.absorb = 6.0f;
+            f.soot = 1.0f;
+            f.black = ph.black;
+            f.hurtM = 0.0f;
+            f.faceFoot0 = kRoomFlameFoot0;
+            f.faceSpan = kRoomFlameFoot1 - kRoomFlameFoot0;
+            _roomFires.push_back(f);
+            flameCd = FlareLightCd(L, std::max(wdt, 0.5f), ObjectFlameTilt(wind10, L)) *
+                      (kObjectLightNits / kFlareLightNits) * (0.3f + 0.7f * f.heat);
+        }
+        // its light: its glow through it and its flames
+        const float nits = RoomOpeningNits(rf, rubble, upper);
+        const float cd = nits * wdt * hgt + flameCd;
+        if (cd > 5.0f)
+        {
+            RoomLight rl;
+            rl.id = base | (0x80ULL + static_cast<std::uint64_t>(i));
+            rl.x = cx + nx * kRoomLightOutM;
+            rl.z = cz + nz * kRoomLightOutM;
+            rl.y = g + op.y0 + kRoomLightUp * hgt;
+            rl.cd = cd;
+            rl.core = std::max(wdt, 1.0f);
+            // a growing room's glow comes and goes slower and deeper
+            const float full = std::clamp((rf.fire - 0.3f) / 0.7f, 0.0f, 1.0f);
+            rl.hz = kRoomLightHz * (0.6f + 0.4f * full);
+            rl.amp = 0.35f - 0.12f * full;
+            rl.seed = static_cast<std::uint32_t>(b.seed * 2654435761U) ^ static_cast<std::uint32_t>(i * 40503);
+            _roomLights.push_back(rl);
+        }
+        // its smoke out of its upper part while its layer stands
+        if (rf.layer > 0.02f && rf.fire > 0.02f)
+        {
+            RoomSmoke sm;
+            sm.key = base | (0xC0ULL + static_cast<std::uint64_t>(i));
+            sm.kind = 0;
+            sm.x = cx + nx * 0.25f;
+            sm.z = cz + nz * 0.25f;
+            sm.groundY = g;
+            sm.ux = ux;
+            sm.uz = uz;
+            sm.halfL = 0.45f * wdt;
+            sm.outX = nx;
+            sm.outZ = nz;
+            sm.baseM = op.y1 - 0.15f * hgt * rf.layer;
+            sm.smoke = kRoomSmokePerM2 * wdt * hgt * rf.layer * (0.35f + 0.65f * rf.fire);
+            const float flashed = std::clamp((rf.fire - 0.3f) / 0.4f, 0.0f, 1.0f);
+            const float pre = 0.45f + 0.25f * rf.layer;
+            sm.black = pre + (1.0f - pre) * flashed;
+            sm.mw = 0.3f + 2.0f * rf.fire;
+            sm.bornM = std::clamp(kRoomSmokeBornM * wdt + 0.6f, 1.2f, 2.6f);
+            sm.climbM = std::max(b.h - sm.baseM, 0.0f) + 1.5f;
+            _roomSmoke.push_back(sm);
+        }
+    }
+    // the eaves all round and the tiles: smoke seeping out before the roof opens
+    if (!ph.collapsed && ph.smoke > 0.0f && b.kind != BuildingKind::Church)
+    {
+        const float wcx = 0.5f * (b.wallsBox[0] + b.wallsBox[1]), wcz = 0.5f * (b.wallsBox[2] + b.wallsBox[3]);
+        RoomSmoke sm;
+        sm.x = o.X() + wcx * b.ax + wcz * b.bx;
+        sm.z = o.Z() + wcx * b.az + wcz * b.bz;
+        sm.groundY = g;
+        sm.ux = b.ax;
+        sm.uz = b.az;
+        sm.halfL = 0.5f * (b.wallsBox[1] - b.wallsBox[0]);
+        sm.halfW = 0.5f * (b.wallsBox[3] - b.wallsBox[2]);
+        sm.black = std::clamp(ph.black, 0.3f, 0.75f);
+        sm.mw = std::max(ph.heatMW, 0.5f);
+        sm.key = base | 0xF0ULL;
+        sm.kind = 1;
+        sm.baseM = b.wallM - 0.15f;
+        sm.smoke = kRoomEavesSmoke * ph.smoke;
+        sm.bornM = 2.6f;
+        sm.climbM = std::max(b.h - b.wallM, 0.0f) + 1.5f;
+        _roomSmoke.push_back(sm);
+        sm.key = base | 0xF1ULL;
+        sm.kind = 2;
+        sm.riseM = std::max(b.h - b.wallM, 0.0f);
+        sm.smoke = kRoomTileSmoke * ph.smoke;
+        sm.bornM = 2.8f;
+        sm.climbM = 1.5f;
+        _roomSmoke.push_back(sm);
+    }
+}
+
 void FireWorld::WriteBuildingLook(Building& b, float tb, const BuildingPhase& ph)
 {
     // Its burnt look (the object main's burnBuilding): in the plant table,
@@ -6576,12 +8396,7 @@ void FireWorld::WriteBuildingLook(Building& b, float tb, const BuildingPhase& ph
         if (!_pfTable.Insert(p.X(), p.Z(), b.slots))
         {
             std::vector<PlantFootRef> blds, plants;
-            for (Building& bd : _bld)
-                if (&bd != &b && bd.slots[0] >= 0)
-                {
-                    const Vector3 q = bd.obj ? bd.obj->Position() : Vector3(bd.cx, bd.y, bd.cz);
-                    blds.push_back({q.X(), q.Z(), bd.slots});
-                }
+            CollectBuildingFeet(blds, &b, -1);
             plants.reserve(_pf.size());
             for (PlantFire& o : _pf)
                 plants.push_back({o.p.x, o.p.z, o.slots});
@@ -6601,8 +8416,8 @@ void FireWorld::WriteBuildingLook(Building& b, float tb, const BuildingPhase& ph
                 for (Building& bd : _bld)
                     if (&bd != &b && bd.slots[0] >= 0)
                     {
-                        const float otb = static_cast<float>(bd.tb);
-                        WriteBuildingLook(bd, otb, BuildingPhaseAt(bd.tl, otb));
+                        const BuildingPhase oph = PhaseNow(bd);
+                        WriteBuildingLook(bd, static_cast<float>(bd.tb), oph);
                     }
             }
         }
@@ -6657,8 +8472,143 @@ void FireWorld::WriteBuildingLook(Building& b, float tb, const BuildingPhase& ph
         d[16] = b.obj && b.obj->IsGutted() ? 1.0f : 0.0f;
         d[kPlantSlotFloats - 1] = kBuildingMark;
     }
+    // (the inside task) its rooms and openings (its extra feet), and how many
+    // of those the shader looks for (17: 0 none)
+    // (a repaired house's extra feet are written cold: no stale rooms)
+    if (!b.open.empty() && (tb > 0.0f || b.xslots[0][0] >= 0))
+        WriteBuildingRooms(b, tb, ph);
+    const float ext = (b.xslots[0][0] >= 0 ? 1.0f : 0.0f) + (b.xslots[1][0] >= 0 ? 1.0f : 0.0f);
+    for (int s : b.slots)
+        if (s >= 0)
+            _pfTable.Slot(s)[17] = ext;
     _pfDirty = true;
     b.lookDone = soot;
+}
+
+void FireWorld::RoomShares(const Building& b, float share[kRoomsMax], int& first) const
+{
+    // each room's moment among the windows' (BuildingWindowFlameM's share):
+    // the upper floor's later (the fire climbs), the first room's 0
+    const int perFloor = b.rooms.nx * b.rooms.nz;
+    float least = 2.0f;
+    first = 0;
+    for (int r = 0; r < kRoomsMax; ++r)
+    {
+        const bool upper = r >= perFloor;
+        share[r] = std::min(1.0f, BuildingDraw(b.seed, 760 + r) * (upper ? 1.0f : 0.8f) + (upper ? 0.2f : 0.0f));
+        if (r < perFloor * b.rooms.floors && share[r] < least)
+        {
+            least = share[r];
+            first = r;
+        }
+    }
+    share[first] = 0.0f;
+}
+
+void FireWorld::WriteBuildingRooms(Building& b, float tb, const BuildingPhase& ph)
+{
+    const int nOpen = std::min(static_cast<int>(b.open.size()), kOpeningsMax);
+    const int need = nOpen > kRoomExtOpenings ? 2 : 1;
+    const Vector3 p = b.obj ? b.obj->Position() : Vector3(b.cx, b.y, b.cz);
+    for (int e = 0; e < need; ++e)
+    {
+        if (b.xslots[e][0] >= 0)
+            continue;
+        const float fx = p.X() + kRoomExtDX[e], fz = p.Z() + kRoomExtDZ[e];
+        if (_pfTable.slots == 0)
+            _pfTable.Reset(_pfStartSlots);
+        if (_pfTable.Insert(fx, fz, b.xslots[e]))
+            continue;
+        std::vector<PlantFootRef> blds, plants;
+        CollectBuildingFeet(blds, &b, e);
+        plants.reserve(_pf.size());
+        for (PlantFire& o : _pf)
+            plants.push_back({o.p.x, o.p.z, o.slots});
+        bool grew = false;
+        int dropped = 0;
+        if (!PlantTableAdd(_pfTable, {fx, fz, b.xslots[e]}, true, 0, _pfMaxSlots, blds, plants, grew, dropped))
+        {
+            std::fill(std::begin(b.xslots[e]), std::end(b.xslots[e]), -1);
+            return;
+        }
+        if (grew)
+        {
+            // every other foot moved (this building's main foot too): their looks again
+            for (const PlantFire& o : _pf)
+                WritePlant(o);
+            for (Building& bd : _bld)
+                if (&bd != &b && bd.slots[0] >= 0)
+                {
+                    const BuildingPhase oph = PhaseNow(bd);
+                    WriteBuildingLook(bd, static_cast<float>(bd.tb), oph);
+                }
+            LOG_INFO(Script, "UDFIRE;event=planttable;roomfoot;slots={};plantsdropped={}", _pfTable.slots, dropped);
+        }
+    }
+    // Its rooms now and kBuildingLookSec of the fire's clock on (its own
+    // clock runs objtime times the fire's), the shader easing between them.
+    float share[kRoomsMax];
+    int first = 0;
+    RoomShares(b, share, first);
+    const float tb2 = tb + static_cast<float>(kBuildingLookSec) * _objTime;
+    const int perFloor = b.rooms.nx * b.rooms.nz;
+    const House* house = b.physics ? HeatHouse(b) : nullptr;
+    float rooms[kRoomsMax];
+    for (int r = 0; r < kRoomsMax; ++r)
+    {
+        const bool upper = r >= perFloor;
+        // (b911, step 10) with its House: its zone's now and a little on
+        // (the ramps run on its clock; the House's own state as it is now)
+        const RoomFire a =
+            house ? HouseRoomFireAt(*house, b.roomZone[r], tb) : RoomFireAt(b.tl, share[r], r == first, upper, tb);
+        const RoomFire c =
+            house ? HouseRoomFireAt(*house, b.roomZone[r], tb2) : RoomFireAt(b.tl, share[r], r == first, upper, tb2);
+        rooms[r] = PackRoom(a, c);
+    }
+    auto q8 = [](float v)
+    { return std::clamp(static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)), 0, 255); };
+    const int tq = static_cast<int>(std::lround(std::fmod(_clock, kPlantClockWrap) * 10.0)) & 8191;
+    const int meta =
+        tq | ((b.rooms.nx - 1) << 13) | ((b.rooms.nz - 1) << 15) | ((b.rooms.floors - 1) << 16) | (nOpen << 17);
+    const int fq = std::clamp(static_cast<int>(std::lround(b.rooms.floorM / 0.05f)), 0, 255);
+    const float rub0 = house ? (ph.collapsed && tb >= b.tl.floorSec ? ph.glow : 0.0f) : RoomRubbleAt(b.tl, tb);
+    const float rub1 = house ? rub0 : RoomRubbleAt(b.tl, tb2);
+    const int rubble = fq | (q8(rub0) << 8) | (q8(rub1) << 16);
+    int sides[4] = {0, 0, 0, 0};
+    for (int i = 0; i < nOpen; ++i)
+        sides[b.open[static_cast<std::size_t>(i)].side & 3]++;
+    for (int e = 0; e < 2; ++e)
+        for (int slot : b.xslots[e])
+        {
+            if (slot < 0)
+                continue;
+            float* d = _pfTable.Slot(slot);
+            std::fill(d, d + kPlantSlotFloats, 0.0f);
+            d[kPlantX] = p.X() + kRoomExtDX[e];
+            d[kPlantZ] = p.Z() + kRoomExtDZ[e];
+            int from = 0, field = 2;
+            if (e == 0)
+            {
+                d[2] = static_cast<float>(meta);
+                for (int k = 0; k < 4; ++k)
+                    d[3 + k] = b.wallsBox[k];
+                d[7] = static_cast<float>(rubble);
+                for (int r = 0; r < kRoomsMax; ++r)
+                    d[8 + r] = rooms[r];
+                d[30] = static_cast<float>(sides[0] | (sides[1] << 5) | (sides[2] << 10) | (sides[3] << 15));
+                field = 16;
+            }
+            else
+                from = kRoomExtOpenings;
+            const int last = e == 0 ? std::min(nOpen, kRoomExtOpenings) : nOpen;
+            for (int i = from; i < last; ++i, field += 2)
+            {
+                const Building::Open& o = b.open[static_cast<std::size_t>(i)];
+                PackOpening(o.side, 0.5f * (o.a0 + o.a1), 0.5f * (o.a1 - o.a0), o.y0, o.y1 - o.y0, o.kind, o.room,
+                            d + field);
+            }
+            d[kPlantSlotFloats - 1] = kRoomMark;
+        }
 }
 
 void FireWorld::StageBuildingShell(Building& b, float tb)
@@ -6711,9 +8661,12 @@ void FireWorld::UpdateBuildings(float dt)
     const float half = 0.5f * cellM;
     // A cell seen burning for the first time: the buildings round it are
     // passed when its drawn front reaches the point of its square (and its
-    // run on) nearest them.
+    // run on) nearest them. (step 15: a client's passes and catches are the
+    // server's, in its records)
     for (const BurningView& v : views)
     {
+        if (Replica())
+            break;
         if (v.model == 0 || !_bldSeen.insert(PlantCellKey(v.x, v.z, cellM)).second)
             continue;
         const int ci = static_cast<int>(std::floor(v.x / cellM)), cj = static_cast<int>(std::floor(v.z / cellM));
@@ -6780,18 +8733,30 @@ void FireWorld::UpdateBuildings(float dt)
     {
         const int idx = _bldLive[n];
         Building& b = _bld[static_cast<std::size_t>(idx)];
-        // At most kBuildingFiresMax alight at once: one past it waits (its
-        // clock held before its first flashover).
-        b.waiting = flaming >= kBuildingFiresMax && b.tb >= 0.0 && static_cast<double>(b.tl.flashSec) > b.tb;
-        if (!b.waiting)
-            b.tb += static_cast<double>(dt) * static_cast<double>(_objTime);
+        // (b911, step 10) burning as its House: its own clock and state
+        const House* house = b.physics ? HeatHouse(b) : nullptr;
+        if (b.physics && !house)
+        {
+            b.physics = false; // (its House gone with the shadow: its drawn timeline from here)
+            b.tl = b.tl0;
+        }
+        if (house)
+            b.waiting = false;
+        else
+        {
+            // At most kBuildingFiresMax alight at once: one past it waits (its
+            // clock held before its first flashover).
+            b.waiting = flaming >= kBuildingFiresMax && b.tb >= 0.0 && static_cast<double>(b.tl.flashSec) > b.tb;
+            if (!b.waiting)
+                b.tb += static_cast<double>(dt) * static_cast<double>(_objTime);
+        }
+        const BuildingPhase ph = house ? HeatBuildingPhase(b, *house) : BuildingPhaseAt(b.tl, static_cast<float>(b.tb));
         const float tb = static_cast<float>(b.tb);
         if (tb < 0.0f || b.waiting)
         {
             ++n;
             continue;
         }
-        const BuildingPhase ph = BuildingPhaseAt(b.tl, tb);
         if (ph.over)
         {
             b.live = false;
@@ -6821,7 +8786,7 @@ void FireWorld::UpdateBuildings(float dt)
             // takes its shell (collision, shots and sight with the roof
             // gone, its rubble inside), marked for a savegame; never the
             // stock crumple. A fence falls as the stock ruin does.
-            if (b.obj && !b.obj->IsGutted())
+            if (b.obj && !b.obj->IsGutted() && !Replica())
             {
                 if (b.kind == BuildingKind::Fence)
                 {
@@ -6857,9 +8822,14 @@ void FireWorld::UpdateBuildings(float dt)
         if (ph.collapsed && !b.embersDone)
         {
             b.embersDone = true;
-            BuildingEmbers(idx, wind10, wdx, wdz);
+            // (route) with the heat on its collapse's brands and debris are
+            // the field's (HouseEmbersAt's burst, HeatShadow::Brands)
+            if (!_heat && !Replica())
+                BuildingEmbers(idx, wind10, wdx, wdz);
         }
-        if (!_bld[static_cast<std::size_t>(idx)].heatDone && ph.flaming &&
+        // (b911, step 11) with the heat on its neighbours take its heat
+        // through the field (its windows, roof and embers are sources)
+        if (!_heat && !Replica() && !_bld[static_cast<std::size_t>(idx)].heatDone && ph.flaming &&
             ph.heatMW >= 0.5f * _bld[static_cast<std::size_t>(idx)].tl.peakMW)
         {
             _bld[static_cast<std::size_t>(idx)].heatDone = true;
@@ -6880,6 +8850,7 @@ void FireWorld::UpdateBuildings(float dt)
         const std::size_t before = _objectFires.size();
         BuildingFires(bb, tb, ph, wind10, wdx, wdz);
         _bldParts += static_cast<int>(_objectFires.size() - before);
+        RoomLooks(bb, tb, ph, wind10);
         if (look)
             WriteBuildingLook(bb, tb, ph);
     }
@@ -7076,6 +9047,26 @@ float FireWorld::BuildingTime(float x, float z, const char* what)
     const Building& b = _bld[static_cast<std::size_t>(best)];
     if (!strcmpi(what, "tb"))
         return b.catchAt >= 0.0 ? static_cast<float>(b.tb) : -1.0f;
+    // (b911) burning as its House: what has happened (s since its first
+    // flame), -1 what has not yet
+    if (b.physics)
+        if (const House* h = HeatHouse(b))
+        {
+            const HouseEvents e = HouseEventsOf(*h);
+            if (!strcmpi(what, "flash"))
+                return e.flash;
+            if (!strcmpi(what, "spread"))
+                return e.spread;
+            if (!strcmpi(what, "collapse"))
+                return e.collapse;
+            if (!strcmpi(what, "floor"))
+                return e.floorFail >= 0.0f ? e.floorFail : (e.collapse >= 0.0f ? b.tl.floorSec : -1.0f);
+            if (!strcmpi(what, "down"))
+                return e.out;
+            if (!strcmpi(what, "roofopen"))
+                return e.roofOpen;
+            return -1.0f;
+        }
     if (!strcmpi(what, "flash"))
         return b.tl.flashSec;
     if (!strcmpi(what, "spread"))
@@ -7131,10 +9122,15 @@ std::string FireWorld::BuildingState(float x, float z, bool ignite, bool roofFir
     if (ignite && b.catchAt < 0.0 && b.kind != BuildingKind::Never)
     {
         b.passAt = _clock;
-        CatchBuilding(best, 0.0, roofFirst, "script");
+        // (b911) with the heat on: arson, a room (or the attic) alight at
+        // medium growth now; it catches at its first flame (HeatCatchPoll)
+        if (_heat)
+            HeatIgnite(best, roofFirst ? Growth::Slow : Growth::Medium, roofFirst, false, "script");
+        else
+            CatchBuilding(best, 0.0, roofFirst, "script");
     }
     const float tb = b.catchAt >= 0.0 ? static_cast<float>(b.tb) : -1.0f;
-    const BuildingPhase ph = BuildingPhaseAt(b.tl, tb);
+    const BuildingPhase ph = b.catchAt >= 0.0 ? PhaseNow(b) : BuildingPhaseAt(b.tl, tb);
     char buf[640];
     std::snprintf(buf, sizeof(buf),
                   "shape=%s;kind=%d;x=%.1f;z=%.1f;w=%.1f;l=%.1f;h=%.1f;wall=%.1f;veg=%d;passes=%d;caught=%d;tb=%.0f;"
@@ -7144,7 +9140,7 @@ std::string FireWorld::BuildingState(float x, float z, bool ignite, bool roofFir
                   b.veg ? 1 : 0, b.passes, b.catchAt >= 0.0 ? 1 : 0, tb, b.tl.flashSec, b.tl.collapseSec, b.tl.downSec,
                   ph.windows, ph.windowM, ph.topM, ph.bodyM, ph.innerM, ph.heatMW, ph.smoke, ph.black, ph.glow,
                   ph.collapsed ? 1 : 0, b.obj && b.obj->IsDammageDestroyed() ? 1 : 0,
-                  BuildingPassChance(b.kind, b.veg, PigNow(),
+                  BuildingPassChance(b.kind, b.veg, PigNow(b.cx, b.cz),
                                      [&]
                                      {
                                          float wx = 0.0f, wz = 0.0f;
@@ -7182,7 +9178,8 @@ std::string FireWorld::StatsLine()
         s.msTotal, s.msTotalMax, s.msGrid, s.msSmoke, s.msDraw, s.msPlay, s.flamePuffs, s.smokePuffs, s.lights,
         GLOB_WORLD ? GLOB_WORLD->NCloudlets() : -1, s.damaged, s.fled, s.trees, s.sheets, s.sheetCells, s.sheetCut,
         s.flares, s.flaresTotal, s.sightHits, s.sightCalls, s.winSightCalls, s.winSightNs / 1000.0, wx, wz,
-        _moisture.m1h, _smokeLive, _sound.Ready() ? 1 : 0, crackles, roars, _sound.PopsPlayed());
+        MoistureModel() && _md.Ready() ? _md.State(OpenFlatMoistureClass()).m1 : _moisture.m1h, _smokeLive,
+        _sound.Ready() ? 1 : 0, crackles, roars, _sound.PopsPlayed());
     // The flames against the model (fl_<class>=tongues/at the strip's
     // leading edge: tongues, model L, drawn L, drawn top/drawn L max, top
     // max/mean tilt (deg)/v4 at the leading edge: drawn L, top/v4 max L, top
@@ -7419,6 +9416,50 @@ std::string FireWorld::StatsLine()
     // (buildings builder) the buildings the fire knows, passed, caught, burning, destroyed
     out += ";";
     out += BuildingsLine();
+    {
+        // (physics plan probes) the front's failures: front cells closed,
+        // closed with no direction offering, moisture crossings that closed
+        // fronts at once (Bug B) and their cells; and the master switch
+        char ff[96];
+        std::snprintf(ff, sizeof(ff), ";ffail=%d/%d/%d/%d;heat=%d", g.frontClosed, g.frontClosedNoOffer,
+                      g.moistureDeletes, g.moistureDeleteCells, _heat ? 1 : 0);
+        out += ff;
+        // (heat on, physics step 7) offers the bridging test refused, and
+        // of those the corner leak's
+        if (_heat)
+        {
+            std::snprintf(ff, sizeof(ff), ";bridge=%d/%d", g.bridgeFails, g.cornerFails);
+            out += ff;
+            // (physics step 6) dormant edges now, wakes, dormant edges gone
+            // out, offers the loss refused
+            std::snprintf(ff, sizeof(ff), ";dorm=%d/%d/%d/%d", g.dormant, g.wakes, g.dormantOut, g.lossRefusals);
+            out += ff;
+            // (physics step 8) gaps: cells facing one, ember draws, brands
+            // across, their spot fires, far edges lit by contact and by
+            // radiation, offers a wall refused
+            std::snprintf(ff, sizeof(ff), ";gap=%d/%d/%d/%d/%d/%d/%d", g.gapFaces, g.gapDraws, g.gapEmbers, g.gapSpots,
+                          g.gapContact, g.gapRadiation, g.wallBlocks);
+            out += ff;
+            // (physics step 14) holdovers alive, made, burnt out, rained out,
+            // neighbours relit, their heat now (kW)
+            std::snprintf(ff, sizeof(ff), ";hold=%d/%d/%d/%d/%d/%.0f", g.holdovers, g.holdMade, g.holdOut,
+                          g.holdRainOut, g.holdRelights, static_cast<double>(g.holdKw));
+            out += ff;
+        }
+    }
+    if (_heat)
+    {
+        // (physics plan, Phase 0 step 4) the shadow field: its sources, receptor
+        // objects, awake ones, samples, and its cost a frame over the run (ms)
+        const HeatShadowStats& hs = _heatShadow.Stats();
+        char hf[160];
+        std::snprintf(hf, sizeof(hf), ";hshadow=%d/%d/%d/%d/%.3f;hwould=%d/%d/%d;htoday=%d/%d", hs.sources, hs.objects,
+                      hs.awake, hs.samples, _heatFramesRun ? _heatMsRun / static_cast<double>(_heatFramesRun) : 0.0,
+                      hs.bWould, hs.vWould, hs.pWould, hs.bToday, hs.pToday);
+        out += hf;
+    }
+    // (dynamic moisture) the field, with the model on only
+    out += MoistureLine();
     _stats.winSightCalls = 0;
     _stats.winSightNs = 0;
     _stats.msTotalMax = 0.0;
@@ -7443,6 +9484,16 @@ bool FireWorld::PointBare(float x, float z)
 
 bool FireWorld::ObjectLight(float x, float z, float chance, float delaySec, ObjectIgniteKind kind, std::uint64_t source)
 {
+    if (Replica())
+        return false; // (step 15) the server's object fires light the ground
+    // (Params::heat, route) a thrown ember (a wreck's, a blast's) on a roof,
+    // a parked car, a bush: the receptor's
+    if (_heat && _grid && kind == ObjectIgniteKind::Ember && delaySec <= 0.0f &&
+        HeatBrandLand(x, z, _grid->GetStats().simTime + _heatIdle))
+    {
+        _heatObjBrands++;
+        return true;
+    }
     if (!_grid || PointBare(x, z))
         return false;
     const CellState st = _grid->StateAt(x, z);
@@ -7506,7 +9557,7 @@ void FireWorld::ThrowEmbers(const EmberThrow& e)
 {
     if (!_grid)
         return;
-    const float pig = EmberPig(_grid->GetParams().moisture.m1h);
+    const float pig = EmberPig(FineM1hAt(e.x, e.z, true));
     EmberThrowDraws(e, pig, _objRand, [&](float x, float z, float chance, float delay, ObjectIgniteKind kind)
                     { return ObjectLight(x, z, chance, delay, kind, e.source); });
 }
@@ -7534,6 +9585,20 @@ namespace
 // length, its mass; tracked or an aircraft), the fuel in its tank and a
 // tanker's load (l). Not a wreck the fire burns: not a vehicle, a ship, or
 // over the water.
+// (ex) A main gun with separate propellant: its rounds' hit at least this (a
+// 73 mm Grom's 100 and more; a grenade launcher's 20, a mortar's 50).
+constexpr float kPropellantMinHit = 100.0f;
+// (steps 12 and 13, heat on) A wreck's fuel is stepped at kWreckFuelStepSec
+// of its clock, at most kWreckFuelStepsMax a frame (then one longer step, at
+// most kWreckFuelBigStepSec: the test aid's objtime). A wreck the fire made
+// burns on as its vehicle's receptor for at most kHeatHandOverSec until its
+// wreck takes its parts; a parked vehicle that moved kHeatMovedM is no longer
+// the receptor it was. A holed tank caught by its own leak wrecks within
+// kLeakCatchSlackSec of its roll's time (no fireball then).
+constexpr float kWreckFuelStepSec = 0.5f, kWreckFuelBigStepSec = 30.0f;
+constexpr int kWreckFuelStepsMax = 400;
+constexpr double kHeatHandOverSec = 15.0, kLeakCatchSlackSec = 30.0;
+constexpr float kHeatMovedM = 3.0f;
 struct WreckRead
 {
     bool ok = false;
@@ -7582,6 +9647,31 @@ WreckRead ReadWreck(const Object* o)
     r.cfg.cls = air ? WreckClass::Truck : WreckClassOf(r.loadL, tracked, t->GetArmor(), len, o->GetMass());
     r.cfg.fuelBurning = r.fuelL > 1.0f || r.cfg.cls == WreckClass::Tanker;
     r.cfg.ammo = t->GetAmmoHit() > 0.0f || t->GetAmmoCargo() > 0.0f;
+    if (BlastRealism())
+    {
+        // (ex, #229 B7/F7) what its ammunition is: a main gun's separate
+        // propellant (a shell gun's rounds of kPropellantMinHit or more, or
+        // CfgVehicles udGunPropellant 1/0), its small arms' rounds, an
+        // ammunition truck's load
+        r.cfg.keyed = true;
+        for (int i = 0; i < t->NMagazines(); ++i)
+        {
+            const Magazine* m = t->GetMagazine(i);
+            if (!m || m->_ammo <= 0 || !m->_type || m->_type->_modes.Size() == 0)
+                continue;
+            const AmmoType* a = m->_type->_modes[0]->_ammo;
+            if (!a)
+                continue;
+            if (a->_simulation == AmmoShotShell && a->hit >= kPropellantMinHit)
+                r.cfg.propellant = true;
+            else if (a->_simulation == AmmoShotBullet)
+                r.cfg.smallArms = true;
+        }
+        if (t->GetType())
+            if (const ParamEntry* e = t->GetType()->GetParamEntry().FindEntry("udGunPropellant"))
+                r.cfg.propellant = static_cast<int>(*e) != 0;
+        r.cfg.ammoCargo = t->GetAmmoCargo() > 0.0f;
+    }
     r.cfg.fuelCargoL = r.loadL;
     r.cfg.sizeK = dynamic_cast<const Motorcycle*>(o) != nullptr ? 0.5f : 1.0f;
     r.ok = true;
@@ -7646,25 +9736,73 @@ void FireWorld::WreckFireball(Wreck& w, float ballR)
 {
     if (!_grid || ballR <= 0.0f || w.aboveM > ballR)
         return;
-    const WreckDay day = WreckDayOf(_grid->GetParams().moisture.m1h);
+    const WreckDay day = WreckDayOf(FineM1hAt(w.x, w.z, true));
     const ObjectFire body = WreckBodyOf(w);
-    WreckFireballDraws(
-        w.tl, day, body, ballR, w.rng, [&](float x, float z, float chance, float delay, ObjectIgniteKind kind)
-        { return ObjectLight(x, z, chance, delay, kind, body.id); },
-        [&](float x, float z, float r)
-        {
-            const int n = _grid->IgniteArea(x, z, r);
-            _objLit[static_cast<int>(ObjectIgniteKind::Fireball)] += n > 0 ? 1 : 0;
-            w.lit[static_cast<int>(ObjectIgniteKind::Fireball)] += n;
-            if (n > 0 && w.firstLitAge < 0.0f)
-                w.firstLitAge = 0.0f;
-            LOG_INFO(Script, "UDFIRE;event=objlit;id={};cls={};kind=ring;r={:.1f};cells={}", w.id,
-                     WreckClassName(w.tl.cls), r, n);
-        });
+    WreckFireballDraws(w.tl, day, body, ballR, w.rng,
+                       [&](float x, float z, float chance, float delay, ObjectIgniteKind kind)
+                       { return ObjectLight(x, z, chance, delay, kind, body.id); });
     // (buildings builder) the buildings the fireball touches: a shed or a barn
     // lights, a house through its windows and eaves (BuildingHeat: a car's
     // 0.25, a tanker's 0.7, a tanker's heat out to 2 radii at half that)
     BuildingHeat(w.x, w.z, ballR);
+}
+
+void FireWorld::WreckSpill(Wreck& w)
+{
+    // (tanker fix) a tanker's tank holed: its spill laid once at its death on
+    // the ground here (the fall from the land's heights 3 m round its tank),
+    // in the wind now, from its own seed and the run's (a new game, a new
+    // spill); its burning fuel's places tried as they come (ObjectLight: the
+    // track or a road lights nothing, burnt or burning ground stops it)
+    if (!_grid || !GLandscape || w.tl.cls != WreckClass::Tanker || w.spilled || w.aboveM > 3.0f)
+        return;
+    SpillGround g;
+    g.x = w.x;
+    g.z = w.z;
+    g.ux = w.ux;
+    g.uz = w.uz;
+    g.halfL = w.halfL;
+    g.halfW = w.halfW;
+    {
+        const float tx = w.x - w.ux * 0.2f * w.halfL, tz = w.z - w.uz * 0.2f * w.halfL;
+        constexpr float h = 3.0f;
+        const float gx = (GLandscape->SurfaceY(tx + h, tz) - GLandscape->SurfaceY(tx - h, tz)) / (2.0f * h);
+        const float gz = (GLandscape->SurfaceY(tx, tz + h) - GLandscape->SurfaceY(tx, tz - h)) / (2.0f * h);
+        g.slope = std::sqrt(gx * gx + gz * gz);
+        g.downX = -gx;
+        g.downZ = -gz;
+    }
+    float wx = 0.0f, wz = 0.0f;
+    Wind(wx, wz);
+    const float m1h = FineM1hAt(w.x, w.z, true);
+    w.spill = TankerSpillOf(w.tl, g, wx, wz, m1h, w.rng.s ^ (s_bldRunSeed * 2246822519U + 0x7a11U));
+    w.spilled = true;
+    const std::uint64_t source = w.id << 3;
+    int tried = 0;
+    for (int i = 0; i < w.spill.events; ++i)
+    {
+        const SpillEvent& e = w.spill.ev[i];
+        // (the mist is the fireball's: none without one)
+        if (e.kind == ObjectIgniteKind::Fireball && w.ballR <= 0.0f)
+            continue;
+        ObjectLight(e.x, e.z, e.chance, std::max(e.atSec, 0.01f) / std::max(_objTimeK, 1e-3f), e.kind, source);
+        tried++;
+    }
+    LOG_INFO(Script,
+             "UDFIRE;event=spill;id={};slope={:.3f};down={:.2f},{:.2f};side={:.2f},{:.2f};fan={:.2f},{:.2f};"
+             "pool={:.1f},{:.1f};poolAxis={:.2f},{:.2f};area={:.0f};aspect={:.2f};runs={};edge={};runpts={};"
+             "splash={};pieces={};mist={};tried={};m1h={:.3f}",
+             w.id, g.slope, g.downX, g.downZ, w.spill.sideX, w.spill.sideZ, w.spill.fanX, w.spill.fanZ, w.spill.poolX,
+             w.spill.poolZ, w.spill.poolUx, w.spill.poolUz, w.tl.poolAreaM2, w.tl.poolAspect, w.spill.runs,
+             w.spill.edgePoints, w.spill.runPoints, w.spill.splash, w.spill.pieces, w.spill.mist, tried, m1h);
+    for (int k = 0; k < w.spill.runs; ++k)
+    {
+        const SpillRun& run = w.spill.run[k];
+        LOG_INFO(Script,
+                 "UDFIRE;event=spillrun;id={};k={};x0={:.1f};z0={:.1f};dir={:.2f},{:.2f};len={:.1f};"
+                 "width={:.2f};mps={:.2f}",
+                 w.id, k, run.x0, run.z0, run.dx, run.dz, run.lenM, run.widthM, run.speedMps);
+    }
 }
 
 bool FireWorld::AddWreck(const Object* o, float ballR)
@@ -7672,15 +9810,24 @@ bool FireWorld::AddWreck(const Object* o, float ballR)
     const WreckRead rd = ReadWreck(o);
     if (!rd.ok)
         return false;
+    // (step 15) a client's wrecks are the server's records (its fire burns
+    // the same: the stock smoke source leaves it to the fire)
+    if (Replica())
+        return true;
     Ensure();
     if (static_cast<int>(_wrecks.size()) >= kWrecksMax)
     {
-        // the one furthest burnt out goes
-        std::size_t oldest = 0;
-        for (std::size_t i = 1; i < _wrecks.size(); ++i)
-            if (_wrecks[i].born < _wrecks[oldest].born)
-                oldest = i;
-        _wrecks.erase(_wrecks.begin() + static_cast<std::ptrdiff_t>(oldest));
+        if (_heat)
+            EvictWreck();
+        else
+        {
+            // the one furthest burnt out goes
+            std::size_t oldest = 0;
+            for (std::size_t i = 1; i < _wrecks.size(); ++i)
+                if (_wrecks[i].born < _wrecks[oldest].born)
+                    oldest = i;
+            _wrecks.erase(_wrecks.begin() + static_cast<std::ptrdiff_t>(oldest));
+        }
     }
     Wreck w;
     w.obj = const_cast<Object*>(o);
@@ -7691,25 +9838,198 @@ bool FireWorld::AddWreck(const Object* o, float ballR)
     const std::uint32_t seed = PointSeed(w.x, w.z) ^ static_cast<std::uint32_t>(w.id * 2654435761ULL);
     w.rng = ObjRand(seed ^ 0x7f4a7c15U);
     w.tl = WreckTimelineOf(rd.cfg, seed);
+    if (_heat)
+    {
+        // (step 13) it burns what it holds; a soft top by its class (a jeep, a UAZ)
+        std::string n = o->GetShape() ? (const char*)o->GetShape()->GetName() : "";
+        std::transform(n.begin(), n.end(), n.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool canvasTop = n.find("uaz") != std::string::npos || n.find("jeep") != std::string::npos;
+        BuildWreckFuelFor(w, rd.cfg, rd.fuelL, rd.loadL, o, canvasTop, 0.0f);
+    }
     _wrecks.push_back(w);
     Wreck& nw = _wrecks.back();
     LOG_INFO(Script,
              "UDFIRE;event=wreck;id={};cls={};fuel={:.0f};load={:.0f};ammo={};x={:.1f};z={:.1f};len={:.1f};"
              "width={:.1f};h={:.1f};ball={:.1f};fuelFlame={:.1f}/{:.0f}s;body={:.1f}@{:.0f}s;flameEnd={:.0f};"
-             "smokeEnd={:.0f};pool={:.0f}m2/{:.1f}m/{:.0f}s;jets={};blasts={};m1h={:.3f}",
+             "smokeEnd={:.0f};pool={:.0f}m2/{:.1f}m/{:.0f}s;jets={};blasts={};m1h={:.3f};keyed={}{}{}{};"
+             "crackle={:.0f}/{:.0f}",
              nw.id, WreckClassName(nw.tl.cls), rd.fuelL, rd.loadL, nw.tl.ammo ? 1 : 0, nw.x, nw.z, 2.0f * nw.halfL,
              2.0f * nw.halfW, nw.heightM, ballR, nw.tl.fuelFlameM, nw.tl.fuelSec, nw.tl.bodyFlameM, nw.tl.bodyPeakSec,
              nw.tl.flameEndSec, nw.tl.smokeEndSec, nw.tl.poolAreaM2, nw.tl.poolFlameM, nw.tl.poolSec, nw.tl.jets,
-             nw.tl.blasts, _grid ? _grid->GetParams().moisture.m1h : 0.0f);
+             nw.tl.blasts, _grid ? FineM1hAt(nw.x, nw.z, true) : 0.0f, rd.cfg.keyed ? 1 : 0,
+             rd.cfg.propellant ? "p" : "", rd.cfg.smallArms ? "s" : "", rd.cfg.ammoCargo ? "c" : "", nw.tl.crackleAt,
+             nw.tl.cracklePeakPerMin);
     nw.ballR = ballR;
     WreckFireball(nw, ballR);
+    if (!nw.inv || nw.fuel.breach == TankBreach::Holes || nw.fuel.breach == TankBreach::Rupture)
+        WreckSpill(nw);
     return true;
 }
 
-std::uint64_t FireWorld::AddTestWreck(float x, float z, WreckClass cls, float dirRad, bool fuel, bool ammo, float ballR,
-                                      float firstJetSec)
+void FireWorld::EvictWreck()
 {
-    if (!GLandscape)
+    if (_wrecks.empty())
+        return;
+    // a smoking shell before a flaming wreck, the oldest first
+    std::size_t pick = 0;
+    int bestRank = 3;
+    for (std::size_t i = 0; i < _wrecks.size(); ++i)
+    {
+        const int rank = WreckStateNow(_wrecks[i]).flaming ? 1 : 0;
+        if (rank < bestRank || (rank == bestRank && _wrecks[i].born < _wrecks[pick].born))
+        {
+            bestRank = rank;
+            pick = i;
+        }
+    }
+    // (F5) its glow off for good; its char stays while its vehicle stands
+    if (Object* o = _wrecks[pick].hadObject ? _wrecks[pick].obj.GetLink() : nullptr)
+    {
+        const auto it = _wreckLooks.find(o);
+        if (it != _wreckLooks.end())
+            it->second.glow = 0.0f;
+    }
+    LOG_INFO(Script, "UDFIRE;event=wreckevict;id={};cls={};flaming={};age={:.0f}", _wrecks[pick].id,
+             WreckClassName(_wrecks[pick].tl.cls), bestRank, _wrecks[pick].age);
+    _wrecks.erase(_wrecks.begin() + static_cast<std::ptrdiff_t>(pick));
+}
+
+WreckState FireWorld::WreckStateNow(const Wreck& w) const
+{
+    return w.inv ? WreckFuelState(w.fuel, w.tl, w.diamM) : WreckStateAt(w.tl, static_cast<float>(w.age), w.diamM);
+}
+
+void FireWorld::BuildWreckFuelFor(Wreck& w, const WreckConfig& cfg, float fuelL, float loadL, const Object* o,
+                                  bool canvasTop, float holeMm)
+{
+    WreckFuelSpec fs;
+    fs.cls = cfg.cls;
+    fs.canvasTop = canvasTop;
+    fs.sizeK = cfg.sizeK;
+    fs.fuelL = fuelL;
+    fs.loadL = cfg.cls == WreckClass::Tanker ? std::max(loadL, 0.0f) : 0.0f;
+    const bool fireMade = o && _fireWrecked.count(o) > 0;
+    const bool quiet = o && WreckQuietOf(o);
+    fs.killed = !fireMade;
+    // the fire's parked-vehicle receptor, if the fire reached it: its parts carry on
+    HeatVehicle* hv = nullptr;
+    const VehicleFire* carried = nullptr;
+    if (o)
+        for (HeatVehicle& h : _heatVeh)
+            if (!h.consumed && h.obj.GetLink() == o)
+            {
+                hv = &h;
+                carried = _heatShadow.VehicleFireOf(h.recv);
+                break;
+            }
+    if (carried && !VehicleDamaged(*carried))
+        carried = nullptr;
+    // a tanker's load by its tank's breach (the owner: by hole size)
+    if (cfg.cls == WreckClass::Tanker)
+    {
+        const auto th = o ? _tankHoles.find(o) : _tankHoles.end();
+        const bool holed = th != _tankHoles.end();
+        if (holeMm > 0.0f)
+        {
+            fs.breach = TankBreach::Holes;
+            fs.holeM = holeMm * 1e-3f;
+        }
+        else if (holeMm < 0.0f)
+            fs.breach = TankBreach::Rupture;
+        else if (!o)
+            fs.breach = TankBreach::Holes; // a test tanker: its fragment holes drawn
+        else if (holed && (fireMade || quiet))
+        {
+            // fragments holed it and it leaked (and caught, or the fire came)
+            fs.breach = TankBreach::Holes;
+            fs.leakedS = static_cast<float>(std::max(Glob.time.toFloat() - th->second.holedAt, 0.0));
+        }
+        else if (fireMade)
+            fs.breach = TankBreach::Vent; // shut, heated by its own truck's fire
+        else
+            fs.breach = TankBreach::Rupture; // killed outright: ripped open
+        if (fs.breach == TankBreach::Holes && holed && th->second.holes > 1 && fs.holeM <= 0.0f)
+        {
+            const std::uint32_t hs = PointSeed(w.x, w.z);
+            fs.holeM = EquivalentHoleDiameterM(
+                FragmentHoleDiameterM(HeatHash01(hs, 11u, 0x7A11u), HeatHash01(hs, 12u, 0x7A11u)), th->second.holes);
+        }
+    }
+    const std::uint32_t seed = PointSeed(w.x, w.z);
+    w.fuel = BuildWreckFuel(fs, seed, carried);
+    w.inv = true;
+    if (hv)
+    {
+        hv->consumed = true;
+        hv->gone = true;
+        _heatShadow.SetVehicleGone(hv->recv);
+    }
+    if (o)
+    {
+        _fireWrecked.erase(o);
+        _tankHoles.erase(o);
+    }
+    if (cfg.cls == WreckClass::Tanker && w.fuel.breach != TankBreach::None)
+    {
+        // its spill's layout and its pool's draw from its load now
+        const float a0 = WreckLoadPoolStartM2(w.fuel);
+        w.tl.poolAreaM2 = std::max(a0, 1.0f);
+        w.tl.poolSec = std::max(WreckLoadBurnS(w.fuel), 60.0f);
+        w.tl.poolFlameM = ThomasPoolFlameM(std::sqrt(4.0f * w.tl.poolAreaM2 / 3.14159265f));
+    }
+    int parts = 0;
+    for (int j = 0; j < kVehicleParts; ++j)
+        if (w.fuel.v.parts[j].present && (w.fuel.v.parts[j].burning || w.fuel.v.parts[j].burnt))
+            parts |= 1 << j;
+    LOG_INFO(Script,
+             "UDFIRE;event=wreckinv;id={};cls={};killed={};carried={};quiet={};fuel={:.0f};load={:.0f};breach={};"
+             "hole={:.1f}mm;leaked={:.0f};loadBurn={:.0f};pool0={:.1f};spill={:.1f};parts={};solid={:.0f}MJ",
+             w.id, WreckClassName(cfg.cls), fs.killed ? 1 : 0, carried ? 1 : 0, quiet ? 1 : 0, fuelL, fs.loadL,
+             TankBreachName(w.fuel.breach), w.fuel.holeM * 1000.0f, fs.leakedS, WreckLoadBurnS(w.fuel),
+             WreckLoadPoolStartM2(w.fuel), w.fuel.spillM2, parts, w.fuel.solid0MJ);
+}
+
+bool FireWorld::WreckQuietOf(const Object* o) const
+{
+    if (!_heat || !o)
+        return false;
+    if (_fireWrecked.count(o))
+        return true;
+    const auto th = _tankHoles.find(o);
+    if (th == _tankHoles.end() || th->second.catchAt < 0.0)
+        return false;
+    const double now = Glob.time.toFloat();
+    return now >= th->second.catchAt - 1.0 && now <= th->second.catchAt + kLeakCatchSlackSec;
+}
+
+void FireWorld::NoteTankHole(const Object* o, int outcome, float delaySec)
+{
+    if (!_heat || !o || outcome <= 0)
+        return;
+    TankHole& h = _tankHoles[o];
+    const double now = Glob.time.toFloat();
+    if (h.holedAt < 0.0)
+        h.holedAt = now;
+    h.holes++;
+    if (delaySec >= 0.0f)
+        h.catchAt = h.catchAt < 0.0 ? now + delaySec : std::min(h.catchAt, now + static_cast<double>(delaySec));
+    // (faults fix05) a holed tank is logged whether or not it catches (a
+    // truck that survives the round only showed its fuel level falling)
+    const WreckRead rd = ReadWreck(o);
+    const Vector3 p = o->Position();
+    LOG_INFO(Script, "UDFIRE;event=tankhole;cls={};holes={};out={};catchIn={:.0f};holedAt={:.1f};x={:.1f};z={:.1f}",
+             rd.ok ? WreckClassName(rd.cfg.cls) : "?", h.holes,
+             outcome == 1   ? "leak"
+             : outcome == 2 ? "now"
+                            : "later",
+             h.catchAt >= 0.0 ? h.catchAt - now : -1.0, h.holedAt, p.X(), p.Z());
+}
+
+std::uint64_t FireWorld::AddTestWreck(float x, float z, WreckClass cls, float dirRad, bool fuel, int ammo, float ballR,
+                                      float firstJetSec, float holeMm)
+{
+    if (!GLandscape || Replica())
         return 0;
     Ensure();
     Wreck w;
@@ -7743,7 +10063,16 @@ std::uint64_t FireWorld::AddTestWreck(float x, float z, WreckClass cls, float di
     WreckConfig cfg;
     cfg.cls = cls;
     cfg.fuelBurning = fuel || cls == WreckClass::Tanker;
-    cfg.ammo = ammo;
+    cfg.ammo = ammo > 0;
+    if (BlastRealism())
+    {
+        // (ex) 1 a tank's gun and machine guns, 2 small arms alone (an
+        // M113's), 3 an ammunition load (a truck's)
+        cfg.keyed = true;
+        cfg.propellant = ammo == 1;
+        cfg.smallArms = ammo == 1 || ammo == 2;
+        cfg.ammoCargo = ammo == 3;
+    }
     cfg.fuelCargoL = cls == WreckClass::Tanker ? 5000.0f : 0.0f;
     const std::uint32_t seed = PointSeed(x, z) ^ static_cast<std::uint32_t>(w.id * 2654435761ULL);
     w.rng = ObjRand(seed ^ 0x7f4a7c15U);
@@ -7755,17 +10084,34 @@ std::uint64_t FireWorld::AddTestWreck(float x, float z, WreckClass cls, float di
         for (int i = 0; i < w.tl.jets; ++i)
             w.tl.jetAt[i] = std::max(w.tl.jetAt[i] + shift, 0.0f);
     }
+    if (_heat)
+    {
+        // (step 13) its fuel by its class: a car's 45 l, a truck's 200, a
+        // tanker's own 150 and its 5 m3 load, armour's 700 (none: 0)
+        const float fuelL = !fuel                       ? 0.0f
+                            : cls == WreckClass::Car    ? 45.0f
+                            : cls == WreckClass::Armour ? 700.0f
+                            : cls == WreckClass::Tanker ? 150.0f
+                                                        : 200.0f;
+        BuildWreckFuelFor(w, cfg, fuelL, cfg.fuelCargoL, nullptr, false, holeMm);
+    }
     if (static_cast<int>(_wrecks.size()) >= kWrecksMax)
-        _wrecks.erase(_wrecks.begin());
+    {
+        if (_heat)
+            EvictWreck();
+        else
+            _wrecks.erase(_wrecks.begin());
+    }
     _wrecks.push_back(w);
     Wreck& nw = _wrecks.back();
     if (ballR < 0.0f)
     {
         // its class's own fireball (WreckFireballKg; armour the stock's 150 kg at most)
         const float kg = WreckFireballKg(cls, lighting::kMaxFuelKg, nw.rng.U(), fuel ? 60.0f : 0.0f, cfg.fuelCargoL);
+        const float maxKg = cls == WreckClass::Tanker ? kTankerBallMaxKg : lighting::kMaxFuelKg;
+        const bool spray = BlastRealism() && cls != WreckClass::Tanker; // (ex) WreckFireballSpray
         ballR = kg >= lighting::kMinFuelKg
-                    ? lighting::DeflagrationFromFuel(kg, cls == WreckClass::Tanker ? kTankerBallMaxKg
-                                                                                   : lighting::kMaxFuelKg)
+                    ? (spray ? lighting::SprayFireballFromFuel(kg, maxKg) : lighting::DeflagrationFromFuel(kg, maxKg))
                           .radius
                     : 0.0f;
     }
@@ -7775,9 +10121,11 @@ std::uint64_t FireWorld::AddTestWreck(float x, float z, WreckClass cls, float di
              "m1h={:.3f}",
              nw.id, WreckClassName(cls), nw.tl.ammo ? 1 : 0, x, z, ballR, nw.tl.fuelFlameM, nw.tl.fuelSec,
              nw.tl.bodyFlameM, nw.tl.bodyPeakSec, nw.tl.flameEndSec, nw.tl.smokeEndSec, nw.tl.poolAreaM2,
-             nw.tl.poolFlameM, nw.tl.poolSec, nw.tl.jets, nw.tl.blasts, _grid ? _grid->GetParams().moisture.m1h : 0.0f);
+             nw.tl.poolFlameM, nw.tl.poolSec, nw.tl.jets, nw.tl.blasts, _grid ? FineM1hAt(x, z, true) : 0.0f);
     nw.ballR = ballR;
     WreckFireball(nw, ballR);
+    if (!nw.inv || nw.fuel.breach == TankBreach::Holes || nw.fuel.breach == TankBreach::Rupture)
+        WreckSpill(nw);
     return nw.id;
 }
 
@@ -7794,17 +10142,39 @@ bool FireWorld::WreckLookOf(const Object* obj, float& charK, float& glow) const
     return true;
 }
 
-void FireWorld::UpdateWrecks(float dt)
+// (ex, #229 F7) A wreck's blast heard (an HE round, an ammunition load's
+// round or cluster): the stock's engine hit bang (CfgDestroy EngineHit), louder
+// and lower with its charge, at the speed of sound.
+static void WreckBlastSound(Vector3Par pos, float kg)
+{
+    if (!GSoundScene)
+        return;
+    const ParamEntry& par = Pars >> "CfgDestroy" >> "EngineHit";
+    SoundPars sp;
+    GetValue(sp, par >> "sound");
+    const float k = std::clamp(std::cbrt(std::max(kg, 0.1f) / 2.5f), 0.4f, 2.0f);
+    IWave* s = GSoundScene->OpenAndPlayOnce(sp.name, pos, VZero, sp.vol * k, sp.freq * (1.15f - 0.15f * k));
+    if (s)
+    {
+        GSoundScene->SimulateSpeedOfSound(s);
+        GSoundScene->AddSound(s);
+    }
+}
+
+void FireWorld::UpdateWrecks(float dt, float wx, float wz)
 {
     // (followups) a look whose vehicle is gone goes
     for (auto it = _wreckLooks.begin(); it != _wreckLooks.end();)
         it = it->second.obj.GetLink() != it->first ? _wreckLooks.erase(it) : std::next(it);
     if (_wrecks.empty() || !_grid)
         return;
-    const WreckDay day = WreckDayOf(_grid->GetParams().moisture.m1h); // (rain wets it: Simulate's moisture)
+    // (rain wets it: Simulate's moisture; dynamic moisture: each wreck's own place's)
+    const bool dayEach = MoistureModel() && _md.Ready();
+    const WreckDay dayAll = WreckDayOf(FineM1hAt(0.0f, 0.0f, true));
     for (std::size_t n = 0; n < _wrecks.size();)
     {
         Wreck& w = _wrecks[n];
+        const WreckDay day = dayEach ? WreckDayOf(FineM1hAt(w.x, w.z, true)) : dayAll;
         float fadeK = 1.0f;
         if (w.hadObject)
         {
@@ -7819,7 +10189,34 @@ void FireWorld::UpdateWrecks(float dt)
         }
         w.age += static_cast<double>(dt) * _objTimeK;
         const float age = static_cast<float>(w.age);
-        const WreckState s = WreckStateAt(w.tl, age, w.diamM);
+        if (w.inv)
+        {
+            // (step 13) what it holds burns on its own clock, in fixed steps
+            w.invAcc += static_cast<double>(dt) * _objTimeK;
+            int steps = 0;
+            for (; w.invAcc >= kWreckFuelStepSec && steps < kWreckFuelStepsMax; ++steps)
+            {
+                StepWreckFuel(w.fuel, kWreckFuelStepSec);
+                w.invAcc -= kWreckFuelStepSec;
+            }
+            if (w.invAcc >= kWreckFuelStepSec)
+            {
+                StepWreckFuel(w.fuel,
+                              static_cast<float>(std::min(w.invAcc, static_cast<double>(kWreckFuelBigStepSec))));
+                w.invAcc = 0.0;
+            }
+            if (!w.flameOutLogged && w.fuel.flameEndT >= 0.0f)
+            {
+                w.flameOutLogged = true;
+                LOG_INFO(
+                    Script,
+                    "UDFIRE;event=wreckflameout;id={};cls={};t={:.0f};breach={};load={:.2f}/{:.2f};poolPeak={:.1f};"
+                    "solid={:.0f}MJ",
+                    w.id, WreckClassName(w.tl.cls), w.fuel.flameEndT, TankBreachName(w.fuel.breach), w.fuel.loadM3,
+                    w.fuel.load0M3, w.fuel.poolPeakM2, w.fuel.solid0MJ);
+            }
+        }
+        const WreckState s = WreckStateNow(w);
         // (followups) its look for the renderer: its char and its shell's
         // glow while it burns; once its fire is over its char stays
         if (Object* o = w.hadObject ? w.obj.GetLink() : nullptr)
@@ -7836,7 +10233,7 @@ void FireWorld::UpdateWrecks(float dt)
             {
                 WreckLook& look = _wreckLooks[o];
                 look.obj = o;
-                look.charK = s.charK;
+                look.charK = w.inv ? std::max(look.charK, s.charK) : s.charK; // (the fire's scorch kept)
                 look.glow = over ? 0.0f : s.shellGlow * std::max(fadeK, 0.0f);
             }
         }
@@ -7887,8 +10284,57 @@ void FireWorld::UpdateWrecks(float dt)
                 pool.heatMeanSec = 0.0f;
             pool.sparkRate = 0.0f; // (burning fuel makes soot, not embers)
             pool.flameRefM = std::max(w.tl.poolFlameM, 0.3f);
+            if (w.spilled)
+            {
+                // (tanker fix) where its spill lies, its flames' base dragged
+                // downwind, its heat reaching on under its lying flames
+                const float wind10 = std::sqrt(wx * wx + wz * wz);
+                const float wdx = wind10 > 0.2f ? wx / wind10 : 0.0f, wdz = wind10 > 0.2f ? wz / wind10 : 0.0f;
+                const float D = 2.0f * std::sqrt(pool.halfL * pool.halfW);
+                const float drag = PoolDragM(wind10, D);
+                pool.x = w.spill.poolX + wdx * drag;
+                pool.z = w.spill.poolZ + wdz * drag;
+                pool.ux = w.spill.poolUx;
+                pool.uz = w.spill.poolUz;
+                pool.heatLeanM = PoolHeatLeanM(pool.flameM, wind10, D);
+                pool.emberRate *= _objTimeK;
+                pool.emberDelaySec /= _objTimeK;
+                if (high || fadeK < 1.0f)
+                    pool.emberRate = 0.0f;
+            }
             if (pool.flameM > 0.01f)
                 _objectFires.push_back(pool);
+        }
+        // (tanker fix) its spill's burning runs: strips of flame on the
+        // ground, their grass lit by its spill's own places (no heat of theirs)
+        for (int k = 0; w.spilled && k < w.spill.runs; ++k)
+        {
+            const SpillRunState rs = SpillRunAt(w.tl, w.spill.run[k], age);
+            if (rs.flameM <= 0.01f)
+                continue;
+            ObjectFire run = WreckBodyOf(w);
+            run.id = (w.id << 3) | static_cast<std::uint64_t>(5 + k);
+            run.shape = ObjectFireShape::Pool;
+            run.x = rs.cx;
+            run.z = rs.cz;
+            run.groundY = GLandscape ? GLandscape->SurfaceY(rs.cx, rs.cz) : w.groundY;
+            run.y = run.groundY + 0.03f;
+            run.ux = w.spill.run[k].dx;
+            run.uz = w.spill.run[k].dz;
+            run.halfL = rs.halfL;
+            run.halfW = rs.halfW;
+            run.flameM = rs.flameM * fadeK;
+            run.flameRefM = std::max(kRunFlameShare * ThomasPoolFlameM(w.spill.run[k].widthM), 0.3f);
+            run.heat = 0.9f * fadeK;
+            run.heatMW = 0.001f * kPoolKwPerM2 * 4.0f * rs.halfL * rs.halfW * 0.785f * fadeK;
+            run.smoke = run.heatMW * kWreckSmokePool;
+            run.black = 1.0f;
+            run.convergeK = kRunConvergeK;
+            run.heatMeanSec = 0.0f;
+            run.emberRate = 0.0f;
+            run.sparkRate = 0.0f;
+            run.hurtM = 0.3f;
+            _objectFires.push_back(run);
         }
         // a propellant jet from a hatch (on its top, toward its front)
         if (s.jetM > 0.01f)
@@ -7946,13 +10392,29 @@ void FireWorld::UpdateWrecks(float dt)
         // a high-explosive blast: its fragments, and a flash
         if (w.blastsDone < w.tl.blasts && age >= w.tl.blastAt[w.blastsDone])
         {
-            if (!high)
+            // (ex) an ammunition load's small rounds throw no burning pieces
+            const float kg = w.tl.blastKg[w.blastsDone];
+            if (!high && (!w.tl.ammoLoad || kg >= kAmmoFragKg))
                 WreckBlastDraws(day, w.x, w.z, w.rng,
                                 [&](float x, float z, float chance, float delay, ObjectIgniteKind kind)
                                 { return ObjectLight(x, z, chance, delay, kind, w.id << 3); });
             w.flashUntil = _clock + kWreckFlashSec;
-            LOG_INFO(Script, "UDFIRE;event=wreckblast;id={};age={:.0f}", w.id, age);
+            if (BlastRealism())
+                WreckBlastSound(Vector3(w.x, w.groundY + w.aboveM + 0.6f * w.heightM, w.z), kg);
+            LOG_INFO(Script, "UDFIRE;event=wreckblast;id={};age={:.0f};kg={:.1f}", w.id, age, kg);
             w.blastsDone++;
+        }
+        // (ex) its rounds cooking off: a crackle of pops
+        if (const float rate = WreckCrackleRate(w.tl, age); rate > 0.0f && fadeK > 0.0f)
+        {
+            w.crackleCredit = std::min(w.crackleCredit + rate * dt * _objTimeK, 6.0f);
+            if (w.crackleCredit >= 1.0f && GLOB_SCENE && GLOB_SCENE->GetCamera())
+            {
+                const Vector3 at(w.x, w.groundY + w.aboveM + 0.7f * w.heightM, w.z);
+                const Vector3 cam = GLOB_SCENE->GetCamera()->Position();
+                for (; w.crackleCredit >= 1.0f; w.crackleCredit -= 1.0f)
+                    _sound.Round(at, cam);
+            }
         }
         if (w.flashUntil > _clock)
         {
@@ -7988,7 +10450,7 @@ std::string FireWorld::WrecksLine() const
     for (const Wreck& w : _wrecks)
     {
         const float age = static_cast<float>(w.age);
-        const WreckState s = WreckStateAt(w.tl, age, w.diamM);
+        const WreckState s = WreckStateNow(w);
         std::snprintf(b, sizeof(b),
                       "%s%llu,%s,age=%.1f,x=%.1f,z=%.1f,flame=%.2f,mw=%.2f,pool=%.1f/%.0f,smoke=%.1f,black=%.2f,"
                       "ember=%.4f,jet=%.1f,glow=%.2f,lit=%d/%d/%d/%d/%d/%d/%d,first=%.1f,char=%.2f,shell=%.2f",
@@ -7997,8 +10459,1368 @@ std::string FireWorld::WrecksLine() const
                       s.jetM, s.glow, w.lit[0], w.lit[1], w.lit[2], w.lit[3], w.lit[4], w.lit[5], w.lit[6],
                       w.firstLitAge, s.charK, s.shellGlow);
         out += b;
+        if (w.inv)
+        {
+            // (step 13) what it holds: its heat now (kW), its load left and its pool, its flames' end
+            std::snprintf(b, sizeof(b), ",kw=%.0f,load=%.3f,poolm2=%.1f,breach=%s,flameEnd=%.0f", WreckFuelKw(w.fuel),
+                          w.fuel.loadM3, w.fuel.poolM2, TankBreachName(w.fuel.breach), w.fuel.flameEndT);
+            out += b;
+        }
     }
     return out;
+}
+
+// ---- (physics plan, Phase 0 step 4) the heat field in shadow mode (FireHeatWorld.hpp) ----
+void FireWorld::HeatShadowReset()
+{
+    _heatShadow.Clear();
+    _heatNextT = kHeatStepSec;
+    _heatLastSim = -1.0;
+    _heatIdle = 0.0;
+    _heatBldSeen = _heatPfSeen = 0;
+    // (b911) a building burning as its House falls back to its drawn timeline
+    // (its House is gone with the shadow)
+    for (Building& b : _bld)
+        if (b.physics)
+        {
+            b.physics = false;
+            b.tl = b.tl0;
+        }
+    _heatBldObj.clear();
+    _heatBldFlame.clear();
+    _heatPfObj.clear();
+    _heatVeh.clear();
+    _heatVehByObj.clear();
+    _heatPts.clear();
+    _heatGround.clear();
+    // (route) the step in parts, the brands and grass rings
+    _heatSnap.clear();
+    _heatSnapNext = 0;
+    _heatPhase = 0;
+    _heatBrands.clear();
+    _heatGroundLit.clear();
+    _heatGroundObj.clear();
+    // (people) the hot ground and the ledgers start again (burns done stay on the men)
+    _hot.Clear();
+    s_hotMask = nullptr;
+    _people.clear();
+    _fireFled.clear();
+    _groupFledUntil.clear();
+    _groupFledCmd.clear();
+}
+
+void FireWorld::HeatShadowFrame(float dt)
+{
+    if (!_grid)
+        return;
+    const auto t0 = Clock::now();
+    const double grid = _grid->GetStats().simTime;
+    if (_heatLastSim >= 0.0 && grid + 1e-6 < _heatLastSim - _heatIdle)
+        HeatShadowReset(); // (the grid started again)
+    // (step 13) while the grid stands still its clock does not move: the
+    // heat clock runs on by the frame, so a lone burning wreck or vehicle is
+    // stepped and heats what stands round it
+    if (!_grid->Ticking() && dt > 0.0f) // (step 14: a holdover keeps the grid's clock running)
+        _heatIdle += static_cast<double>(dt);
+    const double sim = grid + _heatIdle;
+    // (switched on late: from the step now, never a backlog)
+    if (sim - _heatNextT > kHeatStepsPerFrameMax * kHeatStepSec)
+        _heatNextT = kHeatStepSec * std::floor(sim / kHeatStepSec);
+    if (_heatNextT < kHeatStepSec)
+        _heatNextT = kHeatStepSec;
+    int n = 0;
+    while (_heatNextT <= sim + 1e-6 && n < kHeatStepsPerFrameMax &&
+           (n == 0 || MsSince(t0) < kHeatFrameBudgetMs)) // (b911) at most about 1 ms a frame past its first step
+    {
+        // (route) a step still in parts ends before the next is captured (a
+        // slow frame, a lapse: at 1x a step has some 30 frames to run in)
+        if (_heatPhase)
+            HeatShadowWork(t0, 1e30);
+        HeatShadowRun(_heatNextT);
+        _heatNextT += kHeatStepSec;
+        ++n;
+    }
+    // (route) the step's parts within the frame's budget (a part starts only
+    // while kHeatPartStartMs is left of it: a part takes up to about 0.3 ms)
+    if (_heatPhase)
+        HeatShadowWork(t0, kHeatFrameBudgetMs - kHeatPartStartMs);
+    _heatLastSim = sim;
+    const double ms = MsSince(t0);
+    _heatMsSum += ms;
+    _heatMsRun += ms;
+    _heatMsMax = std::max(_heatMsMax, ms);
+    _heatFrames++;
+    _heatFramesRun++;
+    if (_clock - _heatCostAt >= 10.0)
+    {
+        _heatCostAt = _clock;
+        const HeatShadowStats& hs = _heatShadow.Stats();
+        LOG_INFO(Script,
+                 "UDFIRE;event=heatcost;simt={:.1f};frames={};msavg={:.4f};msmax={:.3f};runavg={:.4f};src={};"
+                 "tiles={};objects={};awake={};samples={};deferred={};build={:.3f};sample={:.3f};bwould={};"
+                 "btoday={};bpassed={};vwould={};vwreck={};pwould={};pscorch={};ptoday={}",
+                 sim, _heatFrames, _heatFrames ? _heatMsSum / static_cast<double>(_heatFrames) : 0.0, _heatMsMax,
+                 _heatFramesRun ? _heatMsRun / static_cast<double>(_heatFramesRun) : 0.0, hs.sources, hs.tiles,
+                 hs.objects, hs.awake, hs.samples, hs.deferred, hs.msBuild, hs.msSample, hs.bWould, hs.bToday,
+                 hs.bPassed, hs.vWould, hs.vWreck, hs.pWould, hs.pScorch, hs.pToday);
+        _heatMsSum = _heatMsMax = 0.0;
+        _heatFrames = 0;
+    }
+}
+
+void FireWorld::HeatShadowRun(double simT)
+{
+    // The wind at the step (the grid's: the base wind turned by its wander
+    // at that sim time), the fire's clock at it (the logs' times, as today's
+    // passes), the moisture the grid burns at.
+    // (step 13) simT is the heat clock: the grid's own time plus what ran
+    // while the grid stood still; the cells are read on the grid's
+    // (route) This captures the step (its cells' flames at its own time, the
+    // flares, the object fires, the receptors to register); the rest runs in
+    // parts (HeatShadowWork).
+    const double gridT = simT - _heatIdle;
+    float bx = 0.0f, bz = 0.0f;
+    BaseWind(bx, bz);
+    const float turn = _grid->WanderRad(gridT);
+    const float c = std::cos(turn), sn = std::sin(turn);
+    const float wx = bx * c - bz * sn, wz = bx * sn + bz * c;
+    const float wind10 = std::sqrt(wx * wx + wz * wz);
+    const double display = _grid->DisplayTime();
+    const double clockAt = _clock - (display - gridT);
+    const Params& gp = _grid->GetParams();
+    _heatShadow.Begin(static_cast<std::uint32_t>(std::lround(simT / kHeatStepSec)), s_bldRunSeed, simT, clockAt, wx, wz,
+                      gp.moisture.m1h, gp.moisture.mLive);
+    _heatJobT = simT;
+    _heatWind10 = wind10;
+    _heatWx = wx;
+    _heatWz = wz;
+    const float cellM = gp.cellM;
+    HeatSource src;
+    // The flaming cells (the grid's list after its last step), each read at
+    // the step's own time: a flame panel, a torching crown (their sources in
+    // HeatShadowWork).
+    _heatSnap.clear();
+    _heatSnapNext = 0;
+    for (const BurningView& v : _views)
+    {
+        const std::int32_t i = static_cast<std::int32_t>(std::floor(v.x / cellM));
+        const std::int32_t j = static_cast<std::int32_t>(std::floor(v.z / cellM));
+        const Cell* cell = _grid->CellAtIndex(i, j);
+        if (!cell || cell->model == 0)
+            continue;
+        HeatCellSnap k;
+        k.f = CellFlameAt(*cell, gridT, gp.stepSec);
+        k.torch = cell->torching && cell->treeH > 0.0f;
+        if (!k.f.on && !k.torch)
+            continue;
+        k.i = i;
+        k.j = j;
+        k.x = v.x;
+        k.z = v.z;
+        k.y = cell->heightM;
+        k.residenceSec = _grid->Surface(cell->model).residenceSec;
+        k.midflame = (cell->sheltered ? 0.15f : Model(cell->model).waf) * wind10;
+        k.builtSides = cell->builtSides;
+        if (k.torch)
+        {
+            k.tx = v.x + cell->treeOX;
+            k.tz = v.z + cell->treeOZ;
+            k.treeH = cell->treeH;
+            k.torchM =
+                cell->olive ? v.torchM : v.torchMaxM * TorchEnvelope(v.torchAge + static_cast<float>(gridT - display));
+        }
+        _heatSnap.push_back(k);
+    }
+    // The flaring shrubs (their flares on the fire's clock).
+    for (const Flare& fl : _flares)
+        if (fl.strength > 0.0f && ShrubSource(HeatShrubId(fl.p.x, fl.p.z), fl.p.x, fl.p.y, fl.p.z, fl.p.r, fl.flameM,
+                                              fl.midflame, wx, wz, src))
+            _heatShadow.AddSource(src);
+    // The object fires (their owners' own clocks): wrecks, the tanker's pool,
+    // the buildings' windows, roofs and bodies.
+    for (const ObjectFire& of : _objectFires)
+    {
+        const float d = 2.0f * std::sqrt(std::max(of.halfL * of.halfW, 0.04f));
+        const float tilt = of.poolTilt ? PoolFlameTiltRad(wind10, d) : ObjectFlameTilt(wind10, of.flameM);
+        if (ObjectFireSource(of, tilt, wx, wz, src))
+            _heatShadow.AddSource(src);
+    }
+    // (route) the receptors to sample this step, as they stand now
+    HeatShadowReceptors();
+    HeatGroundRings();
+    _heatPhase = 1;
+}
+
+bool FireWorld::HeatShadowWork(Clock::time_point t0, double budgetMs)
+{
+    constexpr std::size_t kPanelChunk = 128, kObjectChunk = 12;
+    HeatSource src;
+    while (_heatPhase != 0 && MsSince(t0) < budgetMs)
+    {
+        if (_heatPhase == 1)
+        {
+            // the flame panels and torching crowns, a chunk at a time
+            const float cellM = _grid->GetParams().cellM;
+            const std::size_t end = std::min(_heatSnap.size(), _heatSnapNext + kPanelChunk);
+            for (; _heatSnapNext < end; ++_heatSnapNext)
+            {
+                const HeatCellSnap& k = _heatSnap[_heatSnapNext];
+                if (CellPanelSource(HeatCellId(k.i, k.j), k.x, k.z, k.y, cellM, k.f, k.residenceSec, k.midflame,
+                                    _heatWx, _heatWz, k.builtSides, src))
+                    _heatShadow.AddSource(src);
+                if (k.torch && TorchSource(HeatCellId(k.i, k.j) | kHeatIdTorch, k.tx, k.tz, k.y, k.treeH, k.torchM,
+                                           _heatWind10, _heatWx, _heatWz, src))
+                {
+                    // (route) its brands are the grid's, landing as events
+                    // (FireGrid::Torches, the brand hook): none as a flux
+                    src.emberRate = 0.0f;
+                    _heatShadow.AddSource(src);
+                }
+            }
+            if (_heatSnapNext >= _heatSnap.size())
+                _heatPhase = 2;
+        }
+        else if (_heatPhase == 2)
+        {
+            _heatShadow.Build();
+            // (people) the hot ground from this step's sources
+            HotMaskBuild();
+            _heatShadow.StepBegin();
+            _heatPhase = 3;
+        }
+        else if (_heatPhase == 3)
+        {
+            if (_heatShadow.StepSome(kObjectChunk))
+                _heatPhase = 4;
+        }
+        else
+        {
+            HeatShadowFinish();
+            _heatPhase = 0;
+        }
+    }
+    return _heatPhase == 0;
+}
+
+void FireWorld::HeatShadowFinish()
+{
+    HeatVehicleStep();
+    // (b911) the buildings the heat lit catch now
+    HeatCatchPoll();
+    // (people) the people's burns from this step's field
+    HeatPeopleStep();
+    // (route) the brands and debris of this step, the grass ledgers lit
+    HeatRouteBrands();
+    // (step 14) the plants' scorch and flares from their ledgers (their
+    // samples final, this step's brands landed)
+    HeatPlantStep();
+    if (_heatOverlay)
+    {
+        _heatPts.clear();
+        _heatShadow.OverlayPoints(_heatPts);
+        // the ground probes: a 17 x 17 lattice 3 m apart, 0.6 m up
+        _heatGround.clear();
+        float ox = _heatOverlayX, oz = _heatOverlayZ;
+        if (!_heatOverlayCentre && GLOB_SCENE && GLOB_SCENE->GetCamera())
+        {
+            const Vector3 p = GLOB_SCENE->GetCamera()->Position(), dir = GLOB_SCENE->GetCamera()->Direction();
+            const float l = std::max(std::sqrt(dir.X() * dir.X() + dir.Z() * dir.Z()), 1e-3f);
+            ox = p.X() + 30.0f * dir.X() / l;
+            oz = p.Z() + 30.0f * dir.Z() / l;
+        }
+        if (GLandscape)
+            for (int b = -8; b <= 8; ++b)
+                for (int a = -8; a <= 8; ++a)
+                {
+                    HeatOverlayPoint q;
+                    q.x = ox + 3.0f * static_cast<float>(a);
+                    q.z = oz + 3.0f * static_cast<float>(b);
+                    q.y = GLandscape->SurfaceY(q.x, q.z) + 0.6f;
+                    q.q = _heatShadow.ProbeKwM2(q.x, q.y, q.z, 0.5f);
+                    q.sizeM = 0.2f;
+                    _heatGround.push_back(q);
+                }
+    }
+}
+
+bool FireWorld::HeatBrandLand(float x, float z, double t)
+{
+    if (!_grid)
+        return false;
+    // A building under it (its square scanned on first sight, so a brand far
+    // ahead of the front finds a house the fire has not met yet).
+    int idx = BuildingAt(x, z, 0.5f);
+    if (idx < 0 && GLandscape)
+    {
+        const int gx = static_cast<int>(std::floor(x * InvLandGrid)),
+                  gz = static_cast<int>(std::floor(z * InvLandGrid));
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(static_cast<std::uint32_t>(gx)) << 32) | static_cast<std::uint32_t>(gz);
+        if (_heatScanned.insert(key).second)
+        {
+            for (int cz = gz - 1; cz <= gz + 1; ++cz)
+                for (int cx = gx - 1; cx <= gx + 1; ++cx)
+                {
+                    if (!InRange(cz, cx))
+                        continue;
+                    const ObjectList& list = GLandscape->GetObjects(cz, cx);
+                    for (int i = 0; i < list.Size(); ++i)
+                    {
+                        Object* obj = list[i];
+                        if (!obj || !obj->GetShape())
+                            continue;
+                        const MapType mt = obj->GetShape()->GetMapType();
+                        if (mt == MapHouse || mt == MapBuilding || mt == MapChurch || mt == MapChapel ||
+                            mt == MapBunker || mt == MapFortress || mt == MapFuelstation || mt == MapHospital)
+                            RegisterBuilding(obj, obj->GetShape(), mt);
+                    }
+                }
+            idx = BuildingAt(x, z, 0.5f);
+        }
+    }
+    if (idx >= 0)
+    {
+        HeatRegisterBuildings();
+        const int recv =
+            static_cast<std::size_t>(idx) < _heatBldObj.size() ? _heatBldObj[static_cast<std::size_t>(idx)] : -1;
+        if (recv >= 0)
+        {
+            _heatShadow.LandOn(recv, t);
+            _heatBrandsLand++;
+            return true;
+        }
+        return false;
+    }
+    // A parked vehicle under it.
+    for (const HeatVehicle& hv : _heatVeh)
+    {
+        if (hv.gone || hv.recv < 0)
+            continue;
+        const float dx = x - hv.x, dz = z - hv.z;
+        const float a = dx * hv.ux + dz * hv.uz, cc = -dx * hv.uz + dz * hv.ux;
+        if (std::fabs(a) <= hv.halfL && std::fabs(cc) <= hv.halfW)
+        {
+            _heatShadow.LandOn(hv.recv, t);
+            _heatBrandsLand++;
+            return true;
+        }
+    }
+    // A bush near the front (its crown).
+    const float cellM = _grid->GetParams().cellM;
+    const int ci = static_cast<int>(std::floor(x / cellM)), cj = static_cast<int>(std::floor(z / cellM));
+    const auto it = _pfCells.find((static_cast<std::uint64_t>(static_cast<std::uint32_t>(ci)) << 32) |
+                                  static_cast<std::uint32_t>(cj));
+    if (it != _pfCells.end())
+        for (const int k : it->second)
+        {
+            if (k < 0 || static_cast<std::size_t>(k) >= _heatPfObj.size() ||
+                _heatPfObj[static_cast<std::size_t>(k)] < 0)
+                continue;
+            const Plant& pl = _pf[static_cast<std::size_t>(k)].p;
+            if ((x - pl.x) * (x - pl.x) + (z - pl.z) * (z - pl.z) <= pl.r * pl.r)
+            {
+                _heatShadow.LandOn(_heatPfObj[static_cast<std::size_t>(k)], t);
+                _heatBrandsLand++;
+                return true;
+            }
+        }
+    return false;
+}
+
+void FireWorld::HeatRouteBrands()
+{
+    _heatBrands.clear();
+    _heatShadow.Brands(_heatBrands);
+    for (const BrandDrop& b : _heatBrands)
+    {
+        if (b.kind == BrandKind::Glowing)
+        {
+            if (HeatBrandLand(b.x, b.z, b.t))
+                continue;
+            // onto the grass: a glowing brand's chance, less what its flight took
+            _grid->QueueSpot(b.x, b.z, b.t - _heatIdle, b.u, FireGrid::SpotChance::Glowing,
+                             std::exp(-b.d / kBrandFlightDecayM));
+            _heatBrandsGrass++;
+        }
+        else
+        {
+            _grid->QueueSpot(b.x, b.z, b.t - _heatIdle, b.u, FireGrid::SpotChance::Flaming, 1.0f);
+            _heatDebrisGrass++;
+        }
+    }
+    // the grass ledgers round burning buildings that lit: a spot fire there now
+    _heatGroundLit.clear();
+    _heatShadow.TakeGroundLit(_heatGroundLit);
+    for (const GroundLit& g : _heatGroundLit)
+    {
+        _grid->QueueSpot(g.x, g.z, g.t - _heatIdle);
+        _heatGroundQueued++;
+        LOG_INFO(Script, "UDFIRE;event=groundlit;building={};x={:.1f};z={:.1f};route={};simt={:.1f}", g.building, g.x,
+                 g.z, g.route, g.t);
+    }
+    if (_clock - _heatRouteAt >= 10.0)
+    {
+        _heatRouteAt = _clock;
+        const HeatShadowStats& hs = _heatShadow.Stats();
+        const firespread::Stats& gs = _grid->GetStats();
+        LOG_INFO(Script,
+                 "UDFIRE;event=heatroute;simt={:.1f};brands={};debris={};onrecv={};grass={};debrisgrass={};landed={};"
+                 "landlit={};groundlit={};torchbrands={};torchspots={};taken={};queued={};queuedlit={};objbrands={}",
+                 _heatJobT, hs.brands, hs.debris, _heatBrandsLand, _heatBrandsGrass, _heatDebrisGrass, hs.landed,
+                 hs.landLit, hs.groundLit, gs.torchBrands, gs.torchSpots, gs.brandsTaken, gs.queuedSpots, gs.queuedLit,
+                 _heatObjBrands);
+    }
+}
+
+void FireWorld::HeatGroundRings()
+{
+    // (route) the grass round each building burning by its House: points
+    // along each wall just past the apron, where the cell's fuel burns and is
+    // not alight yet; and the points whose grass has gone since (burnt,
+    // burning) are dropped.
+    const std::size_t nb = _bld.size();
+    if (_heatGroundObj.size() < nb)
+        _heatGroundObj.resize(nb, -1);
+    for (std::size_t k = 0; k < nb; ++k)
+    {
+        int g = _heatGroundObj[k];
+        if (g >= 0)
+        {
+            // every fourth step: its points' grass still there
+            if ((std::lround(_heatJobT / kHeatStepSec) + static_cast<long>(k)) % 4 != 0)
+                continue;
+            for (int m = 0;; ++m)
+            {
+                const int pi = _heatShadow.GroundPatchIndex(g, m);
+                if (pi < 0)
+                    break;
+                const HeatPatch& p = _heatShadow.Patches()[static_cast<std::size_t>(pi)];
+                if (p.dead || p.ignited)
+                    continue;
+                const CellState st = _grid->StateAt(p.r.x, p.r.z);
+                if (st == CellState::Burning || st == CellState::Burnt)
+                    _heatShadow.SetGroundDead(g, m);
+            }
+            continue;
+        }
+        if (g == -2 || !_bld[k].physics || _bld[k].kind == BuildingKind::Fence || _bld[k].kind == BuildingKind::Never)
+            continue;
+        const House* h = HeatHouse(_bld[k]);
+        if (!h || h->firstFlameT < 0.0f)
+            continue;
+        // (a copy: classifying a cell's fuel may register buildings and move _bld)
+        const Building b = _bld[k];
+        GroundReceptorSpec spec;
+        spec.index = static_cast<int>(k);
+        const float ox = b.walls.ox, oz = b.walls.oz, hx = b.walls.hx, hz = b.walls.hz;
+        spec.x = b.cx + b.ax * ox + b.bx * oz;
+        spec.z = b.cz + b.az * ox + b.bz * oz;
+        spec.reachM = std::sqrt(hx * hx + hz * hz) + kGroundOffM[kGroundRows - 1] + 1.0f;
+        for (int side = 0; side < 4; ++side)
+        {
+            const bool alongX = side < 2;
+            const float sg = (side & 1) ? -1.0f : 1.0f;
+            const float half = alongX ? hx : hz;
+            for (int a = 0; a < kGroundPerSide; ++a)
+                for (int r = 0; r < kGroundRows; ++r)
+                {
+                    const float along = half * ((static_cast<float>(a) + 0.5f) / kGroundPerSide * 2.0f - 1.0f);
+                    const float off = kGroundOffM[r];
+                    const float lx = ox + (alongX ? along : sg * (hx + off));
+                    const float lz = oz + (alongX ? sg * (hz + off) : along);
+                    const float x = b.cx + b.ax * lx + b.bx * lz, z = b.cz + b.az * lx + b.bz * lz;
+                    if (PointBare(x, z))
+                        continue;
+                    const Cell* c = _grid->CellAtPoint(x, z, true);
+                    if (!c || c->model == 0 || c->state != CellState::Unburnt || c->cover < kCoverMin)
+                        continue;
+                    GroundPoint gp;
+                    gp.x = x;
+                    gp.z = z;
+                    gp.y = GLandscape ? GLandscape->SurfaceY(x, z) : b.y;
+                    gp.load1hKgM2 = std::max(Model(c->model).w1h * 0.2242f, 0.02f);
+                    spec.pts.push_back(gp);
+                }
+        }
+        g = spec.pts.empty() ? -2 : _heatShadow.AddGround(spec);
+        _heatGroundObj[k] = g < 0 ? -2 : g;
+    }
+}
+
+void FireWorld::HeatRegisterBuildings()
+{
+    // Every building the fire knows (FuelAt registers them as the front
+    // nears): its walls, windows, eaves and roof on its measured walls, its
+    // features fixed by its position (HouseFeaturesAt).
+    for (; _heatBldSeen < _bld.size(); ++_heatBldSeen)
+    {
+        const Building& b = _bld[_heatBldSeen];
+        BuildingReceptorSpec s;
+        s.index = static_cast<int>(_heatBldSeen);
+        s.kind = b.kind;
+        s.name = b.name;
+        s.cx = b.cx;
+        s.cz = b.cz;
+        s.y = b.y;
+        s.ax = b.ax;
+        s.az = b.az;
+        s.bx = b.bx;
+        s.bz = b.bz;
+        s.hx = b.hx;
+        s.hz = b.hz;
+        s.h = b.h;
+        s.wallM = b.wallM;
+        s.walls = b.walls;
+        s.seed = b.seed;
+        s.sillM = kWindowSillM;
+        s.headM = kWindowTopM;
+        s.upperM = kWindowUpperM;
+        s.upperFromM = kWindowUpperFromM;
+        _heatBldObj.push_back(_heatShadow.AddBuilding(s));
+        _heatBldFlame.push_back(-1.0);
+    }
+}
+
+const House* FireWorld::HeatHouse(const Building& b) const
+{
+    const std::size_t idx = static_cast<std::size_t>(&b - _bld.data());
+    if (Replica())
+    {
+        // (step 15) its compartments as the server last sent them
+        const auto it = _mpHouses.find(static_cast<int>(idx));
+        return _heat && it != _mpHouses.end() ? &it->second : nullptr;
+    }
+    if (!_heat || idx >= _heatBldObj.size())
+        return nullptr;
+    return _heatShadow.HouseOf(_heatBldObj[idx]);
+}
+
+bool FireWorld::HeatIgnite(int idx, Growth g, bool attic, bool breakGlass, const char* why)
+{
+    if (Replica())
+        return false;
+    HeatRegisterBuildings();
+    if (idx < 0 || static_cast<std::size_t>(idx) >= _heatBldObj.size())
+        return false;
+    const bool ok =
+        _heatShadow.IgniteBuildingNow(_heatBldObj[static_cast<std::size_t>(idx)], g, attic, breakGlass, why);
+    const Building& b = _bld[static_cast<std::size_t>(idx)];
+    LOG_INFO(Script, "UDFIRE;event=buildingheatstart;shape={};kind={};x={:.1f};z={:.1f};why={};attic={};ok={};t={:.1f}",
+             b.name.c_str(), static_cast<int>(b.kind), b.cx, b.cz, why, attic ? 1 : 0, ok ? 1 : 0, _clock);
+    return ok;
+}
+
+void FireWorld::HeatCatchPoll()
+{
+    // (b911, step 9) a building catches when its receptors' ledgers and its
+    // compartments say so: its first flame (a room or the attic alight, a
+    // fence's face), never a pass's coin flip or a drawn delay
+    for (std::size_t k = 0; k < _heatBldObj.size() && k < _bld.size(); ++k)
+    {
+        const int recv = _heatBldObj[k];
+        Building& b = _bld[k];
+        if (recv < 0 || b.catchAt >= 0.0 || b.kind == BuildingKind::Never)
+            continue;
+        const char* route = "-";
+        const char* side = "-";
+        if (!_heatShadow.BuildingLit(recv, &route, &side))
+            continue;
+        if (b.obj && (b.obj->IsDammageDestroyed() || b.obj->IsGutted()))
+            continue;
+        const House* h = _heatShadow.HouseOf(recv);
+        bool roofFirst = false;
+        if (h && h->atticZone >= 0)
+            roofFirst = h->zones[static_cast<std::size_t>(h->atticZone)].firstFlameT >= 0.0f &&
+                        h->zones[static_cast<std::size_t>(h->atticZone)].firstFlameT <= h->firstFlameT;
+        b.passAt = _clock;
+        CatchBuilding(static_cast<int>(k), 0.0, roofFirst, route);
+        LOG_INFO(
+            Script,
+            "UDFIRE;event=buildingheatcatch;shape={};kind={};x={:.1f};z={:.1f};route={};side={};roofFirst={};"
+            "physics={};shutters={};openwin={};openup={};debris={};eaves={};ceiling={};floors={};rooms={};t={:.1f}",
+            b.name.c_str(), static_cast<int>(b.kind), b.cx, b.cz, route, side, roofFirst ? 1 : 0, b.physics ? 1 : 0,
+            h && h->f.shutters ? 1 : 0, h && h->f.openWindow ? 1 : 0, h && h->f.openUpper ? 1 : 0,
+            h && h->f.debris ? 1 : 0, h && h->f.openEaves ? 1 : 0, h ? static_cast<int>(h->f.ceiling) : -1,
+            h ? h->floors : 0, h ? h->roomsPerFloor : 0, _clock);
+    }
+}
+
+BuildingPhase FireWorld::HeatBuildingPhase(Building& b, const House& h)
+{
+    const float tb = std::max(HouseTb(h), 0.0f);
+    b.tb = tb;
+    b.tl = HouseLiveTimeline(h, b.kind, b.tl0, tb, b.footD);
+    return HousePhaseOf(h, b.kind, tb, b.footD, b.tl);
+}
+
+void FireWorld::HeatShadowReceptors()
+{
+    HeatRegisterBuildings();
+    // ... and today's model beside it: its first pass, its first flame inside.
+    for (std::size_t k = 0; k < _heatBldObj.size(); ++k)
+    {
+        const int recv = _heatBldObj[k];
+        if (recv < 0)
+            continue;
+        const Building& b = _bld[k];
+        if (b.catchAt >= 0.0 && _heatBldFlame[k] < 0.0)
+            _heatBldFlame[k] = _clock + std::max(0.0, -b.tb) / static_cast<double>(std::max(_objTime, 0.01f));
+        if (b.passes > 0 || b.catchAt >= 0.0)
+            _heatShadow.TodayBuilding(recv, b.passes > 0 ? b.lastPass : b.catchAt, _heatBldFlame[k]);
+    }
+    // The bushes near the front (the plant fires registered round each cell
+    // seen burning): a thicket, a leafy bush, a reed clump, an olive.
+    for (; _heatPfSeen < _pf.size(); ++_heatPfSeen)
+    {
+        const PlantFire& pf = _pf[_heatPfSeen];
+        int recv = -1;
+        if (pf.kind == PlantKind::Thicket || pf.kind == PlantKind::Leafy || pf.kind == PlantKind::Reed ||
+            pf.kind == PlantKind::Olive)
+        {
+            PlantReceptorSpec s;
+            s.index = static_cast<int>(_heatPfSeen);
+            s.name = pf.p.name;
+            s.x = pf.p.x;
+            s.z = pf.p.z;
+            s.y = pf.p.y;
+            s.h = pf.p.h;
+            s.r = pf.p.r;
+            s.deadRich = pf.kind == PlantKind::Thicket || pf.kind == PlantKind::Reed;
+            recv = _heatShadow.AddPlant(s);
+        }
+        _heatPfObj.push_back(recv);
+    }
+    for (std::size_t k = 0; k < _heatPfObj.size(); ++k)
+        if (_heatPfObj[k] >= 0 && _pf[k].contact >= 0.0)
+            _heatShadow.TodayPlant(_heatPfObj[k], _pf[k].contact, _pf[k].flared);
+    // The parked vehicles near the fire (the world's vehicles, as Gameplay
+    // walks them): a car, a jeep (canvas), a truck (canvas, a wooden bed), a
+    // tanker; standing still, within kVehicleReachM of the burnt and burning
+    // extent.
+    for (HeatVehicle& hv : _heatVeh)
+    {
+        if (hv.gone)
+            continue;
+        const Object* o = hv.obj.GetLink();
+        if (o && o->IsDammageDestroyed() && hv.wrecked && !hv.consumed && _clock - hv.wreckedAt < kHeatHandOverSec)
+            continue; // (step 12) the fire's wreck: it burns on here until its wreck takes its parts (AddWreck)
+        if (!o || o->IsDammageDestroyed())
+        {
+            hv.gone = true;
+            _heatShadow.SetVehicleGone(hv.recv);
+            continue;
+        }
+        {
+            // (step 12) driven off: no longer the receptor it was (unburnt, it
+            // may be registered again where it stops)
+            const Vector3 p = o->Position();
+            if ((p.X() - hv.px) * (p.X() - hv.px) + (p.Z() - hv.pz) * (p.Z() - hv.pz) > kHeatMovedM * kHeatMovedM)
+            {
+                const VehicleFire* vf = _heatShadow.VehicleFireOf(hv.recv);
+                hv.gone = true;
+                _heatShadow.SetVehicleGone(hv.recv);
+                if (!vf || !VehicleDamaged(*vf))
+                    _heatVehByObj.erase(o);
+                continue;
+            }
+        }
+        BurningView bv;
+        if (_grid->ViewAt(o->Position().X(), o->Position().Z(), bv))
+        {
+            _heatShadow.SetVehicleLitter(hv.recv, bv.model > 0);
+            // (step 16) its grass pad is the burning cell's: its fine load
+            // (t/acre to kg/m2), the front's rate and the residence time
+            if (bv.model > 0 && bv.rateMps > 0.0f && bv.residenceSec > 0.0f)
+                _heatShadow.SetVehiclePad(hv.recv, Model(bv.model).w1h * 0.2242f, bv.rateMps, bv.residenceSec);
+        }
+    }
+    float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f;
+    const bool grass = _grid->Bounds(x0, z0, x1, z1);
+    // (step 13) a burning wreck heats what stands round it with no grass fire too
+    bool wreckNear = false;
+    for (const Wreck& w : _wrecks)
+        if (!w.inv || WreckFuelFlaming(w.fuel))
+        {
+            if (!grass && !wreckNear)
+            {
+                x0 = x1 = w.x;
+                z0 = z1 = w.z;
+            }
+            x0 = std::min(x0, w.x);
+            z0 = std::min(z0, w.z);
+            x1 = std::max(x1, w.x);
+            z1 = std::max(z1, w.z);
+            wreckNear = true;
+        }
+    if ((!grass && !wreckNear) || !GLOB_WORLD)
+        return;
+    constexpr float kVehicleReachM = 60.0f;
+    for (int i = 0; i < GLOB_WORLD->NVehicles(); ++i)
+    {
+        Entity* ent = GLOB_WORLD->GetVehicle(i);
+        const Transport* t = dynamic_cast<const Transport*>(ent);
+        if (!t || _heatVehByObj.count(ent) || t->IsDammageDestroyed() || !t->GetShape())
+            continue;
+        if (dynamic_cast<const Ship*>(ent) || dynamic_cast<const Helicopter*>(ent) ||
+            dynamic_cast<const Airplane*>(ent) || dynamic_cast<const Tank*>(ent) ||
+            dynamic_cast<const Motorcycle*>(ent))
+            continue;
+        const Vector3 p = t->Position();
+        if (p.X() < x0 - kVehicleReachM || p.X() > x1 + kVehicleReachM || p.Z() < z0 - kVehicleReachM ||
+            p.Z() > z1 + kVehicleReachM || t->WorldSpeed().Size() > 1.0f)
+            continue;
+        Vector3 lo, hi;
+        if (!WreckBounds(t->GetShape(), lo, hi))
+            continue;
+        const float sc = t->Scale();
+        std::string n = (const char*)t->GetShape()->GetName();
+        std::transform(n.begin(), n.end(), n.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        VehicleReceptorSpec s;
+        s.index = static_cast<int>(_heatVeh.size());
+        s.name = n;
+        const Vector3 mid = t->PositionModelToWorld((lo + hi) * 0.5f);
+        s.x = mid.X();
+        s.z = mid.Z();
+        s.y = GLandscape ? GLandscape->SurfaceY(s.x, s.z) : p.Y();
+        const Vector3 d = t->Direction();
+        const float dl = std::max(std::sqrt(d.X() * d.X() + d.Z() * d.Z()), 1e-4f);
+        s.ux = d.X() / dl;
+        s.uz = d.Z() / dl;
+        s.halfL = 0.5f * (hi.Z() - lo.Z()) * sc;
+        s.halfW = 0.5f * (hi.X() - lo.X()) * sc;
+        s.heightM = (hi.Y() - lo.Y()) * sc;
+        const float loadL = std::max(t->GetFuelCargo(), 0.0f);
+        s.fuelL = std::max(t->GetFuel(), 0.0f);
+        const bool jeep = n.find("uaz") != std::string::npos || n.find("jeep") != std::string::npos;
+        s.cls = loadL > 100.0f                                      ? VehicleClass::Tanker
+                : jeep                                              ? VehicleClass::Jeep
+                : (2.0f * s.halfL > 5.5f || t->GetMass() > 4500.0f) ? VehicleClass::Truck
+                                                                    : VehicleClass::Car;
+        BurningView bv;
+        s.litterUnder = !_grid->ViewAt(s.x, s.z, bv) || bv.model > 0;
+        s.seed = PointSeed(s.x, s.z);
+        HeatVehicle hv;
+        hv.obj = const_cast<Transport*>(t);
+        hv.x = s.x;
+        hv.z = s.z;
+        hv.y = s.y;
+        hv.ux = s.ux;
+        hv.uz = s.uz;
+        hv.halfL = s.halfL;
+        hv.halfW = s.halfW;
+        hv.heightM = s.heightM;
+        hv.px = p.X();
+        hv.pz = p.Z();
+        hv.cls = s.cls;
+        hv.recv = _heatShadow.AddVehicle(s);
+        _heatVeh.push_back(hv);
+        _heatVehByObj.emplace(ent, hv.recv);
+    }
+}
+
+// ---- (physics plan, Phase 3 step 12) parked vehicles as receivers ----
+void FireWorld::HeatVehicleStep()
+{
+    for (std::size_t k = 0; k < _heatVeh.size(); ++k)
+    {
+        HeatVehicle& hv = _heatVeh[k];
+        if (hv.gone || hv.consumed)
+            continue;
+        Object* o = hv.obj.GetLink();
+        const VehicleFire* vf = _heatShadow.VehicleFireOf(hv.recv);
+        if (!o || !vf)
+            continue;
+        const bool cabOpen = _heatShadow.VehicleCabOpen(hv.recv);
+        const VehicleHeatDamage d = VehicleHeatDamageOf(*vf, cabOpen);
+        if (!d.any)
+            continue;
+        // its parts' damage, by its owner (the hits and its damage travel
+        // with its updates): tyres and canvas leave it drivable
+        EntityAI* ai = dynamic_cast<EntityAI*>(o);
+        if (ai && ai->IsLocal() && !o->IsDammageDestroyed())
+            ai->FireHeatDamage(d.wheels, d.body, d.glassOut, d.total);
+        else if (ai && _mpRole == 1 && !o->IsDammageDestroyed() && std::fabs(d.total - hv.loggedTotal) >= 0.01f)
+            MpVehicleDamage(o, d.wheels, d.body, d.glassOut, d.total); // (step 15) its owner applies it
+        int parts = 0;
+        for (int j = 0; j < kVehicleParts; ++j)
+            if (vf->parts[j].present && (vf->parts[j].burning || vf->parts[j].burnt))
+                parts |= 1 << j;
+        const bool canMove = ai && ai->IsAbleToMove();
+        if (parts != hv.loggedParts || std::fabs(d.total - hv.loggedTotal) >= 0.05f || canMove != hv.loggedDrivable)
+        {
+            hv.loggedParts = parts;
+            hv.loggedTotal = d.total;
+            hv.loggedDrivable = canMove;
+            LOG_INFO(Script,
+                     "UDFIRE;event=vehdmg;id={};x={:.1f};z={:.1f};parts={};wheels={:.2f};body={:.2f};total={:.2f};"
+                     "glass={};damage={:.2f};canMove={};wreck={};kw={:.0f};clock={:.1f}",
+                     k, hv.x, hv.z, parts, d.wheels, d.body, d.total, d.glassOut ? 1 : 0, o->GetTotalDammage(),
+                     canMove ? 1 : 0, d.wreck ? 1 : 0, VehicleHrrKw(*vf), _clock);
+        }
+        if (d.wreck && !hv.wrecked)
+        {
+            // its cab or its fuel caught: a wreck, no fireball (its tank vents
+            // into the fire; WreckQuiet), its parts burning on as they are
+            hv.wrecked = true;
+            hv.wreckedAt = _clock;
+            _fireWrecked.insert(o);
+            // (step 15; merge 32 marked it on its owner only) every machine
+            // marks it quiet before its owner destroys it, on this event
+            if (_mpRole == 1)
+                MpVehicleWreck(o);
+            LOG_INFO(Script, "UDFIRE;event=vehwreck;id={};x={:.1f};z={:.1f};parts={};kw={:.0f};clock={:.1f};local={}",
+                     k, hv.x, hv.z, parts, VehicleHrrKw(*vf), _clock, o->IsLocal() ? 1 : 0);
+            if (o->IsLocal() && !o->IsDammageDestroyed())
+                o->SetDammageNetAware(1.0f);
+        }
+    }
+}
+
+void FireWorld::HeatVehicleFires()
+{
+    if (_heatVeh.empty() || !_grid)
+        return;
+    const bool dayEach = MoistureModel() && _md.Ready();
+    const WreckDay dayAll = WreckDayOf(FineM1hAt(0.0f, 0.0f, true));
+    for (std::size_t k = 0; k < _heatVeh.size(); ++k)
+    {
+        HeatVehicle& hv = _heatVeh[k];
+        if (hv.gone || hv.consumed)
+            continue;
+        Object* o = hv.obj.GetLink();
+        const VehicleFire* vf = nullptr;
+        if (Replica())
+        {
+            // (step 15) its parts as the server last sent them
+            const auto mv = _mpVehFires.find(static_cast<int>(k));
+            vf = mv != _mpVehFires.end() ? &mv->second : nullptr;
+        }
+        else
+            vf = _heatShadow.VehicleFireOf(hv.recv);
+        if (!o || !vf || !VehicleDamaged(*vf))
+            continue;
+        const WreckDay day = dayEach ? WreckDayOf(FineM1hAt(hv.x, hv.z, true)) : dayAll;
+        const bool truck = hv.cls == VehicleClass::Truck || hv.cls == VehicleClass::Tanker;
+        // its look: scorched low and patchy where it burnt, its canvas holed
+        {
+            const auto sh = [&](VehiclePart p) { return PartBurntShare(vf->parts[static_cast<int>(p)]); };
+            float charK = 0.25f * std::max(sh(VehiclePart::Tyres), sh(VehiclePart::Underbody)) +
+                          0.45f * std::max(sh(VehiclePart::Canvas), sh(VehiclePart::Bed));
+            if (VehicleWrecked(*vf))
+                charK = std::max(charK, 0.3f + 0.5f * sh(VehiclePart::Cab));
+            WreckLook& look = _wreckLooks[o];
+            look.obj = o;
+            look.charK = std::max(look.charK, std::min(charK, 0.9f));
+            look.glow = 0.0f;
+        }
+        for (int j = 0; j < kVehicleParts; ++j)
+        {
+            const VehiclePartState& ps = vf->parts[j];
+            if (!ps.burning || ps.q <= 20.0f)
+                continue;
+            const VehiclePart part = static_cast<VehiclePart>(j);
+            ObjectFire f;
+            f.id = VehiclePartFireId(static_cast<int>(k), j);
+            f.owner = kObjectOwnerWreck;
+            f.shape = ObjectFireShape::Box;
+            f.ux = hv.ux;
+            f.uz = hv.uz;
+            f.groundY = hv.y;
+            float along = 0.0f, upShare = 0.0f;
+            f.halfL = 0.8f * hv.halfL;
+            f.halfW = 0.8f * hv.halfW;
+            switch (part)
+            {
+                case VehiclePart::Canvas:
+                    along = -0.3f;
+                    upShare = 0.7f;
+                    f.halfL = 0.5f * hv.halfL;
+                    break;
+                case VehiclePart::Cab:
+                    along = 0.3f;
+                    upShare = 0.35f;
+                    f.halfL = 0.35f * hv.halfL;
+                    break;
+                case VehiclePart::Bed:
+                    along = -0.5f;
+                    upShare = 0.4f;
+                    f.halfL = 0.45f * hv.halfL;
+                    break;
+                case VehiclePart::Tyres:
+                    upShare = 0.05f;
+                    f.halfW = hv.halfW;
+                    break;
+                case VehiclePart::Fuel:
+                    f.shape = ObjectFireShape::Pool;
+                    along = 0.1f;
+                    f.halfL = 0.6f;
+                    f.halfW = 0.5f;
+                    break;
+                default: // the litter under it
+                    upShare = 0.02f;
+                    break;
+            }
+            f.x = hv.x + hv.ux * along * hv.halfL;
+            f.z = hv.z + hv.uz * along * hv.halfL;
+            f.y = hv.y + upShare * hv.heightM + (f.shape == ObjectFireShape::Pool ? 0.03f : 0.0f);
+            const float share = ps.peakKw > 0.0f ? std::clamp(ps.q / ps.peakKw, 0.0f, 1.0f) : 0.0f;
+            f.flameM = VehiclePartFlameM(*vf, part, truck);
+            {
+                const float peakQ = part == VehiclePart::Tyres
+                                        ? ps.peakKw / static_cast<float>(std::max(vf->spec.tyres, 1))
+                                        : ps.peakKw;
+                const float d = std::sqrt(4.0f * VehiclePartAreaM2(part, truck) / 3.14159265f);
+                f.flameRefM = std::max(HeskestadFlameHeight(peakQ, d), 0.3f);
+            }
+            f.heat = 0.5f + 0.5f * share;
+            f.heatMW = ps.q * 1e-3f;
+            f.smoke = f.heatMW * (part == VehiclePart::Tyres  ? kWreckSmokeTyre
+                                  : part == VehiclePart::Fuel ? kWreckSmokeFuel
+                                                              : kWreckSmokeBody);
+            f.black = part == VehiclePart::Tyres || part == VehiclePart::Fuel ? 1.0f : 0.85f;
+            f.absorb = kWreckAbsorb;
+            f.soot = 1.0f;
+            f.tempK = kWreckTempK;
+            // its heat lights the grass at its edge, its embers downwind
+            f.heatReachM = (truck ? 1.5f : 1.0f) * std::sqrt(share);
+            f.heatMeanSec = day.heatMeanSec > 0.0f ? day.heatMeanSec / std::max(share, 0.05f) : 0.0f;
+            f.emberRate = kEmberAfterRate * (truck ? 2.0f : 1.0f) * share;
+            f.emberMedianM = day.bodyEmberMedianM;
+            f.emberSigma = day.emberSigma;
+            f.emberMaxM = day.bodyEmberMaxM;
+            f.emberChance = day.pig;
+            f.emberDelaySec = day.smoulderSec;
+            f.sparkRate = kWreckSparksPerM * f.flameM * f.heat * (part == VehiclePart::Fuel ? 0.0f : 1.0f);
+            f.hurtM = 0.5f + 0.2f * f.flameM;
+            if (f.flameM > 0.01f)
+                _objectFires.push_back(f);
+        }
+    }
+}
+
+// ---- (heat physics, people; FireBurn.hpp) the hot ground, burns, the AI's way out ----
+namespace
+{
+// A man in heat or with flame due within this makes for his refuge [J: the
+// consultant's lead rule, distance to the flank over his speed plus 4 flame
+// lengths, comes to under a minute for a grass head on open ground].
+constexpr float kHeatFleeEtaSec = 60.0f;
+constexpr float kHeatRefugeMaxM = 120.0f;
+constexpr float kHeatRunMps = 3.0f;        // a man making for his refuge (he runs; kept low for the margin) [J]
+constexpr float kHeatRejoinSec = 10.0f;    // at the earliest, after he made for it
+constexpr double kHeatGroupMoveSec = 15.0; // a formation sent out is left to get there this long
+constexpr float kPeopleNearM = 60.0f;      // a man farther than this from every source is not sampled
+} // namespace
+
+void FireWorld::HotMaskBuild()
+{
+    const auto t0 = Clock::now();
+    const std::vector<HeatSource>& src = _heatShadow.Field().Sources();
+    const float cellM = _grid->GetParams().cellM;
+    float x0 = 1e30f, z0 = 1e30f, x1 = -1e30f, z1 = -1e30f;
+    const auto grow = [&](float x, float z)
+    {
+        x0 = std::min(x0, x);
+        z0 = std::min(z0, z);
+        x1 = std::max(x1, x);
+        z1 = std::max(z1, z);
+    };
+    for (const HeatSource& s : src)
+        grow(s.x, s.z);
+    float look = 0.0f;
+    for (const BurningView& v : _views)
+    {
+        const Cell* c = _grid->CellAtIndex(static_cast<std::int32_t>(std::floor(v.x / cellM)),
+                                           static_cast<std::int32_t>(std::floor(v.z / cellM)));
+        // (p14) a burning cell still on the front list (Cell::front was never
+        // set: this read no cell at all and the look-ahead was always 0)
+        if (!c || c->offFront)
+            continue;
+        grow(v.x, v.z);
+        look = std::max(look, std::min(c->hRate * kHotLookSec, kHotLookMaxM));
+    }
+    if (x0 > x1)
+    {
+        _hot.Clear();
+        s_hotMask = nullptr;
+        return;
+    }
+    const float pad = kHotCautionMaxM + 2.0f * kHotCellM + look;
+    _hot.Reset(x0 - pad, z0 - pad, x1 + pad, z1 + pad);
+    // Now: the flame and its rings round each source (from the flame's edge).
+    for (const HeatSource& s : src)
+    {
+        const float lx = s.axisX * s.flameM, lz = s.axisZ * s.flameM;
+        const float lean = std::sqrt(lx * lx + lz * lz);
+        const float cx = s.x + 0.5f * lx, cz = s.z + 0.5f * lz;
+        float danger = 0.0f, caution = 0.0f;
+        if (s.kind == HeatSourceKind::Panel)
+        {
+            PanelHotRings(s.flameM, danger, caution);
+            if (s.faceX * s.faceX + s.faceZ * s.faceZ > 0.25f)
+            {
+                // the flaming strip along the front: discs 2 m apart across its width
+                const float r = std::max(0.5f * s.depthM + 0.5f * lean, 1.0f);
+                const float ax = -s.faceZ, az = s.faceX;
+                for (float t = -0.5f * s.widthM; t <= 0.5f * s.widthM + 1e-3f; t += 2.0f)
+                {
+                    const float px = cx + ax * t, pz = cz + az * t;
+                    _hot.StampDisc(px, pz, r + caution, HotClass::Caution);
+                    _hot.StampDisc(px, pz, r + danger, HotClass::Danger);
+                    _hot.StampDisc(px, pz, r, HotClass::Flame);
+                }
+                continue;
+            }
+            const float r = 0.5f * std::max(s.widthM, s.depthM) + 0.5f * lean;
+            _hot.StampDisc(cx, cz, r + caution, HotClass::Caution);
+            _hot.StampDisc(cx, cz, r + danger, HotClass::Danger);
+            _hot.StampDisc(cx, cz, r, HotClass::Flame);
+            continue;
+        }
+        PointHotRings(s.radiantFrac * s.hrrKw, danger, caution);
+        const bool ground = s.kind == HeatSourceKind::Column || s.kind == HeatSourceKind::Pool;
+        const float r = ground && s.flameM > 0.05f ? 0.5f * s.widthM + 0.5f * lean : 0.0f;
+        _hot.StampDisc(cx, cz, r + caution, HotClass::Caution);
+        _hot.StampDisc(cx, cz, r + danger, HotClass::Danger);
+        if (r > 0.0f)
+            _hot.StampDisc(cx, cz, r, HotClass::Flame);
+    }
+    // Ahead: each front cell's spread for kHotLookSec along 7 bearings of its
+    // ellipse (the head, 30, 60 and 90 degrees off it each side), stopping at
+    // bare ground and at ground burnt out (cells not yet looked at are taken
+    // as fuel).
+    for (const BurningView& v : _views)
+    {
+        const Cell* c = _grid->CellAtIndex(static_cast<std::int32_t>(std::floor(v.x / cellM)),
+                                           static_cast<std::int32_t>(std::floor(v.z / cellM)));
+        if (!c || c->offFront || c->hRate <= 0.0f)
+            continue;
+        for (int k = -3; k <= 3; ++k)
+        {
+            const float th = static_cast<float>(k) * 0.5235988f;
+            const float cs = std::cos(th), sn = std::sin(th);
+            const float dx = c->hDirX * cs - c->hDirZ * sn, dz = c->hDirX * sn + c->hDirZ * cs;
+            const float rate = SpreadRateAt(c->hRate, c->hEcc, cs);
+            if (rate < 0.01f)
+                continue;
+            const float maxD = std::min(rate * kHotLookSec, kHotLookMaxM);
+            std::int32_t lastI = INT32_MIN, lastJ = INT32_MIN;
+            for (float d = kHotCellM; d <= maxD; d += kHotCellM)
+            {
+                const float px = v.x + dx * d, pz = v.z + dz * d;
+                const std::int32_t ci = static_cast<std::int32_t>(std::floor(px / cellM));
+                const std::int32_t cj = static_cast<std::int32_t>(std::floor(pz / cellM));
+                if (ci != lastI || cj != lastJ)
+                {
+                    lastI = ci;
+                    lastJ = cj;
+                    const Cell* n = _grid->CellAtIndex(ci, cj);
+                    if (n && n->state != CellState::Unknown &&
+                        (n->state == CellState::Burnt || (n->state == CellState::Unburnt && n->model == 0)))
+                        break;
+                }
+                _hot.StampEta(px, pz, d / rate);
+            }
+        }
+    }
+    s_hotMask = &_hot;
+    s_hotAt = Glob.time.toFloat();
+    const double ms = MsSince(t0);
+    _hotMsSum += ms;
+    _hotMsMax = std::max(_hotMsMax, ms);
+    _hotSteps++;
+}
+
+void FireWorld::HeatPeopleStep()
+{
+    if (!GLOB_WORLD)
+        return;
+    const auto t0 = Clock::now();
+    ++_burnStamp;
+    const HeatField& field = _heatShadow.Field();
+    for (int i = 0; i < GLOB_WORLD->NVehicles(); ++i)
+    {
+        Entity* ent = GLOB_WORLD->GetVehicle(i);
+        Man* man = dyn_cast<Man>(ent);
+        // (step 15) the server decides every man's burns (merge 36 kept them
+        // on each owner); a remote owner is asked to take the damage (the
+        // engine's AskForDammage); single player, the men here
+        if (!man || (!man->IsLocal() && _mpRole != 1))
+            continue;
+        AIUnit* unit = man->Brain();
+        if (unit && unit->GetVehicleIn())
+            continue; // a crew's fire is its vehicle's
+        const Vector3 pos = man->Position();
+        auto it = _people.find(man);
+        const bool near = _heatShadow.Near(pos.X(), pos.Z(), kPeopleNearM);
+        if (!near && it == _people.end())
+            continue;
+        if (it == _people.end())
+            it = _people.emplace(man, PersonBurn()).first;
+        PersonBurn& pb = it->second;
+        pb.stamp = _burnStamp;
+        if (man->IsDammageDestroyed())
+            continue;
+        float q = 0.0f, gasC = 20.0f;
+        if (near)
+        {
+            const float gy = GLandscape ? GLandscape->SurfaceY(pos.X(), pos.Z()) : pos.Y();
+            HeatReceiver r;
+            r.x = pos.X();
+            r.z = pos.Z();
+            r.y = gy + 0.95f;
+            r.bottomM = gy + 0.1f;
+            r.topM = gy + 1.8f;
+            r.sizeM = 0.25f;
+            const HeatSample hs = field.Sample(r);
+            q = std::min((hs.qContact > 0.0f ? std::max(hs.qContact, hs.qRad) : hs.qRad) + hs.qConv, kPatchMaxKwM2);
+            gasC = HeadGasC(hs.gasTempK, hs.contactShare, hs.qContact);
+            pb.top = hs.top3[0];
+            pb.topKw = hs.top3Kw[0];
+            _peopleSampled++;
+        }
+        pb.flux = q;
+        const BurnStep st = StepBurnLedger(pb.l, q, gasC, kHeatStepSec);
+        const float before = man->GetTotalDammage();
+        if (st.delta > 1e-4f)
+        {
+            if (man->IsLocal())
+                man->DoDammage(nullptr, VZero, st.delta, -1.0f, RString(kBurnAmmo));
+            else
+                GetNetworkManager().AskForDammage(man, nullptr, VZero, st.delta, -1.0f, RString(kBurnAmmo));
+            _stats.damaged++;
+        }
+        const bool dead = man->IsDammageDestroyed();
+        const bool inHeat = q >= kBurnGateHiKwM2;
+        const char* why = nullptr;
+        if (dead && !pb.deadLogged)
+            why = "dead";
+        else if (st.clothCaught)
+            why = "cloth";
+        else if (st.painNow)
+            why = "pain";
+        else if (pb.l.damage >= pb.loggedDamage + 0.05f)
+            why = "damage";
+        else if (inHeat != pb.inHeat)
+            why = inHeat ? "enter" : "leave";
+        else if (inHeat && (++pb.steps % 2) == 0)
+            why = "step";
+        pb.inHeat = inHeat;
+        if (!why)
+            continue;
+        if (dead)
+            pb.deadLogged = true;
+        pb.loggedDamage = pb.l.damage;
+        _burnLogs++;
+        LOG_INFO(Script,
+                 "UDFIRE;event=burn;why={};id={};x={:.1f};z={:.1f};q={:.1f};gas={:.0f};bare={:.0f};cov={:.0f};"
+                 "t2={:.1f};t3={:.1f};fed={:.2f};cloth={};burn={:.3f};delta={:.3f};dmg={:.3f};was={:.3f};dead={};"
+                 "top={:x}/{:.1f};local=1;clock={:.1f}",
+                 why, (const char*)man->GetDebugName(), pos.X(), pos.Z(), q, gasC, pb.l.bare, pb.l.covered, pb.l.tbsa2,
+                 pb.l.tbsa3, pb.l.airFed, pb.l.clothLit ? 1 : 0, pb.l.damage, st.delta, man->GetTotalDammage(), before,
+                 dead ? 1 : 0, pb.top, pb.topKw, _clock);
+    }
+    for (auto it = _people.begin(); it != _people.end();)
+        it = it->second.stamp != _burnStamp ? _people.erase(it) : std::next(it);
+    const double ms = MsSince(t0);
+    _peopleMsSum += ms;
+    _peopleMsMax = std::max(_peopleMsMax, ms);
+    if (_clock - _peopleCostAt >= 10.0)
+    {
+        _peopleCostAt = _clock;
+        LOG_INFO(Script,
+                 "UDFIRE;event=peoplecost;steps={};hotms={:.4f};hotmsmax={:.3f};peoplems={:.4f};peoplemsmax={:.3f};"
+                 "cells={}x{};hot={};ledgers={};sampled={};logs={};fled={};rejoined={};clock={:.1f}",
+                 _hotSteps, _hotSteps ? _hotMsSum / _hotSteps : 0.0, _hotMsMax,
+                 _hotSteps ? _peopleMsSum / _hotSteps : 0.0, _peopleMsMax, _hot.Width(), _hot.Height(), _hot.HotCells(),
+                 _people.size(), _peopleSampled, _burnLogs, _burnFled, _burnRejoined, _clock);
+        _hotMsSum = _hotMsMax = _peopleMsSum = _peopleMsMax = 0.0;
+        _hotSteps = _peopleSampled = 0;
+    }
+}
+
+void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float windZ)
+{
+    if (_hot.Empty() || unit->GetVehicleIn())
+        return;
+    // a man ordered to stop (doStop) stands where he was put
+    if (AISubgroup* sub = unit->GetSubgroup())
+        if (const Command* cmd = sub->GetCommand())
+            if (cmd->_message == Command::Stop)
+                return;
+    const Vector3 pos = man->Position();
+    const HotClass cls = _hot.ClassAt(pos.X(), pos.Z());
+    const float eta = _hot.EtaAt(pos.X(), pos.Z());
+    if (flux < kHotCautionKwM2 && cls < HotClass::Danger && eta > kHeatFleeEtaSec)
+        return;
+    // his formation on its way out (a move this gave it in the last
+    // kHeatGroupMoveSec): he goes with it, unless the flame's ring reaches
+    // him (then he steps out alone); it is not sent again meanwhile (a move
+    // given again and again never starts)
+    AIGroup* grp = unit->GetGroup();
+    AISubgroup* main = grp ? grp->MainSubgroup() : nullptr;
+    const bool inMain = main && unit->GetSubgroup() == main && main->Leader();
+    bool groupBusy = false;
+    {
+        const auto git = _groupFledUntil.find(grp);
+        groupBusy = inMain && git != _groupFledUntil.end() && git->second > _clock;
+        if (groupBusy && cls < HotClass::Danger && flux < kHotDangerKwM2)
+            return;
+    }
+    // on his way to a refuge still good: let him go on
+    auto fit = _fireFled.find(man);
+    if (fit != _fireFled.end() && fit->second.man.GetLink() == man)
+    {
+        const FledMan& f = fit->second;
+        const float dx = f.tx - pos.X(), dz = f.tz - pos.Z();
+        const float left = std::sqrt(dx * dx + dz * dz);
+        if (left > 4.0f && _hot.ClassAt(f.tx, f.tz) == HotClass::Cool &&
+            _hot.EtaAt(f.tx, f.tz) > left / kHeatRunMps + kRefugeMarginSec)
+            return;
+    }
+    // the refuge also out of the field's heat (it sums what the mask's rings
+    // take one by one)
+    const HeatField& field = _heatShadow.Field();
+    const HotFlux look = [&field](float x, float z)
+    {
+        const float gy = GLandscape ? GLandscape->SurfaceY(x, z) : 0.0f;
+        HeatReceiver rc;
+        rc.x = x;
+        rc.z = z;
+        rc.y = gy + 0.95f;
+        rc.bottomM = gy + 0.1f;
+        rc.topM = gy + 1.8f;
+        rc.sizeM = 0.25f;
+        const HeatSample hs = field.Sample(rc);
+        return (hs.qContact > 0.0f ? std::max(hs.qContact, hs.qRad) : hs.qRad) + hs.qConv;
+    };
+    const HotRefuge r = FindRefuge(_hot, pos.X(), pos.Z(), windX, windZ, kHeatRefugeMaxM, kHeatRunMps, look);
+    Vector3 tgt;
+    if (r.found)
+        tgt = Vector3(r.x, 0.0f, r.z);
+    else
+    {
+        // walled in: through the flame into the burnt ground upwind (the
+        // guidance's "into the black"), 30 m
+        const float wl = std::sqrt(windX * windX + windZ * windZ);
+        const float ux = wl > 0.5f ? -windX / wl : 1.0f, uz = wl > 0.5f ? -windZ / wl : 0.0f;
+        tgt = Vector3(pos.X() + 30.0f * ux, 0.0f, pos.Z() + 30.0f * uz);
+    }
+    // A man in his formation whose group is not on a move of its own (it
+    // waits, holds, or its move is done): the whole formation moves out, its
+    // leader placed so he would stand where the man's refuge put him (or on
+    // the refuge itself when that place is not cool): a man sent out alone
+    // goes back to his place in the formation, into the heat again. A group
+    // on a move keeps its order; its men step out alone and rejoin.
+    const Command* mc = main ? main->GetCommand() : nullptr;
+    const auto own = _groupFledCmd.find(grp);
+    const bool groupMove =
+        inMain && !groupBusy &&
+        (!mc || mc->_message != Command::Move || (own != _groupFledCmd.end() && own->second == mc->_id));
+    if (groupMove)
+    {
+        const Vector3 lp = main->Leader()->Position();
+        const float cx = tgt.X() + lp.X() - pos.X(), cz = tgt.Z() + lp.Z() - pos.Z();
+        if (r.found && _hot.ClassAt(cx, cz) == HotClass::Cool && _hot.EtaAt(cx, cz) > kHeatFleeEtaSec &&
+            look(cx, cz) < kRefugeFluxKwM2)
+            tgt = Vector3(cx, 0.0f, cz);
+        if (GLandscape)
+            tgt[1] = GLandscape->SurfaceY(tgt.X(), tgt.Z());
+        grp->Move(main, tgt, Command::Undefined);
+        main->SetSpeedMode(SpeedFull);
+        _groupFledUntil[grp] = _clock + kHeatGroupMoveSec;
+        // its move (a later one of the group's own is its order: kept)
+        const Command* nc = main->GetCommand();
+        _groupFledCmd[grp] = nc && nc->_message == Command::Move ? nc->_id : -1;
+    }
+    else
+    {
+        IssueSoloMove(grp, unit, tgt);
+        FledMan f;
+        f.man = man;
+        f.at = _clock;
+        f.tx = tgt.X();
+        f.tz = tgt.Z();
+        _fireFled[man] = f;
+    }
+    _fleeUntil[man] = static_cast<float>(_clock) + 5.0f;
+    _stats.fled++;
+    _burnFled++;
+    LOG_INFO(Script,
+             "UDFIRE;event=heatflee;id={};x={:.1f};z={:.1f};q={:.1f};cls={};eta={:.0f};tx={:.1f};tz={:.1f};dist={:.0f};"
+             "danger={};found={};leader={};group={};clock={:.1f}",
+             (const char*)man->GetDebugName(), pos.X(), pos.Z(), flux, static_cast<int>(cls),
+             eta >= kHotNoEta ? -1.0f : eta, tgt.X(), tgt.Z(), r.distM, r.dangerCells, r.found ? 1 : 0,
+             grp && grp->Leader() == unit ? 1 : 0, groupMove ? 1 : 0, _clock);
+}
+
+void FireWorld::HeatRejoin()
+{
+    for (auto it = _fireFled.begin(); it != _fireFled.end();)
+    {
+        Object* o = it->second.man.GetLink();
+        Man* man = o ? dyn_cast<Man>(o) : nullptr;
+        AIUnit* unit = man && !man->IsDammageDestroyed() ? man->Brain() : nullptr;
+        AIGroup* grp = unit ? unit->GetGroup() : nullptr;
+        AISubgroup* main = grp ? grp->MainSubgroup() : nullptr;
+        if (!main || unit->IsPlayer() || !man->IsLocal())
+        {
+            it = _fireFled.erase(it);
+            continue;
+        }
+        // a leader goes on with his group's orders; a man back in it is done
+        if (grp->Leader() == unit || unit->GetSubgroup() == main)
+        {
+            it = _fireFled.erase(it);
+            continue;
+        }
+        const Vector3 p = man->Position();
+        AIUnit* lead = main->Leader();
+        const auto cool = [this](Vector3Par q)
+        { return _hot.ClassAt(q.X(), q.Z()) == HotClass::Cool && _hot.EtaAt(q.X(), q.Z()) > kHeatFleeEtaSec; };
+        if (_clock - it->second.at < kHeatRejoinSec || !lead || !cool(p) || !cool(lead->Position()))
+        {
+            ++it;
+            continue;
+        }
+        Command cmd;
+        cmd._message = Command::Join;
+        cmd._destination = VZero;
+        cmd._discretion = Command::Undefined;
+        cmd._context = Command::CtxMission;
+        cmd._joinToSubgroup = main;
+        cmd._id = grp->GetNextCmdId();
+        PackedBoolArray one;
+        one.Set(unit->ID() - 1, true);
+        grp->IssueCommand(cmd, one);
+        _burnRejoined++;
+        LOG_INFO(Script, "UDFIRE;event=heatrejoin;id={};x={:.1f};z={:.1f};after={:.0f};clock={:.1f}",
+                 (const char*)man->GetDebugName(), p.X(), p.Z(), _clock - it->second.at, _clock);
+        it = _fireFled.erase(it);
+    }
+}
+
+void FireWorld::HeatOverlayDraw()
+{
+    // (debug) a sphere a patch and a probe: blue under kOverlayYellowKwM2,
+    // yellow to kOverlayRedKwM2, red over
+    if (!GLOB_SCENE || !GLandscape || !_heat)
+        return;
+    LODShapeWithShadow* sphere = GLOB_SCENE->Preloaded(SphereModel);
+    if (!sphere)
+        return;
+    auto put = [&](const HeatOverlayPoint& p)
+    {
+        const Color col = p.q > kOverlayRedKwM2       ? Color(1.0f, 0.1f, 0.05f)
+                          : p.q >= kOverlayYellowKwM2 ? Color(1.0f, 0.9f, 0.1f)
+                                                      : Color(0.15f, 0.35f, 1.0f);
+        GLOB_SCENE->DrawDiagModel(Vector3(p.x, p.y, p.z), sphere, p.sizeM, PackedColor(col));
+    };
+    for (const HeatOverlayPoint& p : _heatPts)
+        put(p);
+    for (const HeatOverlayPoint& p : _heatGround)
+        put(p);
 }
 
 // --- script commands -------------------------------------------------------
@@ -8043,10 +11865,33 @@ GameValue FireSpreadIgnite(const GameState* state, GameValuePar oper1)
     return GameValue(static_cast<float>(n));
 }
 
+// (ex, a test aid) fireSpreadBlast [x, z, kg, shaped, incendiary]: a
+// detonation of kg TNT (default 0.83, a mortar round's) on the ground at (x, z),
+// shaped (1) or not (0, the default), an incendiary (1) or not: what it lights
+// (NotifyBlastAt; no damage, no sound, no flash). The points it lit (0 none, or
+// the fire is off).
+GameValue FireSpreadBlast(const GameState* state, GameValuePar oper1)
+{
+    float x = 0.0f, z = 0.0f;
+    if (!GLandscape || !ReadXZ(oper1, x, z, nullptr))
+        return GameValue(0.0f);
+    const GameArrayType& a = oper1;
+    auto num = [&](int i, float def)
+    { return a.Size() > i && a[i].GetType() == GameScalar ? static_cast<float>(a[i]) : def; };
+    const int before = FireWorld::Get().PendingIgnitions();
+    NotifyBlastAt(Vector3(x, GLandscape->SurfaceY(x, z), z), std::max(num(2, 0.83f), 0.0f), num(3, 0.0f) > 0.5f,
+                  num(4, 0.0f) > 0.5f);
+    return GameValue(static_cast<float>(FireWorld::Get().PendingIgnitions() - before));
+}
+
 // fireSpreadSet [name, value]: "m1h" (fine fuel moisture, fraction), "mlive",
 // "wind" ([x, z] m/s: a 10 m wind instead of the weather's; [] gives it
 // back), "flames" and "smoke" (puffs a second), "buildup" (per minute),
-// "wander" (the wind's swing, deg).
+// "wander" (the wind's swing, deg), "heat" (true or false: the physics
+// plan's master switch, Params::heat); (dynamic moisture) "moisture"
+// ("model" or "fixed"; "m1h" and "mlive" pin "fixed"), "day" ("auto",
+// "typical", "worst", "damp": a test override), "mclasses" (1 or 0), and the
+// test aid "steps" (grid steps a frame at most).
 GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
 {
     if (oper1.GetType() != GameArray)
@@ -8066,6 +11911,75 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
             w.SetWindOverride(false, 0.0f, 0.0f);
         return GameValue(true);
     }
+    if (!strcmpi(name, "heat"))
+    {
+        // The physics plan's master switch (Params::heat; true or 1 on,
+        // false or 0 off; POSEIDON_XP_FIRESPREAD_HEAT), default off
+        bool on = false;
+        if (a[1].GetType() == GameBool)
+            on = static_cast<GameBoolType>(a[1]);
+        else if (a[1].GetType() == GameScalar)
+            on = static_cast<float>(a[1]) > 0.5f;
+        else
+            return GameValue(false);
+        w.SetHeat(on);
+        LOG_INFO(Script, "UDFIRE;event=heat;on={}", on ? 1 : 0);
+        return GameValue(true);
+    }
+    if (!strcmpi(name, "moisture") || !strcmpi(name, "day"))
+    {
+        // (dynamic moisture) ["moisture", "model" | "fixed"]: the field (with
+        // the heat switch on) or the fixed moisture; ["day", "auto" |
+        // "typical" | "worst" | "damp"]: a test override of the day the
+        // weather gives (auto: from the weather)
+        if (a[1].GetType() != GameString)
+            return GameValue(false);
+        const RString v = a[1];
+        if (!strcmpi(name, "moisture"))
+        {
+            if (!strcmpi(v, "fixed"))
+                w.PinMoisture(true);
+            else if (!strcmpi(v, "model"))
+                w.PinMoisture(false);
+            else
+                return GameValue(false);
+        }
+        else
+        {
+            int d = -2;
+            if (!strcmpi(v, "auto"))
+                d = -1;
+            else if (!strcmpi(v, "typical"))
+                d = static_cast<int>(FireDay::Typical);
+            else if (!strcmpi(v, "worst"))
+                d = static_cast<int>(FireDay::Worst);
+            else if (!strcmpi(v, "damp"))
+                d = static_cast<int>(FireDay::Damp);
+            if (d < -1)
+                return GameValue(false);
+            w.Driver().SetDayOverride(d);
+        }
+        LOG_INFO(Script, "UDFIRE;event=moistureset;name={};value={};model={}", static_cast<const char*>(name),
+                 static_cast<const char*>(v), w.MoistureModel() ? 1 : 0);
+        return GameValue(true);
+    }
+    if (!strcmpi(name, "heatOverlay"))
+    {
+        // (physics plan, Phase 0 step 4) the debug heat overlay: true or 1
+        // on (its ground probes ahead of the camera), [x, z] on round there,
+        // false or 0 off
+        float x = 0.0f, z = 0.0f;
+        if (a[1].GetType() == GameBool)
+            w.SetHeatOverlay(static_cast<GameBoolType>(a[1]));
+        else if (a[1].GetType() == GameScalar)
+            w.SetHeatOverlay(static_cast<float>(a[1]) > 0.5f);
+        else if (ReadXZ(a[1], x, z, nullptr))
+            w.SetHeatOverlay(true, true, x, z);
+        else
+            return GameValue(false);
+        LOG_INFO(Script, "UDFIRE;event=heatoverlay;on={};x={:.1f};z={:.1f}", w.HeatOverlayOn() ? 1 : 0, x, z);
+        return GameValue(true);
+    }
     if (a[1].GetType() != GameScalar)
         return GameValue(false);
     const float v = a[1];
@@ -8075,9 +11989,53 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
         m.m1h = v;
         m.m10h = v + 0.01f;
         m.m100h = v + 0.02f;
+        w.PinMoisture(true); // (dynamic moisture) a set moisture is a fixed one
     }
     else if (!strcmpi(name, "mlive"))
+    {
         m.mLive = v;
+        w.PinMoisture(true);
+    }
+    else if (!strcmpi(name, "mclasses"))
+    {
+        // (dynamic moisture) 1: the 153 aspect, slope, shade and topography
+        // classes (the default); 0: one class for the whole map
+        w.Driver().SetPerClass(v > 0.5f);
+        LOG_INFO(Script, "UDFIRE;event=moistureset;name=mclasses;value={}", v > 0.5f ? 1 : 0);
+        return GameValue(true);
+    }
+    else if (!strcmpi(name, "steps"))
+    {
+        // (TEST AID, stats runs only) the most grid steps one frame runs
+        // (Params::maxStepsPerTick, 2 by default), so a run at a high setAccTime
+        // keeps the fire's whole time
+        w.Grid()->SetMaxStepsPerTick(static_cast<int>(v));
+        LOG_INFO(Script, "UDFIRE;event=steps;max={}", static_cast<int>(v));
+        return GameValue(true);
+    }
+    else if (!strcmpi(name, "holdrate"))
+    {
+        // (TEST AID, p14 game takes) the holdovers' relight hazard times v
+        w.Grid()->SetHoldoverRelightK(v);
+        LOG_INFO(Script, "UDFIRE;event=holdrate;k={:.2f}", v);
+        return GameValue(true);
+    }
+    else if (!strcmpi(name, "holdover"))
+    {
+        // (TEST AID, p14 before and after takes) smoulder holdovers on (the
+        // default with heat on) or off, FireSpread.hpp Params::holdovers
+        w.Grid()->SetHoldovers(v > 0.5f);
+        LOG_INFO(Script, "UDFIRE;event=holdoverset;on={}", v > 0.5f ? 1 : 0);
+        return GameValue(true);
+    }
+    else if (!strcmpi(name, "dormretry"))
+    {
+        // (TEST AID, p6b timing runs) how often a dormant edge retries (s;
+        // 0: every step, as p6), FireSpread.hpp kDormantRetrySec
+        w.Grid()->SetDormantRetrySec(v);
+        LOG_INFO(Script, "UDFIRE;event=dormretry;sec={:.2f}", v);
+        return GameValue(true);
+    }
     else if (!strcmpi(name, "flames"))
         w.SetBudgets(v, EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", 16.0f));
     else if (!strcmpi(name, "smoke"))
@@ -8093,6 +12051,13 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
         // (buildings builder) a test aid: the object fires' clocks this many
         // times faster (1 real time; POSEIDON_XP_FIRESPREAD_OBJTIME)
         w.SetObjTime(v);
+        return GameValue(true);
+    }
+    else if (!strcmpi(name, "tankcatch"))
+    {
+        // (step 13) a test aid: with the heat physics on, a tank a blast's
+        // fragments holed catches at once (1), or by its roll (0, the default)
+        w.SetTankCatch(v > 0.5f);
         return GameValue(true);
     }
     else if (!strcmpi(name, "plantmax"))
@@ -8201,9 +12166,13 @@ GameValue FireSpreadClear(const GameState* state)
 // canopy, 1000 more when a conifer (the kind that torches) stands there (debug).
 GameValue FireSpreadFuel(const GameState* state, GameValuePar oper1)
 {
-    float x = 0.0f, z = 0.0f;
-    if (!ReadXZ(oper1, x, z, nullptr))
+    float x = 0.0f, z = 0.0f, logIt = 0.0f;
+    if (!ReadXZ(oper1, x, z, &logIt))
         return GameValue(-1.0f);
+    // (physics step 7, debug) [x, z, 1]: the fuel there in both modes logged
+    // (UDFIRE;event=fuelprobe)
+    if (logIt > 0.5f)
+        FireWorld::Get().LogFuelProbe(x, z);
     const Fuel f = FireWorld::Get().FuelProbe(x, z);
     return GameValue(static_cast<float>(f.model + (f.canopy ? 100 : 0) +
                                         (f.canopy && f.conifer && f.treeHeightM > 0.0f ? 1000 : 0)));
@@ -8234,8 +12203,33 @@ GameValue FireSpreadCell(const GameState* state, GameValuePar oper1)
     FireGrid* g = FireWorld::Get().Grid();
     BurningView v;
     CellState st = CellState::Unknown;
-    if (!g || !ReadXZ(oper1, x, z, nullptr) || !g->ViewAt(x, z, v, &st))
+    float detail = 0.0f;
+    if (!g || !ReadXZ(oper1, x, z, &detail) || !g->ViewAt(x, z, v, &st))
         return GameValue("state=none");
+    // [x, z, 1] (debug): the model's own cell (its head cache, loss, cover,
+    // moisture class, clocks and anchor)
+    if (detail > 0.5f)
+    {
+        const float cm = g->GetParams().cellM;
+        const Cell* c = g->CellAtIndex(static_cast<std::int32_t>(std::floor(x / cm)),
+                                       static_cast<std::int32_t>(std::floor(z / cm)));
+        if (c)
+        {
+            char d[640];
+            std::snprintf(d, sizeof(d),
+                          "state=%d;model=%d;mcls=%d;m1h=%.3f;cover=%.2f;hRate=%.4f;hBack=%.4f;hLoss=%.4f;hLB=%.2f;"
+                          "hDir=%.2f,%.2f;fuelK=%.2f;ign=%.2f;entry=%.2f;centre=%.2f;age0=%.1f;cross=%.2f;rate=%.4f;"
+                          "flameSec=%.1f;I=%.1f;dorm=%.2f;wake=%.2f;refused=%d;road=%.2f;anc=%.2f,%.2f,%.2f,%.2f,%.1f;"
+                          "t=%.2f",
+                          static_cast<int>(c->state), static_cast<int>(c->model), static_cast<int>(c->mclass),
+                          g->MoistureOf(*c).m1h, c->cover, c->hRate, c->hBack, c->hLoss, c->hLB, c->hDirX, c->hDirZ,
+                          c->fuelK, c->igniteTime, c->entryTime, c->centreTime, c->fireAge0, c->crossSec, c->rateMps,
+                          c->flameSec, c->intensityKwM, c->dormantSince, c->wakeT, static_cast<int>(c->refusedDirs),
+                          c->roadHalfM, c->anchor.cx, c->anchor.cz, c->anchor.halfM, c->anchor.t, c->anchor.age,
+                          g->GetStats().simTime);
+            return GameValue(RString(d));
+        }
+    }
     char buf[256];
     std::snprintf(
         buf, sizeof(buf),
@@ -8317,10 +12311,14 @@ GameValue FireSpreadPlants(const GameState* state, GameValuePar oper1)
 // (fire-objects, a test aid) fireSpreadWreck [x, z, class, dirDeg, fuel,
 // ammo, ballR, firstJetSec]: a wreck's fire with no vehicle at (x, z)
 // ("car", "truck", "tanker" or "armour"; facing dirDeg; its fuel burning (1,
-// the default) or not (0); armour with ammunition (1) or not; its fireball's
+// the default) or not (0); armour with ammunition (1) or not (with the blast
+// realism: 1 a tank's gun propellant and machine guns, 2 small arms alone, an
+// M113's, 3 an ammunition load, a truck's); its fireball's
 // radius (m; -1 its class's own, the default; 0 none); armour's first
 // propellant jet moved to firstJetSec, a filming aid (-1, the default: its
-// own schedule)). Its id (0: the fire is off).
+// own schedule); (step 13, heat on) a tanker's breach, holeMm: its effective
+// fragment hole (mm; 0, the default: drawn, 1 to 2.5 h) or -1 ripped open).
+// Its id (0: the fire is off).
 GameValue FireSpreadWreck(const GameState* state, GameValuePar oper1)
 {
     float x = 0.0f, z = 0.0f;
@@ -8341,9 +12339,11 @@ GameValue FireSpreadWreck(const GameState* state, GameValuePar oper1)
     auto num = [&](int i, float def)
     { return a.Size() > i && a[i].GetType() == GameScalar ? static_cast<float>(a[i]) : def; };
     const float dir = num(3, 0.0f) * 0.01745329f;
-    const bool fuel = num(4, 1.0f) > 0.5f, ammo = num(5, 0.0f) > 0.5f;
-    const float ballR = num(6, -1.0f), firstJet = num(7, -1.0f);
-    return GameValue(static_cast<float>(FireWorld::Get().AddTestWreck(x, z, cls, dir, fuel, ammo, ballR, firstJet)));
+    const bool fuel = num(4, 1.0f) > 0.5f;
+    const int ammo = static_cast<int>(std::floor(num(5, 0.0f) + 0.5f));
+    const float ballR = num(6, -1.0f), firstJet = num(7, -1.0f), holeMm = num(8, 0.0f);
+    return GameValue(
+        static_cast<float>(FireWorld::Get().AddTestWreck(x, z, cls, dir, fuel, ammo, ballR, firstJet, holeMm)));
 }
 
 // fireSpreadWrecks: the burning wrecks, ';' between them (WrecksLine).
@@ -8352,13 +12352,20 @@ GameValue FireSpreadWrecks(const GameState* state)
     return GameValue(RString(FireWorld::Get().WrecksLine().c_str()));
 }
 
-// fireSpreadState [x, z]: "none", "unburnt", "burning" or "burnt".
+// fireSpreadState [x, z]: "none", "unburnt", "burning" or "burnt". (p6b,
+// a measuring aid) [x, z, "drawn"]: "drawn" where the drawn burn has reached
+// the point (FireGrid::DrawnAgeAt, the sub-cell front), else "none".
 GameValue FireSpreadState(const GameState* state, GameValuePar oper1)
 {
     float x = 0.0f, z = 0.0f;
     FireGrid* g = FireWorld::Get().Grid();
     if (!g || !ReadXZ(oper1, x, z, nullptr))
         return GameValue("none");
+    {
+        const GameArrayType& a = oper1;
+        if (a.Size() >= 3 && a[2].GetType() == GameString && !strcmpi(RString(a[2]), "drawn"))
+            return GameValue(g->DrawnAgeAt(x, z) >= 0.0f ? "drawn" : "none");
+    }
     switch (g->StateAt(x, z))
     {
         case CellState::Unburnt:
@@ -8372,6 +12379,28 @@ GameValue FireSpreadState(const GameState* state, GameValuePar oper1)
     }
 }
 } // namespace
+
+// ---- (physics plan, Phase 0) the receptors' shadow-mode line (FireSpreadWorld.hpp) ----
+std::string ReceptorEventLine(const ReceptorEvent& e)
+{
+    char buf[256];
+    std::snprintf(buf, sizeof(buf),
+                  "UDFIRE;event=receptor;kind=%s;id=%d;patch=%d;x=%.1f;z=%.1f;q=%.2f;ftp=%.1f;ign=%.1f;pass=%.1f;"
+                  "simt=%.1f",
+                  e.kind ? e.kind : "none", e.id, e.patch, e.x, e.z, e.fluxKwM2, e.ftp, e.igniteSec, e.passSec,
+                  e.simTime);
+    std::string line = buf;
+    if (e.what)
+    {
+        line += ";ev=";
+        line += e.what;
+        line += ";route=";
+        line += e.route ? e.route : "-";
+        line += ";side=";
+        line += e.side ? e.side : "-";
+    }
+    return line;
+}
 
 // ---- Buildings (buildings builder): the pure laws (FireSpreadWorld.hpp) ----
 BuildingKind BuildingKindOf(int mapType, const char* lowerName)
@@ -8705,6 +12734,80 @@ float BuildingWindowFlameM(const BuildingTimeline& tl, float windowShare, float 
     if (t > tl.floorSec)
         L *= 1.0f - 0.8f * Ss(tl.floorSec, tl.floorSec + 0.5f * (tl.downSec - tl.floorSec), t);
     return L;
+}
+
+RoomFire RoomFireAt(const BuildingTimeline& tl, float roomShare, bool first, bool upper, float t)
+{
+    RoomFire r;
+    const bool rooms =
+        tl.kind == BuildingKind::StoneHouse || tl.kind == BuildingKind::Masonry || tl.kind == BuildingKind::Church;
+    if (!rooms || t < 0.0f || tl.downSec <= 0.0f || t >= tl.downSec)
+        return r;
+    const float share = std::clamp(roomShare, 0.0f, 1.0f);
+    const float s = !tl.roofFirst ? tl.flashSec + share * (tl.spreadSec - tl.flashSec)
+                                  : tl.collapseSec + share * std::max(tl.spreadSec - tl.collapseSec, 60.0f);
+    float grow = 0.0f, layer = 0.0f;
+    if (tl.roofFirst)
+    {
+        // the attic burns first: the rooms below fill with smoke from it
+        grow = 0.28f * Ss(s - kRoomCatchSec, s - 20.0f, t);
+        layer = 0.6f * Ss(tl.flashSec, tl.collapseSec, t);
+    }
+    else if (first)
+    {
+        grow = 0.04f + 0.26f * Ss(0.0f, s, t);
+        layer = 0.55f * Ss(0.1f * s, 0.6f * s, t) + 0.45f * Ss(s - kRoomPreSec, s - 15.0f, t);
+    }
+    else
+    {
+        grow = 0.28f * Ss(s - kRoomCatchSec, s - 20.0f, t);
+        layer = 0.5f * Ss(0.4f * tl.flashSec, tl.flashSec, t) + 0.5f * Ss(s - kRoomPreSec, s - 15.0f, t);
+    }
+    // flashover: the glass out, flame within seconds, full in half a minute
+    const float flash = Ss(s - 10.0f, s + kRoomFlashSec, t);
+    r.fire = grow + (1.0f - grow) * flash;
+    r.layer = layer + (kRoomFlashLayer - layer) * flash;
+    if (t >= tl.collapseSec)
+    {
+        const float open = Ss(tl.collapseSec, tl.collapseSec + kRoomRoofOpenSec, t);
+        r.layer *= 1.0f - open;
+        r.fire *= 1.0f - (upper ? 0.4f : 0.2f) * open;
+    }
+    if (t >= tl.floorSec)
+        r.fire *= upper ? 1.0f - Ss(tl.floorSec, tl.floorSec + kRoomUpperOutSec, t)
+                        : 1.0f - Ss(tl.floorSec, tl.floorSec + 0.5f * (tl.downSec - tl.floorSec), t);
+    r.fire = std::clamp(r.fire, 0.0f, 1.0f);
+    r.layer = std::clamp(r.layer, 0.0f, 1.0f);
+    return r;
+}
+
+float RoomRubbleAt(const BuildingTimeline& tl, float t)
+{
+    if (t < tl.floorSec || tl.downSec <= 0.0f)
+        return 0.0f;
+    return std::clamp(BuildingPhaseAt(tl, t).glow, 0.0f, 1.0f);
+}
+
+float RoomWindowFlameM(const BuildingTimeline& tl, float roomShare, float t)
+{
+    float L = BuildingWindowFlameM(tl, roomShare, t);
+    if (t > tl.collapseSec)
+        L *= 1.0f - Ss(tl.collapseSec, tl.collapseSec + kRoomRoofOpenSec, t);
+    return L;
+}
+
+float RoomOpeningNits(const RoomFire& r, float rubble, bool upper)
+{
+    // growing (fire to 0.3) behind its smoke; flashed over (0.3 to 1); with
+    // the roof open (no layer, still burning) the ground floor's flames over
+    // the whole opening; the rubble low in a ground floor opening
+    const float grow = kRoomGrowNits * std::clamp(r.fire / 0.3f, 0.0f, 1.0f) * (1.0f - 0.6f * r.layer);
+    const float full = std::clamp((r.fire - 0.3f) / 0.7f, 0.0f, 1.0f);
+    const float lit = r.layer > 0.05f ? kRoomFlashNits : kRoomOpenNits;
+    float nits = grow + (lit - grow) * full * full;
+    if (!upper)
+        nits = std::max(nits, kRoomRubbleNits * std::clamp(rubble, 0.0f, 1.0f) * 0.3f);
+    return nits;
 }
 
 bool GetBurnMap(BurnMapView& out)
@@ -9550,7 +13653,10 @@ void EndVegetationDraw(bool previous)
     }
 }
 
-float WreckGlowTestScale() { return s_wreckGlowScale; }
+float WreckGlowTestScale()
+{
+    return s_wreckGlowScale;
+}
 bool KeepWorldPassSetup()
 {
     return Enabled() && s_keepPass;
@@ -9609,11 +13715,1954 @@ bool TreeLeavesGone(const Object* obj)
     return std::max(at(p.X(), p.Z()), kRing * ring) > kGone;
 }
 
+// ---- (physics step 15) the fire's saved state (FireSave.hpp) ----
+// The image: the header, then one block each for the world's own state, the
+// grid, the moisture, the receptors (HeatShadow: the compartments, the
+// vehicles' parts, the plants' ledgers), the buildings, the plants' fires
+// and the plant table, the wrecks and the tanks, the parked vehicles, the
+// people's burns, the burnt cells' afterglow and the smoke. Objects go by
+// their landscape id (Object::ID: a building's is the island's, a vehicle's
+// the one World::Serialize gave it for this save; FindObject at the load's
+// second pass). A load that refuses the grid's block loads no fire at all.
+namespace
+{
+constexpr std::uint32_t kTagWorld = FireTag('F', 'W', 'L', 'D'), kTagGrid = FireTag('G', 'R', 'I', 'D'),
+                        kTagMoist = FireTag('M', 'O', 'I', 'S'), kTagHeat = FireTag('H', 'S', 'H', 'D'),
+                        kTagBuildings = FireTag('B', 'L', 'D', 'G'), kTagPlants = FireTag('P', 'L', 'N', 'T'),
+                        kTagWrecks = FireTag('W', 'R', 'C', 'K'), kTagVehicles = FireTag('V', 'E', 'H', 'I'),
+                        kTagPeople = FireTag('P', 'E', 'O', 'P'), kTagAfter = FireTag('A', 'F', 'T', 'B'),
+                        kTagSmoke = FireTag('S', 'M', 'O', 'K');
+constexpr std::uint32_t kWorldBlockVersion = 1, kBuildingsVersion = 1, kPlantsVersion = 1, kWrecksVersion = 1,
+                        kVehiclesVersion = 1, kPeopleVersion = 1, kAfterVersion = 1, kSmokeVersion = 1;
+constexpr std::uint32_t kNoObject = 0xffffffffu;
+
+std::uint32_t SaveIdOf(const Object* o)
+{
+    return o ? static_cast<std::uint32_t>(o->ID()) : kNoObject;
+}
+Object* ObjectOfSaveId(std::uint32_t id)
+{
+    return id == kNoObject || !GLandscape ? nullptr : GLandscape->FindObject(static_cast<int>(id));
+}
+// The world's vehicles by address (their save ids): a key the fire holds as
+// a bare pointer is saved only if it is still one of them.
+std::unordered_map<const void*, std::uint32_t> LiveVehicleIds()
+{
+    std::unordered_map<const void*, std::uint32_t> out;
+    if (!GLOB_WORLD)
+        return out;
+    for (int i = 0; i < GLOB_WORLD->NVehicles(); ++i)
+    {
+        Entity* e = GLOB_WORLD->GetVehicle(i);
+        if (!e)
+            continue;
+        out.emplace(static_cast<const void*>(e), SaveIdOf(e));
+        out.emplace(static_cast<const void*>(static_cast<const Object*>(e)), SaveIdOf(e));
+        if (Man* m = dyn_cast<Man>(e))
+            out.emplace(static_cast<const void*>(m), SaveIdOf(e));
+    }
+    return out;
+}
+void PutPlant(SaveWriter& w, const Plant& p)
+{
+    w.F32(p.x);
+    w.F32(p.z);
+    w.F32(p.y);
+    w.F32(p.h);
+    w.F32(p.r);
+    w.U8(static_cast<std::uint8_t>(p.cls));
+    w.Str(p.name);
+}
+void GetPlant(SaveReader& r, Plant& p)
+{
+    p.x = r.F32();
+    p.z = r.F32();
+    p.y = r.F32();
+    p.h = r.F32();
+    p.r = r.F32();
+    p.cls = static_cast<PlantClass>(r.U8());
+    r.Str(p.name);
+}
+template <class K, class V>
+std::vector<std::pair<K, V>> SortedPairs(const std::unordered_map<K, V>& m)
+{
+    std::vector<std::pair<K, V>> v(m.begin(), m.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return v;
+}
+template <class K>
+std::vector<K> SortedKeys(const std::unordered_set<K>& s)
+{
+    std::vector<K> v(s.begin(), s.end());
+    std::sort(v.begin(), v.end());
+    return v;
+}
+} // namespace
+
+bool FireWorld::HasSaveState() const
+{
+    if (!_grid)
+        return false;
+    const firespread::Stats& s = _grid->GetStats();
+    return s.ignitions > 0 || s.known > 0 || !_wrecks.empty() || !_wreckLooks.empty() || !_heatVeh.empty() ||
+           !_objPending.empty() || _grid->Ticking();
+}
+
+void FireWorld::SaveImage(SaveWriter& w)
+{
+    static_assert(std::is_trivially_copyable_v<BuildingTimeline> && std::is_trivially_copyable_v<PlantLook> &&
+                      std::is_trivially_copyable_v<WreckTimeline> && std::is_trivially_copyable_v<TankerSpill> &&
+                      std::is_trivially_copyable_v<WreckFuel> && std::is_trivially_copyable_v<ObjRand> &&
+                      std::is_trivially_copyable_v<BurningView> && std::is_trivially_copyable_v<BurnLedger> &&
+                      std::is_trivially_copyable_v<ObjectPending> && std::is_trivially_copyable_v<Moisture>,
+                  "the fire's records save as bytes");
+    // a heat step in parts ends first (any split gives the same result)
+    if (_heatPhase)
+        HeatShadowWork(Clock::now(), 1e30);
+    w.U32(kFireSaveMagic);
+    w.U32(kFireSaveFormat);
+    const auto live = LiveVehicleIds();
+    {
+        const std::size_t b = w.BeginBlock(kTagWorld, kWorldBlockVersion);
+        w.U32(LayoutTag({sizeof(Moisture), sizeof(ObjRand), sizeof(ObjectPending)}));
+        w.U32(s_bldRunSeed);
+        w.U32(s_bldSeedRolls);
+        w.Bool(s_bldSeedFixed);
+        w.F64(_clock);
+        w.Bool(_heat);
+        w.F32(_wanderDeg);
+        w.Bool(_windOverride);
+        w.F32(_windX);
+        w.F32(_windZ);
+        w.F32(_objTime);
+        w.F32(_objTimeK);
+        w.Bool(_tankCatch);
+        w.Bool(_mPinned);
+        w.Pod(_moisture);
+        w.F64(_heatNextT);
+        w.F64(_heatLastSim);
+        w.F64(_heatIdle);
+        w.F64(_heatJobT);
+        w.F64(_heatRouteAt);
+        w.F32(_heatWind10);
+        w.F32(_heatWx);
+        w.F32(_heatWz);
+        w.F64(_bldLookAt);
+        w.F32(_playTimer);
+        w.F32(_aiTimer);
+        w.U64(_objectIds);
+        w.Pod(_objRand);
+        w.Pod(_objLookRand);
+        w.Pod(_roomRand);
+        w.U32(_burnStamp);
+        w.PodVec(_objPending);
+        w.U64(_heatBldSeen);
+        w.U64(_heatPfSeen);
+        w.PodVec(_heatBldObj);
+        w.PodVec(_heatPfObj);
+        w.PodVec(_heatBldFlame);
+        w.PodVec(_heatGroundObj);
+        {
+            const auto sc = SortedKeys(_heatScanned);
+            w.PodVec(sc);
+            const auto pw = SortedKeys(_heatPfWrecks);
+            w.PodVec(pw);
+        }
+        w.F64(_mGlobTime);
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagGrid, FireGrid::kSaveVersion);
+        _grid->Save(w);
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagMoist, MoistureDriver::kSaveVersion);
+        _md.Save(w);
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagHeat, HeatShadow::kSaveVersion);
+        _heatShadow.Save(w);
+        w.EndBlock(b);
+    }
+    {
+        // the buildings in their order (re-registered by object at a load,
+        // which rebuilds their boxes, rooms and openings), then their fires
+        const std::size_t b = w.BeginBlock(kTagBuildings, kBuildingsVersion);
+        w.U32(LayoutTag({sizeof(BuildingTimeline), static_cast<std::size_t>(kRoomsMax)}));
+        w.Var(_bld.size());
+        for (const Building& bd : _bld)
+        {
+            w.U32(SaveIdOf(bd.obj));
+            w.U8(static_cast<std::uint8_t>(bd.obj && bd.obj->GetShape() ? bd.obj->GetShape()->GetMapType() : 0));
+            w.Bool(bd.veg);
+            w.U32(bd.seed);
+            w.F64(bd.passAt);
+            w.F64(bd.lastPass);
+            w.F32(bd.passKwM);
+            w.F32(bd.passFlameM);
+            w.I32(bd.passes);
+            w.Bool(bd.scheduled);
+            w.Bool(bd.ember);
+            w.F64(bd.catchAt);
+            w.F64(bd.tb);
+            w.Pod(bd.tl);
+            w.Bool(bd.physics);
+            w.Pod(bd.tl0);
+            w.F32(bd.footD);
+            w.Bytes(bd.roomZone, sizeof(bd.roomZone));
+            w.Bool(bd.live);
+            w.Bool(bd.destroyed);
+            w.Bool(bd.embersDone);
+            w.Bool(bd.heatDone);
+            w.Bool(bd.over);
+            w.Bool(bd.waiting);
+            w.Bytes(bd.slots, sizeof(bd.slots));
+            w.Bytes(bd.xslots, sizeof(bd.xslots));
+            w.F32(bd.lookDone);
+            w.I32(bd.shellStage);
+            w.F32(bd.nowHeat);
+        }
+        w.PodVec(_bldSched);
+        w.PodVec(_bldLive);
+        const auto seen = SortedKeys(_bldSeen);
+        w.PodVec(seen);
+        w.EndBlock(b);
+    }
+    {
+        // the plants' fires in their order, their cells, the plant table's
+        // taken slots (word deltas), the flares
+        const std::size_t b = w.BeginBlock(kTagPlants, kPlantsVersion);
+        w.U32(LayoutTag({sizeof(PlantLook), static_cast<std::size_t>(kPlantSlotFloats)}));
+        w.Var(_pf.size());
+        for (const PlantFire& pf : _pf)
+        {
+            PutPlant(w, pf.p);
+            w.U8(static_cast<std::uint8_t>(pf.kind));
+            w.Bytes(pf.slots, sizeof(pf.slots));
+            w.F64(pf.candidate);
+            w.F64(pf.contact);
+            w.F64(pf.torchFront);
+            w.F32(pf.kwM);
+            w.F32(pf.flameM);
+            w.F32(pf.dirX);
+            w.F32(pf.dirZ);
+            w.F32(pf.midflame);
+            w.Bool(pf.scheduled);
+            w.Bool(pf.flared);
+            w.Bool(pf.torched);
+            w.Bool(pf.final);
+            w.Bool(pf.heatContact);
+            w.F32(pf.heatTopM);
+            w.F32(pf.flareOffSec);
+            w.I32(pf.heatLevelLogged);
+            w.Pod(pf.look);
+        }
+        const auto cells = SortedPairs(_pfCells);
+        w.Var(cells.size());
+        for (const auto& kv : cells)
+        {
+            w.U64(kv.first);
+            w.PodVec(kv.second);
+        }
+        const auto seen = SortedKeys(_pfSeen);
+        w.PodVec(seen);
+        w.PodVec(_pfSched);
+        w.I32(_pfMaxSlots);
+        w.I32(_pfStartSlots);
+        w.Bool(_pfFull);
+        w.F64(_pfBumpAt);
+        w.F64(_pfFinalAt);
+        w.I32(_pfContacts);
+        w.I32(_pfFlared);
+        w.I32(_pfTorched);
+        w.I32(_pfTable.slots);
+        w.I32(_pfTable.used);
+        {
+            std::uint32_t n = 0;
+            for (int s = 0; s < _pfTable.slots; ++s)
+                n += _pfTable.Slot(s)[kPlantX] > 0.5f * kPlantEmpty ? 1 : 0;
+            w.Var(n);
+            const float* prev = nullptr;
+            for (int s = 0; s < _pfTable.slots; ++s)
+            {
+                const float* d = _pfTable.Slot(s);
+                if (d[kPlantX] <= 0.5f * kPlantEmpty)
+                    continue;
+                w.Var(static_cast<std::uint64_t>(s));
+                PutWordDelta(w, d, prev, kPlantSlotFloats * sizeof(float));
+                prev = d;
+            }
+        }
+        w.Var(_flares.size());
+        for (const Flare& fl : _flares)
+        {
+            PutPlant(w, fl.p);
+            w.F64(fl.start);
+            w.F32(fl.midflame);
+            w.U32(fl.key);
+            w.F32(fl.strength);
+            w.F32(fl.flameM);
+            w.F32(fl.dirX);
+            w.F32(fl.dirZ);
+            w.F32(fl.peakTip);
+            w.F32(fl.peakFlame);
+            w.F32(fl.tipSum);
+            w.F32(fl.flameSum);
+            w.I32(fl.peakN);
+            w.Bool(fl.logged);
+        }
+        const auto flared = SortedKeys(_flared);
+        w.PodVec(flared);
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagWrecks, kWrecksVersion);
+        w.U32(LayoutTag({sizeof(WreckTimeline), sizeof(TankerSpill), sizeof(WreckFuel), sizeof(ObjRand),
+                         static_cast<std::size_t>(kObjectIgniteKinds)}));
+        w.Var(_wrecks.size());
+        for (const Wreck& wr : _wrecks)
+        {
+            w.U32(SaveIdOf(wr.obj.GetLink()));
+            PutWreckBody(w, wr);
+        }
+        // the tanks holed, the wrecks the fire made (the quiet marks), the looks
+        std::vector<std::pair<std::uint32_t, TankHole>> holes;
+        for (const auto& kv : _tankHoles)
+        {
+            const auto it = live.find(kv.first);
+            if (it != live.end())
+                holes.emplace_back(it->second, kv.second);
+        }
+        std::sort(holes.begin(), holes.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+        w.Var(holes.size());
+        for (const auto& h : holes)
+        {
+            w.U32(h.first);
+            w.F64(h.second.holedAt);
+            w.F64(h.second.catchAt);
+            w.I32(h.second.holes);
+        }
+        std::vector<std::uint32_t> quiet;
+        for (const Object* o : _fireWrecked)
+        {
+            const auto it = live.find(o);
+            if (it != live.end())
+                quiet.push_back(it->second);
+        }
+        std::sort(quiet.begin(), quiet.end());
+        w.PodVec(quiet);
+        std::vector<std::pair<std::uint32_t, std::pair<float, float>>> looks;
+        for (const auto& kv : _wreckLooks)
+            if (const Object* o = kv.second.obj.GetLink())
+                looks.push_back({SaveIdOf(o), {kv.second.charK, kv.second.glow}});
+        std::sort(looks.begin(), looks.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+        w.Var(looks.size());
+        for (const auto& l : looks)
+        {
+            w.U32(l.first);
+            w.F32(l.second.first);
+            w.F32(l.second.second);
+        }
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagVehicles, kVehiclesVersion);
+        w.Var(_heatVeh.size());
+        for (const HeatVehicle& v : _heatVeh)
+        {
+            w.U32(SaveIdOf(v.obj.GetLink()));
+            w.I32(v.recv);
+            w.Bool(v.gone);
+            w.F32(v.x);
+            w.F32(v.z);
+            w.F32(v.y);
+            w.F32(v.ux);
+            w.F32(v.uz);
+            w.F32(v.halfL);
+            w.F32(v.halfW);
+            w.F32(v.heightM);
+            w.F32(v.px);
+            w.F32(v.pz);
+            w.U8(static_cast<std::uint8_t>(v.cls));
+            w.Bool(v.wrecked);
+            w.Bool(v.consumed);
+            w.F64(v.wreckedAt);
+            w.F32(v.loggedTotal);
+            w.I32(v.loggedParts);
+            w.Bool(v.loggedDrivable);
+        }
+        w.EndBlock(b);
+    }
+    {
+        // the people's burn ledgers (by man, while he is one of the world's)
+        const std::size_t b = w.BeginBlock(kTagPeople, kPeopleVersion);
+        w.U32(LayoutTag({sizeof(BurnLedger)}));
+        std::vector<std::pair<std::uint32_t, const PersonBurn*>> people;
+        for (const auto& kv : _people)
+        {
+            const auto it = live.find(kv.first);
+            if (it != live.end())
+                people.emplace_back(it->second, &kv.second);
+        }
+        std::sort(people.begin(), people.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+        w.Var(people.size());
+        for (const auto& p : people)
+        {
+            w.U32(p.first);
+            w.Pod(p.second->l);
+            w.U32(p.second->stamp);
+            w.F32(p.second->flux);
+            w.F32(p.second->loggedDamage);
+            w.Bool(p.second->inHeat);
+            w.Bool(p.second->deadLogged);
+            w.I32(p.second->steps);
+            w.U32(p.second->top);
+            w.F32(p.second->topKw);
+        }
+        std::vector<std::pair<std::uint32_t, const FledMan*>> fled;
+        for (const auto& kv : _fireFled)
+            if (const Object* m = kv.second.man.GetLink())
+                fled.emplace_back(SaveIdOf(m), &kv.second);
+        std::sort(fled.begin(), fled.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+        w.Var(fled.size());
+        for (const auto& f : fled)
+        {
+            w.U32(f.first);
+            w.F64(f.second->at);
+            w.F32(f.second->tx);
+            w.F32(f.second->tz);
+        }
+        w.EndBlock(b);
+    }
+    {
+        // the burnt cells' afterglow (Draw's records; their pieces read again)
+        const std::size_t b = w.BeginBlock(kTagAfter, kAfterVersion);
+        w.U32(LayoutTag({sizeof(BurningView), static_cast<std::size_t>(kFlameLightSlices)}));
+        const auto after = SortedKeys(
+            [this]
+            {
+                std::unordered_set<std::uint64_t> k;
+                for (const auto& kv : _after)
+                    k.insert(kv.first);
+                return k;
+            }());
+        w.Var(after.size());
+        const BurningView* prev = nullptr;
+        for (std::uint64_t key : after)
+        {
+            const Afterburn& a = _after.at(key);
+            w.U64(key);
+            // (its view a word delta against the one before: neighbours share most of theirs)
+            PutWordDelta(w, &a.v, prev, sizeof(BurningView));
+            prev = &a.v;
+            w.F64(a.caught);
+            w.F64(a.torchEndAt);
+            w.F32(a.trDraw);
+            w.F32(a.gridX);
+            w.F32(a.gridZ);
+            w.F32(a.light);
+            w.F32(a.lightH);
+            w.F32(a.ember);
+            w.Bytes(a.lightAge, sizeof(a.lightAge));
+            w.F64(a.lightAgeAt);
+            w.F64(a.lightAgeCaught);
+            w.F32(a.torchTip);
+        }
+        w.EndBlock(b);
+    }
+    {
+        const std::size_t b = w.BeginBlock(kTagSmoke, kSmokeVersion);
+        w.I32(_smoke.x0);
+        w.I32(_smoke.z0);
+        w.I32(_smoke.nx);
+        w.I32(_smoke.nz);
+        w.PodVec(_smoke.d);
+        w.PodVec(_smoke.ground);
+        w.F32(_smokeLive);
+        w.EndBlock(b);
+    }
+}
+
+void FireWorld::ResetForLoad()
+{
+    // a new grid (Ensure on a landscape it has not seen: everything the fire
+    // knew goes, its buildings, plants, wrecks and receptors with it)
+    _grid.reset();
+    _land = nullptr;
+    _mPushed = false;
+    _md.Reset();
+    _mGlobTime = -1.0;
+    _sound.Stop();
+}
+
+bool FireWorld::LoadImage(SaveReader& r)
+{
+    if (r.U32() != kFireSaveMagic || r.U32() != kFireSaveFormat || !r.Ok())
+    {
+        LOG_WARN(Script, "UDFIRE;event=load;result=refused;why=header");
+        return false;
+    }
+    ResetForLoad();
+    std::uint32_t tag = 0, ver = 0;
+    SaveReader body;
+    bool haveGrid = false;
+    int blocks = 0, skipped = 0;
+    while (r.NextBlock(tag, ver, body))
+    {
+        blocks++;
+        if (tag == kTagWorld)
+        {
+            if (ver != kWorldBlockVersion ||
+                body.U32() != LayoutTag({sizeof(Moisture), sizeof(ObjRand), sizeof(ObjectPending)}))
+                return false;
+            s_bldRunSeed = body.U32();
+            s_bldSeedRolls = body.U32();
+            const bool fixed = body.Bool();
+            const double clock = body.F64();
+            _heat = body.Bool();
+            _wanderDeg = body.F32();
+            _windOverride = body.Bool();
+            _windX = body.F32();
+            _windZ = body.F32();
+            _objTime = body.F32();
+            _objTimeK = body.F32();
+            _tankCatch = body.Bool();
+            _mPinned = body.Bool();
+            body.Pod(_moisture);
+            // a new grid for the loaded world (its run seed kept: the
+            // buildings' draws are this run's)
+            {
+                const bool keepFixed = s_bldSeedFixed;
+                s_bldSeedFixed = true;
+                Ensure();
+                s_bldSeedFixed = keepFixed;
+                (void)fixed;
+            }
+            _clock = clock;
+            _heatNextT = body.F64();
+            _heatLastSim = body.F64();
+            _heatIdle = body.F64();
+            _heatJobT = body.F64();
+            _heatRouteAt = body.F64();
+            _heatWind10 = body.F32();
+            _heatWx = body.F32();
+            _heatWz = body.F32();
+            _bldLookAt = body.F64();
+            _playTimer = body.F32();
+            _aiTimer = body.F32();
+            _objectIds = body.U64();
+            body.Pod(_objRand);
+            body.Pod(_objLookRand);
+            body.Pod(_roomRand);
+            _burnStamp = body.U32();
+            body.PodVec(_objPending);
+            _heatBldSeen = static_cast<std::size_t>(body.U64());
+            _heatPfSeen = static_cast<std::size_t>(body.U64());
+            body.PodVec(_heatBldObj);
+            body.PodVec(_heatPfObj);
+            body.PodVec(_heatBldFlame);
+            body.PodVec(_heatGroundObj);
+            std::vector<std::uint64_t> sc, pw;
+            body.PodVec(sc);
+            body.PodVec(pw);
+            _heatScanned.insert(sc.begin(), sc.end());
+            _heatPfWrecks.insert(pw.begin(), pw.end());
+            _mGlobTime = body.F64();
+            if (!body.Ok())
+                return false;
+        }
+        else if (tag == kTagGrid)
+        {
+            if (!_grid || !_grid->Load(body, ver))
+            {
+                LOG_WARN(Script, "UDFIRE;event=load;result=refused;why=grid;version={}", ver);
+                Clear();
+                return false;
+            }
+            haveGrid = true;
+        }
+        else if (tag == kTagMoist)
+        {
+            if (!_md.Load(body, ver))
+            {
+                _md.Reset();
+                skipped++;
+            }
+            _mPushed = false;
+        }
+        else if (tag == kTagHeat)
+        {
+            if (!_heatShadow.Load(body, ver))
+            {
+                // its receptors start again (the buildings fall back to their timelines)
+                HeatShadowReset();
+                skipped++;
+            }
+        }
+        else if (tag == kTagBuildings && _grid)
+        {
+            if (ver != kBuildingsVersion ||
+                body.U32() != LayoutTag({sizeof(BuildingTimeline), static_cast<std::size_t>(kRoomsMax)}))
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(8);
+            bool ok = body.Ok();
+            for (std::size_t k = 0; k < n && ok; ++k)
+            {
+                Object* obj = ObjectOfSaveId(body.U32());
+                const MapType mt = static_cast<MapType>(body.U8());
+                const int idx = obj && obj->GetShape() ? RegisterBuilding(obj, obj->GetShape(), mt) : -1;
+                if (idx != static_cast<int>(k))
+                {
+                    // (its island's objects are not the saved ones: no buildings' fires)
+                    LOG_WARN(Script, "UDFIRE;event=load;buildings=lost;at={};of={}", k, n);
+                    ok = false;
+                    break;
+                }
+                Building& bd = _bld[k];
+                bd.veg = body.Bool();
+                bd.seed = body.U32();
+                bd.passAt = body.F64();
+                bd.lastPass = body.F64();
+                bd.passKwM = body.F32();
+                bd.passFlameM = body.F32();
+                bd.passes = body.I32();
+                bd.scheduled = body.Bool();
+                bd.ember = body.Bool();
+                bd.catchAt = body.F64();
+                bd.tb = body.F64();
+                body.Pod(bd.tl);
+                bd.physics = body.Bool();
+                body.Pod(bd.tl0);
+                bd.footD = body.F32();
+                body.Bytes(bd.roomZone, sizeof(bd.roomZone));
+                bd.live = body.Bool();
+                bd.destroyed = body.Bool();
+                bd.embersDone = body.Bool();
+                bd.heatDone = body.Bool();
+                bd.over = body.Bool();
+                bd.waiting = body.Bool();
+                body.Bytes(bd.slots, sizeof(bd.slots));
+                body.Bytes(bd.xslots, sizeof(bd.xslots));
+                bd.lookDone = body.F32();
+                bd.shellStage = body.I32();
+                bd.nowHeat = body.F32();
+                ok = body.Ok();
+            }
+            body.PodVec(_bldSched);
+            body.PodVec(_bldLive);
+            std::vector<std::uint64_t> seen;
+            body.PodVec(seen);
+            _bldSeen.insert(seen.begin(), seen.end());
+            for (int i : _bldSched)
+                ok = ok && i >= 0 && i < static_cast<int>(_bld.size());
+            for (int i : _bldLive)
+                ok = ok && i >= 0 && i < static_cast<int>(_bld.size());
+            if (!ok || !body.Ok())
+            {
+                // their fires go (each as known, not burning)
+                _bldSched.clear();
+                _bldLive.clear();
+                for (Building& bd : _bld)
+                {
+                    bd.live = bd.scheduled = bd.physics = false;
+                    bd.catchAt = -1.0;
+                    std::fill(std::begin(bd.slots), std::end(bd.slots), -1);
+                }
+                skipped++;
+            }
+        }
+        else if (tag == kTagPlants && _grid)
+        {
+            if (ver != kPlantsVersion ||
+                body.U32() != LayoutTag({sizeof(PlantLook), static_cast<std::size_t>(kPlantSlotFloats)}))
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(24);
+            _pf.clear();
+            _pfByKey.clear();
+            for (std::size_t k = 0; k < n && body.Ok(); ++k)
+            {
+                PlantFire pf;
+                GetPlant(body, pf.p);
+                pf.kind = static_cast<PlantKind>(body.U8());
+                body.Bytes(pf.slots, sizeof(pf.slots));
+                pf.candidate = body.F64();
+                pf.contact = body.F64();
+                pf.torchFront = body.F64();
+                pf.kwM = body.F32();
+                pf.flameM = body.F32();
+                pf.dirX = body.F32();
+                pf.dirZ = body.F32();
+                pf.midflame = body.F32();
+                pf.scheduled = body.Bool();
+                pf.flared = body.Bool();
+                pf.torched = body.Bool();
+                pf.final = body.Bool();
+                pf.heatContact = body.Bool();
+                pf.heatTopM = body.F32();
+                pf.flareOffSec = body.F32();
+                pf.heatLevelLogged = body.I32();
+                body.Pod(pf.look);
+                _pfByKey[PlantKey(pf.p.x, pf.p.z)] = static_cast<int>(_pf.size());
+                _pf.push_back(std::move(pf));
+            }
+            const std::size_t nc = body.Count(9);
+            for (std::size_t k = 0; k < nc && body.Ok(); ++k)
+            {
+                const std::uint64_t key = body.U64();
+                body.PodVec(_pfCells[key]);
+            }
+            std::vector<std::uint64_t> seen;
+            body.PodVec(seen);
+            _pfSeen.insert(seen.begin(), seen.end());
+            body.PodVec(_pfSched);
+            _pfMaxSlots = body.I32();
+            _pfStartSlots = body.I32();
+            _pfFull = body.Bool();
+            _pfBumpAt = body.F64();
+            _pfFinalAt = body.F64();
+            _pfContacts = body.I32();
+            _pfFlared = body.I32();
+            _pfTorched = body.I32();
+            const int slots = body.I32();
+            const int used = body.I32();
+            bool ok = body.Ok() && slots >= 0 && slots <= kPlantSlotsMax && (slots & (slots - 1)) == 0;
+            if (ok)
+            {
+                _pfTable = PlantTable();
+                if (slots > 0)
+                    _pfTable.Reset(slots);
+                _pfTable.used = used;
+                const std::size_t nt = body.Count(2);
+                const float* prev = nullptr;
+                for (std::size_t k = 0; k < nt && ok; ++k)
+                {
+                    const int s = static_cast<int>(body.Var());
+                    ok = body.Ok() && s >= 0 && s < slots &&
+                         GetWordDelta(body, _pfTable.Slot(s), prev, kPlantSlotFloats * sizeof(float));
+                    prev = ok ? _pfTable.Slot(s) : nullptr;
+                }
+            }
+            const std::size_t nf = ok ? body.Count(24) : 0;
+            for (std::size_t k = 0; k < nf && body.Ok(); ++k)
+            {
+                Flare fl;
+                GetPlant(body, fl.p);
+                fl.start = body.F64();
+                fl.midflame = body.F32();
+                fl.key = body.U32();
+                fl.strength = body.F32();
+                fl.flameM = body.F32();
+                fl.dirX = body.F32();
+                fl.dirZ = body.F32();
+                fl.peakTip = body.F32();
+                fl.peakFlame = body.F32();
+                fl.tipSum = body.F32();
+                fl.flameSum = body.F32();
+                fl.peakN = body.I32();
+                fl.logged = body.Bool();
+                _flares.push_back(std::move(fl));
+            }
+            std::vector<std::uint64_t> flared;
+            body.PodVec(flared);
+            _flared.insert(flared.begin(), flared.end());
+            for (const auto& kv : _pfCells)
+                for (int i : kv.second)
+                    ok = ok && i >= 0 && i < static_cast<int>(_pf.size());
+            for (int i : _pfSched)
+                ok = ok && i >= 0 && i < static_cast<int>(_pf.size());
+            if (!ok || !body.Ok())
+            {
+                ClearPlants();
+                _flares.clear();
+                _flared.clear();
+                skipped++;
+            }
+            ++_pfVersion;
+            _pfDirty = true;
+        }
+        else if (tag == kTagWrecks && _grid)
+        {
+            if (ver != kWrecksVersion ||
+                body.U32() != LayoutTag({sizeof(WreckTimeline), sizeof(TankerSpill), sizeof(WreckFuel), sizeof(ObjRand),
+                                         static_cast<std::size_t>(kObjectIgniteKinds)}))
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(16);
+            for (std::size_t k = 0; k < n && body.Ok(); ++k)
+            {
+                Wreck wr;
+                wr.obj = ObjectOfSaveId(body.U32());
+                GetWreckBody(body, wr);
+                _wrecks.push_back(std::move(wr));
+            }
+            const std::size_t nh = body.Count(24);
+            for (std::size_t k = 0; k < nh && body.Ok(); ++k)
+            {
+                const Object* o = ObjectOfSaveId(body.U32());
+                TankHole h;
+                h.holedAt = body.F64();
+                h.catchAt = body.F64();
+                h.holes = body.I32();
+                if (o)
+                    _tankHoles[o] = h;
+            }
+            std::vector<std::uint32_t> quiet;
+            body.PodVec(quiet);
+            for (std::uint32_t id : quiet)
+                if (const Object* o = ObjectOfSaveId(id))
+                    _fireWrecked.insert(o);
+            const std::size_t nl = body.Count(12);
+            for (std::size_t k = 0; k < nl && body.Ok(); ++k)
+            {
+                Object* o = ObjectOfSaveId(body.U32());
+                WreckLook look;
+                look.obj = o;
+                look.charK = body.F32();
+                look.glow = body.F32();
+                if (o)
+                    _wreckLooks[o] = look;
+            }
+            if (!body.Ok())
+            {
+                _wrecks.clear();
+                _tankHoles.clear();
+                _fireWrecked.clear();
+                _wreckLooks.clear();
+                skipped++;
+            }
+        }
+        else if (tag == kTagVehicles && _grid)
+        {
+            if (ver != kVehiclesVersion)
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(16);
+            for (std::size_t k = 0; k < n && body.Ok(); ++k)
+            {
+                HeatVehicle v;
+                Object* o = ObjectOfSaveId(body.U32());
+                v.obj = o;
+                v.recv = body.I32();
+                v.gone = body.Bool();
+                v.x = body.F32();
+                v.z = body.F32();
+                v.y = body.F32();
+                v.ux = body.F32();
+                v.uz = body.F32();
+                v.halfL = body.F32();
+                v.halfW = body.F32();
+                v.heightM = body.F32();
+                v.px = body.F32();
+                v.pz = body.F32();
+                v.cls = static_cast<VehicleClass>(body.U8());
+                v.wrecked = body.Bool();
+                v.consumed = body.Bool();
+                v.wreckedAt = body.F64();
+                v.loggedTotal = body.F32();
+                v.loggedParts = body.I32();
+                v.loggedDrivable = body.Bool();
+                if (o)
+                    _heatVehByObj[o] = static_cast<int>(_heatVeh.size());
+                _heatVeh.push_back(std::move(v));
+            }
+            if (!body.Ok())
+            {
+                _heatVeh.clear();
+                _heatVehByObj.clear();
+                skipped++;
+            }
+        }
+        else if (tag == kTagPeople && _grid)
+        {
+            if (ver != kPeopleVersion || body.U32() != LayoutTag({sizeof(BurnLedger)}))
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(16);
+            for (std::size_t k = 0; k < n && body.Ok(); ++k)
+            {
+                Object* o = ObjectOfSaveId(body.U32());
+                PersonBurn pb;
+                body.Pod(pb.l);
+                pb.stamp = body.U32();
+                pb.flux = body.F32();
+                pb.loggedDamage = body.F32();
+                pb.inHeat = body.Bool();
+                pb.deadLogged = body.Bool();
+                pb.steps = body.I32();
+                pb.top = body.U32();
+                pb.topKw = body.F32();
+                if (Man* m = dyn_cast<Man>(o))
+                    _people[static_cast<const void*>(m)] = pb;
+            }
+            const std::size_t nf = body.Count(12);
+            for (std::size_t k = 0; k < nf && body.Ok(); ++k)
+            {
+                Object* o = ObjectOfSaveId(body.U32());
+                FledMan f;
+                f.man = o;
+                f.at = body.F64();
+                f.tx = body.F32();
+                f.tz = body.F32();
+                if (Man* m = dyn_cast<Man>(o))
+                    _fireFled[static_cast<const void*>(m)] = f;
+            }
+            if (!body.Ok())
+            {
+                _people.clear();
+                _fireFled.clear();
+                skipped++;
+            }
+        }
+        else if (tag == kTagAfter && _grid)
+        {
+            if (ver != kAfterVersion ||
+                body.U32() != LayoutTag({sizeof(BurningView), static_cast<std::size_t>(kFlameLightSlices)}))
+            {
+                skipped++;
+                continue;
+            }
+            const std::size_t n = body.Count(16);
+            BurningView prev;
+            bool havePrev = false;
+            for (std::size_t k = 0; k < n && body.Ok(); ++k)
+            {
+                const std::uint64_t key = body.U64();
+                Afterburn a;
+                GetWordDelta(body, &a.v, havePrev ? &prev : nullptr, sizeof(BurningView));
+                prev = a.v;
+                havePrev = true;
+                a.caught = body.F64();
+                a.torchEndAt = body.F64();
+                a.trDraw = body.F32();
+                a.gridX = body.F32();
+                a.gridZ = body.F32();
+                a.light = body.F32();
+                a.lightH = body.F32();
+                a.ember = body.F32();
+                body.Bytes(a.lightAge, sizeof(a.lightAge));
+                a.lightAgeAt = body.F64();
+                a.lightAgeCaught = body.F64();
+                a.torchTip = body.F32();
+                a.frame = _drawFrame;
+                _after[key] = std::move(a);
+            }
+            if (!body.Ok())
+            {
+                _after.clear();
+                skipped++;
+            }
+        }
+        else if (tag == kTagSmoke && _grid)
+        {
+            if (ver != kSmokeVersion)
+            {
+                skipped++;
+                continue;
+            }
+            SmokeField s;
+            s.x0 = body.I32();
+            s.z0 = body.I32();
+            s.nx = body.I32();
+            s.nz = body.I32();
+            body.PodVec(s.d);
+            body.PodVec(s.ground);
+            const float liveSmoke = body.F32();
+            const std::size_t cells =
+                static_cast<std::size_t>(std::max(s.nx, 0)) * static_cast<std::size_t>(std::max(s.nz, 0));
+            if (body.Ok() && s.d.size() == cells && s.ground.size() == cells)
+            {
+                s.src.assign(cells, 0.0f);
+                s.heat.assign(cells, 0.0f);
+                s.woody.assign(cells, 0.0f);
+                _smoke = std::move(s);
+                _smokeLive = liveSmoke;
+            }
+            else
+                skipped++;
+        }
+        else
+            skipped++; // a block this build does not know
+    }
+    if (!r.Ok() || !haveGrid)
+    {
+        LOG_WARN(Script, "UDFIRE;event=load;result=refused;why={}", haveGrid ? "damaged" : "nogrid");
+        Clear();
+        return false;
+    }
+    // every slot a plant or a building holds within the table (else none: their
+    // looks are written again as they next change), then the table's looks as
+    // their states give them
+    {
+        auto fix = [&](int* slots, int n)
+        {
+            for (int k = 0; k < n; ++k)
+                if (slots[k] >= _pfTable.slots)
+                    slots[k] = -1;
+        };
+        for (PlantFire& pf : _pf)
+            fix(pf.slots, 4);
+        for (Building& bd : _bld)
+        {
+            fix(bd.slots, 4);
+            fix(bd.xslots[0], 4);
+            fix(bd.xslots[1], 4);
+        }
+    }
+    RewriteTableLooks();
+    _pfDirty = true;
+    LOG_INFO(Script,
+             "UDFIRE;event=load;result=ok;blocks={};skipped={};cells={};burning={};buildings={};plants={};wrecks={};"
+             "vehicles={};people={};simt={:.1f};clock={:.1f};heat={}",
+             blocks, skipped, _grid->GetStats().ignitions, _grid->GetStats().burning, _bld.size(), _pf.size(),
+             _wrecks.size(), _heatVeh.size(), _people.size(), _grid->GetStats().simTime, _clock, _heat ? 1 : 0);
+    return true;
+}
+
+// ---- (physics step 15) multiplayer: the server decides, the clients draw ----
+// The server (the host, or a dedicated server's world) runs the whole fire.
+// Each kMpSyncSec it sends every client in play one delta (FireSyncMessage
+// kind 0): a header (its epoch, its clocks and switches), the grid's records
+// (FireGrid::SyncWrite: the cells that caught, burn out or have their drawn
+// arrival move, the holdovers, the moisture classes) and the objects'
+// records: each building on fire (its fields and its compartments), each
+// wreck (its fuel inventory and timeline), each wreck look, each quiet mark,
+// each parked vehicle burning (its parts), each plant whose look its ledgers
+// set, and the hot ground the AI's paths read, in 64 m blocks. Every record
+// goes through a channel (FireSave.hpp SyncSender): only what changed, as a
+// word delta against what was sent. A client that joins late (or misses a
+// sync) asks for a snapshot (kind 3) and is sent the records as last sent
+// (kind 1), so the deltas that follow apply to it as to every other client.
+// A client's grid is a replica (FireGrid::SetReplica): it never steps the
+// spread, and no ignition, catch or wreck is decided on it. Outcomes go the
+// engine's own way: a burn on a man through the damage path (the server
+// asks a remote owner, AskForDammage with kBurnAmmo); a parked vehicle's
+// heat damage and its wreck (no fireball) as events (kind 2) its owner
+// applies, every machine marking it quiet first; a holed tank's roll (made
+// where the hit is, the vehicle's owner) as an event to every machine.
+namespace
+{
+constexpr std::uint32_t kMpMagic = FireTag('U', 'D', 'F', 'M'), kMpEventMagic = FireTag('U', 'D', 'F', 'E');
+constexpr std::uint32_t kMpFormat = 1;
+constexpr double kMpSyncSec = 1.0, kMpAskSec = 3.0, kMpStatSec = 10.0;
+constexpr int kMpKindDelta = 0, kMpKindSnapshot = 1, kMpKindEvent = 2, kMpKindAsk = 3;
+constexpr std::uint64_t kMpBuilding = 0x21, kMpWreck = 0x22, kMpLook = 0x23, kMpQuiet = 0x24, kMpVehicle = 0x25,
+                        kMpPlant = 0x26, kMpHot = 0x27;
+constexpr std::uint8_t kMpEvVehDamage = 1, kMpEvVehWreck = 2, kMpEvTankHole = 3;
+constexpr int kMpHotBlock = 16; // cells a side of a hot ground block (64 m)
+
+std::uint64_t NetIdOf(const Object* o)
+{
+    if (!o)
+        return 0;
+    const NetworkId id = o->GetNetworkId();
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(id.creator)) << 32) |
+           static_cast<std::uint32_t>(id.id);
+}
+Object* ObjectOfNetId(std::uint64_t key)
+{
+    if (key == 0)
+        return nullptr;
+    NetworkId id(static_cast<int>(static_cast<std::uint32_t>(key >> 32)),
+                 static_cast<int>(static_cast<std::uint32_t>(key & 0xffffffffu)));
+    if (id.creator == STATIC_OBJECT)
+        return GLandscape ? GLandscape->FindObject(id.id) : nullptr;
+    return dynamic_cast<Object*>(GetNetworkManager().GetObject(id));
+}
+std::uint64_t MpKey(std::uint64_t kind, std::uint64_t id)
+{
+    return (kind << 56) | (id & 0x00ffffffffffffffull);
+}
+// (a network id's 56 bits: its creator's low 24 and its id)
+std::uint64_t MpObjKey(std::uint64_t kind, std::uint64_t netId)
+{
+    return MpKey(kind, ((netId >> 32) & 0xffffffull) << 32 | (netId & 0xffffffffull));
+}
+std::uint64_t MpKindOf(std::uint64_t key)
+{
+    return key >> 56;
+}
+} // namespace
+
+void FireWorld::PutWreckBody(SaveWriter& w, const Wreck& wr)
+{
+    w.Bool(wr.hadObject);
+    w.U64(wr.id);
+    w.Pod(wr.tl);
+    w.F64(wr.born);
+    w.F64(wr.age);
+    w.F32(wr.x);
+    w.F32(wr.z);
+    w.F32(wr.groundY);
+    w.F32(wr.aboveM);
+    w.F32(wr.ux);
+    w.F32(wr.uz);
+    w.F32(wr.halfL);
+    w.F32(wr.halfW);
+    w.F32(wr.heightM);
+    w.F32(wr.diamM);
+    w.F32(wr.gone);
+    w.I32(wr.blastsDone);
+    w.F32(wr.crackleCredit);
+    w.F32(wr.ballR);
+    w.F64(wr.flashUntil);
+    w.F32(wr.flashX);
+    w.F32(wr.flashZ);
+    w.Bytes(wr.lit, sizeof(wr.lit));
+    w.F32(wr.firstLitAge);
+    w.Pod(wr.rng);
+    w.Bool(wr.spilled);
+    w.Pod(wr.spill);
+    w.Bool(wr.inv);
+    w.Pod(wr.fuel);
+    w.F64(wr.invAcc);
+    w.Bool(wr.flameOutLogged);
+}
+
+void FireWorld::GetWreckBody(SaveReader& r, Wreck& wr)
+{
+    wr.hadObject = r.Bool();
+    wr.id = r.U64();
+    r.Pod(wr.tl);
+    wr.born = r.F64();
+    wr.age = r.F64();
+    wr.x = r.F32();
+    wr.z = r.F32();
+    wr.groundY = r.F32();
+    wr.aboveM = r.F32();
+    wr.ux = r.F32();
+    wr.uz = r.F32();
+    wr.halfL = r.F32();
+    wr.halfW = r.F32();
+    wr.heightM = r.F32();
+    wr.diamM = r.F32();
+    wr.gone = r.F32();
+    wr.blastsDone = r.I32();
+    wr.crackleCredit = r.F32();
+    wr.ballR = r.F32();
+    wr.flashUntil = r.F64();
+    wr.flashX = r.F32();
+    wr.flashZ = r.F32();
+    r.Bytes(wr.lit, sizeof(wr.lit));
+    wr.firstLitAge = r.F32();
+    r.Pod(wr.rng);
+    wr.spilled = r.Bool();
+    r.Pod(wr.spill);
+    wr.inv = r.Bool();
+    r.Pod(wr.fuel);
+    wr.invAcc = r.F64();
+    wr.flameOutLogged = r.Bool();
+}
+
+int FireWorld::MpRoleNow() const
+{
+    if (!GLOB_WORLD || GLOB_WORLD->GetMode() != GModeNetware)
+        return 0;
+    return GetNetworkManager().IsServer() ? 1 : 2;
+}
+
+void FireWorld::MpReset()
+{
+    _mpTxGrid.Clear();
+    _mpTxObj.Clear();
+    _mpRxGrid.Clear();
+    _mpRxObj.Clear();
+    _mpBase = false;
+    _mpLastSeq = 0;
+    _mpHouses.clear();
+    _mpVehFires.clear();
+    _mpHotBlocks.clear();
+}
+
+void FireWorld::MpFrame(float dt)
+{
+    const int role = MpRoleNow();
+    if (role != _mpRole)
+    {
+        LOG_INFO(Script, "UDFIRE;event=mprole;role={};was={}", role, _mpRole);
+        _mpRole = role;
+        _mpActive = false;
+        MpReset();
+        _mpEpoch++;
+        if (_grid)
+            _grid->SetReplica(false);
+    }
+    if (role == 0)
+        return;
+    _mpClock += dt;
+    if (role == 2)
+    {
+        // its server's syncs came, and it has no base (a late join, a sync
+        // missed): ask for a snapshot, now and again
+        if (_mpActive && !_mpBase && _mpClock - _mpAskAt >= kMpAskSec)
+        {
+            _mpAskAt = _mpClock;
+            GetNetworkManager().FireSync(kMpKindAsk, AutoArray<char>(), -1);
+        }
+        if (_grid && _heat && !_hot.Empty())
+            s_hotAt = Glob.time.toFloat(); // (the copy stays live while it is fed)
+        // its houses' clocks run on between syncs (their rooms as last sent)
+        for (auto& kv : _mpHouses)
+            if (kv.second.firstFlameT >= 0.0f && kv.second.outT < 0.0f)
+                kv.second.t += dt * _objTime;
+    }
+    else if (_grid && _heat && _mpClock - _mpSyncAt >= kMpSyncSec)
+    {
+        // (the server's syncs follow the heat switch: off, every machine
+        // runs its own fire as before)
+        _mpSyncAt = _mpClock;
+        SaveWriter w;
+        MpWrite(w, false);
+        AutoArray<char> data;
+        data.Resize(static_cast<int>(w.Size()));
+        std::memcpy(data.Data(), w.Data().data(), w.Size());
+        GetNetworkManager().FireSync(kMpKindDelta, data, -1);
+        _mpBytesOut += static_cast<long long>(w.Size());
+        _mpPeak = std::max(_mpPeak, w.Size());
+        _mpSyncs++;
+    }
+    if (_mpClock - _mpStatAt >= kMpStatSec)
+    {
+        const double span = std::max(_mpClock - _mpStatAt, 1e-3);
+        LOG_INFO(Script,
+                 "UDFIRE;event=mpstats;role={};seq={};syncs={};outBps={:.0f};inBps={:.0f};peak={};snapshots={};"
+                 "lost={};gridKept={};objKept={};keptBytes={};cells={};burning={}",
+                 role, role == 1 ? _mpSeq : _mpLastSeq, _mpSyncs, static_cast<double>(_mpBytesOut) / span,
+                 static_cast<double>(_mpBytesIn) / span, _mpPeak, _mpSnapshots, _mpLost, _mpTxGrid.Count(),
+                 _mpTxObj.Count(), _mpTxGrid.Bytes() + _mpTxObj.Bytes(), _grid ? _grid->GetStats().ignitions : 0,
+                 _grid ? _grid->GetStats().burning : 0);
+        _mpStatAt = _mpClock;
+        _mpBytesOut = _mpBytesIn = 0;
+        _mpPeak = 0;
+        _mpSyncs = 0;
+    }
+}
+
+void FireWorld::MpWrite(SaveWriter& w, bool snapshot)
+{
+    // (a heat step still in parts is sent as it stands: the receptors' draw
+    // state between their objects' steps; the next sync has the rest)
+    if (!snapshot)
+        ++_mpSeq;
+    w.U32(kMpMagic);
+    w.U32(kMpFormat);
+    w.U32(_mpSeq);
+    w.U32(_mpEpoch);
+    w.F64(_clock);
+    w.Bool(_heat);
+    w.F32(_wanderDeg);
+    w.Bool(_windOverride);
+    w.F32(_windX);
+    w.F32(_windZ);
+    w.F32(_objTime);
+    w.F32(_objTimeK);
+    if (snapshot)
+        _grid->SyncSnapshot(w, _mpTxGrid);
+    else
+        _grid->SyncWrite(w, _mpTxGrid);
+    SaveWriter body;
+    int n = 0;
+    if (snapshot)
+        n = _mpTxObj.Snapshot(body);
+    else
+        MpObjects(body, n);
+    w.Var(static_cast<std::uint64_t>(n));
+    w.Bytes(body.Data().data(), body.Size());
+}
+
+void FireWorld::MpObjects(SaveWriter& body, int& n)
+{
+    std::unordered_set<std::uint64_t> now;
+    SaveWriter rec;
+    auto put = [&](std::uint64_t key)
+    {
+        now.insert(key);
+        if (_mpTxObj.Put(body, key, rec.Data().data(), rec.Size()))
+            n++;
+    };
+    // the buildings the fire has reached
+    for (std::size_t k = 0; k < _bld.size(); ++k)
+    {
+        const Building& b = _bld[k];
+        if (!b.obj || (b.catchAt < 0.0 && b.passes == 0 && !b.scheduled))
+            continue;
+        rec.Clear();
+        rec.U32(static_cast<std::uint32_t>(b.obj->ID()));
+        rec.U8(static_cast<std::uint8_t>(b.obj->GetShape() ? b.obj->GetShape()->GetMapType() : 0));
+        rec.F64(b.passAt - _clock);
+        rec.F64(b.lastPass - _clock);
+        rec.F32(b.passKwM);
+        rec.F32(b.passFlameM);
+        rec.I32(b.passes);
+        rec.F64(b.catchAt < 0.0 ? -1.0 : _clock - b.catchAt);
+        rec.F64(b.tb);
+        rec.Pod(b.tl);
+        rec.Bool(b.physics);
+        rec.Pod(b.tl0);
+        rec.F32(b.footD);
+        rec.Bytes(b.roomZone, sizeof(b.roomZone));
+        rec.Bool(b.live);
+        rec.Bool(b.over);
+        rec.Bool(b.waiting);
+        rec.F32(b.nowHeat);
+        const House* h = b.physics ? HeatHouse(b) : nullptr;
+        rec.Bool(h != nullptr);
+        if (h)
+            SaveHouse(rec, *h);
+        put(MpKey(kMpBuilding, static_cast<std::uint32_t>(b.obj->ID())));
+    }
+    // the wrecks, their looks, the quiet marks
+    for (const Wreck& wr : _wrecks)
+    {
+        rec.Clear();
+        rec.U64(NetIdOf(wr.obj.GetLink()));
+        rec.F64(_clock - wr.born);
+        PutWreckBody(rec, wr);
+        put(MpKey(kMpWreck, wr.id));
+    }
+    for (const auto& kv : _wreckLooks)
+    {
+        const Object* o = kv.second.obj.GetLink();
+        if (!o)
+            continue;
+        rec.Clear();
+        rec.U64(NetIdOf(o));
+        rec.F32(kv.second.charK);
+        rec.F32(kv.second.glow);
+        put(MpObjKey(kMpLook, NetIdOf(o)));
+    }
+    {
+        const auto live = LiveVehicleIds();
+        for (const Object* o : _fireWrecked)
+        {
+            if (!live.count(o))
+                continue;
+            rec.Clear();
+            rec.U64(NetIdOf(o));
+            put(MpObjKey(kMpQuiet, NetIdOf(o)));
+        }
+    }
+    // the parked vehicles burning: their parts
+    for (const HeatVehicle& hv : _heatVeh)
+    {
+        const Object* o = hv.obj.GetLink();
+        const VehicleFire* vf = _heatShadow.VehicleFireOf(hv.recv);
+        if (!o || !vf || !VehicleDamaged(*vf))
+            continue;
+        rec.Clear();
+        rec.U64(NetIdOf(o));
+        rec.F32(hv.x);
+        rec.F32(hv.z);
+        rec.F32(hv.y);
+        rec.F32(hv.ux);
+        rec.F32(hv.uz);
+        rec.F32(hv.halfL);
+        rec.F32(hv.halfW);
+        rec.F32(hv.heightM);
+        rec.U8(static_cast<std::uint8_t>(hv.cls));
+        rec.Bool(hv.gone);
+        rec.Bool(hv.consumed);
+        rec.Bool(hv.wrecked);
+        rec.Pod(*vf);
+        put(MpObjKey(kMpVehicle, NetIdOf(o)));
+    }
+    // the plants whose look their ledgers set (heat on; the others' look each
+    // machine draws from the cells it has)
+    for (const PlantFire& pf : _pf)
+    {
+        if (!pf.heatContact)
+            continue;
+        rec.Clear();
+        rec.F32(pf.p.x);
+        rec.F32(pf.p.z);
+        rec.Pod(pf.look);
+        rec.F32(pf.heatTopM);
+        rec.F32(pf.flareOffSec);
+        rec.F64(pf.contact < 0.0 ? -1.0 : _clock - pf.contact);
+        rec.Bool(pf.flared);
+        rec.F32(pf.dirX);
+        rec.F32(pf.dirZ);
+        put(MpKey(kMpPlant, PlantKey(pf.p.x, pf.p.z) & 0x00ffffffffffffffull));
+    }
+    // the hot ground (heat on), in 64 m blocks, those not all cool
+    if (_heat && !_hot.Empty())
+    {
+        const float bm = kHotCellM * static_cast<float>(kMpHotBlock);
+        const int nx = _hot.Width(), nz = _hot.Height();
+        const float x0 = _hot.X0(), z0 = _hot.Z0();
+        const int bi0 = static_cast<int>(std::floor(x0 / bm)), bj0 = static_cast<int>(std::floor(z0 / bm));
+        const int bi1 = static_cast<int>(std::floor((x0 + nx * kHotCellM) / bm)),
+                  bj1 = static_cast<int>(std::floor((z0 + nz * kHotCellM) / bm));
+        for (int bj = bj0; bj <= bj1; ++bj)
+            for (int bi = bi0; bi <= bi1; ++bi)
+            {
+                std::uint8_t cls[kMpHotBlock * kMpHotBlock], eta[kMpHotBlock * kMpHotBlock];
+                bool any = false;
+                for (int b = 0; b < kMpHotBlock; ++b)
+                    for (int a = 0; a < kMpHotBlock; ++a)
+                    {
+                        const float x = (static_cast<float>(bi * kMpHotBlock + a) + 0.5f) * kHotCellM;
+                        const float z = (static_cast<float>(bj * kMpHotBlock + b) + 0.5f) * kHotCellM;
+                        const int k = b * kMpHotBlock + a;
+                        cls[k] = static_cast<std::uint8_t>(_hot.ClassAt(x, z));
+                        eta[k] = _hot.EtaByteAt(x, z);
+                        any = any || cls[k] != 0 || eta[k] != 255;
+                    }
+                if (!any)
+                    continue;
+                rec.Clear();
+                rec.I32(bi);
+                rec.I32(bj);
+                rec.Bytes(cls, sizeof(cls));
+                rec.Bytes(eta, sizeof(eta));
+                put(MpKey(kMpHot, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(bi) & 0xffffffu) << 24) |
+                                      (static_cast<std::uint32_t>(bj) & 0xffffffu)));
+            }
+    }
+    // what went: dropped on the clients too
+    std::vector<std::uint64_t> had;
+    _mpTxObj.KeysOfKind(0, 0, had);
+    std::sort(had.begin(), had.end());
+    for (std::uint64_t key : had)
+        if (!now.count(key))
+        {
+            _mpTxObj.Drop(body, key);
+            n++;
+        }
+}
+
+void FireWorld::MpSnapshotTo(int dpnid)
+{
+    if (_mpRole != 1 || !_grid || !_heat)
+        return;
+    SaveWriter w;
+    MpWrite(w, true);
+    AutoArray<char> data;
+    data.Resize(static_cast<int>(w.Size()));
+    std::memcpy(data.Data(), w.Data().data(), w.Size());
+    GetNetworkManager().FireSync(kMpKindSnapshot, data, dpnid);
+    _mpSnapshots++;
+    LOG_INFO(Script, "UDFIRE;event=mpsnapshot;to={};seq={};bytes={};grid={};objects={}", dpnid, _mpSeq, w.Size(),
+             _mpTxGrid.Count(), _mpTxObj.Count());
+}
+
+void FireWorld::MpReceive(int kind, const unsigned char* data, std::size_t n)
+{
+    SaveReader r(data, n);
+    if (kind == kMpKindEvent)
+    {
+        MpEvent(r);
+        return;
+    }
+    if (_mpRole != 2 || (kind != kMpKindDelta && kind != kMpKindSnapshot))
+        return; // (the server's fire is its own)
+    if (!_mpActive)
+    {
+        // the server's first sync: from here this machine's fire is its
+        // replica (what it had of its own goes)
+        _mpActive = true;
+        _mpBase = false;
+        _mpAskAt = -1e9;
+        if (_grid)
+        {
+            Clear();
+            _grid->SetReplica(true);
+        }
+        LOG_INFO(Script, "UDFIRE;event=mpreplica;on=1");
+    }
+    _mpBytesIn += static_cast<long long>(n);
+    _mpSyncs++;
+    if (r.U32() != kMpMagic || r.U32() != kMpFormat || !r.Ok())
+        return;
+    const std::uint32_t seq = r.U32();
+    if (kind == kMpKindDelta)
+    {
+        if (!_mpBase)
+            return; // (waiting for its snapshot)
+        if (seq <= _mpLastSeq)
+            return;
+        if (seq != _mpLastSeq + 1)
+        {
+            // a sync missed: everything again
+            _mpBase = false;
+            _mpLost++;
+            _mpAskAt = -1e9;
+            LOG_WARN(Script, "UDFIRE;event=mplost;seq={};last={}", seq, _mpLastSeq);
+            return;
+        }
+    }
+    else
+    {
+        // a snapshot: the records as the server last sent them, from nothing
+        _mpRxGrid.Clear();
+        _mpRxObj.Clear();
+        _mpHouses.clear();
+        _mpVehFires.clear();
+        _mpHotBlocks.clear();
+        if (_grid)
+            Clear();
+        _mpSnapshots++;
+    }
+    if (!MpApply(r))
+    {
+        _mpBase = false;
+        _mpLost++;
+        _mpAskAt = -1e9;
+        LOG_WARN(Script, "UDFIRE;event=mplost;seq={};why=apply", seq);
+        return;
+    }
+    _mpLastSeq = seq;
+    _mpBase = true;
+}
+
+bool FireWorld::MpApply(SaveReader& r)
+{
+    const std::uint32_t epoch = r.U32();
+    const double clock = r.F64();
+    const bool heat = r.Bool();
+    const float wander = r.F32();
+    const bool windOverride = r.Bool();
+    const float windX = r.F32(), windZ = r.F32(), objTime = r.F32(), objTimeK = r.F32();
+    if (!r.Ok())
+        return false;
+    Ensure();
+    _grid->SetReplica(true);
+    if (epoch != _mpSeenEpoch)
+    {
+        // the server's fire started again (a clear, another world): so does this one
+        if (_mpSeenEpoch != 0)
+        {
+            Clear();
+            _mpHouses.clear();
+            _mpVehFires.clear();
+            _mpHotBlocks.clear();
+        }
+        _mpSeenEpoch = epoch;
+        _mpRxGrid.Clear();
+        _mpRxObj.Clear();
+    }
+    (void)clock;
+    if (heat != _heat)
+        SetHeat(heat);
+    SetWander(wander);
+    _windOverride = windOverride;
+    _windX = windX;
+    _windZ = windZ;
+    _objTime = objTime;
+    _objTimeK = objTimeK;
+    if (!_grid->SyncApply(r, _mpRxGrid))
+        return false;
+    const std::size_t n = r.Count(1);
+    std::vector<unsigned char> rec;
+    bool whole = r.Ok();
+    bool hot = false;
+    for (std::size_t m = 0; m < n && r.Ok(); ++m)
+    {
+        std::uint64_t key = 0;
+        bool drop = false;
+        if (!_mpRxObj.Take(r, key, rec, drop))
+        {
+            if (!r.Ok())
+                return false;
+            whole = false;
+            continue;
+        }
+        hot = hot || MpKindOf(key) == kMpHot;
+        MpApplyObject(key, rec, drop);
+    }
+    if (hot)
+        MpRebuildHot();
+    return r.Ok() && whole;
+}
+
+void FireWorld::MpApplyObject(std::uint64_t key, const std::vector<unsigned char>& data, bool drop)
+{
+    const std::uint64_t kind = MpKindOf(key);
+    SaveReader r(data);
+    if (kind == kMpBuilding)
+    {
+        if (drop)
+            return; // (a building known stays known; its fire went with its last record)
+        Object* obj = GLandscape ? GLandscape->FindObject(static_cast<int>(r.U32())) : nullptr;
+        const MapType mt = static_cast<MapType>(r.U8());
+        const int idx = obj && obj->GetShape() ? RegisterBuilding(obj, obj->GetShape(), mt) : -1;
+        if (idx < 0)
+            return;
+        Building& b = _bld[static_cast<std::size_t>(idx)];
+        b.passAt = _clock + r.F64();
+        b.lastPass = _clock + r.F64();
+        b.passKwM = r.F32();
+        b.passFlameM = r.F32();
+        b.passes = r.I32();
+        const double since = r.F64();
+        b.catchAt = since < 0.0 ? -1.0 : _clock - since;
+        b.tb = r.F64();
+        r.Pod(b.tl);
+        b.physics = r.Bool();
+        r.Pod(b.tl0);
+        b.footD = r.F32();
+        r.Bytes(b.roomZone, sizeof(b.roomZone));
+        const bool live = r.Bool();
+        b.over = r.Bool();
+        b.waiting = r.Bool();
+        b.nowHeat = r.F32();
+        if (r.Bool())
+        {
+            House h;
+            if (LoadHouse(r, h))
+                _mpHouses[idx] = std::move(h);
+        }
+        else
+            _mpHouses.erase(idx);
+        if (live && !b.live && std::find(_bldLive.begin(), _bldLive.end(), idx) == _bldLive.end())
+            _bldLive.push_back(idx);
+        b.live = live;
+        b.scheduled = false;
+        return;
+    }
+    if (kind == kMpWreck)
+    {
+        const std::uint64_t id = key & 0x00ffffffffffffffull;
+        auto it = std::find_if(_wrecks.begin(), _wrecks.end(), [&](const Wreck& w) { return w.id == id; });
+        if (drop)
+        {
+            if (it != _wrecks.end())
+                _wrecks.erase(it);
+            return;
+        }
+        Wreck wr;
+        wr.obj = ObjectOfNetId(r.U64());
+        const double age = r.F64();
+        GetWreckBody(r, wr);
+        if (!r.Ok())
+            return;
+        wr.born = _clock - age;
+        if (it != _wrecks.end())
+            *it = std::move(wr);
+        else
+            _wrecks.push_back(std::move(wr));
+        return;
+    }
+    if (kind == kMpLook)
+    {
+        if (drop)
+        {
+            for (auto it = _wreckLooks.begin(); it != _wreckLooks.end(); ++it)
+                if (it->second.obj.GetLink() && MpObjKey(kMpLook, NetIdOf(it->second.obj.GetLink())) == key)
+                {
+                    _wreckLooks.erase(it);
+                    break;
+                }
+            return;
+        }
+        Object* o = ObjectOfNetId(r.U64());
+        if (!o)
+            return;
+        WreckLook& l = _wreckLooks[o];
+        l.obj = o;
+        l.charK = r.F32();
+        l.glow = r.F32();
+        return;
+    }
+    if (kind == kMpQuiet)
+    {
+        if (drop)
+            return;
+        if (const Object* o = ObjectOfNetId(r.U64()))
+            _fireWrecked.insert(o);
+        return;
+    }
+    if (kind == kMpVehicle)
+    {
+        if (drop)
+            return;
+        Object* o = ObjectOfNetId(r.U64());
+        if (!o)
+            return;
+        auto it = _heatVehByObj.find(o);
+        int k = it != _heatVehByObj.end() ? it->second : -1;
+        if (k < 0)
+        {
+            k = static_cast<int>(_heatVeh.size());
+            _heatVeh.emplace_back();
+            _heatVeh.back().obj = o;
+            _heatVehByObj[o] = k;
+        }
+        HeatVehicle& hv = _heatVeh[static_cast<std::size_t>(k)];
+        hv.recv = -1;
+        hv.x = r.F32();
+        hv.z = r.F32();
+        hv.y = r.F32();
+        hv.ux = r.F32();
+        hv.uz = r.F32();
+        hv.halfL = r.F32();
+        hv.halfW = r.F32();
+        hv.heightM = r.F32();
+        hv.cls = static_cast<VehicleClass>(r.U8());
+        hv.gone = r.Bool();
+        hv.consumed = r.Bool();
+        hv.wrecked = r.Bool();
+        VehicleFire vf;
+        if (r.Pod(vf))
+            _mpVehFires[k] = vf;
+        return;
+    }
+    if (kind == kMpPlant)
+    {
+        if (drop)
+            return;
+        const float x = r.F32(), z = r.F32();
+        auto it = _pfByKey.find(PlantKey(x, z));
+        if (it == _pfByKey.end())
+        {
+            const float cellM = _grid->GetParams().cellM;
+            RegisterPlantCell(static_cast<int>(std::floor(x / cellM)), static_cast<int>(std::floor(z / cellM)), cellM);
+            it = _pfByKey.find(PlantKey(x, z));
+            if (it == _pfByKey.end())
+                return;
+        }
+        PlantFire& pf = _pf[static_cast<std::size_t>(it->second)];
+        r.Pod(pf.look);
+        pf.heatContact = true;
+        pf.heatTopM = r.F32();
+        pf.flareOffSec = r.F32();
+        const double age = r.F64();
+        if (age >= 0.0)
+            pf.contact = _clock - age;
+        const bool flared = r.Bool();
+        pf.dirX = r.F32();
+        pf.dirZ = r.F32();
+        if (flared && !pf.flared && pf.contact >= 0.0)
+            StartFlare(pf, pf.contact + pf.flareOffSec, pf.dirX, pf.dirZ);
+        WritePlant(pf);
+        return;
+    }
+    if (kind == kMpHot)
+    {
+        if (drop)
+        {
+            _mpHotBlocks.erase(key);
+            return;
+        }
+        if (data.size() == 8 + 2 * kMpHotBlock * kMpHotBlock)
+            _mpHotBlocks[key] = data;
+        return;
+    }
+}
+
+void FireWorld::MpRebuildHot()
+{
+    if (_mpHotBlocks.empty())
+    {
+        _hot.Clear();
+        s_hotMask = nullptr;
+        return;
+    }
+    const float bm = kHotCellM * static_cast<float>(kMpHotBlock);
+    int bi0 = 1 << 30, bj0 = 1 << 30, bi1 = -(1 << 30), bj1 = -(1 << 30);
+    for (const auto& kv : _mpHotBlocks)
+    {
+        SaveReader r(kv.second);
+        const int bi = r.I32(), bj = r.I32();
+        bi0 = std::min(bi0, bi);
+        bj0 = std::min(bj0, bj);
+        bi1 = std::max(bi1, bi);
+        bj1 = std::max(bj1, bj);
+    }
+    _hot.Reset(bi0 * bm, bj0 * bm, (bi1 + 1) * bm - 0.5f * kHotCellM, (bj1 + 1) * bm - 0.5f * kHotCellM);
+    for (const auto& kv : _mpHotBlocks)
+    {
+        SaveReader r(kv.second);
+        const int bi = r.I32(), bj = r.I32();
+        std::uint8_t cls[kMpHotBlock * kMpHotBlock], eta[kMpHotBlock * kMpHotBlock];
+        r.Bytes(cls, sizeof(cls));
+        r.Bytes(eta, sizeof(eta));
+        for (int b = 0; b < kMpHotBlock; ++b)
+            for (int a = 0; a < kMpHotBlock; ++a)
+            {
+                const int k = b * kMpHotBlock + a;
+                if (cls[k] == 0 && eta[k] == 255)
+                    continue;
+                _hot.SetCell((static_cast<float>(bi * kMpHotBlock + a) + 0.5f) * kHotCellM,
+                             (static_cast<float>(bj * kMpHotBlock + b) + 0.5f) * kHotCellM,
+                             static_cast<HotClass>(std::min<std::uint8_t>(cls[k], 3)), eta[k]);
+            }
+    }
+    s_hotMask = &_hot;
+    s_hotAt = Glob.time.toFloat();
+}
+
+// ---- events: what a machine applies that the server (or a vehicle's owner) decided ----
+void FireWorld::MpSendEvent(const SaveWriter& w)
+{
+    AutoArray<char> data;
+    data.Resize(static_cast<int>(w.Size()));
+    std::memcpy(data.Data(), w.Data().data(), w.Size());
+    GetNetworkManager().FireSync(kMpKindEvent, data, -1);
+}
+
+void FireWorld::MpVehicleDamage(Object* o, float wheels, float body, bool glassOut, float total)
+{
+    SaveWriter w;
+    w.U32(kMpEventMagic);
+    w.U8(kMpEvVehDamage);
+    w.U64(NetIdOf(o));
+    w.F32(wheels);
+    w.F32(body);
+    w.Bool(glassOut);
+    w.F32(total);
+    MpSendEvent(w);
+}
+
+void FireWorld::MpVehicleWreck(Object* o)
+{
+    SaveWriter w;
+    w.U32(kMpEventMagic);
+    w.U8(kMpEvVehWreck);
+    w.U64(NetIdOf(o));
+    MpSendEvent(w);
+}
+
+void FireWorld::MpTankHole(const Object* o, int outcome, float delaySec)
+{
+    SaveWriter w;
+    w.U32(kMpEventMagic);
+    w.U8(kMpEvTankHole);
+    w.U64(NetIdOf(o));
+    w.I32(outcome);
+    w.F32(delaySec);
+    MpSendEvent(w);
+}
+
+void FireWorld::MpEvent(SaveReader& r)
+{
+    if (r.U32() != kMpEventMagic || !r.Ok())
+        return;
+    const std::uint8_t what = r.U8();
+    Object* o = ObjectOfNetId(r.U64());
+    if (!o || !r.Ok())
+        return;
+    if (what == kMpEvVehDamage)
+    {
+        const float wheels = r.F32(), body = r.F32();
+        const bool glass = r.Bool();
+        const float total = r.F32();
+        // its owner applies it (the hits and its damage go out with its updates)
+        EntityAI* ai = dynamic_cast<EntityAI*>(o);
+        if (r.Ok() && ai && ai->IsLocal() && !o->IsDammageDestroyed())
+            ai->FireHeatDamage(wheels, body, glass, total);
+    }
+    else if (what == kMpEvVehWreck)
+    {
+        // every machine marks it quiet (no fireball) before its owner destroys it
+        _fireWrecked.insert(o);
+        if (o->IsLocal() && !o->IsDammageDestroyed())
+            o->SetDammageNetAware(1.0f);
+    }
+    else if (what == kMpEvTankHole)
+    {
+        const int outcome = r.I32();
+        const float delay = r.F32();
+        if (r.Ok())
+            NoteTankHole(o, outcome, delay);
+    }
+}
+
+// The lane's multiplayer hooks (FireSpreadWorld.hpp).
+void MpReceive(int kind, const unsigned char* data, std::size_t n)
+{
+    if (Enabled())
+        FireWorld::Get().MpReceive(kind, data, n);
+}
+
+void MpSnapshotRequest(int dpnid)
+{
+    if (Enabled())
+        FireWorld::Get().MpSnapshotTo(dpnid);
+}
+
+bool MpClient()
+{
+    return Enabled() && FireWorld::Get().Replica();
+}
+
+// The lane's save hooks (FireSpreadWorld.hpp).
+bool SaveWanted()
+{
+    // (behind the lane and the heat switch: off, saves are as before)
+    return Enabled() && FireWorld::Get().Heat() && FireWorld::Get().HasSaveState();
+}
+
+bool SaveState(std::vector<unsigned char>& out)
+{
+    out.clear();
+    if (!SaveWanted())
+        return false;
+    const auto t0 = Clock::now();
+    SaveWriter w;
+    FireWorld::Get().SaveImage(w);
+    out = std::move(w.Data());
+    // its blocks' sizes (the report's measure)
+    std::string sizes;
+    {
+        SaveReader r(out);
+        r.U32();
+        r.U32();
+        std::uint32_t tag = 0, ver = 0;
+        SaveReader body;
+        while (r.NextBlock(tag, ver, body))
+        {
+            const char name[5] = {static_cast<char>(tag & 0xff), static_cast<char>((tag >> 8) & 0xff),
+                                  static_cast<char>((tag >> 16) & 0xff), static_cast<char>(tag >> 24), 0};
+            sizes += std::string(sizes.empty() ? "" : ",") + name + ":" + std::to_string(body.Left());
+        }
+    }
+    LOG_INFO(Script, "UDFIRE;event=save;bytes={};ms={:.1f};blocks={}", out.size(), MsSince(t0), sizes.c_str());
+    return true;
+}
+
+void LoadBegin()
+{
+    if (Enabled() && FireWorld::Get().Heat())
+        FireWorld::Get().ResetForLoad();
+}
+
+bool LoadState(const unsigned char* data, std::size_t n)
+{
+    if (!Enabled())
+        return false; // (the lane off: a fire block is skipped)
+    const auto t0 = Clock::now();
+    SaveReader r(data, n);
+    const bool ok = FireWorld::Get().LoadImage(r);
+    LOG_INFO(Script, "UDFIRE;event=loadtime;bytes={};ok={};ms={:.1f}", n, ok ? 1 : 0, MsSince(t0));
+    return ok;
+}
+
 void SimulateWorld(float deltaT)
 {
     if (!Enabled())
         return;
     FireWorld& w = FireWorld::Get();
+    // (step 15) multiplayer: the role, the server's sync, a client's ask
+    w.MpFrame(deltaT);
+    // (dynamic moisture) the field follows the clock and the weather with no
+    // fire too, so a fire lit later starts on the hour's moisture (a client's
+    // grid takes the server's)
+    if (w.MoistureModel() && !w.Replica())
+        w.StepMoisture();
     // (end-state agent) a shell to restore (a load, a remote machine's fire)
     // needs the world's burnt look even with no fire here
     if (!w.Grid() && w.ShellsPending() && GLandscape)
@@ -9671,10 +15720,17 @@ float SmokeSight(Vector3Par from, Vector3Par to)
     return w.Sight(from, to);
 }
 
-void NotifyExplosion(Vector3Par pos, float indirectHit, float indirectHitRange)
+void NotifyExplosion(Vector3Par pos, float hit, float indirectHit, float indirectHitRange)
 {
     if (!Enabled() || indirectHit < 8.0f || !GLandscape)
         return;
+    if (BlastRealism())
+    {
+        // (ex) by the round's charge, as its flash and fireball (CombatLights.hpp DetonationFromAmmo)
+        const lighting::Detonation d = lighting::DetonationFromAmmo(hit, indirectHit, indirectHitRange);
+        NotifyBlastAt(pos, d.chargeKg, d.shaped);
+        return;
+    }
     // (fire-objects) a wreck's own blast: its fire (NotifyWreck) decides what it lights
     if (FireWorld::Get().WreckBlast())
         return;
@@ -9682,13 +15738,36 @@ void NotifyExplosion(Vector3Par pos, float indirectHit, float indirectHitRange)
     if (pos.Y() - GLandscape->SurfaceY(pos.X(), pos.Z()) > 2.0f)
         return;
     FireWorld& w = FireWorld::Get();
-    const float m1 = w.MoistureRef().m1h;
+    const float m1 = w.FineM1hAt(pos.X(), pos.Z(), false);
     // Chance a burst lights the grass: none when damp, likely when tinder dry,
     // more for a bigger burst (a rough stand-in for ignition probability).
-    const float pig = std::pow(std::clamp((0.20f - m1) / 0.17f, 0.0f, 1.0f), 1.5f);
+    const float pig = EmberIgnitionChance(m1);
     const float size = std::clamp(indirectHit * std::max(indirectHitRange, 1.0f) / 200.0f, 0.1f, 1.0f);
     if (GFxRandGen.RandomValue() < pig * size)
         w.Ensure().Ignite(pos.X(), pos.Z());
+}
+
+void NotifyBlastAt(Vector3Par pos, float kg, bool shaped, bool incendiary)
+{
+    if (!Enabled() || !GLandscape || !(kg > 0.0f))
+        return;
+    FireWorld& w = FireWorld::Get();
+    // (fire-objects) a wreck's own blast: its fire (NotifyWreck) decides what it lights
+    if (w.WreckBlast())
+        return;
+    // Only on (or just over) the ground.
+    if (pos.Y() - GLandscape->SurfaceY(pos.X(), pos.Z()) > 2.0f)
+        return;
+    const float m1 = w.MoistureRef().m1h;
+    const float pig = std::pow(std::clamp((0.20f - m1) / 0.17f, 0.0f, 1.0f), 1.5f);
+    ObjRand r(BlastSeed(pos.X(), pos.Z(), Glob.time.toFloat(), s_bldRunSeed, 0xb1a57001U));
+    const BlastIgnitions b = BlastIgnitionDraws(kg, shaped, incendiary, pig, r);
+    LOG_INFO(Script,
+             "UDFIRE;event=blastlit;kg={:.2f};shaped={};inc={};pig={:.2f};chance={:.3f};points={};x={:.1f};z={:.1f}",
+             kg, shaped ? 1 : 0, incendiary ? 1 : 0, pig, BlastGrassChance(kg, shaped, incendiary, pig), b.n, pos.X(),
+             pos.Z());
+    for (int i = 0; i < b.n; ++i)
+        w.BlastLight(pos.X() + b.dx[i], pos.Z() + b.dz[i], b.delaySec[i]);
 }
 
 void NotifyBuildingHeat(Vector3Par pos, float radiusM)
@@ -9703,8 +15782,8 @@ void NotifyBurning(Vector3Par pos, float deltaT, float strength)
     if (!Enabled() || !GLandscape || strength <= 0.05f)
         return;
     FireWorld& w = FireWorld::Get();
-    const float m1 = w.MoistureRef().m1h;
-    const float pig = std::pow(std::clamp((0.20f - m1) / 0.17f, 0.0f, 1.0f), 1.5f);
+    const float m1 = w.FineM1hAt(pos.X(), pos.Z(), false);
+    const float pig = EmberIgnitionChance(m1);
     // A burning wreck drops burning fuel and embers round it: on average one
     // ignition of dry grass within about 15 s.
     if (GFxRandGen.RandomValue() < 0.07f * pig * deltaT)
@@ -9719,6 +15798,9 @@ float WreckFireballFuelKg(const Object* vehicle, float stockKg)
 {
     if (!Enabled() || !vehicle)
         return stockKg;
+    // (steps 12 and 13) a wreck the fire made, or a holed tank's leak caught: no fireball
+    if (FireWorld::Get().WreckQuietOf(vehicle))
+        return 0.0f;
     const WreckRead rd = ReadWreck(vehicle);
     if (!rd.ok)
         return stockKg;
@@ -9733,6 +15815,81 @@ float WreckFireballMaxKg(const Object* vehicle)
         return lighting::kMaxFuelKg;
     const WreckRead rd = ReadWreck(vehicle);
     return rd.ok && rd.cfg.cls == WreckClass::Tanker ? kTankerBallMaxKg : lighting::kMaxFuelKg;
+}
+
+bool WreckFireballSpray(const Object* vehicle)
+{
+    if (!BlastRealism() || !vehicle)
+        return false;
+    const WreckRead rd = ReadWreck(vehicle);
+    return rd.ok && rd.cfg.cls != WreckClass::Tanker;
+}
+
+int RollBlastTank(const Object* vehicle, Vector3Par blastWorld, float kg, float distM, bool shaped, float& delaySec)
+{
+    delaySec = -1.0f;
+    if (!BlastRealism() || !vehicle)
+        return 0;
+    const WreckRead rd = ReadWreck(vehicle);
+    const TankSpec spec = rd.ok ? TankSpecOf(rd.cfg.cls, rd.cfg.sizeK) : TankSpec{};
+    const Vector3 vp = vehicle->Position();
+    ObjRand r(BlastSeed(blastWorld.X(), blastWorld.Z(), Glob.time.toFloat(), s_bldRunSeed, PointSeed(vp.X(), vp.Z())));
+    const float u1 = r.U(), u2 = r.U(), u3 = r.U();
+    TankRoll t = RollTank(spec, kg, distM, shaped, u1, u2, u3);
+    FireWorld& fw = FireWorld::Get();
+    if (fw.Heat() && fw.TankCatch() && t.outcome == TankOutcome::Holed)
+    {
+        // (a test aid, fireSpreadSet "tankcatch") a holed tank catches at once
+        t.outcome = TankOutcome::Now;
+        t.delaySec = kTankFuseMinSec;
+    }
+    LOG_INFO(Script,
+             "UDFIRE;event=tankroll;cls={};kg={:.2f};d={:.1f};shaped={};hole={:.2f};now={:.3f};late={:.3f};out={};"
+             "delay={:.0f};x={:.1f};z={:.1f}",
+             rd.ok ? WreckClassName(rd.cfg.cls) : "?", kg, distM, shaped ? 1 : 0, t.holeChance, t.nowChance,
+             t.lateChance, static_cast<int>(t.outcome), t.delaySec, vp.X(), vp.Z());
+    delaySec = t.delaySec;
+    // (step 13) a tanker wrecked later burns its load through these holes
+    fw.NoteTankHole(vehicle, static_cast<int>(t.outcome), t.delaySec);
+    // (step 15) rolled where the hit is (its owner): every other machine notes it too
+    if (fw.MpRole() != 0 && static_cast<int>(t.outcome) > 0)
+        fw.MpTankHole(vehicle, static_cast<int>(t.outcome), t.delaySec);
+    return static_cast<int>(t.outcome);
+}
+
+bool WreckQuiet(const Object* vehicle)
+{
+    return Enabled() && vehicle && FireWorld::Get().WreckQuietOf(vehicle);
+}
+
+bool HeatPhysics()
+{
+    return Enabled() && FireWorld::Get().Heat();
+}
+
+bool HotGroundLive()
+{
+    return s_hotMask && Enabled() && std::fabs(Glob.time.toFloat() - s_hotAt) < 2.0f;
+}
+
+float HotGroundCost(float x, float z)
+{
+    return HotGroundLive() ? s_hotMask->CostAt(x, z) : 1.0f;
+}
+
+float HotGroundBlocked()
+{
+    return kHotBlocked;
+}
+
+bool HotPathBlocked(float ax, float az, float bx, float bz, float skipM)
+{
+    return HotGroundLive() && s_hotMask->SegmentBlocked(ax, az, bx, bz, skipM);
+}
+
+bool HotGroundNear(float x, float z, float r)
+{
+    return HotGroundLive() && s_hotMask->AnyHot(x, z, r);
 }
 
 bool NotifyWreck(const Object* vehicle, float fireballRadiusM)
@@ -9821,6 +15978,7 @@ void RegisterScriptCommands()
     GGameState.NewFunction(GameFunction(GameScalar, "fireSpreadBuildingTime", FireSpreadBuildingTimeCmd, GameArray));
     GGameState.NewNularOp(GameNular(GameString, "fireSpreadStats", FireSpreadStats));
     GGameState.NewFunction(GameFunction(GameScalar, "fireSpreadWreck", FireSpreadWreck, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "fireSpreadBlast", FireSpreadBlast, GameArray));
     GGameState.NewNularOp(GameNular(GameString, "fireSpreadWrecks", FireSpreadWrecks));
     GGameState.NewNularOp(GameNular(GameBool, "fireSpreadClear", FireSpreadClear));
     GGameState.NewFunction(GameFunction(GameString, "fireSpreadShellRay", FireSpreadShellRayCmd, GameArray));

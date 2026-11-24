@@ -16,6 +16,7 @@
 
 #include <Poseidon/World/Terrain/Roads.hpp>
 #include <Poseidon/Game/OperMap.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <Poseidon/World/Entities/Vehicles/House.hpp>
 #include <Poseidon/Network/Network.hpp>
@@ -1845,6 +1846,18 @@ bool AIUnit::CreateOperativePath()
         if (!CreatePath(Position(), _expPosition))
         {
             LOG_DEBUG(AI, "{}: path not found - iteration {}", (const char*)GetDebugName(), _iter);
+            // (heat physics, people) the fire's flame blocks the way: wait for
+            // it to pass and try again, not fail the order
+            if (firespread::HotGroundNear(Position().X(), Position().Z(), 60.0f) ||
+                firespread::HotGroundNear(_expPosition.X(), _expPosition.Z(), 60.0f))
+            {
+                LOG_INFO(Script, "UDFIRE;event=heatwait;id={};x={:.1f};z={:.1f};tx={:.1f};tz={:.1f}",
+                         (const char*)GetDebugName(), Position().X(), Position().Z(), _expPosition.X(),
+                         _expPosition.Z());
+                _delay = Glob.time + 5.0;
+                Verify(SetState(Delay));
+                return true;
+            }
             if (++_iter > 2)
             {
                 LOG_DEBUG(AI, "  fail command");

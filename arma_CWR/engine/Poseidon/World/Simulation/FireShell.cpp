@@ -2,12 +2,15 @@
 
 #include <Poseidon/Foundation/Logging/Logging.hpp>
 #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
+#include <Poseidon/Graphics/Textures/PAADecoder.hpp>
+#include <Poseidon/IO/FileServer.hpp>
 #include <Poseidon/World/Scene/Object.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Simulation/FireBuildingShell.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -108,6 +111,40 @@ void ShellRubbleInside(const ShellRubbleFrame& f, float rcx, float rcz, float rh
     z = f.cz + (z - rcz) * sz;
 }
 
+WallFrame WallFrameOf(const float* box, float midX, float midZ, float scale, float boxHx, float boxHz)
+{
+    WallFrame w;
+    w.hx = boxHx;
+    w.hz = boxHz;
+    if (!box || !(box[1] > box[0]) || !(box[3] > box[2]) || !(scale > 0.0f))
+        return w;
+    const float hx = 0.5f * (box[1] - box[0]) * scale, hz = 0.5f * (box[3] - box[2]) * scale;
+    const float ox = (0.5f * (box[0] + box[1]) - midX) * scale, oz = (0.5f * (box[2] + box[3]) - midZ) * scale;
+    if (2.0f * hx < kWallFrameMinM || 2.0f * hz < kWallFrameMinM || hx < kWallFrameMinShare * boxHx ||
+        hz < kWallFrameMinShare * boxHz)
+        return w;
+    if (std::fabs(ox) + hx > boxHx + kWallFramePadM || std::fabs(oz) + hz > boxHz + kWallFramePadM)
+        return w;
+    w.ox = ox;
+    w.oz = oz;
+    w.hx = hx;
+    w.hz = hz;
+    w.measured = true;
+    return w;
+}
+
+void WindowOnWall(const WallFrame& w, int side, float along, float& lx, float& lz)
+{
+    const bool alongX = side < 2; // a wall along the x axis (facing +-z)
+    const float sgn = (side & 1) ? -1.0f : 1.0f;
+    const float half = alongX ? w.hx : w.hz;
+    const float room = std::max(half - kWindowCornerM, 0.0f);
+    const float a = std::clamp(along * 2.0f * half, -room, room);
+    const float out = (alongX ? w.hz : w.hx) + kWindowProudM;
+    lx = alongX ? w.ox + a : w.ox + sgn * out;
+    lz = alongX ? w.oz + sgn * out : w.oz + a;
+}
+
 // ---- The engine side ----
 
 namespace
@@ -127,6 +164,17 @@ struct ShellStore
     std::map<std::tuple<const LODShape*, int, int, std::uint32_t>, Ref<LODShapeWithShadow>> shells;
     std::unordered_map<const LODShape*, ShellInfo> info; // by the shell
     std::unordered_map<const LODShape*, float> wallTop;
+    std::unordered_map<const LODShape*, std::array<float, 5>> wallBox; // x0, x1, z0, z1, measured
+    // (the inside task) a house shape's openings and foot, and a wall
+    // texture's painted windows (by its file name)
+    struct Openings
+    {
+        bool ok = false;
+        float footY = 0.0f;
+        std::vector<OpeningRect> rects;
+    };
+    std::unordered_map<const LODShape*, Openings> openings;
+    std::unordered_map<std::string, std::vector<UvRect>> panes;
 };
 ShellStore& Store()
 {
@@ -583,6 +631,70 @@ float ShellWallTopOf(const LODShape* shape)
     return top;
 }
 
+bool ShellWallBoxOf(const LODShape* shape, bool church, float box[4])
+{
+    if (!shape)
+        return false;
+    ShellStore& st = Store();
+    auto it = st.wallBox.find(shape);
+    if (it == st.wallBox.end())
+    {
+        std::array<float, 5> b = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        b[4] = PlanWallBox(shape, church, b.data()) ? 1.0f : 0.0f;
+        it = st.wallBox.emplace(shape, b).first;
+    }
+    for (int k = 0; k < 4; ++k)
+        box[k] = it->second[static_cast<std::size_t>(k)];
+    return it->second[4] > 0.5f;
+}
+
+const std::vector<UvRect>* ShellPanesOf(const Texture* tex)
+{
+    if (!tex || !tex->Name() || !*tex->Name())
+        return nullptr;
+    ShellStore& st = Store();
+    const std::string name = tex->Name();
+    auto it = st.panes.find(name);
+    if (it == st.panes.end())
+    {
+        std::vector<UvRect> rects;
+        QIFStream in;
+        GFileServer->Open(in, name.c_str());
+        const int size = in.fail() ? 0 : in.rest();
+        if (size > 0)
+        {
+            std::vector<char> bytes(static_cast<std::size_t>(size));
+            in.read(bytes.data(), size);
+            const std::size_t len = name.size();
+            const bool isPaa = len >= 4 && (name[len - 1] == 'a' || name[len - 1] == 'A');
+            const DecodedImage img = DecodePAABuffer(bytes.data(), bytes.size(), isPaa);
+            if (img.valid())
+                rects = PaneRectsInImage(img.rgba.data(), img.width, img.height);
+        }
+        it = st.panes.emplace(name, std::move(rects)).first;
+    }
+    return &it->second;
+}
+
+bool ShellOpeningsOf(const LODShape* shape, bool church, std::vector<OpeningRect>& out, float& footY)
+{
+    out.clear();
+    footY = 0.0f;
+    if (!shape)
+        return false;
+    ShellStore& st = Store();
+    auto it = st.openings.find(shape);
+    if (it == st.openings.end())
+    {
+        ShellStore::Openings o;
+        o.ok = PlanOpenings(shape, church, [](const Texture* t) { return ShellPanesOf(t); }, o.rects, o.footY);
+        it = st.openings.emplace(shape, std::move(o)).first;
+    }
+    out = it->second.rects;
+    footY = it->second.footY;
+    return it->second.ok && !out.empty();
+}
+
 LODShapeWithShadow* ShellShapeOf(LODShapeWithShadow* shape, ShellMode mode, int stage, std::uint32_t seed)
 {
     if (!shape || shape->NLevels() <= 0)
@@ -757,6 +869,8 @@ void ShellClear()
     st.shells.clear();
     st.info.clear();
     st.wallTop.clear();
+    st.wallBox.clear();
+    st.openings.clear();
 }
 
 } // namespace Poseidon::firespread

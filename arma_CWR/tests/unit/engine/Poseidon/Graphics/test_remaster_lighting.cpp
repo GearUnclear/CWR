@@ -1574,6 +1574,7 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
         {"litBurnHeat", LC::BurnHeat, 1},
         {"litPlumeInfo", LC::PlumeInfo, 1},
         {"litPlume", LC::PlumeShadow, LC::PlumeShadowSlots},
+        {"litBurnLight", LC::BurnLight, 1},
     };
     // Walks the members of one declaration, slot by slot.
     auto checkBlock = [](const std::string& block)
@@ -1680,7 +1681,8 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
     // The fire's plume shadow (its info slot, then two slots a blob) follows them.
     CHECK(static_cast<int>(LC::PlumeInfo) == static_cast<int>(LC::BurnHeat) + 1);
     CHECK(static_cast<int>(LC::PlumeShadow) == static_cast<int>(LC::PlumeInfo) + 1);
-    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::PlumeShadow) + LC::PlumeShadowSlots);
+    CHECK(static_cast<int>(LC::BurnLight) == static_cast<int>(LC::PlumeShadow) + LC::PlumeShadowSlots);
+    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::BurnLight) + 1);
 
     // The decoded horizon range in the shader is the encoder's.
     std::ostringstream range;
@@ -1823,6 +1825,50 @@ TEST_CASE("Fire spread: the scorched ground and the char stay off while litBurnR
     CHECK(surface.find("if (n < 0.5) return 0.0;") != std::string::npos);
 }
 
+TEST_CASE("Fire spread: the char's along-face coordinate takes the face's plane and the object's origin (G1)",
+          "[Graphics][Shaders][remaster][firespread]")
+{
+    // G1: a house's vertex normals turn across its wall's triangles toward the
+    // window reveals; dotted with a world position some 5 km out, the
+    // interpolated normal swept the soot's along-face coordinate over hundreds
+    // of metres inside one triangle, and its noise drew fans of thin lines
+    // from every window corner (and wedges where a wall's triangles are a
+    // little out of one plane). The coordinate takes the triangle's own plane
+    // (screen derivatives of the position) and the object's origin, both set
+    // before any branch of the char block; both readers use the one helper.
+    const std::string surface = Piece(gl::FragmentPiece::Surface);
+    CHECK(surface.find("vec3 g_burnFaceN = vec3(0.0);") != std::string::npos);
+    const size_t helper = surface.find("float burnAlongFace(vec3 p, vec3 n)");
+    REQUIRE(helper != std::string::npos);
+    // burnObject (walls, rocks) and burnBuilding read it; only a trunk's round
+    // faces (the vegetation case) keep the world's own
+    CHECK(CountOf(surface, "burnAlongFace(p, n)") == 2);
+    CHECK(CountOf(surface, "dot(p.xz, t * inversesqrt(dot(t, t)))") == 0);
+    CHECK(surface.find("vegetation ? dot(p.xz, tw * inversesqrt(dot(tw, tw))) : burnAlongFace(p, n)") !=
+          std::string::npos);
+    // measured from the object's origin, the world origin only without one
+    CHECK(surface.find("vec3 g_burnAnchor = vec3(0.0);") != std::string::npos);
+    CHECK(surface.find("dot(p.xz - g_burnAnchor.xy, t)") > helper);
+    CHECK(surface.find("burnAlongFace(p, n)") > helper);
+    // The object main sets the face normal inside the char gate, before the
+    // plant, leaf and object branches (derivatives need every fragment).
+    const std::string object = gl::RemasterFragmentMain(0);
+    const size_t gate = object.find("if (litBurnRect.w > 0.5 && surfClass.w > 0.5 && surfClass.w < 2.5)");
+    REQUIRE(gate != std::string::npos);
+    const size_t set = object.find("g_burnFaceN = ");
+    REQUIRE(set != std::string::npos);
+    CHECK(set > gate);
+    CHECK(object.find("cross(dFdx(vWorldRel), dFdy(vWorldRel))") < set);
+    CHECK(object.find("cross(dFdx(vWorldRel), dFdy(vWorldRel))") > gate);
+    CHECK(set < object.find("ivec2 plant ="));
+    CHECK(set < object.find("burnObject("));
+    CHECK(set < object.find("burnBuilding("));
+    const size_t anchor = object.find("g_burnAnchor = vObjOrigin.w > 0.5");
+    REQUIRE(anchor != std::string::npos);
+    CHECK(anchor > gate);
+    CHECK(anchor < object.find("ivec2 plant ="));
+}
+
 TEST_CASE("Fire spread: the plants' own fire reads the plant table as the fire lays it out",
           "[Graphics][Shaders][remaster][firespread]")
 {
@@ -1903,6 +1949,21 @@ TEST_CASE("Fire spread: the plants' own fire reads the plant table as the fire l
         CHECK(surface.find(text) != std::string::npos);
         CHECK(std::string(text) == "plantField(map, at, " + std::to_string(index) + ")");
     }
+    // (S1) A burning leaf's glow is scene light on the fire's light's scale
+    // (litBurnLight.x, the ember grid's: lost by day), in specks, never a
+    // fixed radiance; (S2) the scorch keeps the leaf's texture, and the tan
+    // covers at most kBurnLeafBrownMax of the leaf (the char all of it).
+    const std::string glowDef = "vec3 plantEmberGlow(";
+    const size_t glow = surface.find(glowDef);
+    REQUIRE(glow != std::string::npos);
+    CHECK(surface.find("litBurnLight.x", glow) != std::string::npos);
+    const size_t glowUse = surface.find("plantEmberGlow(", glow + glowDef.size());
+    REQUIRE(glowUse != std::string::npos);
+    CHECK(glowUse > surface.find("bool plantLeaves("));
+    CHECK(surface.find("kPlantEmberGlow") == std::string::npos);
+    CHECK(surface.find("/ 0.06, 0.5, 1.6)") == std::string::npos);
+    CHECK(CountOf(surface, "scorch * mix(kBurnLeafBrownMax, 1.0, black)") == 2);
+    CHECK(CountOf(surface, "/ kBurnLeafGrainMean") == 2);
 }
 
 TEST_CASE("Fire spread: the flame sheets' shaders compile and match their draw", "[Graphics][Shaders][firespread]")

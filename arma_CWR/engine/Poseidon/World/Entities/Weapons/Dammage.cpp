@@ -13,6 +13,7 @@
 #include <Poseidon/AI/AI.hpp>
 
 #include <Poseidon/Network/Network.hpp>
+#include <Poseidon/World/Simulation/FireBurn.hpp>
 #include <Poseidon/World/Simulation/FireShell.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Dev/Debug/DebugCheats.hpp>
@@ -305,6 +306,29 @@ void Object::DoDammage(EntityAI* owner, Vector3Par pos, float val, float valRang
                 }
             }
         }
+    }
+
+    // (heat physics, people) the fire's burns (FireBurn.hpp kBurnAmmo; only
+    // sent with the heat physics on): val is the damage they add, on the hit
+    // points by the burned skin (EntityAI::FireBurnHits), no hit geometry; the
+    // reaction and the death as any damage's
+    if (ammo.GetLength() > 0 && strcmp((const char*)ammo, firespread::kBurnAmmo) == 0)
+    {
+        EntityAI* ai = dyn_cast<EntityAI>(this);
+        if (!ai || !ai->GetAllowDammage() || val <= 0)
+        {
+            return;
+        }
+        const float oldBurn = GetRawTotalDammage();
+        const bool oldBurnDestroyed = IsDammageDestroyed();
+        ai->FireBurnHits(val);
+        SetTotalDammage(GetTotalDammage() + val);
+        HitBy(owner, GetRawTotalDammage() - oldBurn, ammo);
+        if (!oldBurnDestroyed && IsDammageDestroyed())
+        {
+            Destroy(owner, GetRawTotalDammage(), 0.05, 0.1);
+        }
+        return;
     }
 
     val *= LocalHit(pos, val * GetArmor(), valRange);

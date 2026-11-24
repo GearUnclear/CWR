@@ -2023,6 +2023,67 @@ std::string TexName(const Texture* t)
     return s;
 }
 
+// A visual level's faces as the rule reads them, their offsets in it, and
+// how the level winds its faces against its (inward) vertex normals (the sum
+// of +-1 a face; the added faces wind the same way).
+void LevelFaces(const Shape* s, std::vector<ShellFace>& faces, std::vector<Offset>& offs, float& windSign)
+{
+    windSign = 0.0f;
+    faces.clear();
+    offs.clear();
+    faces.reserve(static_cast<std::size_t>(s->NFaces()));
+    for (Offset o = s->BeginFaces(); o < s->EndFaces(); s->NextFace(o))
+    {
+        const Poly& p = s->Face(o);
+        ShellFace f;
+        f.n = p.N();
+        f.hidden = (p.Special() & (IsHidden | IsHiddenProxy)) != 0 || f.n < 3 || f.n > 4;
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+        for (int k = 0; k < std::min(f.n, 4); ++k)
+        {
+            const int v = p.GetVertex(k);
+            const Vector3 pos = s->Pos(v), nrm = s->Norm(v);
+            f.p[k][0] = pos.X();
+            f.p[k][1] = pos.Y();
+            f.p[k][2] = pos.Z();
+            nx += nrm.X();
+            ny += nrm.Y();
+            nz += nrm.Z();
+        }
+        // The face's own plane (smoothed vertex normals would tilt a wall),
+        // turned outward as its vertices' normals say: a shape's vertex
+        // normals point inward, the old engine's way (the vertex buffer
+        // negates them, VertexBufferGL33::FillVertices).
+        const float ux = f.p[1][0] - f.p[0][0], uy = f.p[1][1] - f.p[0][1], uz = f.p[1][2] - f.p[0][2];
+        const float wx = f.p[2][0] - f.p[0][0], wy = f.p[2][1] - f.p[0][1], wz = f.p[2][2] - f.p[0][2];
+        float cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+        if (cx * cx + cy * cy + cz * cz < 1e-12f)
+        {
+            cx = -nx;
+            cy = -ny;
+            cz = -nz;
+        }
+        else if (cx * -nx + cy * -ny + cz * -nz < 0.0f)
+        {
+            cx = -cx;
+            cy = -cy;
+            cz = -cz;
+        }
+        f.nrm[0] = cx;
+        f.nrm[1] = cy;
+        f.nrm[2] = cz;
+        f.tex = TexName(p.GetTexture());
+        if (f.n >= 3 && !f.hidden)
+        {
+            const Vector3 a = s->Pos(p.GetVertex(0)), b = s->Pos(p.GetVertex(1)), c = s->Pos(p.GetVertex(2));
+            const Vector3 cr = (b - a).CrossProduct(c - a);
+            windSign += cr.DotProduct(s->Norm(p.GetVertex(0))) > 0.0f ? 1.0f : -1.0f;
+        }
+        faces.push_back(std::move(f));
+        offs.push_back(o);
+    }
+}
+
 } // namespace
 
 bool IsBurntShell(const LODShapeWithShadow* shape)
@@ -2051,57 +2112,7 @@ ShellStats AddBurntShellVisual(LODShapeWithShadow* shape, bool church, bool hide
         float windSign = 0.0f;
         std::vector<ShellFace> faces;
         std::vector<Offset> offs;
-        faces.reserve(static_cast<std::size_t>(s->NFaces()));
-        for (Offset o = s->BeginFaces(); o < s->EndFaces(); s->NextFace(o))
-        {
-            const Poly& p = s->Face(o);
-            ShellFace f;
-            f.n = p.N();
-            f.hidden = (p.Special() & (IsHidden | IsHiddenProxy)) != 0 || f.n < 3 || f.n > 4;
-            float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-            for (int k = 0; k < std::min(f.n, 4); ++k)
-            {
-                const int v = p.GetVertex(k);
-                const Vector3 pos = s->Pos(v), nrm = s->Norm(v);
-                f.p[k][0] = pos.X();
-                f.p[k][1] = pos.Y();
-                f.p[k][2] = pos.Z();
-                nx += nrm.X();
-                ny += nrm.Y();
-                nz += nrm.Z();
-            }
-            // The face's own plane (smoothed vertex normals would tilt a wall),
-            // turned outward as its vertices' normals say: a shape's vertex
-            // normals point inward, the old engine's way (the vertex buffer
-            // negates them, VertexBufferGL33::FillVertices).
-            const float ux = f.p[1][0] - f.p[0][0], uy = f.p[1][1] - f.p[0][1], uz = f.p[1][2] - f.p[0][2];
-            const float wx = f.p[2][0] - f.p[0][0], wy = f.p[2][1] - f.p[0][1], wz = f.p[2][2] - f.p[0][2];
-            float cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
-            if (cx * cx + cy * cy + cz * cz < 1e-12f)
-            {
-                cx = -nx;
-                cy = -ny;
-                cz = -nz;
-            }
-            else if (cx * -nx + cy * -ny + cz * -nz < 0.0f)
-            {
-                cx = -cx;
-                cy = -cy;
-                cz = -cz;
-            }
-            f.nrm[0] = cx;
-            f.nrm[1] = cy;
-            f.nrm[2] = cz;
-            f.tex = TexName(p.GetTexture());
-            if (f.n >= 3 && !f.hidden)
-            {
-                const Vector3 a = s->Pos(p.GetVertex(0)), b = s->Pos(p.GetVertex(1)), c = s->Pos(p.GetVertex(2));
-                const Vector3 cr = (b - a).CrossProduct(c - a);
-                windSign += cr.DotProduct(s->Norm(p.GetVertex(0))) > 0.0f ? 1.0f : -1.0f;
-            }
-            faces.push_back(std::move(f));
-            offs.push_back(o);
-        }
+        LevelFaces(s, faces, offs, windSign);
         const ShellPlan plan = PlanBurntShell(faces, church);
         if (!plan.ok)
             continue;
@@ -2305,6 +2316,83 @@ ShellStats AddBurntShellVisual(LODShapeWithShadow* shape, bool church, bool hide
         shape->OptimizeRendering();
     }
     return st;
+}
+
+bool PlanWallBox(const LODShape* shape, bool church, float box[4])
+{
+    if (!shape)
+        return false;
+    for (int l = 0; l < shape->NLevels(); ++l)
+    {
+        const Shape* s = shape->Level(l);
+        if (!s || shape->Resolution(l) >= 900.0f || s->NFaces() <= 0 || s->NPos() != s->NNorm())
+            continue;
+        float windSign = 0.0f;
+        std::vector<ShellFace> faces;
+        std::vector<Offset> offs;
+        LevelFaces(s, faces, offs, windSign);
+        const ShellPlan plan = PlanBurntShell(faces, church);
+        if (!plan.ok)
+            continue;
+        for (int k = 0; k < 4; ++k)
+            box[k] = plan.wallBox[k];
+        return true;
+    }
+    return false;
+}
+
+bool PlanOpenings(const LODShape* shape, bool church,
+                  const std::function<const std::vector<UvRect>*(const Texture*)>& panes, std::vector<OpeningRect>& out,
+                  float& footY)
+{
+    out.clear();
+    if (!shape)
+        return false;
+    for (int l = 0; l < shape->NLevels(); ++l)
+    {
+        const Shape* s = shape->Level(l);
+        if (!s || shape->Resolution(l) >= 900.0f || s->NFaces() <= 0 || s->NPos() != s->NNorm())
+            continue;
+        float windSign = 0.0f;
+        std::vector<ShellFace> faces;
+        std::vector<Offset> offs;
+        LevelFaces(s, faces, offs, windSign);
+        const ShellPlan plan = PlanBurntShell(faces, church);
+        if (!plan.ok)
+            continue;
+        // its upright faces with their texture coordinates: the window faces
+        // by their texture's name, the walls' painted windows by their texture's
+        std::vector<OpeningFace> of;
+        of.reserve(faces.size());
+        for (std::size_t i = 0; i < faces.size(); ++i)
+        {
+            const ShellFace& f = faces[i];
+            const float nl = std::sqrt(f.nrm[0] * f.nrm[0] + f.nrm[1] * f.nrm[1] + f.nrm[2] * f.nrm[2]);
+            if (f.hidden || f.n < 3 || f.n > 4 || nl < 1e-6f || std::fabs(f.nrm[1]) > 0.3f * nl)
+                continue;
+            const Poly& p = s->Face(offs[i]);
+            OpeningFace o;
+            o.n = f.n;
+            for (int k = 0; k < f.n; ++k)
+            {
+                for (int d = 0; d < 3; ++d)
+                    o.p[k][d] = f.p[k][d];
+                const int v = p.GetVertex(k);
+                o.uv[k][0] = s->U(v);
+                o.uv[k][1] = s->V(v);
+            }
+            for (int d = 0; d < 3; ++d)
+                o.nrm[d] = f.nrm[d];
+            o.glass = OpeningGlassName(f.tex.c_str());
+            if (!o.glass && panes)
+                o.panes = panes(p.GetTexture());
+            of.push_back(o);
+        }
+        out = FindOpenings(of, plan.wallBox, plan.footY);
+        footY = plan.footY;
+        return true;
+    }
+    return false;
 }
 
 Ref<LODShapeWithShadow> BurntShellShape(LODShapeWithShadow* src, bool church, int stage, std::uint32_t seed)

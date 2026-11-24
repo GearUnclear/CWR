@@ -250,6 +250,50 @@ static const Color ExploAmbient(0.2, 0.2, 0.2);
 static const Color FireColor(1, 0.8, 0);
 static const Color FireAmbient(0.2, 0.2, 0.2);
 
+// (ex, #229 blast realism) A small blast's push: the stock blast's law
+// (Landscape::ExplosionDammage: force = hit x the vehicle's size / 6 x 600,
+// falling as the square past half the reach) at kSmallBlastPushShare of it,
+// on the vehicles within reachM of pos (not skip, the wreck itself).
+static constexpr float kSmallBlastPushShare = 0.1f;
+static void SmallBlastPush(Vector3Par pos, float indirectHit, float reachM, const Object* skip)
+{
+    if (!GLOB_LAND || indirectHit <= 0.0f)
+    {
+        return;
+    }
+    int xMin, xMax, zMin, zMax;
+    ObjRadiusRectangle(xMin, xMax, zMin, zMax, pos, pos, reachM);
+    const float near2 = Square(0.5f * reachM);
+    for (int x = xMin; x <= xMax; x++)
+    {
+        for (int z = zMin; z <= zMax; z++)
+        {
+            const ObjectList& list = GLOB_LAND->GetObjects(z, x);
+            for (int i = 0; i < list.Size(); i++)
+            {
+                Object* obj = list[i];
+                Vehicle* veh = dyn_cast<Vehicle>(obj);
+                if (!veh || obj == skip || !veh->GetShape() || obj->GetType() == Temporary ||
+                    obj->GetType() == TypeTempVehicle)
+                {
+                    continue;
+                }
+                const Vector3 relPos = pos - veh->COMPosition();
+                const float d2 = relPos.SquareSize();
+                if (d2 > Square(reachM) || d2 < 1e-4f)
+                {
+                    continue;
+                }
+                const float factor = veh->GetShape()->GeometrySphere() * (1.0f / 6);
+                const float hitFactor = d2 > near2 ? near2 / d2 : 1.0f;
+                const Vector3 force =
+                    relPos.Normalized() * (indirectHit * hitFactor * factor * -600.0f * kSmallBlastPushShare);
+                veh->AddImpulseNetAware(force, VZero);
+            }
+        }
+    }
+}
+
 void SmokeSourceVehicle::SimulateExplosion()
 {
     if (!_exploded && _explosionTime <= Glob.time)
@@ -272,6 +316,14 @@ void SmokeSourceVehicle::SimulateExplosion()
             float indirectRatio = type.indirectHit / type.hit;
             type.hit = hit;
             type.indirectHit = indirectRatio * hit;
+            // (fire lane, heat physics steps 12 and 13) a wreck the fire made,
+            // or a holed tank's leak caught: its tank vents into the fire, no
+            // fuel blast and no fireball (WreckFireballFuelKg gives none)
+            if (firespread::WreckQuiet(GetObject()))
+            {
+                type.hit = 0.0f;
+                type.indirectHit = 0.0f;
+            }
         }
         // The fuel's fireball (a deflagration, CombatLights.hpp
         // Detonation) from the fuel that burns in it, whether or not the blast
@@ -283,8 +335,13 @@ void SmokeSourceVehicle::SimulateExplosion()
         const float fuelKg = firespread::WreckFireballFuelKg(GetObject(), lighting::kFuelKgPerHit * type.hit);
         if (fuelKg >= lighting::kMinFuelKg)
         {
-            const lighting::Detonation d =
-                lighting::DeflagrationFromFuel(fuelKg, firespread::WreckFireballMaxKg(GetObject()));
+            // (ex, #229 blast realism) a car's, a truck's and armour's torn
+            // tank a spray's fireball; a tanker's aerosolised load the
+            // pressure vessel's correlation
+            const float maxKg = firespread::WreckFireballMaxKg(GetObject());
+            const lighting::Detonation d = firespread::WreckFireballSpray(GetObject())
+                                               ? lighting::SprayFireballFromFuel(fuelKg, maxKg)
+                                               : lighting::DeflagrationFromFuel(fuelKg, maxKg);
             _deflagration = d;
             _deflagrating = true;
             _deflagrationAge = 0.0f;
@@ -353,6 +410,31 @@ void SmokeSourceVehicle::SimulateExplosion()
                 firespread::SetWreckBlast(_objectFire);
                 GLOB_LAND->ExplosionDammage(_owner, nullptr, GetObject(), Position(), VUp, &type);
                 firespread::SetWreckBlast(false);
+            }
+        }
+        else if (firespread::BlastRealism() && type.hit > 0.5f)
+        {
+            // (ex, #229 blast realism) A small fuel blast (a car's tank about
+            // 4, a truck's about 10): a deep whoomp, quieter and lower for
+            // less fuel, and a small push on what stands near; no damage
+            // (the stock's gate above). The blast consult: an open fuel-mist
+            // ball is a whoomp and a roar, a warm gust at 5 to 10 m, no shove.
+            const float k = std::clamp(type.hit / 50.0f, 0.05f, 1.0f);
+            const ParamEntry& par = Pars >> "CfgDestroy" >> "EngineHit";
+            SoundPars soundPars;
+            GetValue(soundPars, par >> "sound");
+            const float rndFreq = GFxRandGen.RandomValue() * 0.1f + 0.95f;
+            IWave* sound = GSoundScene->OpenAndPlayOnce(soundPars.name, Position(), VZero, soundPars.vol * std::sqrt(k),
+                                                        soundPars.freq * (0.7f + 0.25f * k) * rndFreq);
+            if (sound)
+            {
+                GSoundScene->SimulateSpeedOfSound(sound);
+                GSoundScene->AddSound(sound);
+            }
+            if (IsLocal())
+            {
+                const float reach = floatMax(_deflagrating ? 2.0f * _deflagration.radius : 0.0f, 4.0f);
+                SmallBlastPush(Position(), type.indirectHit, reach, GetObject());
             }
         }
     }
@@ -1027,7 +1109,10 @@ void PlumePuff::Simulate(float deltaT, SimulationImportance prec)
         float wx = 0.0f, wz = 0.0f;
         firespread::PlumeWind(wx, wz);
         const float w = std::sqrt(wx * wx + wz * wz);
-        const float u = w * PlumeWindShareAt(_agl);
+        float u = w * PlumeWindShareAt(_agl);
+        // (inside 2) a house's smoke hugs its walls at first
+        if (_spec.nearSec > 0.0f)
+            u *= _spec.nearDrift + (1.0f - _spec.nearDrift) * firespread::PlumeSmooth(0.0f, _spec.nearSec, _age);
         if (w > 1e-3f)
         {
             _travelX += wx / w * u * deltaT;
@@ -1068,7 +1153,10 @@ void PlumePuff::Place(float dt)
     const float up = std::pow(std::clamp(_spec.vertical, 0.0f, 1.0f), 1.0f + hugLow);
     const float h = bottom + up * thick + kPlumeWanderUp * _spec.meanderUp * thick;
     const float lift = law.hugM > 0.0f ? kPuffHugLift * size * (1.0f - PlumeSmooth(0.0f, law.hugM, x)) : 0.0f;
-    const float y = std::max(base + h + lift, ground + kPuffGroundClear * size);
+    // (inside 2) climbing the house's walls and over its roof while near it
+    const float climb =
+        _spec.nearSec > 0.0f ? std::min(_spec.nearRiseMps * std::min(_age, _spec.nearSec), _spec.nearClimbM) : 0.0f;
+    const float y = std::max(base + h + lift + climb, ground + kPuffGroundClear * size);
     _agl = y - ground;
     SetPosition(Vector3(px, y, pz));
     SetOrientScaleOnly(size);
@@ -1095,7 +1183,7 @@ void PlumePuff::Place(float dt)
     }
     _tau = at.tau;
     float a = std::min(1.0f - std::exp(-_tau), kPuffAlphaMax) * keep;
-    a *= PlumeSmooth(0.0f, kPuffInSec, _age);
+    a *= PlumeSmooth(0.0f, _spec.inSec, _age);
     a *= 1.0f - PlumeSmooth(kPlumeFarM, kPlumeEndM, x);
     a *= 1.0f - PlumeSmooth(_spec.lifeSec - kPuffOutSec, _spec.lifeSec, _age);
     _bodyOpacity = std::clamp(a, 0.0f, 1.0f);
@@ -2326,6 +2414,14 @@ void Explosion::SetDetonation(const lighting::Detonation& d)
 
 void Explosion::Simulate(float deltaT, SimulationImportance prec)
 {
+    if (_scripted)
+    {
+        _scripted = false;
+        if (IsLocal() && firespread::BlastRealism())
+        {
+            firespread::NotifyBlastAt(Position(), _det.chargeKg, _det.shaped);
+        }
+    }
     _minLightTime -= deltaT;
 
     if (prec > SimulateInvisibleNear)

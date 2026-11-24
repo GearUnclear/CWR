@@ -6,6 +6,7 @@
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/Network/Network.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Game/Chat.hpp>
 #include <Poseidon/Game/UiActions.hpp>
 #include <Poseidon/UI/Locale/Sentences.hpp>
@@ -1775,6 +1776,18 @@ LSError Transport::Serialize(ParamArchive& ar)
     }
     PARAM_CHECK(ar.Serialize("fuel", _fuel, 1, Type()->GetFuelCapacity()))
     PARAM_CHECK(ar.Serialize("engineOff", _engineOff, 1, false))
+    // (fire lane, physics step 15) a near blast spared its fuse (BlastTank):
+    // written only when set and the heat switch is on (never with the lane
+    // off), so other saves are as before; a save without it loads it false
+    if (ar.IsSaving())
+    {
+        bool spared = _blastSpared && firespread::HeatPhysics();
+        PARAM_CHECK(ar.Serialize("blastSpared", spared, 1, false))
+    }
+    else
+    {
+        PARAM_CHECK(ar.Serialize("blastSpared", _blastSpared, 1, false))
+    }
     return LSOK;
 }
 

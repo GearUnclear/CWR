@@ -19,16 +19,20 @@
 // Nothing here runs while the fire spread is off (FireSpreadWorld calls it).
 
 #include <Poseidon/Foundation/Types/Pointers.hpp>
+#include <Poseidon/World/Simulation/FireRoom.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace Poseidon
 {
+class LODShape;
 class LODShapeWithShadow;
-}
+class Texture;
+} // namespace Poseidon
 
 namespace Poseidon::firespread
 {
@@ -177,6 +181,21 @@ ShellStats AddBurntShellVisual(LODShapeWithShadow* shape, bool church, bool hide
 // own family's stage. Only weak links are kept: the caller holds the shell
 // (an object wearing it).
 Ref<LODShapeWithShadow> BurntShellShape(LODShapeWithShadow* src, bool church, int stage, std::uint32_t seed = 0);
+
+// (H3, window flames on the wall line) The walls' plan of a house shape
+// (model x0, x1, z0, z1: PlanBurntShell's wallBox on the first visual level
+// the rule finds a roof and walls on), the line its burnt shell stands on.
+// False when no level has one. Not kept: FireShell.hpp ShellWallBoxOf keeps it.
+bool PlanWallBox(const LODShape* shape, bool church, float box[4]);
+
+// (the inside task) A house shape's openings (FireRoom.hpp FindOpenings) on
+// the first visual level the rule finds a roof and walls on: its window faces
+// and the windows painted on its walls (`panes`: a texture's painted windows,
+// nullptr none), with that level's foot (model y). False when no level has a
+// plan. Not kept: FireShell.hpp ShellOpeningsOf keeps it.
+bool PlanOpenings(const LODShape* shape, bool church,
+                  const std::function<const std::vector<UvRect>*(const Texture*)>& panes, std::vector<OpeningRect>& out,
+                  float& footY);
 
 // Whether `shape` is one of the burnt shells.
 bool IsBurntShell(const LODShapeWithShadow* shape);

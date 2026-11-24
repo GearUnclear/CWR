@@ -13,11 +13,13 @@
 #include <Poseidon/Foundation/Math/Math3D.hpp>
 #include <Poseidon/World/Simulation/FireSpread.hpp>
 #include <Poseidon/World/Simulation/FireObjects.hpp>
+#include <Poseidon/World/Simulation/FireRoom.hpp>
 #include <Poseidon/World/Simulation/FireSparks.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -34,14 +36,87 @@ bool Enabled();
 
 // Once per simulation step (World::Simulate, with the other global systems).
 void SimulateWorld(float deltaT);
+// (physics step 15) The fire's saved state (World::Serialize's "FireSpread"
+// block): SaveWanted when the lane is on and a fire has state to keep (no
+// block otherwise: a save is then byte for byte as before); SaveState its
+// image (FireSave.hpp); LoadBegin at a load's first pass (no fire: a save
+// without the block loads with none); LoadState at its second pass (the
+// world's objects found by id): false leaves no fire.
+bool SaveWanted();
+bool SaveState(std::vector<unsigned char>& out);
+void LoadBegin();
+bool LoadState(const unsigned char* data, std::size_t n);
+// (physics step 15) Multiplayer, the server deciding (FireSpreadWorld.cpp's
+// multiplayer section): a FireSyncMessage received (any machine: the server's
+// deltas and snapshots on a client, the events on every machine), a client's
+// snapshot request on the server (answered to that player), and whether this
+// machine's fire is a client's replica (it decides no ignition).
+void MpReceive(int kind, const unsigned char* data, std::size_t n);
+void MpSnapshotRequest(int dpnid);
+bool MpClient();
 
 // AI sight through the fire's smoke: the transmittance (0..1) along a line
 // of sight. 1 when the fire is off or the line misses the smoke.
 float SmokeSight(Vector3Par from, Vector3Par to);
 
+// (heat physics, people; FireBurn.hpp) The hot ground the AI keeps off: live
+// only with the heat physics on and a fire's mask built in the last 2 s of
+// game time. HotGroundCost is the path planner's cost factor at a point (1
+// cool; at least HotGroundBlocked() in flame); HotPathBlocked whether a leg
+// of a planned path now crosses flame (its first skipM left out, where the
+// walker stands); HotGroundNear whether any hot or threatened ground lies
+// within r of a point (a path the fire blocks waits, not fails).
+bool HotGroundLive();
+float HotGroundCost(float x, float z);
+float HotGroundBlocked();
+bool HotPathBlocked(float ax, float az, float bx, float bz, float skipM);
+bool HotGroundNear(float x, float z, float r);
+
+// (ex, #229 section 2) The blast realism: on with the fire lane, off with
+// POSEIDON_XP_FIRESPREAD_BLAST=0 (read once; a sub-switch so a review can
+// set the fire lane's blasts beside the stock's). On: a soft vehicle's hit
+// points under a near blast follow the fragment and overpressure laws, its
+// fuel tank is holed and catches by a roll (FireBlast.hpp); a car's and a
+// truck's fuel fireball is a spray's (CombatLights.hpp SprayFireballFromFuel);
+// a wreck's blast under hit 50 is heard and pushes a little; armour's jets
+// need a main gun's separate propellant and an ammunition truck cooks off
+// (FireObjects.hpp WreckConfig::keyed); smoke no longer shields a blast's
+// damage; a burst lights the grass by its charge at points round its scorch
+// (NotifyBlastAt). Off (and with the fire lane off): the stock's.
+bool BlastRealism();
+// (tree flicker, clipC) POSEIDON_XP_FIRESPREAD_TAAVEIL, default on, "0" off;
+// false with the fire lane off. On: the TAA's particle mask takes this frame
+// over the history only where the translucent layer changed since the last
+// frame (TemporalAA.hpp kTaaVeilLow), so a still smoke veil no longer lets
+// the jitter through onto the trees and fields under it.
+bool TaaVeil();
+// (fire flicker, clipC) POSEIDON_XP_FIRESPREAD_LODHOLD, default on, "0" off;
+// false with the fire lane off. On: the flames' level of detail (Draw's
+// budget bias) no longer swings across a whole level every frame, which
+// popped tongues, beds, tails and debris in and out at 15 Hz.
+bool LodHold();
+// (physics plan) The heat physics switch (Params::heat; fireSpreadSet "heat",
+// POSEIDON_XP_FIRESPREAD_HEAT), default off; false with the fire lane off.
+// (steps 12 and 13) On: parked vehicles burn by their parts and wrecks from
+// what they hold (FireWreckFuel.hpp); a near blast's damage to a soft
+// vehicle's parts is no longer divided by its hit point's vertex count twice
+// (EntityAI::BlastLocalHit).
+bool HeatPhysics();
+
 // Ignition sources: an explosion on the ground (shells, grenades, fuel) and
 // a burning wreck's embers (called each step while it burns).
-void NotifyExplosion(Vector3Par pos, float indirectHit, float indirectHitRange);
+void NotifyExplosion(Vector3Par pos, float hit, float indirectHit, float indirectHitRange);
+// (ex) A detonation of kg TNT at pos (a scripted Explosion, an incendiary,
+// any other burst; NotifyExplosion's with the blast realism): it lights the
+// cured grass round it by its charge and the day (FireBlast.hpp
+// BlastIgnitionDraws, its draws from the place, the time and the run's seed);
+// an incendiary nearly always. Nothing while the fire lane is off.
+void NotifyBlastAt(Vector3Par pos, float kg, bool shaped, bool incendiary = false);
+// (ex) A near blast's roll on a soft vehicle's fuel tank (FireBlast.hpp
+// RollTank: the tank by the vehicle's class, its draws from the blast's place,
+// the time and the run's seed): the outcome (0 missed, 1 holed, 2 catches
+// now, 3 later) and, for 2 and 3, the seconds until it catches.
+int RollBlastTank(const Object* vehicle, Vector3Par blastWorld, float kg, float distM, bool shaped, float& delaySec);
 void NotifyBurning(Vector3Par pos, float deltaT, float strength);
 // (buildings builder) A fireball (a vehicle's: the wrecks builder calls it)
 // touching buildings: each within radiusM of pos takes a pass (a shed or a
@@ -1049,7 +1124,10 @@ void EndVegetationDraw(bool previous);
 // WreckBurnUnpack is the shader's reading. False while the fire is off or
 // nothing burns.
 constexpr float kWreckGlowNits = 30.0f;
-inline float WreckGlowNits(float glow) { return kWreckGlowNits * std::pow(std::clamp(glow, 0.0f, 1.0f), 0.75f); }
+inline float WreckGlowNits(float glow)
+{
+    return kWreckGlowNits * std::pow(std::clamp(glow, 0.0f, 1.0f), 0.75f);
+}
 constexpr float kWreckGlowLogMin = -7.0f, kWreckGlowLogSpan = 8.0f;
 bool DrawingWreck(float& charK, float& glow);
 // The test aid fireSpreadSet "wreckglow": the glow's light this many times
@@ -1352,11 +1430,9 @@ bool BuildingWallsStand(const char* lowerName);
 // past them (a damp day below 0, a storm above 1) within -2 and 1.5. A chance
 // or a count between the days is DayBlend: geometric, typical x (worst /
 // typical)^s.
+// (EmberIgnitionChance, the one world formula: FireSpread.hpp, beside the
+// grid's own, GridEmberChance.)
 constexpr float kDayPigTypical = 0.63f, kDayPigWorst = 0.96f, kDayWindTypical = 4.5f, kDayWindWorst = 12.5f;
-inline float EmberIgnitionChance(float m1h)
-{
-    return std::pow(std::clamp((0.20f - m1h) / 0.17f, 0.0f, 1.0f), 1.5f);
-}
 inline float FireDayIndex(float pig, float wind10)
 {
     const float sm = (pig - kDayPigTypical) / (kDayPigWorst - kDayPigTypical);
@@ -1468,6 +1544,41 @@ BuildingPhase BuildingPhaseAt(const BuildingTimeline& tl, float t);
 // (its flame grows over kWindowGrowSec, dims when the floor falls).
 constexpr float kWindowGrowSec = 45.0f;
 float BuildingWindowFlameM(const BuildingTimeline& tl, float windowShare, float t);
+// ---- (the inside task) Its rooms' fire, as the look reads it (FireRoom.hpp RoomFire) ----
+// A room of a stone house, a masonry block or a church, t seconds after the
+// building's first flame inside: it flashes over at its own moment (its
+// share of flashSec..spreadSec, as a window's: BuildingWindowFlameM; a roof
+// first house's rooms after the roof is in), its glass out and full flame
+// kRoomFlashSec on; before that a growing fire in a corner (the first room
+// from the first flame, a later one kRoomCatchSec before its moment) under
+// a hot smoke layer (the first room's from 10% of its moment, the others'
+// as the house fills from 40% of the first flashover, both down to the sill
+// over kRoomPreSec before it); flashed over its neutral plane sits at
+// kRoomFlashLayer of the opening; the roof's fall (over kRoomRoofOpenSec)
+// opens it (no smoke layer: its openings draw air in), the rooms burning on
+// below (the upper floor's a little less), the upper floor out within
+// kRoomUpperOutSec of its fall, the ground floor's flames sinking with the
+// shell's (to half way from the floor's fall to burnt down). first: the room
+// whose fire it was; upper: on the upper floor. The compartment model
+// (physics step 10) will give the same per room.
+constexpr float kRoomCatchSec = 240.0f, kRoomPreSec = 120.0f, kRoomFlashSec = 30.0f, kRoomFlashLayer = 0.65f;
+constexpr float kRoomRoofOpenSec = 90.0f, kRoomUpperOutSec = 120.0f;
+RoomFire RoomFireAt(const BuildingTimeline& tl, float roomShare, bool first, bool upper, float t);
+// Its rubble on the ground floor once the upper floor is in (0..1: the
+// phase's glow, BuildingPhaseAt).
+float RoomRubbleAt(const BuildingTimeline& tl, float t);
+// An opening's flame out of it (m): its room's BuildingWindowFlameM, gone
+// over the roof's fall (with the roof open the openings draw air in: no
+// flame leaves them; the consult's sixth answer, item 14).
+float RoomWindowFlameM(const BuildingTimeline& tl, float roomShare, float t);
+// An opening's mean luminance seen from outside (cd/m2, before the night's
+// gain), for its light (the shader's burnInterior draws the same): a growing
+// room's kRoomGrowNits at fire 0.3 through smoke-stained glass, a flashed
+// over one's kRoomFlashNits (its bright clear lower third and its streaming
+// upper two thirds), a burning ground floor with the roof open
+// kRoomOpenNits, the rubble's kRoomRubbleNits low in the opening.
+constexpr float kRoomGrowNits = 250.0f, kRoomFlashNits = 4000.0f, kRoomOpenNits = 2000.0f, kRoomRubbleNits = 60.0f;
+float RoomOpeningNits(const RoomFire& r, float rubble, bool upper);
 // Embers at the roof's collapse (a shed's or barn's): typical 1 to 3 (median
 // 15 m, to 80 m), worst 3 to 10 (median 40 m, to 300 m), DayBlend by s; a
 // shed half a house's.
@@ -1497,16 +1608,54 @@ float WreckFireballFuelKg(const Object* vehicle, float stockKg);
 // The most fuel the wreck's fireball may take (kg): the stock's cap, a
 // tanker's (FireObjects.hpp kTankerBallMaxKg) with the fire on.
 float WreckFireballMaxKg(const Object* vehicle);
+// (ex) Whether the wreck's fuel fireball is a spray's (an unpressurised tank
+// torn open: a car's, a truck's, armour's; CombatLights.hpp
+// SprayFireballFromFuel) and not the pressure vessel's correlation (a fuel
+// tanker's aerosolised load keeps it): only with the blast realism.
+bool WreckFireballSpray(const Object* vehicle);
 // The wreck's fire begins: its fireball (radius m; 0: none) lights the ground
 // it reaches now. True when the fire burns it on (the stock's own smoke and
 // ember light then stop: Smokes.cpp).
 bool NotifyWreck(const Object* vehicle, float fireballRadiusM);
+// (steps 12 and 13, heat on) A wreck that comes with no fireball and no fuel
+// blast (Smokes.cpp): the fire made it (its cab or its fuel caught: its tank
+// vents into the fire), or a holed tank's own leak caught.
+bool WreckQuiet(const Object* vehicle);
 // The wreck's own blast (its FuelExplosion through ExplosionDammage) is its
 // fire's: NotifyExplosion leaves it alone while this is on, and the blast
 // digs no crater and throws no earth (InWreckBlast: a fuel fire and a cook-off
 // are not a shell in the ground).
 void SetWreckBlast(bool on);
 bool InWreckBlast();
+
+// (physics plan, Phase 0) The object receptors' shadow mode (OBJECTS-DESIGN.md
+// G1): a receptor patch's "would ignite" moment from the heat it takes,
+// logged beside today's catch, so the heat physics can be judged against the
+// timelines before it replaces them. No receptor exists yet; this is the
+// line's format, one per patch event:
+// UDFIRE;event=receptor;kind=..;id=..;patch=..;x=..;z=..;q=..;ftp=..;ign=..;pass=..;simt=..
+struct ReceptorEvent
+{
+    const char* kind = "building"; // building, vehicle, plant
+    int id = -1;                   // the object's index in its own list
+    int patch = 0;                 // its receptor patch (a wall's windows, the eaves, the roof, a tyre)
+    float x = 0.0f, z = 0.0f;      // the patch's place (world m)
+    float fluxKwM2 = 0.0f;         // the incident heat flux on it now (kW/m2)
+    float ftp = 0.0f;              // its flux-time product so far (the thick-fuel ledger)
+    float igniteSec = -1.0f;       // fire clock (s) the heat would light it (< 0: not yet)
+    float passSec = -1.0f;         // fire clock (s) today's model caught it (< 0: did not)
+    float simTime = 0.0f;          // the grid's sim time at the event (s)
+    // (step 4, shadow mode; appended as ;ev=..;route=..;side=.. only when
+    // `what` is set) what happened (ignite, ember, flash, today, peak,
+    // scorch, a vehicle part, wreck), by which route (radiant, contact,
+    // ember, glass, caught, passed, flare) and on which side (n, s, e, w; -
+    // none).
+    const char* what = nullptr;
+    const char* route = nullptr;
+    const char* side = nullptr;
+};
+// The event as its log line (UDFIRE;event=receptor;...), no newline.
+std::string ReceptorEventLine(const ReceptorEvent& e);
 
 // Registers fireSpreadIgnite, fireSpreadSet, fireSpreadStats and
 // fireSpreadClear (only when Enabled()).

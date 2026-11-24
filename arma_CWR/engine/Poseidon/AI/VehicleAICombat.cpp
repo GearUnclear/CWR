@@ -47,6 +47,9 @@
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <Poseidon/Foundation/Strings/Mbcs.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp> // ambient-traffic danger hook (TrafficNotifyShotFast)
+#include <Poseidon/World/Simulation/FireBlast.hpp>
+#include <Poseidon/Foundation/Logging/Logging.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 
@@ -139,6 +142,17 @@ float EntityAI::LocalHit(Vector3Par pos, float val, float valRange)
                           // val *= 2; // but stronger effect
     }
 
+    // (fire lane, #229 blast realism) a near blast on a soft vehicle
+    const bool blast = valRange > 0 && firespread::BlastRealism() && !IsDammageDestroyed() &&
+                       firespread::BlastKg(val, valRange) >= firespread::kBlastRealKg;
+    const int tankIndex = blast ? BlastTankIndex() : -1;
+    if (tankIndex >= 0)
+    {
+        const float coef = BlastLocalHit(hitShape, pos, val, valRange, tankIndex);
+        Deanimate(_shape->FindHitpoints());
+        return coef;
+    }
+
     float valRange2 = Square(valRange);
     const HitPointList& hitpoints = GetType()->GetHitPoints();
     for (int i = 0; i < hitpoints.Size(); i++)
@@ -164,6 +178,84 @@ float EntityAI::LocalHit(Vector3Par pos, float val, float valRange)
     }
     Deanimate(_shape->FindHitpoints());
     return GetType()->GetStructuralDammageCoef();
+}
+
+// (fire lane, #229 blast realism; FireBlast.hpp) A blast's damage to a soft
+// vehicle: each hit point takes the mean of its vertices' stock damage (not
+// their sum: a selection of N vertices took N times the blast), at most the
+// chance a fragment goes through a part at their mean distance; its fuel tank
+// is left to the tank's roll (BlastTank); its body takes the blast's
+// structural share of the stock's total damage (the factor returned). The
+// stock's (range / d)^4 falloff past the blast's range is kept: past about 2
+// ranges it is already steeper than the fragments' 1 / d^2.
+float EntityAI::BlastLocalHit(const Shape* hitShape, Vector3Par pos, float val, float valRange, int tankIndex)
+{
+    const float kg = firespread::BlastKg(val, valRange);
+    const bool shaped = firespread::BlastShaped(val, valRange);
+    const float valRange2 = Square(valRange);
+    float nearest = FLT_MAX, tankDist = -1.0f;
+    bool crossed = false;
+    const bool fuseBefore = BlastFuseHit();
+    const bool heatFix = firespread::HeatPhysics();
+    const HitPointList& hitpoints = GetType()->GetHitPoints();
+    for (int i = 0; i < hitpoints.Size(); i++)
+    {
+        const HitPoint& hit = *hitpoints[i];
+        const int index = hit.GetSelection();
+        if (index < 0)
+        {
+            continue;
+        }
+        const NamedSelection& sel = hitShape->NamedSel(index);
+        const int n = sel.Size();
+        if (n <= 0)
+        {
+            continue;
+        }
+        float share = 0.0f, dist = 0.0f;
+        for (int j = 0; j < n; j++)
+        {
+            const float distance2 = hitShape->Pos(sel[j]).Distance2(pos);
+            const float d = sqrt(distance2);
+            share += CalcHitDammage(distance2, valRange2);
+            dist += d;
+            saturateMin(nearest, d);
+        }
+        const float meanDist = dist / n;
+        if (i == tankIndex)
+        {
+            tankDist = meanDist;
+            continue;
+        }
+        // (heat physics, the 5 t trucks' follow-up) a hit point's armour is its
+        // config armour times its selection's vertex count (HitPoint), the
+        // stock's sum over the vertices dividing it back out: the mean share
+        // takes the per-vertex armour (off: divided by the count a second time,
+        // so a wheel of 8 vertices took an eighth of its blast)
+        const float perVertex = heatFix ? static_cast<float>(n) : 1.0f;
+        const float partShare = firespread::PartHitShare(share / n, kg, meanDist, shaped);
+        const float hitVal = val * partShare * perVertex / hit.GetArmor();
+        if (heatFix)
+        {
+            LOG_INFO(Script,
+                     "UDFIRE;event=blasthit;veh={};hit={};n={};armor={:.2f};d={:.1f};stock={:.3f};share={:.3f};"
+                     "val={:.3f};from={:.3f}",
+                     static_cast<const void*>(this), i, n, hit.GetArmor() / static_cast<float>(n), meanDist, share / n,
+                     partShare, hitVal, _hit[i]);
+        }
+        if (hitVal > 1e-4)
+        {
+            const bool below = _hit[i] < 0.9f;
+            ChangeHit(i, _hit[i] + hitVal);
+            crossed = crossed || (below && _hit[i] >= 0.9f);
+        }
+    }
+    if (tankDist >= 0.0f || crossed)
+    {
+        BlastTank(tankDist >= 0.0f ? tankIndex : -1, pos, kg, tankDist, shaped, crossed, fuseBefore);
+    }
+    const float structural = firespread::BlastStructuralShare(kg, nearest < FLT_MAX ? nearest : 1e3f);
+    return GetType()->GetStructuralDammageCoef() * structural;
 }
 
 static bool FindCeaseFireInRadio(RadioChannel& radio, AIUnit* to)

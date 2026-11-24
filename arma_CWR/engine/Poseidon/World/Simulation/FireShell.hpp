@@ -18,6 +18,8 @@
 // tile, ash, a few charred beams, never filling the shell).
 // All of it only while the fire lane is on (POSEIDON_XP_FIRESPREAD).
 
+#include <Poseidon/World/Simulation/FireRoom.hpp>
+
 #include <cstdint>
 #include <vector>
 
@@ -95,10 +97,50 @@ inline bool ShellComponentGoes(float componentMinY, float cutY)
     return componentMinY >= cutY - kShellComponentGapM;
 }
 
+// ---- Window flames on the wall line (H3, 2026-11-22) ----
+// A burning house's window flames stood 0.08 m outside its shape's box, not
+// on its walls: where the box is bigger than the walls (cihlovej_dum_mini:
+// eaves, a porch, the geometry levels) they floated off the wall and past
+// its corners. They now stand on the walls its burnt shell measures (its
+// walls' plan, FireBuildingShell.hpp PlanWallBox). Only where they are drawn
+// moves: the windows' flames light nothing (no heat draws, no embers), so
+// the spread is as it was.
+// The walls in a building's own frame (lx along its x axis, lz along its z,
+// from its footprint's middle, the middle of its shape's box): their middle
+// (ox, oz) and half extents (hx, hz), world m; measured: from the walls' plan.
+struct WallFrame
+{
+    float ox = 0.0f, oz = 0.0f, hx = 1.0f, hz = 1.0f;
+    bool measured = false;
+};
+// The frame from a walls' plan (box: model x0, x1, z0, z1; nullptr: none),
+// the middle of the shape's box (midX, midZ, model), the object's scale and
+// its footprint's half extents (boxHx, boxHz, world m). A plan narrower than
+// kWallFrameMinM or kWallFrameMinShare of the footprint on a side, or reaching
+// past the footprint by more than kWallFramePadM, is not taken: the
+// footprint's own frame (the old placement).
+constexpr float kWallFrameMinM = 1.5f, kWallFrameMinShare = 0.4f, kWallFramePadM = 0.25f;
+WallFrame WallFrameOf(const float* box, float midX, float midZ, float scale, float boxHx, float boxHz);
+// A window flame's base on a wall of the frame, in the building's own frame:
+// side 0 the wall facing +z, 1 -z, 2 +x, 3 -x; along its place along the
+// wall (-0.5..0.5 of its length), kept kWindowCornerM in from the wall's ends
+// (a window's flame is 1 m wide: it never hangs past a corner), its base
+// kWindowProudM out of the wall's face.
+constexpr float kWindowProudM = 0.08f, kWindowCornerM = 0.6f;
+void WindowOnWall(const WallFrame& w, int side, float along, float& lx, float& lz);
+
 // ---- The engine side (FireShell.cpp) ----
 
 // The wall tops (model y) of a shape, from its first visual level (cached).
 float ShellWallTopOf(const LODShape* shape);
+// The walls' plan of a shape (FireBuildingShell.hpp PlanWallBox, cached by
+// shape; dropped with the shells, ShellClear). False: none measured.
+bool ShellWallBoxOf(const LODShape* shape, bool church, float box[4]);
+// (the inside task) A house shape's openings (FireBuildingShell.hpp
+// PlanOpenings, its walls' textures' painted windows decoded once a texture)
+// and its foot (model y), cached by shape; dropped with the shells. False:
+// none found (the house keeps its stock window layout).
+bool ShellOpeningsOf(const LODShape* shape, bool church, std::vector<OpeningRect>& out, float& footY);
 // The shell of a house shape for a mode and a stage, made once and kept: a
 // copy of the shape (CopyClassFrom), on which the geometry agent's rule
 // (FireBuildingShell.hpp AddBurntShellVisual) adds the chimneys' piers and

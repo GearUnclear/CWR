@@ -202,6 +202,7 @@ class NetworkClient : public NetworkComponent
     bool RemoteExec(RString name, const AutoArray<char>& params, int target, const AutoArray<char>& targetSpec,
                     bool jip, RString jipKey, bool callMode);
     bool RemoteExecRemove(RString jipKey);
+    void FireSync(int kind, const AutoArray<char>& data);
 
     // Ask object owner for damage of object
     void AskForDammage(Object* who, EntityAI* owner, Vector3Par modelPos, float val, float valRange, RString ammo);

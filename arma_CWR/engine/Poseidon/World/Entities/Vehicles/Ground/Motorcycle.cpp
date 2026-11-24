@@ -578,9 +578,17 @@ void Motorcycle::SimulateOneIter(float deltaT, SimulationImportance prec)
         _engineOff = true;
     }
 
+    // (fire lane, #229 blast realism) a near blast that holed its tank or
+    // took its engine without lighting it leaves it disabled, not burning
+    // (Transport::BlastTank; with the realism off never set)
+    const bool fuseHit = GetHit(Type()->_fuelHit) >= 0.9 || GetHit(Type()->_engineHit) >= 0.9;
+    if (!fuseHit)
+    {
+        _blastSpared = false;
+    }
     if (
         // tank is going to explode
-        GetHit(Type()->_fuelHit) >= 0.9 || GetHit(Type()->_engineHit) >= 0.9)
+        fuseHit && !_blastSpared)
     {
         if (IsLocal() && _explosionTime > Glob.time + 60)
         {

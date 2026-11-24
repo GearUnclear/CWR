@@ -192,6 +192,14 @@ struct PlumePuffSpec
     // they thin (FirePlume.hpp: the grass fire's kPuffOverlap, an object's own
     // column kObjPuffOverlap)
     float overlap = 3.5f;
+    // (the inside task) how long it takes to fade in (s; Smokes.cpp
+    // kPuffInSec): a house's smoke pouring out of an opening shows at once
+    float inSec = 1.5f;
+    // (inside 2) smoke pouring out of a burning house: for its first nearSec
+    // it drifts nearDrift of the wind's speed (it hugs the walls) and climbs
+    // nearRiseMps, at most nearClimbM over where it left (up the wall, under
+    // the eaves and over the roof), then goes on with the plume (0: off)
+    float nearSec = 0.0f, nearDrift = 1.0f, nearRiseMps = 0.0f, nearClimbM = 0.0f;
 };
 
 class PlumePuff : public Cloudlet
@@ -555,6 +563,7 @@ class Explosion: public Vehicle
 	float _exSize;
 	WeaponCloudsSource _fire;
 	bool _soundDone;
+	bool _scripted = false;
 	Ref<LightPoint> _light;
 	float _minLightTime;
 	OLink<Vehicle> _owner; // who owned the shot
@@ -569,6 +578,11 @@ class Explosion: public Vehicle
     // The fireball, flash and light from the round's charge
     // (CombatLights.hpp Detonation); before its first simulation step.
     void SetDetonation(const lighting::Detonation& d);
+    // (fire lane, #229 blast realism) made from its config (a script's, not a
+    // round's: Shots.cpp makes those and the round's ExplosionDammage lights
+    // the grass): its first simulation step, where it is local, hands its
+    // charge to the fire (firespread::NotifyBlastAt)
+    void MarkScripted() {_scripted = true;}
 
 	void Simulate( float deltaT, SimulationImportance prec ) override;
 	void Sound( bool inside, float deltaT ) override;

@@ -217,8 +217,8 @@ void BuildFireHeat(const Poseidon::firespread::BurnMapView& burn, int heatN, boo
     }
 }
 
-// The scorched ground for this frame: litBurnRect, litBurnGround and
-// litBurnHeat, and the atlas on its unit: the burn map and the land's heights
+// The scorched ground for this frame: litBurnRect, litBurnGround,
+// litBurnHeat and litBurnLight, and the atlas on its unit: the burn map and the land's heights
 // re-uploaded only when they or the window changed, the heat grids' rows the
 // fire's light reaches every frame (BuildFireHeat), the plant table when it
 // changed. With the fire off or nothing burnt yet the slots stay zero and
@@ -235,6 +235,7 @@ bool UploadLitBurn(float sunElevationDeg)
         SetSlot(LitConst::BurnRect, 0.0f, 0.0f, 0.0f, 0.0f);
         SetSlot(LitConst::BurnGround, 0.0f, 0.0f, 0.0f, 0.0f);
         SetSlot(LitConst::BurnHeat, 0.0f, 0.0f, 0.0f, 0.0f);
+        SetSlot(LitConst::BurnLight, 0.0f, 0.0f, 0.0f, 0.0f);
         return false;
     }
     const int groundSize = burn.groundY && burn.groundSize > 0 && burn.groundSize <= burn.size ? burn.groundSize : 0;
@@ -292,6 +293,10 @@ bool UploadLitBurn(float sunElevationDeg)
     // light splatted, the rows of both sent (all of them when the atlas or
     // the window is new). Float rows are four-byte aligned whatever the
     // unpack alignment.
+    // The fire's light's scale (the rig's per lux, with the night's gain):
+    // the ember grid's, and litBurnLight.x for the glows drawn without it.
+    const float scale =
+        Poseidon::lighting::kWildfireRigPerLux * std::max(Poseidon::lighting::GCombatLights().Tuning().wildfire, 0.0f);
     if (heatN > 0)
     {
         const std::size_t row = 2 * static_cast<std::size_t>(heatN);
@@ -314,8 +319,6 @@ bool UploadLitBurn(float sunElevationDeg)
                       s_fireHeat.begin() + static_cast<std::ptrdiff_t>((s_heatRows[1] + 1) * row), 0.0f);
         Poseidon::firespread::FlameLightView cells;
         int rows[2] = {heatN, -1};
-        const float scale = Poseidon::lighting::kWildfireRigPerLux *
-                            std::max(Poseidon::lighting::GCombatLights().Tuning().wildfire, 0.0f);
         if (Poseidon::firespread::GetFlameLightCells(cells) && scale > 0.0f)
             BuildFireHeat(burn, heatN, groundSize > 0, cells, scale, rows);
         int j0 = window ? 0 : std::min(rows[0], s_heatRows[0]);
@@ -349,6 +352,7 @@ bool UploadLitBurn(float sunElevationDeg)
                             : static_cast<float>(std::fmod(burn.clock, fs::kPlantClockWrap));
     SetSlot(LitConst::BurnHeat, static_cast<float>(heatN), static_cast<float>(heatRow) / static_cast<float>(h), clock,
             static_cast<float>(plantRows > 0 ? plantRow : 0));
+    SetSlot(LitConst::BurnLight, scale, 0.0f, 0.0f, 0.0f);
     return true;
 }
 

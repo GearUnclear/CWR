@@ -516,7 +516,12 @@ enum : int
     // height (world y), w its vertical optical depth; then x its sigma along
     // the wind, y across it (m), zw the wind's direction (x, z).
     PlumeShadow = 97,
-    Count = 113,
+    // The fire spread's own glow on its light's scale (zero with BurnRect):
+    // x the rig's scale of a lux (CombatLights.hpp kWildfireRigPerLux times
+    // CombatTuning::wildfire, the night's gain; the ember grid's scale), for
+    // a glow drawn without the grids (a burning leaf's, plantEmberGlow), yzw 0.
+    BurnLight = 113,
+    Count = 114,
 };
 constexpr int PlumeShadowSlots = 16;
 constexpr int MaxLights = 8;
@@ -550,7 +555,8 @@ static_assert(BurnGround == BurnRect + 1, "the scorched ground's atlas layout fo
 static_assert(BurnHeat == BurnGround + 1, "the firelight's heat grids follow the atlas layout");
 static_assert(PlumeInfo == BurnHeat + 1, "the plume shadow's slot follows the firelight's");
 static_assert(PlumeShadow == PlumeInfo + 1, "the plume shadow's blobs follow its info slot");
-static_assert(Count == PlumeShadow + PlumeShadowSlots, "LitConst size out of sync");
+static_assert(BurnLight == PlumeShadow + PlumeShadowSlots, "the fire's glow scale follows the plume shadow's blobs");
+static_assert(Count == BurnLight + 1, "LitConst size out of sync");
 } // namespace LitConst
 
 // The slots allocated to features not yet in the block, so no two features

@@ -401,9 +401,10 @@ void AudioPage::AudioProvider::RebuildOutputDeviceList() const
 {
     m_outputDevs.clear();
     m_outputDevsDisplay.clear();
-    const char* systemDefault = LocalizeString("STR_DISP_MAIN_OPT_SYSTEM_DEFAULT");
-    m_outputDevs.emplace_back(systemDefault);
-    m_outputDevsDisplay.emplace_back(systemDefault);
+    // Held as an RString: a const char* into LocalizeString's temporary dangles.
+    const RString systemDefault = LocalizeString("STR_DISP_MAIN_OPT_SYSTEM_DEFAULT");
+    m_outputDevs.emplace_back(static_cast<const char*>(systemDefault));
+    m_outputDevsDisplay.emplace_back(static_cast<const char*>(systemDefault));
     if (GSoundsys)
     {
         for (auto& d : GSoundsys->ListOutputDevices())
@@ -423,9 +424,9 @@ void AudioPage::AudioProvider::RebuildInputDeviceList() const
 {
     m_inputDevs.clear();
     m_inputDevsDisplay.clear();
-    const char* systemDefault = LocalizeString("STR_DISP_MAIN_OPT_SYSTEM_DEFAULT");
-    m_inputDevs.emplace_back(systemDefault);
-    m_inputDevsDisplay.emplace_back(systemDefault);
+    const RString systemDefault = LocalizeString("STR_DISP_MAIN_OPT_SYSTEM_DEFAULT");
+    m_inputDevs.emplace_back(static_cast<const char*>(systemDefault));
+    m_inputDevsDisplay.emplace_back(static_cast<const char*>(systemDefault));
     for (auto& d : VoNCapture::listDevices())
     {
         m_inputDevs.push_back(d);

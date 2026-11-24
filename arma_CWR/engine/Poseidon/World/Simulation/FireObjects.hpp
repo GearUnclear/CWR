@@ -24,6 +24,8 @@
 // two days and taken between them (and a little beyond) by DayChance and
 // DayTime.
 
+#include <Poseidon/World/Simulation/FireSpread.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -88,6 +90,23 @@ struct ObjectFire
     float emberDelaySec = 0.0f; // ... after smouldering about this long (0 to 2 times it; 0 at once)
     float sparkRate = 0.0f;     // sparks a second in the air at it (looks)
     float hurtM = 0.5f;         // people within this of its footprint burn (the grass fire's rate)
+    // (tanker fix) A fuel pool's: its heat's footprint reaches heatLeanM
+    // further downwind (its flames lie over the ground there: ObjectFireDraws),
+    // it leans by the pool-fire law (poolTilt: PoolFlameTiltRad, not
+    // ObjectFlameTilt), and its tongues' tips are drawn in toward its axis
+    // convergeK of the usual (a burning run of fuel is a strip, not a cone).
+    float heatLeanM = 0.0f;
+    bool poolTilt = false;
+    float convergeK = 1.0f;
+    // (the inside task) look: false for a part kept for its gameplay only (a
+    // house's stock window, its people-burn zone, where its real openings are
+    // known: never drawn, lit or lighting smoke). room: a burning room's
+    // opening (FireSpreadWorld.cpp RoomLooks, draw only): a face whose flames
+    // leave the opening's upper part (feet faceFoot0 to faceFoot0 + faceSpan
+    // of its half height over its middle), its light its own (UpdateLights).
+    bool look = true;
+    bool room = false;
+    float faceFoot0 = 1.0f, faceSpan = 0.9f;
 };
 // A burst of burning brands (a car fireball's debris, a tanker's fuel rain and
 // torn tank, a roof's collapse, an armour's blast): count of them leave (x, z)
@@ -114,8 +133,8 @@ enum class ObjectIgniteKind : std::uint8_t
     Ember = 1,    // its embers on the wind
     Fireball = 2, // a fuel fireball's flame and heat
     Debris = 3,   // burning pieces a fireball throws
-    Rain = 4,     // a tanker's burning fuel rain
-    Fragment = 5, // a torn tank's or an armour's blast's fragments
+    Rain = 4,     // a tanker's burning fuel: its pool's edge and runs, its splash (TankerSpillOf)
+    Fragment = 5, // an armour's blast's fragments
     Brand = 6,    // anything else thrown (a roof's collapse)
 };
 constexpr int kObjectIgniteKinds = 7;
@@ -129,10 +148,10 @@ constexpr float kObjectLightNits = 4000.0f, kJetLightNits = 20000.0f, kObjectGlo
 constexpr float kObjectRadiantShare = 0.3f;
 // The build's ember ignition chance (FireSpreadWorld.cpp NotifyBurning's,
 // the consult's "pig"): none at 20% dead fine fuel moisture, all but certain
-// at 3%.
+// at 3%. The one world formula (FireSpread.hpp EmberIgnitionChance).
 inline float EmberPig(float m1h)
 {
-    return std::pow(std::clamp((0.20f - m1h) / 0.17f, 0.0f, 1.0f), 1.5f);
+    return EmberIgnitionChance(m1h);
 }
 // A small random source for the draws (xorshift32), seeded per object fire.
 struct ObjRand
@@ -312,9 +331,19 @@ inline void ObjectFireDraws(const ObjectFire& f, float dt, float windX, float wi
         {
             float px[kHeatTryPoints], pz[kHeatTryPoints], out[kHeatTryPoints];
             int order[kHeatTryPoints];
+            const float wl = std::sqrt(windX * windX + windZ * windZ);
+            const bool lean = f.heatLeanM > 0.0f && wl > 0.2f;
             for (int i = 0; i < kHeatTryPoints; ++i)
             {
                 ObjectHeatPoint(f, f.heatReachM, r, px[i], pz[i], out[i]);
+                if (lean)
+                {
+                    // (tanker fix) out downwind under its lying flames: as near
+                    // in the heat's order as the point it was moved from
+                    const float k = f.heatLeanM * r.U();
+                    px[i] += windX / wl * k;
+                    pz[i] += windZ / wl * k;
+                }
                 order[i] = i;
             }
             std::sort(order, order + kHeatTryPoints, [&](int a, int b) { return out[a] < out[b]; });
@@ -409,6 +438,13 @@ struct WreckConfig
     bool ammo = false; // armour carrying ammunition: jets and blasts
     float fuelCargoL = 0.0f; // a tanker's load (l)
     float sizeK = 1.0f;      // a motorcycle's 0.5, the rest 1 (its flames and heat)
+    // (ex, #229 blast realism) keyed: what its ammunition is decides its
+    // cook-off (WreckTimelineOf): armour's propellant jets need a main gun
+    // firing separate propellant charges (propellant: a shell gun's rounds, or
+    // CfgVehicles udGunPropellant), its machine guns' rounds crackle
+    // (smallArms), an ammunition truck's load (ammoCargo) goes off in a blast
+    // schedule. Not keyed: ammo alone decides (armour's jets and blasts).
+    bool keyed = false, propellant = false, smallArms = false, ammoCargo = false;
 };
 // A fire's heat release (MW) from its flame's height L over a fire D metres
 // across (Heskestad 1983, L = 0.235 Q^(2/5) - 1.02 D, Q in kW): a car's 4 m
@@ -434,8 +470,11 @@ inline float HeskestadMW(float flameM, float diameterM)
 //   - a truck: its fuel phase (4 to 6 m), then the body to its peak (bodyFlameM
 //     4 to 7 m) at 10 to 20 min, flaming for 1 to 1.5 h, six to ten tyres an
 //     hour of black smoke, smoking 2 to 4 h; its embers twice a car's;
-//   - a fuel tanker (its tank opened): a pool of poolAreaM2 (100 m2 for a
-//     full 5 m3 load) burning poolFlameM (20 to 25 m) for poolSec (5 to 15 min),
+//   - a fuel tanker (its tank holed: tanker fix, the consult's 2026-11-19
+//     answer): a leak-fed pool growing to poolAreaM2 (kSpillPool*: 25 to 40
+//     m2, where the leak's 2 to 5 l/s meets the 4.5 mm/min burn) over its
+//     first minute (kSpillGrowSec), shrinking as the leak slows, its flames
+//     poolFlameM (ThomasPoolFlameM: 9 to 14 m) for poolSec (10 to 20 min),
 //     then as a truck (the truck burns beside it from the start);
 //   - armour: its fuel (500 to 1000 l of diesel) and rubber, bodyFlameM (3 to 6
 //     m) steady from its hatches and engine deck, flaming 1 to 3 h, the hull hot
@@ -446,7 +485,25 @@ inline float HeskestadMW(float flameM, float diameterM)
 // fuel phase's 2 to 3 min), then kEmberAfterRate until flaming ends, then none
 // (the consult: "otherwise a 40 min wreck would light the grass for certain
 // even on a damp day"), each lighting with the build's pig.
-constexpr int kWreckJetsMax = 8, kWreckBlastsMax = 2;
+constexpr int kWreckJetsMax = 8, kWreckBlastsMax = 24;
+// (ex, #229 blast realism; the blast consult, 2026-11-22) A keyed cook-off:
+//   - a tank's separate propellant charges (a T-72's): from a slow fire 1 to
+//     3 jet episodes (10 to 20 m from the hatches, 3 to 10 s each), the first
+//     5 to 15 min on, an HE round now and then (0 to 2);
+//   - small-arms rounds (an M113's 5000): no jet, the hatch flames its body's
+//     3 to 5 m; they crackle from 3 to 8 min after the fire reaches the cans,
+//     about 20 a minute at first, kCracklePeak* a minute at the peak for 5 to
+//     10 min, tailing off to 20 to 40 min in all (WreckCrackleRate);
+//   - an ammunition truck's load (3 to 5 t, 500 to 1000 kg of explosive): not
+//     one bang; propellant flares (jets of 4 to 10 m, 2 to 6 s) from 3 to 10
+//     min, its first HE event 5 to 20 min on, then kAmmoBlasts* separate
+//     blasts (each standing for one round or a small cluster: 0.5 to 7 kg,
+//     one in kAmmoClusterShare 10 to 50 kg), every 5 to 60 s to 30 min, then
+//     minutes apart; only those of kAmmoFragKg or more throw burning pieces.
+//     Its small arms crackle too.
+constexpr int kAmmoBlastsMin = 12, kAmmoBlastsMax = 24;
+constexpr float kAmmoClusterShare = 0.15f, kAmmoFragKg = 2.0f;
+constexpr float kCracklePeakMin = 100.0f, kCracklePeakMax = 300.0f;
 constexpr float kEmberFuelRate = 0.07f, kEmberAfterRate = 0.005f;
 // (followups) Its char (WreckStateAt charK) follows the dose of flame it has
 // taken (its flames over their peak, a second at a time; a tanker's pool
@@ -472,10 +529,19 @@ struct WreckTimeline
     float emberK = 1.0f;                                        // its embers' rates times this
     float heatReachM = 0.0f;                                    // its heat's reach at its peak (m off its edge)
     float poolReachM = 0.0f;                                    // a tanker's pool's heat reach (m off the pool's edge)
+    float poolAspect = 1.0f; // (tanker fix) its pool's length over its width (an ellipse: TankerSpillOf lays it)
     int jets = 0;
     float jetAt[kWreckJetsMax] = {}, jetSec[kWreckJetsMax] = {}, jetM[kWreckJetsMax] = {};
     int blasts = 0;
     float blastAt[kWreckBlastsMax] = {};
+    // (ex) each blast's charge (TNT kg; armour's HE rounds 3), an
+    // ammunition truck's load cooking off (ammoLoad), and its rounds'
+    // crackle: from crackleAt, at its peak cracklePeakPerMin from
+    // cracklePeakAt to cracklePeakEnd, over at crackleEndSec (0: none)
+    float blastKg[kWreckBlastsMax] = {};
+    bool ammoLoad = false;
+    float crackleAt = 0.0f, cracklePeakAt = 0.0f, cracklePeakEnd = 0.0f, crackleEndSec = 0.0f;
+    float cracklePeakPerMin = 0.0f;
     // (followups) its tyres (and a tracked hull's rubber) catch at
     // tyreCatchSec and burn on to its flames' end, their smoke at full
     // tyreSmokeShare of its flames' peak smoke; its char's dose to its
@@ -484,6 +550,8 @@ struct WreckTimeline
     float charDose[kWreckCharSteps + 1] = {};
 };
 WreckTimeline WreckTimelineOf(const WreckConfig& c, std::uint32_t seed);
+// (ex) Its rounds' crackle t seconds on (pops a second; 0 none).
+float WreckCrackleRate(const WreckTimeline& w, float t);
 // Its body's flames t seconds on (m), before their slow wander and with no
 // smouldering at its tyres (WreckStateAt adds both).
 float WreckBodyFlameAt(const WreckTimeline& w, float t);
@@ -542,7 +610,8 @@ constexpr float kShellGlowFlaming = 0.35f, kShellGlowEnd = 0.55f, kShellGlowFall
 // worst; from the middle of an 8 m bare road 20 to 40% within 2 to 15 min
 // (typical) and 80 to 95% within 10 to 60 s (worst). The sources:
 //   - its heat and drips: cured grass within heatReachM of its edge (a car 1.5
-//     to 2.5 m, a truck 3 to 4 m, a tanker's pool 15 to 25 m off the pool),
+//     to 2.5 m, a truck 3 to 4 m; a tanker's pool 1.5 to 3 m all round and
+//     its lying flames' reach downwind, PoolHeatLeanM),
 //     each point in a mean time of kHeatMean* at its peak (longer as its heat
 //     falls); grass under a pool kPoolMean*;
 //   - its embers (above), landing downwind off its edge a lognormal distance:
@@ -557,10 +626,9 @@ constexpr float kShellGlowFlaming = 0.35f, kShellGlowEnd = 0.55f, kShellGlowFall
 //     edge (each point weighted 1 - (r / R)^2);
 //   - the burning pieces it throws (3 to 10 of a car's, 5 to 30 m, all round),
 //     each lighting with kDebris* after a smoulder of kDebrisDelay*;
-//   - a tanker's fireball (500 to 1000 kg: 46 to 58 m across, 4 s) lights all
-//     the ground out to kTankerRingTyp (typical) to kTankerRingWorst (worst)
-//     radii at once, rains burning fuel over one to two radii (kRainDrops,
-//     each kRain*) and throws 1 to 5 torn pieces 100 to 200 m (each kFrag*);
+//   - a tanker's: its burning fuel, not its fireball's rim (TankerSpillOf: the
+//     pool's edge and its runs downslope, a splash to one side, a few pieces,
+//     patches the fireball's mist wetted; tanker fix);
 //   - armour's blasts throw kBlastFragsMin..Max fragments 50 to 200 m (each
 //     kBlastFrag*: one or two spot fires a blast on the worst day).
 // Where the consult's per-source numbers disagree with its own outcomes the
@@ -585,17 +653,11 @@ constexpr int kDebrisMin = 3, kDebrisMax = 10;
 constexpr float kDebrisMinM = 5.0f, kDebrisMaxM = 30.0f, kDebrisMedianM = 11.0f, kDebrisSigma = 0.5f;
 constexpr float kDebrisTyp = 0.02f, kDebrisWorst = 0.12f;
 constexpr float kDebrisDelayTypSec = 40.0f, kDebrisDelayWorstSec = 8.0f;
-constexpr float kTankerRingTyp = 1.6f, kTankerRingWorst = 2.0f;
-constexpr int kRainDrops = 24;
-constexpr float kRainTyp = 0.5f, kRainWorst = 0.95f;
-constexpr int kFragsMin = 1, kFragsMax = 5;
-constexpr float kFragMinM = 100.0f, kFragMaxM = 200.0f, kFragTyp = 0.5f, kFragWorst = 0.99f;
 constexpr int kBlastFragsMin = 2, kBlastFragsMax = 4;
 constexpr float kBlastFragMinM = 50.0f, kBlastFragMaxM = 200.0f, kBlastFragTyp = 0.15f, kBlastFragWorst = 0.5f;
 // The tanker's fireball (the fuel in it, kg: 500 to 1000 of a full 5 m3 load,
-// less from a smaller one) and a petrol pool's area (m2: 100 for 1.5 m3 or more
-// poured out, kPoolAreaMinM2 at least).
-constexpr float kTankerBallMinKg = 500.0f, kTankerBallMaxKg = 1000.0f, kPoolFullM3 = 1.5f, kPoolAreaMinM2 = 30.0f;
+// less from a smaller one).
+constexpr float kTankerBallMinKg = 500.0f, kTankerBallMaxKg = 1000.0f;
 struct WreckDay
 {
     float pig = 0.0f; // each ember's chance
@@ -605,7 +667,8 @@ struct WreckDay
     float emberSigma = 0.0f;
     float fireballFull = 0.0f, debris = 0.0f, debrisDelaySec = 0.0f;
     float smoulderSec = 0.0f; // a brand's or a touch's smoulder before it flames (mean)
-    float tankerRing = 0.0f, rain = 0.0f, frag = 0.0f, blastFrag = 0.0f;
+    float blastFrag = 0.0f;
+    float poolEmberRate = 0.0f; // (tanker fix) a tanker's pool's embers a second at its full heat (the worst day's)
 };
 WreckDay WreckDayOf(float m1h);
 // A fireball's flame contact (the draws at its birth): kFireballPoints points
@@ -648,6 +711,115 @@ inline void EmberThrowDraws(const EmberThrow& e, float pig, ObjRand& r, Light&& 
         const float delay = e.delayMinSec + (e.delayMaxSec - e.delayMinSec) * r.U();
         light(lx, lz, chance, delay, static_cast<ObjectIgniteKind>(e.kind));
     }
+}
+
+// ---- A fuel tanker's spill (tanker fix, 2026-11-19) ----
+// HE fragments hole a fuel truck's thin tank on the side they come from (5 to
+// 15 holes, no BLEVE: the tank is no pressure vessel). What lights the grass is
+// then its burning fuel, at a few irregular places (the wildfire consult's
+// 2026-11-19 answer), never a clean ring at its fireball's rim:
+//   - its pool, leak-fed (2 to 5 l/s against a 4.5 mm/min burn): 25 to 40 m2
+//     at its height (kSpillPool*, about a minute on: 1 - exp(-t /
+//     kSpillGrowSec)), then a third smaller by 3 to 4 min as the leak slows
+//     and shrinking to its end (10 to 20 min). It lies on the hit side of the
+//     truck, bulging 1 to 2.5 m out from under it on flat ground, and on a
+//     slope half of it downslope; an ellipse kSpillAspect* long along the
+//     truck on the flat, along the fall on a slope;
+//   - its runs: on a 2 to 5% slope 1 to 3 burning rivulets (0.3 to 1 m wide)
+//     run 6 to 15 m downslope at 0.2 to 0.5 m/s before they stall (a wheel
+//     rut along the fall carries one kSpillRutK further, to kSpillRunMaxM),
+//     each within kSpillRunSpreadRad of the fall; on the flat one short run
+//     half the time;
+//   - where the fuel meets cured grass it lights within seconds
+//     (kSpillFuel* each, after a kindle of kSpillKindle* x 0.4 to 1.6): 1 to 3
+//     places on the pool's edge (toward the hit side and downslope, as the
+//     growing pool reaches them), a point or two along each run and its tip;
+//   - its splash: 3 to 5 (typical) or 3 to 7 (worst) gobs of burning fuel
+//     reach grass 3 to 12 m off the truck, seven in ten in one or two clumps
+//     in the fan away from the hits and downwind (kSplashFanRad either side),
+//     the rest on the hit side within 3 m; each lights with kSplash*;
+//   - 0 to 4 burning pieces (canvas, seat foam, a hose: the tank skin stays on
+//     the truck) 5 to 15 m off, biased the same way, each after a smoulder;
+//   - its fireball's mist wets the ground near the truck, stretched downwind
+//     (a 3 to 5 m reach typical, 4 to 8 m worst): a few patches flame
+//     (kMist*: 20 to 40% of it typical, nearly all of it worst).
+// The draws are the truck's own (its seed mixed with the run's: a new game
+// lays a new spill), and the ground decides the rest: fuel on the track or a
+// road lights nothing (the caller's bare ground), so the track splits it.
+constexpr float kSpillPoolMinM2 = 25.0f, kSpillPoolMaxM2 = 40.0f;
+constexpr float kSpillPoolMinSec = 600.0f, kSpillPoolMaxSec = 1200.0f;
+constexpr float kSpillGrowSec = 30.0f, kSpillFallShare = 0.3f, kSpillFallFromSec = 60.0f, kSpillFallToSec = 240.0f;
+constexpr float kSpillShrinkShare = 0.4f;
+constexpr float kSpillAspectMin = 1.4f, kSpillAspectMax = 2.2f;
+constexpr float kSpillReachMinM = 1.5f, kSpillReachMaxM = 3.0f;
+// The slope (rise per run) where runs start (kSpillSlopeFlat) and are full (kSpillSlopeFull).
+constexpr float kSpillSlopeFlat = 0.01f, kSpillSlopeFull = 0.04f;
+constexpr int kSpillRunsMax = 3;
+constexpr float kSpillRunFlatMinM = 2.0f, kSpillRunFlatMaxM = 5.0f, kSpillRunMinM = 6.0f, kSpillRunMaxLenM = 15.0f;
+constexpr float kSpillRutK = 1.3f, kSpillRunMaxM = 20.0f, kSpillRutCos = 0.82f, kSpillRunSpreadRad = 0.44f;
+constexpr float kSpillRunMinWideM = 0.3f, kSpillRunMaxWideM = 1.0f, kSpillRunMinMps = 0.2f, kSpillRunMaxMps = 0.5f;
+// A run shortens after 3 to 5 min (the leak slowing), to kSpillRunEndShare of its length.
+constexpr float kSpillRunEndShare = 0.4f, kSpillRunFallFromSec = 180.0f, kSpillRunFallToSec = 300.0f;
+constexpr float kSpillFuelTyp = 0.83f, kSpillFuelWorst = 0.98f, kSpillKindleTypSec = 6.0f, kSpillKindleWorstSec = 1.0f;
+constexpr int kSplashMin = 3;
+constexpr float kSplashFanRad = 1.05f, kSplashClumpRad = 0.2f, kSplashMedianM = 5.5f, kSplashSigma = 0.45f;
+constexpr float kSplashMinM = 3.0f, kSplashMaxM = 12.0f, kSplashNearShare = 0.3f, kSplashNearMinM = 1.5f,
+                kSplashNearMaxM = 3.0f;
+constexpr float kSplashTyp = 0.6f, kSplashWorst = 0.9f;
+constexpr int kSpillPiecesMax = 4;
+constexpr float kSpillPieceMinM = 5.0f, kSpillPieceMaxM = 15.0f, kSpillPieceRad = 0.7f;
+constexpr float kSpillPieceTyp = 0.25f, kSpillPieceWorst = 0.6f;
+constexpr float kMistTyp = 0.3f, kMistWorst = 0.9f;
+// A petrol pool's burning rate (kg/m2 s) and the air's density (kg/m3), for
+// its flames (ThomasPoolFlameM) and its lean (PoolFlameTiltRad); its heat
+// release a square metre (kPoolKwPerM2).
+constexpr float kPoolBurnKgM2s = 0.055f, kAirKgM3 = 1.2f, kPoolKwPerM2 = 2400.0f;
+// Its lean at most (70 degrees), the share of the 10 m wind it leans in
+// (the wind at its flames' lower part), how far its heat reaches under its
+// lying flames (kPoolHeatLeanShare of their run downwind) and how far its
+// flames' base is dragged downwind (kPoolDragShare of its width in a 4.5 m/s
+// wind, at most kPoolDragMaxK times that).
+constexpr float kPoolTiltMax = 1.2217f, kPoolWindShare = 0.85f, kPoolHeatLeanShare = 0.6f;
+constexpr float kPoolDragShare = 0.4f, kPoolDragRefMps = 4.5f, kPoolDragMaxK = 1.6f;
+// The worst day's wind carries embers off the pool 10 to 50 m downwind from
+// its first minute on (kPoolEmberWorst a second at its full heat, between the
+// days by the day's share; none on the typical day), each landing a
+// lognormal distance off its edge (kPoolEmberMedianM, kPoolEmberSigma, at most
+// kPoolEmberMaxM) and lighting with the build's pig after a smoulder.
+constexpr float kPoolEmberWorst = 0.05f, kPoolEmberMedianM = 15.0f, kPoolEmberSigma = 0.5f, kPoolEmberMaxM = 50.0f;
+// A run's flames (a strip of burning fuel: kRunFlameShare of a pool's of its
+// width) and their tips' convergence (kRunConvergeK of a pool's).
+constexpr float kRunFlameShare = 0.7f, kRunConvergeK = 0.1f;
+// A pool fire's flame length (m) for a pool diameterM across (Thomas 1963:
+// L / D = 42 (m'' / (rho_a sqrt(g D)))^0.61; petrol: 1.8 D at 6 m, 9 to 14 m
+// for the tanker's pool, the consult's calm-air figure).
+inline float ThomasPoolFlameM(float diameterM)
+{
+    const float D = std::max(diameterM, 0.05f);
+    return 42.0f * D * std::pow(kPoolBurnKgM2s / (kAirKgM3 * std::sqrt(9.81f * D)), 0.61f);
+}
+// Its lean from the vertical (rad) in the 10 m wind (the AGA correlation:
+// cos t = 1 / sqrt(u*), u* = u / (g m'' D / rho_a)^(1/3), the wind at its
+// lower flames kPoolWindShare of the 10 m one): 50 to 55 degrees for the
+// tanker's pool in 4.5 m/s, 65 to 70 in 12.5 (the consult: 50 to 60 and 65
+// to 75), at most kPoolTiltMax.
+inline float PoolFlameTiltRad(float wind10, float diameterM)
+{
+    const float uc = std::cbrt(9.81f * kPoolBurnKgM2s * std::max(diameterM, 0.05f) / kAirKgM3);
+    const float us = kPoolWindShare * std::max(wind10, 0.0f) / std::max(uc, 1e-3f);
+    if (us <= 1.0f)
+        return 0.0f;
+    return std::min(std::acos(1.0f / std::sqrt(us)), kPoolTiltMax);
+}
+// How far its heat reaches past its grown edge downwind (m): under its lying flames.
+inline float PoolHeatLeanM(float flameM, float wind10, float diameterM)
+{
+    return kPoolHeatLeanShare * std::max(flameM, 0.0f) * std::sin(PoolFlameTiltRad(wind10, diameterM));
+}
+// How far its flames' base is dragged downwind (m).
+inline float PoolDragM(float wind10, float diameterM)
+{
+    return kPoolDragShare * std::max(diameterM, 0.0f) * std::clamp(wind10 / kPoolDragRefMps, 0.0f, kPoolDragMaxK);
 }
 
 // ---- A wreck's object fires (WreckBodyFire, WreckPoolFire) and its fireball's draws ----
@@ -736,67 +908,49 @@ inline void WreckPoolFire(const WreckTimeline& w, const WreckState& s, const Wre
     const float a = std::max(s.poolAreaM2, 0.0f);
     if (w.cls == WreckClass::Tanker)
     {
-        f.halfL = f.halfW = std::sqrt(a / 3.14159265f);
-        const float share = std::clamp(s.poolMW / std::max(2.4f * w.poolAreaM2, 1.0f), 0.0f, 1.0f);
+        // (tanker fix) an ellipse poolAspect long (along f's axis, its spill's
+        // to set), leaning by the pool-fire law; its heat lights the ground
+        // near its edge all round, further downwind under its lying flames
+        // (the caller sets heatLeanM for the wind); its embers on the worst day
+        const float asp = std::max(w.poolAspect, 1.0f);
+        f.halfL = std::sqrt(a * asp / 3.14159265f);
+        f.halfW = std::sqrt(a / (asp * 3.14159265f));
+        f.poolTilt = true;
+        const float share = std::clamp(s.poolMW / std::max(0.001f * kPoolKwPerM2 * w.poolAreaM2, 1.0f), 0.0f, 1.0f);
         f.heatReachM = w.poolReachM * std::sqrt(share);
         f.heatMeanSec = d.heatMeanSec > 0.0f && share > 0.02f ? d.heatMeanSec / std::max(share, 0.05f) : 0.0f;
+        f.emberRate = d.poolEmberRate * share;
+        f.emberMedianM = kPoolEmberMedianM;
+        f.emberSigma = kPoolEmberSigma;
+        f.emberMaxM = kPoolEmberMaxM;
+        f.emberChance = d.pig;
+        f.emberDelaySec = d.smoulderSec;
+        f.hurtM = 0.3f;
+        return;
     }
-    else
-    {
-        // pi (L + e)(W + e) = a, e >= 0
-        const float L = std::max(bodyHalfL, 0.1f), W = std::max(bodyHalfW, 0.1f);
-        const float bq = L + W, cq = L * W - a / 3.14159265f;
-        const float e = std::max(0.0f, 0.5f * (-bq + std::sqrt(std::max(bq * bq - 4.0f * cq, 0.0f))));
-        f.halfL = L + e;
-        f.halfW = W + e;
-        f.heatReachM = 0.0f;
-        f.heatMeanSec = s.poolAreaM2 > 0.0f ? d.poolMeanSec : 0.0f;
-    }
+    // pi (L + e)(W + e) = a, e >= 0
+    const float L = std::max(bodyHalfL, 0.1f), W = std::max(bodyHalfW, 0.1f);
+    const float bq = L + W, cq = L * W - a / 3.14159265f;
+    const float e = std::max(0.0f, 0.5f * (-bq + std::sqrt(std::max(bq * bq - 4.0f * cq, 0.0f))));
+    f.halfL = L + e;
+    f.halfW = W + e;
+    f.heatReachM = 0.0f;
+    f.heatMeanSec = s.poolAreaM2 > 0.0f ? d.poolMeanSec : 0.0f;
     f.emberRate = 0.0f;
     f.hurtM = 0.3f;
 }
 // The fireball's draws at its birth (radius ballR m, its centre over the
 // body's): a car's, a truck's or armour's flame contact under it and its
-// burning debris (kDebrisMin..Max pieces all round); a tanker's ring of fire
-// (area(x, z, r): every cell within r lit at once), its fuel rain and its
-// torn tank's pieces. `light` as ObjectFireDraws'.
-template <class Light, class Area>
+// burning debris (kDebrisMin..Max pieces all round). A tanker's are none
+// here (tanker fix): its fireball (2 to 6 s, rising) lights no clean ring at
+// its rim; its burning fuel does, at a few irregular places (TankerSpillOf).
+// `light` as ObjectFireDraws'.
+template <class Light>
 inline void WreckFireballDraws(const WreckTimeline& w, const WreckDay& d, const ObjectFire& body, float ballR,
-                               ObjRand& r, Light&& light, Area&& area)
+                               ObjRand& r, Light&& light)
 {
-    if (ballR <= 0.0f)
+    if (ballR <= 0.0f || w.cls == WreckClass::Tanker)
         return;
-    if (w.cls == WreckClass::Tanker)
-    {
-        if (d.tankerRing > 0.0f)
-            area(body.x, body.z, d.tankerRing * ballR);
-        EmberThrow rain;
-        rain.x = body.x;
-        rain.z = body.z;
-        rain.count = kRainDrops;
-        rain.medianM = 1.45f * ballR;
-        rain.sigma = 0.2f;
-        rain.minM = ballR;
-        rain.maxM = 2.0f * ballR;
-        rain.chance = d.rain;
-        rain.delayMaxSec = 3.0f;
-        rain.kind = static_cast<std::uint8_t>(ObjectIgniteKind::Rain);
-        EmberThrowDraws(rain, d.pig, r, light);
-        EmberThrow frag;
-        frag.x = body.x;
-        frag.z = body.z;
-        frag.count = kFragsMin + static_cast<int>(r.U() * static_cast<float>(kFragsMax - kFragsMin + 1));
-        frag.medianM = 140.0f;
-        frag.sigma = 0.2f;
-        frag.minM = kFragMinM;
-        frag.maxM = kFragMaxM;
-        frag.chance = d.frag;
-        frag.delayMinSec = 5.0f;
-        frag.delayMaxSec = 30.0f;
-        frag.kind = static_cast<std::uint8_t>(ObjectIgniteKind::Fragment);
-        EmberThrowDraws(frag, d.pig, r, light);
-        return;
-    }
     FireballContact(body.x, body.z, kFireballGroundShare * ballR, d.fireballFull, r, light, d.smoulderSec);
     EmberThrow deb;
     deb.x = body.x;
@@ -851,5 +1005,56 @@ inline float WreckFireballKg(WreckClass c, float stockKg, float u, float fuelL, 
             return stockKg;
     }
 }
+
+// ---- A fuel tanker's spill: its draws (tanker fix) ----
+// The ground round the truck as it dies (world m): its middle, its axis
+// (unit, toward its front), its half sizes, the fall (unit, downhill) and its
+// slope (rise per run).
+struct SpillGround
+{
+    float x = 0.0f, z = 0.0f;
+    float ux = 1.0f, uz = 0.0f;
+    float halfL = 3.6f, halfW = 1.25f;
+    float downX = 0.0f, downZ = 0.0f, slope = 0.0f;
+};
+// One burning run: from (x0, z0) along (dx, dz) (unit), lenM long when it
+// stalls, widthM wide, its tip at speedMps.
+struct SpillRun
+{
+    float x0 = 0.0f, z0 = 0.0f, dx = 1.0f, dz = 0.0f;
+    float lenM = 0.0f, widthM = 0.5f, speedMps = 0.3f;
+};
+// A point where its fuel (or a piece) may light the grass: atSec after the
+// kill, with `chance`.
+struct SpillEvent
+{
+    float x = 0.0f, z = 0.0f, atSec = 0.0f, chance = 0.0f;
+    ObjectIgniteKind kind = ObjectIgniteKind::Rain;
+};
+constexpr int kSpillEventsMax = 40;
+struct TankerSpill
+{
+    float poolX = 0.0f, poolZ = 0.0f;   // its pool's centre (world)
+    float poolUx = 1.0f, poolUz = 0.0f; // its long axis (unit)
+    float sideX = 0.0f, sideZ = 0.0f;   // the hit side (unit, out from the truck)
+    float fanX = 0.0f, fanZ = 0.0f;     // the splash's fan (unit)
+    int runs = 0;
+    SpillRun run[kSpillRunsMax];
+    int events = 0;
+    SpillEvent ev[kSpillEventsMax];
+    int edgePoints = 0, runPoints = 0, splash = 0, pieces = 0, mist = 0; // (for the log)
+};
+// The spill of a tanker w dying on ground g in the 10 m wind (windX, windZ)
+// on the day m1h, from its seed.
+TankerSpill TankerSpillOf(const WreckTimeline& w, const SpillGround& g, float windX, float windZ, float m1h,
+                          std::uint32_t seed);
+// Its pool's area at t (m2: its growth, the leak slowing, its last minute).
+float TankerPoolAreaAt(const WreckTimeline& w, float t);
+// A run's state at t: its middle, its half length and width (m), its flames (m; 0 out).
+struct SpillRunState
+{
+    float cx = 0.0f, cz = 0.0f, halfL = 0.0f, halfW = 0.0f, flameM = 0.0f;
+};
+SpillRunState SpillRunAt(const WreckTimeline& w, const SpillRun& run, float t);
 
 } // namespace Poseidon::firespread

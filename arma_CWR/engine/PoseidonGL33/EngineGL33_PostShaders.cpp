@@ -767,7 +767,10 @@ void main() {
 //   - the particle mask: where the translucent objects drawn after the opaque
 //     world (smoke, fire, muzzle flashes, glass, rain) changed the pixel, this
 //     frame takes up to reactive.z of the blend and the luma weights step
-//     aside, so a flash keeps its brightness and smoke does not smear.
+//     aside, so a flash keeps its brightness and smoke does not smear;
+//     with the veil rule (veil.x, TemporalAA.hpp kTaaVeilLow) only as far as
+//     the brightness round the pixel (a 3x3 tent) changed since the history,
+//     so a still smoke veil leaves the leaves under it to the history.
 // The frame is display space (the remastered shaders tonemap per fragment),
 // which is the tonemapped space a resolve wants; the history is half float.
 static const char s_psPostTaaInputs[] = R"(#version 330 core
@@ -787,6 +790,7 @@ uniform vec4 reproj1;
 uniform vec4 reproj2;
 uniform vec4 prevProj;  // xy _11 and _22 of the previous frame
 uniform vec4 reactive;  // x low, y high threshold, z most alpha, w 1 = opaqueTex holds this frame
+uniform vec4 veil;      // x 1 = the veil rule, y its low and z its high threshold (display levels / 255)
 out vec4 fragColor;
 )";
 
@@ -834,6 +838,7 @@ void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     ivec2 lim = ivec2(screen.xy) - 1;
     vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+    float tentY = 0.0; // the 3x3 tent's brightness (weights 1 2 1 by 1 2 1, sum 16)
     vec3 cmin = vec3(1e9), cmax = vec3(-1e9);
     vec3 cur = vec3(0.0);
     float wsum = 0.0;
@@ -845,6 +850,7 @@ void main() {
             vec3 c = texelFetch(curTex, q, 0).rgb;
             vec3 yc = toYCoCg(c);
             m1 += yc;
+            tentY += yc.x * float((2 - abs(x)) * (2 - abs(y)));
             m2 += yc * yc;
             cmin = min(cmin, yc);
             cmax = max(cmax, yc);
@@ -900,6 +906,15 @@ void main() {
     if (reactive.w > 0.5) {
         vec3 dw = abs(texelFetch(worldTex, ip, 0).rgb - texelFetch(opaqueTex, ip, 0).rgb);
         r = smoothstep(reactive.x, reactive.y, max(dw.r, max(dw.g, dw.b)));
+        // The veil rule: only as far as the tent changed since the history
+        // (four bilinear taps half a texel round the history's spot are the
+        // same tent there).
+        if (veil.x > 0.5 && valid && r > 0.0) {
+            vec2 o = 0.5 * screen.zw;
+            vec3 ht = 0.25 * (texture(histTex, histUV + vec2(-o.x, -o.y)).rgb + texture(histTex, histUV + vec2(o.x, -o.y)).rgb +
+                              texture(histTex, histUV + vec2(-o.x, o.y)).rgb + texture(histTex, histUV + vec2(o.x, o.y)).rgb);
+            r *= smoothstep(veil.y, veil.z, abs(tentY / 16.0 - toYCoCg(ht).x));
+        }
         alpha = max(alpha, r * reactive.z);
     }
     // Luma weights: an isolated bright sample cannot flicker the result.

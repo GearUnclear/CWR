@@ -438,6 +438,7 @@ layout(std140) uniform LitConstants {
     vec4 litBurnHeat;     // 95: firelight heat grids: x size (0 none; embers, then the halo, side by side), y first row's v, z fire clock (s), w the plant table's first row (0 none)
     vec4 litPlumeInfo;    // 96: the fire's plume shadow: x blobs (0 none), y gain on their optical depth
     vec4 litPlume[16];    // 97-112: per blob: xy middle (world xz), z height, w optical depth; x sigma along, y across, zw wind dir
+    vec4 litBurnLight;    // 113: the fire's own glow: x the rig's scale of a lux (the ember grid's), yzw 0 (0 off)
 };
 )";
 
@@ -1393,6 +1394,13 @@ void main() {
             // The fragment's footprint (m), taken here where every fragment
             // of the draw is still running.
             float pixM = length(fwidth(vWorldRel));
+            // The face the char's along-face coordinate runs on
+            // (burnAlongFace), here too: the triangle's plane, turned to nb,
+            // and the object's origin.
+            vec3 faceN = cross(dFdx(vWorldRel), dFdy(vWorldRel));
+            float faceL = dot(faceN, faceN);
+            g_burnFaceN = faceL > 1e-24 ? faceN * (inversesqrt(faceL) * (dot(faceN, nb) < 0.0 ? -1.0 : 1.0)) : vec3(0.0);
+            g_burnAnchor = vObjOrigin.w > 0.5 ? vec3(vObjOrigin.xz + litCamPos.xz, 1.0) : vec3(0.0);
             ivec2 plant = surfClass.w > 1.5 && vObjOrigin.w > 0.5
                               ? burnPlantAt(burnMap, vObjOrigin.xz + litCamPos.xz)
                               : ivec2(-1);

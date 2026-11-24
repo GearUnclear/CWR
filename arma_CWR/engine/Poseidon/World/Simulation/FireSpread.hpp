@@ -88,6 +88,9 @@
 // hard any point inside a burning cell flames now, so a front sweeps across
 // the cell instead of a whole 8 m square lighting at once.
 
+#include <Poseidon/World/Simulation/FireHoldover.hpp>
+#include <Poseidon/World/Simulation/HeatLedger.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -97,6 +100,10 @@
 
 namespace Poseidon::firespread
 {
+class SaveWriter;
+class SaveReader;
+class SyncSender;
+class SyncReceiver;
 
 // Anderson (1982) fuel model numbers 1 to 13; 0 = does not burn.
 constexpr int kFuelModels = 14;
@@ -121,7 +128,46 @@ struct Moisture
     float m100h = 0.09f;
     float mLive = 1.00f;  // live herbaceous and woody (cured grass 0.3, green 1.2 to 2.5)
     float foliar = 1.00f; // canopy foliar moisture (Van Wagner), typical 0.9 to 1.2
+    // (dynamic moisture) fuel model 1's dead moisture of extinction instead
+    // of Anderson's 0.12 (0: Anderson's): FuelMoisture.hpp kGrassExtinction,
+    // Scott and Burgan's 0.15, so a grass fire lies down and creeps at night.
+    float mxGrass = 0.0f;
+    // (dynamic moisture, S6) grass curing (Scott and Burgan 2005's dynamic
+    // load transfer, fuel models 1 and 3): the 1 h load times curing stays
+    // dead, the rest is live herb at mHerb, with the grass's own surface to
+    // volume ratio. 1: fully cured, Anderson's models as published.
+    float curing = 1.0f;
+    float mHerb = 0.30f;
 };
+// Anderson's dead moisture of extinction of a fuel model, or Moisture::mxGrass
+// for fuel model 1 when that is set.
+float DeadExtinction(int fm, const Moisture& m);
+
+// (dynamic moisture) The moisture class of a cell's ground (FuelMoisture.hpp
+// MoistureClassOf): its slope and aspect from the gradient (rise per run, x
+// east, z north), its shade (0 open, 1 partial: trees over it, 2 closed: under
+// a closed canopy) and its place against the ring 150 m round it (its height
+// and the ring's mean). Defined in FuelMoisture.cpp.
+int GroundMoistureClass(float gx, float gz, int shade, float heightM, float ringMeanM);
+// The class of flat, open, mid-slope ground (a cell's before it is classed).
+int OpenFlatMoistureClass();
+// The ring's radius (m) and the number of classes (FuelMoisture.hpp kMoistureClasses).
+constexpr float kMoistureRingM = 150.0f;
+constexpr int kMoistureClassCount = 153;
+
+// (Params::heat, physics step 8) A wall that does not burn (stone, brick):
+// its footprint's centre line from (x0, z0) to (x1, z1) (world m), its top
+// above the ground and its half thickness. An occluder: no flux below its
+// top, flame contact on the far side only above it (GapFluxAt), so ground
+// fuel behind it is reached only by embers.
+struct WallPiece
+{
+    float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f;
+    float topM = 2.0f;
+    float halfThickM = 0.3f;
+};
+// Walls lower than this are no occluders (a kerb: the flames lap over it).
+constexpr float kWallMinTopM = 0.5f;
 
 // What the caller says grows at a point.
 struct Fuel
@@ -151,7 +197,49 @@ struct Fuel
     // cover the query point: the burning cells beside it draw their ground on
     // up to that apron (BurningView::builtSides).
     bool built = false;
+    // (Params::heat, physics step 7) The burnable share of the cell's ground
+    // (0..1): its texture's grass share less its road surface and building
+    // aprons, from sub-samples over the cell's square. Read only with the
+    // heat switch on (its intensity and the bridging test: CrossingGapM).
+    float cover = 1.0f;
+    // (Params::heat, physics step 8) The walls whose footprint crosses the
+    // cell's square (read only with the heat switch on).
+    std::vector<WallPiece> walls;
 };
+
+// ---- Fuel cover and continuity (Params::heat; HEAT-FIELD-DESIGN.md 2.2) ----
+// Under kCoverMin of a cell's ground burnable (the 8-neighbour percolation
+// threshold, 0.407, Stauffer and Aharony 1994, rounded to the consult's
+// "none under 30%") a front does not carry: the cell is bare. From
+// kCoverFull up the fuel is continuous. Between, a front crosses into the
+// cell only if its flames reach over the mean gap between the patches,
+// kPatchLengthM (1 / sqrt(c) - 1) (l_p 1.5 m, the design's judgement): a
+// wind-leaned head crosses, a flank's short upright flame fails (Fable: none
+// under 30% cover, wind dependent from 30 to 60%, full above).
+constexpr float kCoverMin = 0.3f, kCoverFull = 0.6f, kPatchLengthM = 1.5f;
+// The mean bare gap between fuel patches at a cover (m; 0 at full cover).
+inline float BridgeGapM(float cover)
+{
+    const float c = std::clamp(cover, 0.01f, 1.0f);
+    return kPatchLengthM * (1.0f / std::sqrt(c) - 1.0f);
+}
+// The gap a diagonal offer crosses when both cells beside it are bare (the
+// corner leak): a one-cell bare line along the diagonal is cellM / sqrt(2)
+// wide on average (a square's area over its diagonal).
+constexpr float kCornerGapShare = 0.70710678f;
+// The gap (m) a front must bridge from one cell into a neighbour of cover
+// cover (diagonal: a corner offer; sideFuel: a cell beside the corner holds
+// burnable fuel): 0 when continuous, kNoCrossingM when it cannot cross.
+constexpr float kNoCrossingM = 1e9f;
+inline float CrossingGapM(float cover, bool diagonal, bool sideFuel, float cellM)
+{
+    if (cover < kCoverMin)
+        return kNoCrossingM;
+    float gap = cover < kCoverFull ? BridgeGapM(cover) : 0.0f;
+    if (diagonal && !sideFuel)
+        gap = std::max(gap, kCornerGapShare * cellM);
+    return gap;
+}
 
 // The Rothermel no-wind, no-slope solution of a fuel model at a moisture,
 // plus the coefficients for its wind and slope factors.
@@ -166,9 +254,102 @@ struct SurfaceFire
     float windC = 0.0f, windB = 0.0f, windE = 0.0f;
     float slopeK = 0.0f; // phi_s = slopeK * tan^2(slope)
     float residenceSec = 0.0f;
+    // (Params::heat, physics step 6) The heat budget's terms per unit area
+    // of the front's plane: xi IR, the propagating flux the fuel delivers
+    // with no wind and no slope (kW/m2), and the preheat zone's loss Lp
+    // (PreheatLossKwM2). The weighted dead moisture and the dead extinction
+    // moisture it was solved with (the dormant edge's test).
+    float xiIrKwM2 = 0.0f;
+    float lossKwM2 = 0.0f;
+    float mDead = 0.0f;
+    float mxDead = 0.0f;
 };
 
 SurfaceFire SolveSurface(int fm, const Moisture& m);
+
+// ---- The front can fail (Params::heat, physics step 6; HEAT-FIELD-DESIGN.md 2.1) ----
+// Rothermel's balance with an explicit loss per direction theta (from the
+// head) of a ray leaving the fire:
+//   rho_b eps Qig R(theta) = xi IR Phi(theta) - Lp
+//   Phi(theta) = max((1 + phiE)(1 - e) / (1 - e cos theta), Phi_b)
+// so R(theta) = r0 max(0, Phi(theta) - Lp / (xi IR)), with r0 the no-wind,
+// no-slope rate: the ellipse's ray speed with a backing floor, less the loss
+// as a speed. No offer at all where it is 0.
+// Lp is the preheat zone's cooling, q_cool d_p / delta: radiation and
+// convection off a bed top at about 150 C (1.3 + 1.2 kW/m2) over a preheat
+// depth d_p of 0.3 m, per unit of the bed's depth delta (at most q_cool: a
+// bed shallower than d_p loses over its own depth). Fuel model 1 (delta
+// 0.30 m): 2.46 kW/m2, 12 to 15 kW/m of intensity, the consult's marginal
+// band (10 to 20 kW/m; Quintiere 2006). The design's judgement.
+constexpr float kPreheatCoolKwM2 = 2.5f;
+constexpr float kPreheatDepthM = 0.3f;
+float PreheatLossKwM2(float bedDepthM);
+// Phi_b, the FBP System's backing wind function f(BW) = exp(-0.05039 U), U
+// the 10 m wind in km/h (Forestry Canada Fire Danger Group 1992, ST-X-3):
+// real backing runs near the no-wind rate times this (0.45 at 16 km/h), not
+// the ellipse's (1 - e) / (1 + e) of the head (1.6% at a length to breadth of 4).
+float BackingWindFactor(float wind10Mps);
+// (step 16, the p16 consult, M) A backing fire in continuous cured grass runs
+// at nearly its no-wind rate whatever the wind (Cheney, Gould and Catchpole
+// 1993; Cheney and Sullivan 2008): it does not die back in a strong wind at
+// 6% (it did: Phi_b 0.10 at 12.5 m/s against a loss share of about 0.2).
+// The backing Phi is held at kBackFloorShare (0.6 of Rothermel's no-wind
+// rate r0) in any wind; the loss is taken off as before, so a damp edge
+// still fails by its moisture (Lp / (xi IR) over 0.6), never by the wind.
+constexpr float kBackFloorShare = 0.6f;
+float BackingFloorShare(float wind10Mps);
+// The loss and the backing floor of a cell's fuel as ray speeds (m/s, at
+// equilibrium, as its head rate): the backing floor r0 Phi_b and the loss
+// r0 Lp / (xi IR). On() false (both 0): the plain ellipse, exactly the old
+// arithmetic (the switch off).
+struct LossCut
+{
+    float backMps = 0.0f;
+    float lossMps = 0.0f;
+    bool On() const { return backMps > 0.0f || lossMps > 0.0f; }
+};
+// The loss's share of the no-wind flux, Lp / (xi IR) (1 or more: no spread
+// without wind or slope; a large number when the fuel delivers nothing).
+float LossShare(const SurfaceFire& s);
+// A gauge or a time this large means never (no ray reaches).
+constexpr float kNeverSec = 1e9f;
+// The ray speed (m/s) of an ellipse of head rate `rate` along (hx, hz),
+// eccentricity ecc, toward the unit direction (dx, dz), with the backing
+// floor and the loss (<= 0: the fire cannot travel that way).
+float RaySpeed(float rate, float hx, float hz, float ecc, float dx, float dz, const LossCut& cut);
+// The persistence limit (Cheney, Gould and Catchpole 1998; MOISTURE-DESIGN.md
+// 1): up to this dead moisture a front edge whose fuel no longer carries
+// stays dormant instead of going out. Grass (models 1 and 3) 0.20, 0.24 in a
+// 10 m wind over 10 km/h (FuelMoisture.hpp GrassPersistenceLimit), and at
+// least its extinction moisture + 0.05; litter, brush and slash their
+// extinction moisture + 0.08 (kLitterPersistenceMargin).
+float PersistenceLimit(int fm, float mxDead, float wind10Mps);
+// (declared again from FuelMoisture.hpp, defined in FuelMoisture.cpp)
+float GrassPersistenceLimit(float wind10Ms);
+// How long a dormant edge waits at most (s): grass 3 h, litter and brush
+// 12 h, slash 24 h (MOISTURE-DESIGN.md step S5). Grass itself does not
+// smoulder; this is the thatch, dung and stems along the edge.
+float DormantLimitSec(int fm);
+// A dormant edge (it offers nothing for this long) re-runs from a new piece
+// of front through its centre at the moment it offers again, its fire's age
+// carried on, so its old anchor's rays never re-time the front into the
+// past (the fire would jump at a cell a step); a shorter lull keeps its anchor.
+constexpr float kDormantWakeSec = 10.0f;
+// (p6b) A dormant edge that has burnt out tries its neighbours again only
+// once in this long, each cell at its own phase within it (DormantRetryDue),
+// not every step (one still burning keeps every step: its flames may heat a
+// gap's far side, step 8): it wakes, or goes out past DormantLimitSec, at
+// most this much later. Any front cell offers again to a neighbour its last
+// offer found no ray reaching (Cell::refusedDirs) only on its retry steps. (p6's
+// edges retried every 0.25 s step: 10 million refused offers by 07:00 and
+// the grid's time per lapse frame up from 2.5 to 3.3 ms to 3.7 to 7.9 ms.)
+constexpr float kDormantRetrySec = 1.0f;
+// True on the step (its count `step`, of stepSec) that a dormant edge's cell
+// (i, j) retries: one step in every round(retrySec / stepSec), at a phase
+// hashed from the cell (retrySec 0: every step, as p6).
+bool DormantRetryDue(std::int32_t i, std::int32_t j, long long step, float stepSec, float retrySec = kDormantRetrySec);
+// A cell that has never been dormant (Cell::dormantSince, Cell::wakeT).
+constexpr float kNotDormant = -1.0f;
 
 // The head fire of a surface fire in a midflame wind (ft/min) on a slope (as
 // a tan) with an angle between the upslope and the wind; the result.
@@ -296,6 +477,70 @@ float SpotDistanceM(float capM, float u1, float u2);
 constexpr float kSpotEmbersPerTree = 0.55f;
 // No spotting below this 10 m wind (m/s).
 constexpr float kSpotMinWindMps = 3.0f;
+// (Params::heat, route; the route consult, squad-1122\route\consult.txt,
+// judgement J unless tagged) A torching tree's brands as the field's: an 8 to
+// 12 m pine's brands that land still glowing over its torch, kTorchBrandsLow
+// in a kTorchBrandWindLowMps wind to kTorchBrandsHigh by kTorchBrandWindHighMps
+// (Manzello 2007 and 2009 tree burns, scaled), times (L / kTorchBrandRefM)^2
+// of its full crown flame L (a brief olive torch about a sixth of a pine's),
+// held to kTorchBrandScaleMin..Max; landing lognormal with its median
+// kTorchBrandMedianLowM to kTorchBrandMedianHighM and sigma_ln 0.7 to 0.8
+// over the same winds (Albini 1979 loft and drift), never past Albini's cap;
+// each lighting the cured grass it lands in with GlowingBrandChance times the
+// cell's cover (the receptive fuel).
+constexpr float kTorchBrandsLow = 3.0f, kTorchBrandsHigh = 10.0f;
+constexpr float kTorchBrandWindLowMps = 5.0f, kTorchBrandWindHighMps = 12.5f;
+constexpr float kTorchBrandRefM = 15.0f, kTorchBrandScaleMin = 0.1f, kTorchBrandScaleMax = 1.5f;
+constexpr float kTorchBrandMedianLowM = 12.0f, kTorchBrandMedianHighM = 30.0f;
+constexpr float kTorchBrandSigmaLow = 0.7f, kTorchBrandSigmaHigh = 0.8f;
+// (step 16, the p16 consult, M/J) Group torching: a tree's brands come from
+// its own crown's foliage, twigs and bark, so their count is its own crown
+// flame's (the trees torching round it do not make more of them); the merged
+// flame lofts them higher and farther (Albini 1979: the N^0.4 group factor is
+// the flame's, and so the lofting's): the landing median times
+// N^kTorchGroupLoftExp (0.2 to 0.4), N at most kTorchGroupLoftMaxN. (Was:
+// the count by the merged flame, about N^0.8; the row test crossed in 9 of
+// 20 typical runs against the consult's 35 to 40%, band 25 to 50%.)
+constexpr float kTorchGroupLoftExp = 0.2f;
+constexpr int kTorchGroupLoftMaxN = 8;
+// The brands a torch throws (over the torch), their landing median (m) and
+// log spread, in the 10 m wind, its crown flame at full (m).
+float TorchBrandCount(float wind10Mps, float crownFlameM);
+float TorchBrandMedianM(float wind10Mps);
+float TorchBrandSigma(float wind10Mps);
+
+// ---- The ember ignition chance (pig, after Schroeder 1969) ----
+// The world's (buildings, wrecks, blasts, object embers; the two fire days'
+// kDayPigTypical and kDayPigWorst are calibrated on it): none at 20% dead
+// fine fuel moisture, all but certain at 3%.
+inline float EmberIgnitionChance(float m1h)
+{
+    return std::pow(std::clamp((0.20f - m1h) / 0.17f, 0.0f, 1.0f), 1.5f);
+}
+// (Params::heat, route) A glowing brand (a torching tree's, a burning
+// building's; not flaming debris, which takes EmberIgnitionChance) landing in
+// full cured cover: kGlowBrandPMax x clamp((kGlowBrandDryM - m1h) /
+// kGlowBrandSpanM, 0, 1)^1.5, none from 12% (FARSITE's default 5% spot
+// ignition, Finney 1998; Ellis 2015; tag M): 0.053 at 7.5%, 0.14 at 3.5%.
+// Schroeder's curve is a flaming brand's on a receptive bed.
+constexpr float kGlowBrandPMax = 0.15f, kGlowBrandDryM = 0.12f, kGlowBrandSpanM = 0.09f;
+inline float GlowingBrandChance(float m1h)
+{
+    return kGlowBrandPMax * std::pow(std::clamp((kGlowBrandDryM - m1h) / kGlowBrandSpanM, 0.0f, 1.0f), 1.5f);
+}
+// The grid's own (torch embers and road embers) until the heat physics:
+// none at 30%, so it lights more than the world's at the same moisture (0.84
+// against 0.75 at 6%). The physics plan's Bug C (MOISTURE-DESIGN.md).
+inline float GridEmberChanceLegacy(float m1h)
+{
+    return std::pow(std::clamp((0.30f - m1h) / 0.27f, 0.0f, 1.0f), 1.5f);
+}
+// The grid's ember chance: with Params::heat on, the one formula the world
+// uses (Bug C unified); off, the legacy grid formula (fs_probe unchanged).
+inline float GridEmberChance(float m1h, bool heat)
+{
+    return heat ? EmberIgnitionChance(m1h) : GridEmberChanceLegacy(m1h);
+}
 
 // ---- The front: Huygens on the model's own ellipse (the audit's C3) ----
 // Where a fire spreads from: a point, or a segment centred at (cx, cz) along
@@ -321,17 +566,28 @@ struct Anchor
 
 // The rear-focus ellipse's travel time (equilibrium seconds) to the
 // displacement (px, pz) from where the fire stood: (|p| - e p.h) / (R (1 - e)),
-// rate R (m/s) at the head along (hx, hz), eccentricity e.
-float Gauge(float px, float pz, float rate, float hx, float hz, float ecc);
+// rate R (m/s) at the head along (hx, hz), eccentricity e. (Params::heat,
+// physics step 6) With a cut that is On(): |p| / RaySpeed toward p
+// (kNeverSec where that is 0 or less).
+float Gauge(float px, float pz, float rate, float hx, float hz, float ecc, const LossCut* cut = nullptr);
 // The same from a segment (a point when halfM is 0) centred at the origin
 // along (ux, uz) (unit): its nearest point in travel time (the closed form of
-// the minimum along it) and that time; (qx, qz) is the point.
+// the minimum along it) and that time; (qx, qz) is the point. (With a cut:
+// the least of the ellipse's closed-form point, the foot of the
+// perpendicular and the point between them.)
 float SegmentGauge(float wx, float wz, float ux, float uz, float halfM, float rate, float hx, float hz, float ecc,
-                   float* qx = nullptr, float* qz = nullptr);
+                   float* qx = nullptr, float* qz = nullptr, const LossCut* cut = nullptr);
 // From an anchor (its centre at the origin): its segment's, less an area's
 // radius toward the point.
 float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, float hz, float ecc, float* qx = nullptr,
-                  float* qz = nullptr);
+                  float* qz = nullptr, const LossCut* cut = nullptr);
+// (Params::heat, physics step 6) The front's normal (nx, nz) and normal
+// speed (m/s, returned; 0 where no ray reaches) at the displacement (px, pz)
+// from a point source: 1 / |grad g| of the gauge g = |p| / V(theta), so on
+// the ellipse's part (p^ - e h) / (R (1 - e)) as before, and on the backing
+// floor's circle radial.
+float GaugeNormal(float px, float pz, float rate, float hx, float hz, float ecc, const LossCut& cut, float& nx,
+                  float& nz);
 // A cell draws its seed's own field within this of the seed (FrontAgeAt);
 // elsewhere the arrival field between its and its neighbours' centres, and
 // its own source's where that is narrower than kNarrowSourceM to each side (a
@@ -339,8 +595,10 @@ float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, flo
 constexpr float kSeedExactM = 16.0f, kNarrowSourceM = 4.0f;
 // The normal speed (m/s at equilibrium) of a front facing (nx, nz) (unit):
 // the ellipse's support function, R at the head, b / t square to it, the
-// backing rate at the back.
-float FrontSpeed(float rate, float hx, float hz, float ecc, float nx, float nz);
+// backing rate at the back. (With a cut that is On(): the support of the ray
+// speeds RaySpeed, the ellipse's with the backing floor and less the loss,
+// found numerically; 0 when no ray goes that way.)
+float FrontSpeed(float rate, float hx, float hz, float ecc, float nx, float nz, const LossCut* cut = nullptr);
 // The eccentricity of an ellipse of this length to breadth.
 inline float EccentricityOf(float lb)
 {
@@ -365,7 +623,7 @@ constexpr float kAnchorBulgeM = 0.3f;
 // source's point (qx, qz) (off the source's centre) nearest its centre
 // (cx, cz), half wide; (ex, ez) the point of entry off the centre.
 float SquareEntryGauge(const Anchor& src, float cx, float cz, float qx, float qz, float half, float rate, float hx,
-                       float hz, float ecc, float& ex, float& ez);
+                       float hz, float ecc, float& ex, float& ez, const LossCut* cut = nullptr);
 // A cell catches this much before the front reaches its square at most, so
 // the edge noise's points near its edge never pop in (the noise's reach over
 // the front's speed there).
@@ -420,6 +678,129 @@ inline float GapAlongWindM(float gapM, float cosWindNormal)
     return gapM / std::max(std::fabs(cosWindNormal), 0.3f);
 }
 
+// ---- Gaps crossed by heat (Params::heat, physics step 8; HEAT-FIELD-DESIGN.md 5 S6) ----
+// With the heat switch on, a road's bare surface or a wall between a burning
+// cell and the fuel beyond is no step. The far edge's fine fuel takes the
+// near side's flame's heat on a thin-fuel ledger (HeatLedger.hpp
+// FineFuelLaw: its 1 h load, its moisture now, the midflame wind) and lights
+// when that reaches its ignition energy with a pilot (flame contact, or a
+// flame within kGapPilotM); it then spreads from a new young line along the
+// far edge. Else the gap is crossed only by embers (GapEmberPer100).
+//
+// The near side's flame facing the gap: its length now (Byram, from the
+// front's normal speed toward the gap at its build-up now, its cover and its
+// fuel's moisture now), standing at the near edge from when the front
+// reaches it for the fuel's residence time (its length falling as I^0.46 of
+// the fuel still burning), leaning by FlameTiltRad with the wind's share
+// across the gap.
+struct GapFlame
+{
+    float flameM = 0.0f;
+    float tiltRad = 0.0f;
+    float lean = 0.0f;      // the wind's share toward the far side (its cosine; negative: away)
+    float leanAlong = 0.0f; // and along the gap's edge (signed)
+    float depthM = 0.5f;    // the flaming strip's depth (R t_r)
+    float widthM = 8.0f;    // its length along the edge
+    float emissiveKwM2 = 60.0f;
+};
+struct GapFlux
+{
+    float qRad = 0.0f, qContact = 0.0f;
+    bool pilot = false;
+};
+// Flame contact under the leaning flame's body (Frankman et al. 2013's 80 to
+// 130 kW/m2, as HeatField), at the end of its reach (the forward bursts:
+// intermittent), the receiving grass's height (m) and a pilot's reach (m).
+constexpr float kGapContactKwM2 = 90.0f, kGapTipContactKwM2 = 30.0f, kGapRecvYM = 0.25f, kGapPilotM = 1.5f;
+// The flux on a receiver distM (horizontal) ahead of the flame's leading edge
+// and recvYM above the ground, square across the gap.
+//   - No wall, ground fuel: contact within the flame's reach toward it, L sin(tilt)
+//     lean + 0.4 L (FlameReachM's, leaned only by the wind's share across):
+//     kGapContactKwM2 under the leaning body, falling to kGapTipContactKwM2
+//     at the reach's end; radiation from the flame as a panel
+//     (HeatSourceRadiation: an upright sheet L cos(tilt) high moved half its
+//     lean downwind).
+//   - A wall wallAtM ahead of the leading edge (< 0: none), wallTopM high:
+//     nothing below its top (no flux, no contact). Above it, contact only if
+//     the flame clears it (its axis reaches past the wall, its tip above the
+//     top) and the receiver stands in the leaning flame (HeatField's
+//     contact: full to its middle, none at its tip); the flame's part above
+//     the top radiates.
+GapFlux GapFluxAt(const GapFlame& f, float distM, float recvYM, float wallAtM = -1.0f, float wallTopM = 0.0f);
+
+// Embers across a gap (the design's table, the consult's judgement; per 100
+// m of head meeting the gap square on, as the consult's ninth answer): the
+// chance of at least one spot fire beyond a 6 to 8 m bare gap with receptive
+// fuel under 8% moisture is 5% at 1 MW/m, 25% at 5 MW/m, 60% at 10 MW/m
+// (linear between and from 0; 90% from 20 MW/m: GapEmberTableP). It is
+// halved for each kGapEmberHalvingM of the far fuel's moisture over
+// kGapEmberDryM, tripled with trees within kGapTreesUpwindM upwind, none
+// unless the wind blows onto the gap within 60 degrees of square
+// (kGapEmberHeadCos: no embers across from a flank or a backing front), and
+// scaled for the gap along the wind against kGapEmberRefM by exp(-(g -
+// 7) / kRoadEmberDecayM), at most kGapEmberWidthMax (the consult: 15% at 8
+// m, 35 to 45% at 5.5 m). A wall counts as kGapEmberRefM (embers only).
+constexpr float kGapEmberRefM = 7.0f, kGapEmberDryM = 0.08f, kGapEmberHalvingM = 0.04f;
+constexpr float kGapTreesUpwindM = 20.0f, kGapEmberHeadCos = 0.5f, kGapEmberWidthMax = 3.0f, kGapEmberMaxP = 0.95f;
+float GapEmberTableP(float intensityKwM);
+float GapEmberPer100(float intensityKwM, float m1h, bool treesUpwind, float gapAlongWindM, float cosHead);
+// One cell's draw for its frontM metres of front against the gap.
+inline float GapEmberCellChance(float per100, float frontM)
+{
+    return 1.0f - std::pow(1.0f - std::clamp(per100, 0.0f, kGapEmberMaxP), std::max(frontM, 0.0f) / 100.0f);
+}
+// How a gap was crossed (FireGrid::TakeGapEvents): the far edge's ledger
+// lit by flame contact (most of its heat from contact) or by radiation (with
+// a pilot), or a brand landed beyond it; and (Face, no crossing) a giver's
+// one ember draw as its flames reached the near edge (its chance per 100 m,
+// the wind's cosine onto the gap, whether a brand crossed).
+enum class GapHow : std::uint8_t
+{
+    Contact,
+    Radiation,
+    Ember,
+    Face,
+};
+struct GapEvent
+{
+    double t = 0.0; // sim s
+    float x = 0.0f, z = 0.0f;
+    GapHow how = GapHow::Contact;
+    bool wall = false;     // across a wall (else a road's bare surface)
+    float delaySec = 0.0f; // since the near side's flames reached the near edge
+    float gapM = 0.0f;     // the gap across (m)
+    float intensityKwM = 0.0f;
+    float qPeakKwM2 = 0.0f;              // the far edge's peak flux (a ledger's)
+    float per100 = 0.0f, cosHead = 0.0f; // (Face) its draw
+    bool thrown = false;                 // (Face) a brand crossed
+};
+
+// (Params::heat, physics step 14) A holdover's event (FireGrid::TakeHoldoverEvents):
+// it relit a neighbour (where it lay, the cell it lit, its fuel, how long it
+// had smouldered, the fine fuel's moisture and the wind then), or rain put it
+// out.
+struct HoldoverEvent
+{
+    double t = 0.0; // sim s
+    bool relight = true;
+    float x = 0.0f, z = 0.0f;   // the holdover's cell centre
+    float nx = 0.0f, nz = 0.0f; // the cell it relit (its centre)
+    HoldoverFuel fuel = HoldoverFuel::None;
+    float ageSec = 0.0f, m1h = 0.0f, windMs = 0.0f, chance = 0.0f, rainMm = 0.0f;
+};
+// A holdover as the drawing and the smoke read it.
+struct HoldoverView
+{
+    float x = 0.0f, z = 0.0f;
+    HoldoverFuel fuel = HoldoverFuel::None;
+    float leftSec = 0.0f;      // until it is out (a quenched one: its fade)
+    float ageSec = 0.0f;       // since its cell's flames went out
+    float kw = 0.0f;           // its heat release
+    float intensityKwM = 0.0f; // its cell's fire (its smoke's scale)
+    std::uint8_t model = 0;
+    bool quenched = false; // rain put it out: it fades over kHoldoverFadeSec
+};
+
 // (the dance fix) Cell::drawnArrival before any front was offered to it.
 constexpr float kNoDrawnArrival = 1e30f;
 
@@ -451,6 +832,20 @@ struct Cell
     // Cached head fire of this cell's fuel for the current wind (recomputed when the wind moves).
     float hRate = 0.0f, hDirX = 1.0f, hDirZ = 0.0f, hEcc = 0.0f, hCrown = 0.0f;
     float hLB = 1.0f; // its equilibrium length to breadth (a young fire's grows to it)
+    // (Params::heat, physics step 6) its fuel's backing floor and loss as
+    // ray speeds (LossCut), with the head above; 0 with the switch off.
+    float hBack = 0.0f, hLoss = 0.0f;
+    // (Params::heat, physics step 6) On the front: since when it has offered
+    // nothing while unburnt fuel under the persistence limit waits beside it
+    // (a dormant edge; kNotDormant: offering), and when it last woke from a
+    // dormancy of kDormantWakeSec or more (it offers from its own piece of
+    // front at that time; kNotDormant: from its anchor as before).
+    float dormantSince = kNotDormant;
+    float wakeT = kNotDormant;
+    // (Params::heat, p6b) the neighbours (bit d of the 8 directions) its
+    // last offer to found no ray reaching: tried again only on its retry
+    // steps (DormantRetryDue), as a dormant edge's are
+    std::uint8_t refusedDirs = 0;
     // (the dance fix) The head its views draw the front with (FillFront): its
     // head as it caught. The head above follows the wind while it burns (the
     // spread from it); a drawn front that followed it ran back.
@@ -492,13 +887,23 @@ struct Cell
     float treeH = 0.0f, treeOX = 0.0f, treeOZ = 0.0f; // Fuel::treeHeightM, treeOffX, treeOffZ
     float shrubH = 0.0f;                              // Fuel::shrubHeightM
     std::int32_t offer = -1;                          // its slot in this step's offers, scratch
+    float cover = 1.0f;                               // (Params::heat) Fuel::cover
+    std::uint8_t walls = 0;                           // (Params::heat) its Fuel::walls (FireGrid::_walls)
     std::uint8_t model = 0;
+    // (dynamic moisture) its moisture class (GroundMoistureClass: aspect,
+    // slope, shade, topography), set when it is classed with Params::heat on
+    // (else the open flat class); read only once FireGrid::SetMoistureClasses
+    // has given the grid one moisture per class.
+    std::uint8_t mclass = 0;
     bool canopy = false;
     bool sheltered = false;
     bool conifer = false; // Fuel::conifer
     bool olive = false;   // Fuel::olive
     bool torching = false;
-    bool front = false;   // on the spreading front list
+    bool front = false; // (never set: the front list is FireGrid::_front; read offFront)
+    // (physics step 14) it has left the front list (closed): its holdover may
+    // relight, and a burning cell without it is a front cell (HotMaskBuild)
+    bool offFront = false;
     bool offered = false; // on this step's offer list
     CellState state = CellState::Unknown;
 };
@@ -513,13 +918,31 @@ struct Params
     Moisture moisture;
     bool spotting = true;
     float buildUpPerMin = kBuildUpPerMin; // 0: every fire at its equilibrium rate at once
-    float fuelNoise = 1.0f;               // FuelNoiseFactor's scale (0: every cell its fuel model's own)
+    // (Params::heat, p6b) how often a dormant edge retries (kDormantRetrySec;
+    // 0: every step, p6's; a timing test aid: fireSpreadSet ["dormretry", s])
+    float dormantRetrySec = kDormantRetrySec;
+    float fuelNoise = 1.0f; // FuelNoiseFactor's scale (0: every cell its fuel model's own)
     std::uint32_t seed = 0x5eed1234u;
     // The wind's wander (WindWanderRad: deg standard deviation, 0 none; its
     // seed): each step turns the wind Tick is given by the wander at that
     // step's own sim time, so the spread never depends on the frame rate.
     float windWanderDeg = 0.0f;
     std::uint32_t windWanderSeed = 0x77a2d1c5u;
+    // The physics plan's master switch (RESOLVE-PLAN section 4: the heat
+    // budget, the heat field, dynamic moisture; each later step reads it).
+    // Off, the fire runs exactly as before. In the grid: the ember chance
+    // (GridEmberChance, Bug C), the moisture classes (step 5), the fuel cover
+    // and bridging test (step 7), and the loss term, backing floor and
+    // dormant edge (step 6: LossCut). Script: fireSpreadSet ["heat", true];
+    // env POSEIDON_XP_FIRESPREAD_HEAT=1.
+    bool heat = false;
+    // (physics step 14) with heat on, burnt cells' heavy fuel holds over and
+    // can relight the fine fuel beside it (FireHoldover.hpp). A test aid
+    // (before and after takes): fireSpreadSet ["holdover", false].
+    bool holdovers = true;
+    // (TEST AID, p14 game takes) the holdovers' relight hazard times this
+    // (1: the consult's; fireSpreadSet ["holdrate", k])
+    float holdoverRelightK = 1.0f;
 };
 
 // A flaming cell as the drawing and gameplay code see it (on the display
@@ -577,6 +1000,12 @@ struct BurningView
     float roadX = 0.0f, roadZ = 0.0f, roadDX = 0.0f, roadDZ = 1.0f, roadHalf = 0.0f, roadSide = 1.0f;
     std::uint8_t roadSides = 0;
     std::uint8_t bareSides = 0; // its sides that border other bare ground (rock, water, a building)
+    // (Params::heat, physics step 8) the walls across its square (Fuel::walls,
+    // up to 2 after joining the pieces in line), each from (wallAX, wallAZ)
+    // to (wallBX, wallBZ) off its centre: a point beyond one (seen from the
+    // centre) never burns from this cell (BareAt)
+    std::uint8_t walls = 0;
+    float wallAX[2] = {}, wallAZ[2] = {}, wallBX[2] = {}, wallBZ[2] = {};
     // (buildings builder) its sides that border a building's bare cell (bits
     // as roadSides): its ground runs on into that cell's square, the quarter
     // of it on this side (BuiltRunOn), up to the building's apron.
@@ -689,6 +1118,46 @@ struct Stats
     long long rays = 0;
     int steps = 0;
     int deferred = 0;
+    // Front failures (the physics plan's probes): front cells closed (left
+    // the front list), those closed because no direction offered (no
+    // unburnt burnable neighbour took an offer from them), and the moisture
+    // crossings (Bug B: SetMoisture put a fuel model past its moisture of
+    // extinction, so every front cell in it closes on its next visit) that
+    // closed cells, with the cells they closed.
+    int frontClosed = 0;
+    int frontClosedNoOffer = 0;
+    int moistureDeletes = 0;
+    int moistureDeleteCells = 0;
+    // (Params::heat, physics step 7) Offers refused because the giver's
+    // flames did not bridge the gap into a patchy cell (CrossingGapM), and
+    // those that were diagonal offers past two bare side cells (the corner leak).
+    int bridgeFails = 0;
+    int cornerFails = 0;
+    // (Params::heat, physics step 6) Offers the loss refused (no ray from
+    // the giver reaches the cell), front cells dormant now (offering nothing
+    // with unburnt fuel under the persistence limit beside them), dormant
+    // edges that woke (re-ran after kDormantWakeSec or more), and those that
+    // went out after DormantLimitSec.
+    int lossRefusals = 0;
+    int dormant = 0;
+    int wakes = 0;
+    int dormantOut = 0;
+    // (Params::heat, physics step 8) Gaps: cells whose flames faced a road's
+    // bare surface or a wall, those that drew for embers across (a head onto
+    // it), brands that crossed, the spot fires they lit, far edges lit by
+    // their ledgers (most heat from contact, from radiation), and offers a
+    // wall refused.
+    int gapFaces = 0, gapDraws = 0, gapEmbers = 0, gapSpots = 0, gapContact = 0, gapRadiation = 0;
+    int wallBlocks = 0;
+    // (Params::heat, route) torch brands thrown and their spot fires, brands
+    // a receptor took (a roof, a car, a bush: the brand hook), and the spot
+    // fires queued from outside (QueueSpot: a house's brands and debris)
+    int torchBrands = 0, torchSpots = 0, brandsTaken = 0, queuedSpots = 0, queuedLit = 0;
+    // (Params::heat, physics step 14) Smoulder holdovers: alive now, made,
+    // burnt out, put out by rain, and the neighbours they relit; their heat
+    // release now (kW).
+    int holdovers = 0, holdMade = 0, holdOut = 0, holdRainOut = 0, holdRelights = 0;
+    float holdKw = 0.0f;
     double simTime = 0.0;
     // The burnt and burning cells' extent (their centres, world m; valid
     // once ignitions > 0).
@@ -715,15 +1184,104 @@ class FireGrid
     // Advances by dt seconds with the 10 m wind (m/s, world x east, z north).
     void Tick(float dt, float wind10X, float wind10Z);
 
+    // New fuel moisture: every fuel model's surface fire solved again, and
+    // (Bug A) when it changed, every cached head fire goes stale, so a cell
+    // that already cached one sees it on its next step even in a fixed wind.
     void SetMoisture(const Moisture& m);
+    // (dynamic moisture, MOISTURE-DESIGN.md 5) One moisture per moisture
+    // class instead of Params::moisture: n kMoistureClassCount (each cell
+    // reads its own class, Cell::mclass) or 1 (one global class for every
+    // cell). Each class whose moisture changed has its fuel models' surface
+    // fires solved again, and then every cached head fire goes stale (Bug A).
+    // A fuel model that burned in a class and no longer does flags the Bug B
+    // probe as SetMoisture does. ClearMoistureClasses: back to Params::moisture.
+    void SetMoistureClasses(const Moisture* m, int n);
+    void ClearMoistureClasses();
+    bool MoistureClassesOn() const { return _nCls > 0; }
+    int MoistureClassesN() const { return _nCls; }
+    // The moisture and the surface fires a cell burns with: its class's when
+    // the classes are on, else Params::moisture's (step 6 reads these: the
+    // loss term and the dormant edge between the extinction and persistence
+    // moistures).
+    const Moisture& MoistureOf(const Cell& c) const
+    {
+        return _nCls > 0 ? _clsMoist[static_cast<std::size_t>(_nCls > 1 ? c.mclass : 0)] : _p.moisture;
+    }
+    const SurfaceFire& SurfOf(const Cell& c, int fm) const
+    {
+        return _nCls > 0 ? _clsSurf[static_cast<std::size_t>((_nCls > 1 ? c.mclass : 0) * kFuelModels + fm)]
+                         : _surface[fm];
+    }
+    const SurfaceFire& Surf(const Cell& c) const { return SurfOf(c, c.model); }
+    // A class's moisture (cls 0..n-1; the classes off: Params::moisture).
+    const Moisture& ClassMoisture(int cls) const
+    {
+        return _nCls > 0 ? _clsMoist[static_cast<std::size_t>(std::clamp(cls, 0, _nCls - 1))] : _p.moisture;
+    }
+    // (dynamic moisture, S7) Night stability: the share of the midflame wind
+    // left (FuelMoisture.hpp NightWindFactor; 1 by day and with the switch
+    // off). It scales only the wind the fuel's head fire sees (UpdateHead),
+    // not the 10 m wind of the flames' tilt, the embers or the roads; a
+    // change of it makes every cached head fire stale.
+    void SetMidflameFactor(float k);
+    float MidflameFactor() const { return _midflameK; }
+    // The physics plan's master switch (Params::heat).
+    void SetHeat(bool on) { _p.heat = on; }
     void SetWander(float deg) { _p.windWanderDeg = deg > 0.0f ? deg : 0.0f; }
     // The wander's turn (rad) at sim time t (the model's own clock: a step's
     // simTime, or DisplayTime between steps for the drawing).
     float WanderRad(double t) const { return WindWanderRad(t, _p.windWanderSeed, _p.windWanderDeg); }
     void SetBuildUpPerMin(float perMin) { _p.buildUpPerMin = perMin; }
+    void SetDormantRetrySec(float sec) { _p.dormantRetrySec = sec > 0.0f ? sec : 0.0f; }
+    // (a test aid for stats runs at a high time acceleration) Params::maxStepsPerTick
+    void SetMaxStepsPerTick(int n) { _p.maxStepsPerTick = std::clamp(n, 1, 64); }
     const Params& GetParams() const { return _p; }
     const Stats& GetStats() const { return _stats; }
     const SurfaceFire& Surface(int fm) const { return _surface[fm]; }
+    // (Params::heat, physics step 8) The gap crossings since the last call
+    // (appended to out; the grid's list emptied): the logs' and the probes'.
+    void TakeGapEvents(std::vector<GapEvent>& out);
+    // ---- (Params::heat, physics step 14) smoulder holdovers (FireHoldover.hpp) ----
+    // A burnt cell whose heavy fuel holds over smoulders off the front for its
+    // own time and, once the receptive fine fuel beside it dries, may relight
+    // it as a young point fire (never while the cell is still on the front:
+    // the dormant edge owns its neighbours then).
+    void SetHoldovers(bool on) { _p.holdovers = on; }
+    void SetHoldoverRelightK(float k) { _p.holdoverRelightK = k > 0.0f ? k : 0.0f; }
+    // The heavy (1000 h) fuel's moisture and the fine fuel's temperature (C)
+    // per moisture class (n of them, as SetMoistureClasses; 1 for every
+    // cell; 0 or null: 0.13 and 30 C), and the rain now (mm/h).
+    void SetHoldoverEnv(const float* m1000, const float* fuelTempC, int n, float rainMmH);
+    // The relights and rain-outs since the last call (appended; the grid's list emptied).
+    void TakeHoldoverEvents(std::vector<HoldoverEvent>& out);
+    void CollectHoldovers(std::vector<HoldoverView>& out) const;
+    // The holdover of the cell under a point: its seconds left (< 0 none).
+    float HoldoverLeftAt(float x, float z) const;
+    std::size_t HoldoverCount() const { return _holds.size(); }
+    // The grid still steps: a front, flames, or a holdover smouldering.
+    bool Ticking() const { return Active() || !_holds.empty(); }
+    // (Params::heat, route) A brand landing (a torching tree's, a gap's) is
+    // offered here first, with its sim time: true when a receptor under it (a
+    // building, a parked vehicle, a bush) took it, so it lights no grass.
+    using BrandHook = std::function<bool(float x, float z, double t)>;
+    void SetBrandHook(BrandHook h) { _brandHook = std::move(h); }
+    // (Params::heat, route) A spot fire from outside the grid at the first
+    // step at or after t (sim s): it starts young, as a point, where the fuel
+    // burns, if u (a uniform the caller drew) is under its chance there:
+    // certain (a ledger lit it), a glowing brand's (GlowingBrandChance), a
+    // flaming piece's (EmberIgnitionChance), each by the landing cell's
+    // moisture and cover, times scale.
+    enum class SpotChance : std::uint8_t
+    {
+        Certain,
+        Glowing,
+        Flaming,
+    };
+    void QueueSpot(float x, float z, double t, float u = 0.0f, SpotChance kind = SpotChance::Certain,
+                   float scale = 1.0f);
+    // (route) The cell at a point (classified from its fuel on first sight
+    // when classify), nullptr off the grid's reach.
+    const Cell* CellAtPoint(float x, float z, bool classify);
 
     void CollectBurning(std::vector<BurningView>& out) const;
     // The burnt-out cells on the burn's edge (a neighbour not caught), as
@@ -739,6 +1297,9 @@ class FireGrid
     // not burning: its fuel and tree only, strength 0); false when unknown.
     bool ViewAt(float x, float z, BurningView& out, CellState* state = nullptr) const;
     CellState StateAt(float x, float z) const;
+    // The cell at grid index (i, j) as the model has it (nullptr: never
+    // known), for the probes and tests (the core probe's hash).
+    const Cell* CellAtIndex(std::int32_t i, std::int32_t j) const { return CellAtConst(i, j); }
     // (the dance fix) Display seconds since the front reached the centre of
     // the cell under a point as the model has it (its centre's time, which
     // its burning out goes by; its neighbours' views may draw it sooner:
@@ -748,7 +1309,8 @@ class FireGrid
     float StrengthAt(float x, float z, float* flameM = nullptr) const;
     void CollectBurnt(std::vector<std::pair<float, float>>& out) const;
     bool Bounds(float& minX, float& minZ, float& maxX, float& maxZ) const;
-    bool Active() const { return !_front.empty() || _stats.burning > 0; }
+    // ((route) or a spot fire queued from outside waits: QueueSpot, heat on only)
+    bool Active() const { return !_front.empty() || _stats.burning > 0 || _queuedWaiting > 0; }
     void Clear();
 
     float StrengthOf(const Cell& c) const;
@@ -759,6 +1321,44 @@ class FireGrid
     // at its own moment, never early, never in step-sized jumps).
     double DisplayTime() const { return _stats.simTime + static_cast<double>(_acc) - _p.stepSec; }
 
+    // ---- (physics step 15) saving, and the multiplayer replica ----
+    // Its whole state as a block (kGridSaveTag): every known cell (word
+    // deltas, FireSave.hpp), the lists, the ledgers, the holdovers, the
+    // pending brands and spots, the random stream and the clock. Load reads
+    // a block's payload of that version; false (a version or layout it does
+    // not read, or a damaged image) leaves it cleared. The callbacks (fuel,
+    // height, brand hook) are the owner's and stay as they are.
+    static constexpr std::uint32_t kSaveVersion = 1;
+    static std::uint32_t SaveLayout();
+    void Save(SaveWriter& w) const;
+    bool Load(SaveReader& r, std::uint32_t version);
+    // Its cleared count (Clear bumps it): a replica told of a new one clears.
+    std::uint32_t Generation() const { return _gen; }
+    // (multiplayer, the server) This sync's records: the params, the
+    // moisture classes, the cells that may have changed (the front, the
+    // flaming, their neighbours and the last sync's) and the holdovers, each
+    // written through its channel when it changed since last sent (a cell's
+    // head cache and scratch never count, its drawn arrival only by more
+    // than kSyncArrivalSec), and the drops of holdovers gone. Returns the
+    // records written.
+    int SyncWrite(SaveWriter& w, SyncSender& tx);
+    // (the client) A replica: a sync's header and records applied
+    // (SyncWrite's), its clock set from the server's (eased when close), the
+    // flaming list kept from the cells' states. ReplicaTick runs only the
+    // clock and the burning out (no spread: the server decides every
+    // catch). False: a damaged sync, or a delta against a record this side
+    // never had (the caller asks for a snapshot).
+    bool SyncApply(SaveReader& r, SyncReceiver& rx);
+    void ReplicaTick(float dt);
+    // (the server) A joining client's start: the header and every record as
+    // last sent (SyncSender::Snapshot), read by SyncApply.
+    int SyncSnapshot(SaveWriter& w, const SyncSender& tx) const;
+    static constexpr float kSyncArrivalSec = 2.0f;
+    // (step 15) A replica (a multiplayer client's grid): Tick runs ReplicaTick,
+    // and no ignition, line, area or queued spot takes (the server decides).
+    void SetReplica(bool on) { _replica = on; }
+    bool Replica() const { return _replica; }
+
   private:
     static constexpr int kTile = 32;
     struct Tile
@@ -768,6 +1368,19 @@ class FireGrid
     struct Key
     {
         std::int32_t i, j;
+    };
+    // (Params::heat, physics step 14) a burnt cell's holdover: its cell, fuel,
+    // when its flames went out and when it will be out (sim s), the rain on
+    // it so far and the rain it takes, its heat, its cell's fire and fuel
+    // model, quenched by rain (fading out), the neighbours it relit
+    struct Holdover
+    {
+        Key key{0, 0};
+        HoldoverFuel fuel = HoldoverFuel::None;
+        float start = 0.0f, end = 0.0f, rainMm = 0.0f, rainKillMm = 0.0f, kw = 0.0f, intensityKwM = 0.0f;
+        std::uint8_t model = 0;
+        bool quenched = false;
+        std::uint16_t relights = 0;
     };
 
     // This step's best offer to an unburnt cell: when the front enters its
@@ -791,6 +1404,42 @@ class FireGrid
     struct PendingSpot
     {
         float x = 0.0f, z = 0.0f, t = 0.0f;
+        // (Params::heat, physics step 8) a brand across a gap: its event's
+        // fields (when the near edge's flames came, the gap, the intensity)
+        bool gap = false, wall = false;
+        float edgeT = 0.0f, gapM = 0.0f, intensityKwM = 0.0f;
+        bool queued = false; // (route) QueueSpot's: its uniform, chance and scale
+        float u = 0.0f, scale = 1.0f;
+        std::uint8_t chance = 0;
+    };
+    // (Params::heat, physics step 8) A gap a giver's flames face: a point on
+    // its middle line nearest the giver's centre (world), the unit normal
+    // toward the far side and along it, its half width (a road's bare
+    // surface; a wall's half thickness), and a wall's top.
+    struct GapGeom
+    {
+        float footX = 0.0f, footZ = 0.0f;
+        float nX = 0.0f, nZ = 1.0f, uX = 1.0f, uZ = 0.0f;
+        float halfM = 0.0f;
+        bool wall = false;
+        float topM = 0.0f;
+    };
+    // A far edge's ledger: its fine fuel's heat this step from every giver
+    // (cap: radiation in random overlap, contact the most, the ledger taking
+    // the larger of the two), its law, and the far edge's line
+    // (a point on it and its direction) from the strongest giver.
+    struct GapLedger
+    {
+        Key key{0, 0};
+        LedgerLaw law;
+        LedgerState st;
+        float qRad = 0.0f, qCon = 0.0f, qBest = -1.0f, qPeak = 0.0f;
+        bool pilot = false;
+        std::uint32_t stepTouched = 0;
+        std::uint64_t lastGiver = ~0ull;
+        float eRad = 0.0f, eCon = 0.0f;
+        float edgeX = 0.0f, edgeZ = 0.0f, uX = 1.0f, uZ = 0.0f;
+        float edgeT = 0.0f, gapM = 0.0f, intensityKwM = 0.0f;
     };
 
     Cell* CellAt(std::int32_t i, std::int32_t j, bool create);
@@ -814,13 +1463,18 @@ class FireGrid
     // A cell catches from its best offer.
     bool CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& o);
     // The giver's offers to an unburnt neighbour (Step): from its anchor
-    // (when the ray counts) or from its own piece of front.
-    void OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
+    // (when the ray counts) or from its own piece of front. (Params::heat)
+    // False when the loss let no ray reach it (no offer made).
+    bool OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
                  float wind10X, float wind10Z, bool contact);
     // The offer from a source to a cell (its centre at (x, z)), the time from
     // the ray (rayOk) or the cell's own ellipse alone; into the cell's slot.
-    void Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor& src, float gCentre, float qx, float qz,
+    // (Params::heat) False when no ray reaches it.
+    bool Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor& src, float gCentre, float qx, float qz,
                   bool slide, float slideRun, float slideX, float slideZ, float crownRate);
+    // (Params::heat, physics step 6) A cell's loss and backing floor (none
+    // with the switch off: the old arithmetic).
+    LossCut CutOf(const Cell& c) const { return _p.heat ? LossCut{c.hBack, c.hLoss} : LossCut{}; }
     // The travel time (equilibrium s) along the straight ray from (x1, z1)
     // to (x0, z0) through each cell's own ellipse at the build-up share
     // grown (runNear: the part within nearM of (x0, z0)); false when it
@@ -833,10 +1487,56 @@ class FireGrid
     void RoadEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const Cell& road, float wind10X, float wind10Z);
     // Its flames' reach across a gap (m) and the gap along the wind (m).
     void GapReach(const Cell& g, const Cell& road, float wind10X, float wind10Z, float& gapEff, float& reach) const;
+    // (Params::heat, physics step 7) A burnable cell for the continuity tests
+    // (fuel that burns, at kCoverMin or more).
+    bool Burnable(const Cell& c) const;
+    // The giver's flame reach (m) toward a unit direction: its front's flame
+    // that way (the normal speed of its ellipse there, its build-up and its
+    // cover's share of the intensity), leaned by the midflame wind's push
+    // along it: L sin(tilt) max(0, cos) + 0.4 L.
+    float ReachToward(const Cell& g, float dirX, float dirZ, float wind10X, float wind10Z) const;
+    // Whether the giver's fire crosses into a neighbour (d: its index in
+    // Step's 8 directions): continuous fuel always; a patchy cell or a
+    // corner past two bare side cells only if a flaming giver's flames reach
+    // over the gap (CrossingGapM).
+    bool Bridges(const Cell& g, std::int32_t gi, std::int32_t gj, const Cell& n, std::int32_t ni, std::int32_t nj,
+                 int d, float wind10X, float wind10Z);
+    // ---- (Params::heat, physics step 8) gaps crossed by heat ----
+    // A cell's walls (Fuel::walls; nullptr none).
+    const std::vector<WallPiece>* WallsOf(std::int32_t i, std::int32_t j) const;
+    // The wall between two cells' centres (either cell's), or nullptr.
+    const WallPiece* WallBetween(const Cell& a, std::int32_t ai, std::int32_t aj, const Cell& b, std::int32_t bi,
+                                 std::int32_t bj) const;
+    // The road's bare surface (a cell's road) and a wall as gaps seen from a
+    // giver's centre (gx, gz).
+    GapGeom RoadGap(const Cell& road, float gx, float gz) const;
+    GapGeom WallGap(const WallPiece& w, float gx, float gz) const;
+    // A burning giver's flames face a gap: the fine fuel at its far edge
+    // (the first burnable cell across) takes their heat this step, and once its
+    // front reaches the near edge it draws once for embers across. True while
+    // its flames at the edge are still to come or burning (it stays on the front).
+    bool GapFace(Cell& g, std::int32_t gi, std::int32_t gj, const GapGeom& gg, float wind10X, float wind10Z);
+    // The giver's one ember draw across the gap (GapEmberPer100).
+    void GapEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const GapGeom& gg, const Cell* far, float vn, float edgeT,
+                   float wind10X, float wind10Z);
+    // Trees within kGapTreesUpwindM upwind of a cell (its own included).
+    bool TreesUpwind(std::int32_t gi, std::int32_t gj, float wind10X, float wind10Z) const;
+    // The far edges' ledgers step (those no giver heated this step cool);
+    // one lit catches its cell as a young line along the far edge.
+    void GapLedgers();
+    // A cell catches from a line (a far edge): its anchor that line, now, young.
+    bool CatchLine(std::int32_t i, std::int32_t j, Cell& c, const Anchor& line);
     // The giver's own piece of front (a point or line ignition: its anchor).
     // An inner cell (every neighbour caught or bare) whose square the drawn
     // front has crossed and whose residence is over (Step retires it).
     bool InteriorOut(const Cell& c, std::int32_t i, std::int32_t j, float now) const;
+    // (Params::heat, physics step 14) a cell whose flames just went out holds
+    // over (or not) by its fuel and draws; the holdovers due this step check
+    // their rain and their neighbours
+    void MakeHoldover(std::int32_t i, std::int32_t j, const Cell& c);
+    void StepHoldovers(float wind10X, float wind10Z);
+    float HoldoverM1000(const Cell& c) const;
+    float HoldoverFuelTempC(const Cell& c) const;
     Anchor LocalAnchor(const Cell& g, std::int32_t gi, std::int32_t gj);
     void Torches(float wind10X, float wind10Z);
     void Pending();
@@ -848,7 +1548,9 @@ class FireGrid
     // Its crown flame's length (m) now: TorchRatio of the trees torching
     // round it (an olive's kOliveTorchRatio), less its foot's height, times
     // the tree's height and the envelope.
-    float TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float* maxM = nullptr) const;
+    // (step 16) groupN: the trees torching together round it, itself included.
+    float TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float* maxM = nullptr,
+                      int* groupN = nullptr) const;
     void Step(float wind10X, float wind10Z);
     void UpdateHead(Cell& c, float wind10X, float wind10Z);
     float Rand();
@@ -864,12 +1566,34 @@ class FireGrid
     FuelQuery _fuel;
     HeightQuery _height;
     SurfaceFire _surface[kFuelModels];
+    // (dynamic moisture) SetMoistureClasses: _nCls classes (0 off), each its
+    // moisture and its kFuelModels surface fires.
+    int _nCls = 0;
+    std::vector<Moisture> _clsMoist;
+    std::vector<SurfaceFire> _clsSurf;
+    float _midflameK = 1.0f;
     std::unordered_map<std::uint64_t, Tile*> _tiles;
     std::vector<Key> _front;           // cells that can still spread
     std::vector<Key> _flaming;         // cells flaming now
     std::vector<Offer> _offers;        // unburnt cells offered this step, their best offers
     std::vector<PendingSpot> _pending; // road embers waiting to light beyond the far edge
-    std::vector<Key> _seedFix;         // cells lit since the last step (they take its wind)
+    BrandHook _brandHook;              // (route) the receptors' first refusal of a landing brand
+    int _queuedWaiting = 0;            // (route) QueueSpot's entries still in _pending
+    // (Params::heat, physics step 8) the cells' walls (by cell key), the far
+    // edges' ledgers (in the order they were made; _gapIndex by cell key) and
+    // the crossings not yet taken
+    std::unordered_map<std::uint64_t, std::vector<WallPiece>> _walls;
+    std::vector<GapLedger> _gaps;
+    std::unordered_map<std::uint64_t, std::size_t> _gapIndex;
+    std::vector<GapEvent> _gapEvents;
+    // (Params::heat, physics step 14) the holdovers (by cell key in
+    // _holdIndex), their events, and what they read
+    std::vector<Holdover> _holds;
+    std::unordered_map<std::uint64_t, std::size_t> _holdIndex;
+    std::vector<HoldoverEvent> _holdEvents;
+    std::vector<float> _holdM1000, _holdTempC;
+    float _rainMmH = 0.0f;
+    std::vector<Key> _seedFix; // cells lit since the last step (they take its wind)
     std::uint32_t _anchorIds = 0;
     float _windX = 0.0f, _windZ = 0.0f; // this step's 10 m wind
     std::vector<Key> _caught;
@@ -879,10 +1603,23 @@ class FireGrid
     float _acc = 0.0f;
     std::uint32_t _windStamp = 1;
     float _stampWindX = 1e9f, _stampWindZ = 1e9f;
+    // (Bug B probe) SetMoisture put a fuel model that burned past its
+    // moisture of extinction; the steps left until the front list has been
+    // visited round once since (its closures counted as the crossing's), and
+    // the cells closed in them so far.
+    bool _moistureKill = false;
+    int _killStepsLeft = 0;
+    int _killCells = 0;
     std::uint32_t _rng;
     Stats _stats;
     bool _haveBounds = false;
     std::int32_t _minI = 0, _minJ = 0, _maxI = 0, _maxJ = 0;
+    // (step 15) Clear's count, and (the server's sync) the cells looked at by
+    // the last sync (their burning out is sent from there)
+    std::uint32_t _gen = 0;
+    std::vector<Key> _syncLast;
+    bool _replica = false;
+    void ApplyCell(std::int32_t i, std::int32_t j, const Cell& c);
 };
 
 } // namespace Poseidon::firespread

@@ -1,7 +1,13 @@
 #include <Poseidon/World/Simulation/FireSpread.hpp>
+#include <Poseidon/World/Simulation/FireSave.hpp>
+#include <Poseidon/World/Simulation/HeatField.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <new>
+#include <type_traits>
 
 namespace Poseidon::firespread
 {
@@ -19,6 +25,8 @@ constexpr float kMpsToFtMin = 196.850394f;
 constexpr float kFtMinToMps = 0.00508f;
 constexpr float kBtuFtSToKwM = 3.46139f;
 constexpr float kMpsToMph = 2.2369363f;
+constexpr float kBtuFt2MinToKwM2 = 0.18927f; // 1055.06 J / (0.092903 m2 x 60 s)
+constexpr float kFtToM = 0.3048f;
 
 float MoistureDamping(float m, float mx)
 {
@@ -55,20 +63,33 @@ const FuelModel& Model(int fm)
     return models[(fm >= 0 && fm < kFuelModels) ? fm : 0];
 }
 
+float DeadExtinction(int fm, const Moisture& m)
+{
+    return fm == 1 && m.mxGrass > 0.0f ? m.mxGrass : Model(fm).mxDead;
+}
+
 SurfaceFire SolveSurface(int fm, const Moisture& mo)
 {
     SurfaceFire s;
     if (fm <= 0 || fm >= kFuelModels)
         return s;
     const FuelModel& m = Model(fm);
+    const float mxDead = DeadExtinction(fm, mo); // (dynamic moisture: grass 0.15)
     struct P
     {
         float w0, sav, mf;
     };
-    const P dead[3] = {{m.w1h * kTonsAcreToLbFt2, m.sav1h, mo.m1h},
-                       {m.w10h * kTonsAcreToLbFt2, kSav10h, mo.m10h},
-                       {m.w100h * kTonsAcreToLbFt2, kSav100h, mo.m100h}};
-    const P live = {m.wLive * kTonsAcreToLbFt2, kSavLive, mo.mLive};
+    P dead[3] = {{m.w1h * kTonsAcreToLbFt2, m.sav1h, mo.m1h},
+                 {m.w10h * kTonsAcreToLbFt2, kSav10h, mo.m10h},
+                 {m.w100h * kTonsAcreToLbFt2, kSav100h, mo.m100h}};
+    P live = {m.wLive * kTonsAcreToLbFt2, kSavLive, mo.mLive};
+    if ((fm == 1 || fm == 3) && mo.curing < 1.0f)
+    {
+        // (dynamic moisture, S6) the uncured share of the grass is live herb
+        const float cured = std::clamp(mo.curing, 0.0f, 1.0f);
+        live = {dead[0].w0 * (1.0f - cured), m.sav1h, mo.mHerb};
+        dead[0].w0 *= cured;
+    }
 
     float aDead = 0.0f;
     for (const P& p : dead)
@@ -89,7 +110,7 @@ SurfaceFire SolveSurface(int fm, const Moisture& mo)
         if (p.w0 > 0.0f)
             sinkDead += f * std::exp(-138.0f / p.sav) * (250.0f + 1116.0f * p.mf);
     }
-    float sigLive = 0.0f, wnLive = 0.0f, sinkLive = 0.0f, mxLive = m.mxDead;
+    float sigLive = 0.0f, wnLive = 0.0f, sinkLive = 0.0f, mxLive = mxDead;
     if (aLive > 0.0f)
     {
         sigLive = live.sav;
@@ -106,7 +127,7 @@ SurfaceFire SolveSurface(int fm, const Moisture& mo)
         const float liveFine = live.w0 * std::exp(-500.0f / live.sav);
         const float mfDeadFine = deadFine > 0.0f ? deadFineM / deadFine : 0.0f;
         const float wRatio = liveFine > 0.0f ? deadFine / liveFine : 0.0f;
-        mxLive = std::max(m.mxDead, 2.9f * wRatio * (1.0f - mfDeadFine / m.mxDead) - 0.226f);
+        mxLive = std::max(mxDead, 2.9f * wRatio * (1.0f - mfDeadFine / mxDead) - 0.226f);
     }
     const float fDead = aDead / aTotal, fLive = aLive / aTotal;
     const float sigma = fDead * sigDead + fLive * sigLive;
@@ -122,7 +143,7 @@ SurfaceFire SolveSurface(int fm, const Moisture& mo)
     const float gamma = gammaMax * std::pow(ratio, a) * std::exp(a * (1.0f - ratio));
 
     const float ir =
-        gamma * kHeat * kEtaS * (wnDead * MoistureDamping(mDead, m.mxDead) + wnLive * MoistureDamping(live.mf, mxLive));
+        gamma * kHeat * kEtaS * (wnDead * MoistureDamping(mDead, mxDead) + wnLive * MoistureDamping(live.mf, mxLive));
     const float xi = std::exp((0.792f + 0.681f * std::sqrt(sigma)) * (beta + 0.1f)) / (192.0f + 0.2595f * sigma);
     const float sink = rhoB * (fDead * sinkDead + fLive * sinkLive);
 
@@ -137,7 +158,63 @@ SurfaceFire SolveSurface(int fm, const Moisture& mo)
     s.windE = 0.715f * std::exp(-3.59e-4f * sigma);
     s.slopeK = 5.275f * std::pow(beta, -0.3f);
     s.residenceSec = 60.0f * 384.0f / sigma;
+    // (Params::heat, physics step 6) the heat budget's terms
+    s.xiIrKwM2 = xi * ir * kBtuFt2MinToKwM2;
+    s.lossKwM2 = PreheatLossKwM2(m.depthFt * kFtToM);
+    s.mDead = mDead;
+    s.mxDead = mxDead;
     return s;
+}
+
+float PreheatLossKwM2(float bedDepthM)
+{
+    return kPreheatCoolKwM2 * std::min(1.0f, kPreheatDepthM / std::max(bedDepthM, 1e-3f));
+}
+
+float BackingWindFactor(float wind10Mps)
+{
+    return std::exp(-0.05039f * std::max(wind10Mps, 0.0f) * 3.6f);
+}
+
+float BackingFloorShare(float wind10Mps)
+{
+    return std::max(BackingWindFactor(wind10Mps), kBackFloorShare);
+}
+
+float LossShare(const SurfaceFire& s)
+{
+    return s.xiIrKwM2 > 1e-6f ? s.lossKwM2 / s.xiIrKwM2 : 1e3f;
+}
+
+float RaySpeed(float rate, float hx, float hz, float ecc, float dx, float dz, const LossCut& cut)
+{
+    const float c = dx * hx + dz * hz;
+    const float vell = rate * (1.0f - ecc) / std::max(1e-4f, 1.0f - ecc * c);
+    return std::max(vell, cut.backMps) - cut.lossMps;
+}
+
+float PersistenceLimit(int fm, float mxDead, float wind10Mps)
+{
+    if (fm == 1 || fm == 3)
+        return std::max(GrassPersistenceLimit(wind10Mps), mxDead + 0.05f);
+    return mxDead + 0.08f; // (FuelMoisture.hpp kLitterPersistenceMargin)
+}
+
+bool DormantRetryDue(std::int32_t i, std::int32_t j, long long step, float stepSec, float retrySec)
+{
+    const long long every = std::max(1L, std::lround(retrySec / std::max(stepSec, 1e-3f)));
+    const std::uint32_t h =
+        (static_cast<std::uint32_t>(i) * 73856093u ^ static_cast<std::uint32_t>(j) * 19349663u) * 2654435761u;
+    return (step + static_cast<long long>(h >> 8)) % every == 0;
+}
+
+float DormantLimitSec(int fm)
+{
+    if (fm == 1 || fm == 3)
+        return 3.0f * 3600.0f;
+    if (fm >= 11)
+        return 24.0f * 3600.0f;
+    return 12.0f * 3600.0f;
 }
 
 float LengthToBreadth(float wind10Mps, bool grass)
@@ -315,6 +392,32 @@ float AlbiniTorchSpotMaxM(float treeM, float wind10Mps)
     return std::max(0.0f, miles * 1609.344f);
 }
 
+namespace
+{
+float TorchBrandWindShare(float wind10Mps)
+{
+    return std::clamp((wind10Mps - kTorchBrandWindLowMps) / (kTorchBrandWindHighMps - kTorchBrandWindLowMps), 0.0f,
+                      1.0f);
+}
+} // namespace
+
+float TorchBrandCount(float wind10Mps, float crownFlameM)
+{
+    const float n = kTorchBrandsLow + (kTorchBrandsHigh - kTorchBrandsLow) * TorchBrandWindShare(wind10Mps);
+    const float r = std::max(crownFlameM, 0.0f) / kTorchBrandRefM;
+    return n * std::clamp(r * r, kTorchBrandScaleMin, kTorchBrandScaleMax);
+}
+
+float TorchBrandMedianM(float wind10Mps)
+{
+    return kTorchBrandMedianLowM + (kTorchBrandMedianHighM - kTorchBrandMedianLowM) * TorchBrandWindShare(wind10Mps);
+}
+
+float TorchBrandSigma(float wind10Mps)
+{
+    return kTorchBrandSigmaLow + (kTorchBrandSigmaHigh - kTorchBrandSigmaLow) * TorchBrandWindShare(wind10Mps);
+}
+
 float SpotDistanceM(float capM, float u1, float u2)
 {
     if (capM <= 0.0f)
@@ -384,17 +487,87 @@ void ValueNoise2(float x, float z, std::uint32_t salt, float& n0, float& n1)
 }
 } // namespace
 
-float Gauge(float px, float pz, float rate, float hx, float hz, float ecc)
+float Gauge(float px, float pz, float rate, float hx, float hz, float ecc, const LossCut* cut)
 {
     if (rate <= 1e-6f)
         return 1e9f;
     const float r = std::sqrt(px * px + pz * pz);
+    if (cut && cut->On())
+    {
+        // (Params::heat, physics step 6) the ray speed toward p, the backing
+        // floor's and less the loss
+        if (r < 1e-6f)
+            return 0.0f;
+        const float v = RaySpeed(rate, hx, hz, ecc, px / r, pz / r, *cut);
+        return v > 1e-6f ? std::min(r / v, kNeverSec) : kNeverSec;
+    }
     return (r - ecc * (px * hx + pz * hz)) / (rate * (1.0f - ecc));
 }
 
-float SegmentGauge(float wx, float wz, float ux, float uz, float halfM, float rate, float hx, float hz, float ecc,
-                   float* qx, float* qz)
+float GaugeNormal(float px, float pz, float rate, float hx, float hz, float ecc, const LossCut& cut, float& nx,
+                  float& nz)
 {
+    nx = hx;
+    nz = hz;
+    const float r = std::sqrt(px * px + pz * pz);
+    if (r < 1e-3f)
+        return std::max(RaySpeed(rate, hx, hz, ecc, hx, hz, cut), 0.0f);
+    const float ux = px / r, uz = pz / r;
+    // theta from the head: p^ = cos h + sin h_perp, h_perp = (-hz, hx)
+    const float c = ux * hx + uz * hz, sn = ux * -hz + uz * hx;
+    const float den = std::max(1e-4f, 1.0f - ecc * c);
+    const float vell = rate * (1.0f - ecc) / den;
+    float v = 0.0f, dv = 0.0f; // V(theta) and dV/dtheta
+    if (vell >= cut.backMps)
+    {
+        v = vell - cut.lossMps;
+        dv = -vell * ecc * sn / den;
+    }
+    else
+        v = cut.backMps - cut.lossMps;
+    if (v <= 1e-6f)
+        return 0.0f;
+    // grad g = r^ / V - (V' / V^2) theta^, theta^ = -sin h + cos h_perp
+    const float tx = -sn * hx + c * -hz, tz = -sn * hz + c * hx;
+    const float gx = ux / v - dv / (v * v) * tx, gz = uz / v - dv / (v * v) * tz;
+    const float gl = std::sqrt(gx * gx + gz * gz);
+    if (gl < 1e-9f)
+        return v;
+    nx = gx / gl;
+    nz = gz / gl;
+    return 1.0f / gl;
+}
+
+float SegmentGauge(float wx, float wz, float ux, float uz, float halfM, float rate, float hx, float hz, float ecc,
+                   float* qx, float* qz, const LossCut* cut)
+{
+    if (cut && cut->On() && halfM > 0.0f)
+    {
+        // (Params::heat, physics step 6) the shrunk wavelet has no closed
+        // form: the least of the ellipse's closed-form point, the foot of the
+        // perpendicular (the backing floor's circle's) and the point between
+        const float along = wx * ux + wz * uz;
+        const float px = wx - along * ux, pz = wz - along * uz;
+        const float perp = std::sqrt(px * px + pz * pz);
+        const float k = ecc * (ux * hx + uz * hz);
+        const float se = std::clamp(along - k * perp / std::sqrt(std::max(1.0f - k * k, 1e-6f)), -halfM, halfM);
+        const float sc = std::clamp(along, -halfM, halfM);
+        float best = kNeverSec, bs = se;
+        for (float s : {se, sc, 0.5f * (se + sc)})
+        {
+            const float g = Gauge(wx - s * ux, wz - s * uz, rate, hx, hz, ecc, cut);
+            if (g < best)
+            {
+                best = g;
+                bs = s;
+            }
+        }
+        if (qx)
+            *qx = bs * ux;
+        if (qz)
+            *qz = bs * uz;
+        return best;
+    }
     float s = 0.0f;
     if (halfM > 0.0f)
     {
@@ -411,10 +584,11 @@ float SegmentGauge(float wx, float wz, float ux, float uz, float halfM, float ra
         *qx = s * ux;
     if (qz)
         *qz = s * uz;
-    return Gauge(wx - s * ux, wz - s * uz, rate, hx, hz, ecc);
+    return Gauge(wx - s * ux, wz - s * uz, rate, hx, hz, ecc, cut);
 }
 
-float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, float hz, float ecc, float* qx, float* qz)
+float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, float hz, float ecc, float* qx, float* qz,
+                  const LossCut* cut)
 {
     float sx = 0.0f, sz = 0.0f;
     float g = 0.0f;
@@ -427,11 +601,24 @@ float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, flo
             g = 0.0f;
         else
         {
-            g = SegmentGauge(wx, wz, -hz, hx, a.radiusM, rate, hx, hz, ecc, &sx, &sz);
+            g = SegmentGauge(wx, wz, -hz, hx, a.radiusM, rate, hx, hz, ecc, &sx, &sz, cut);
             for (float k : {1.0f, -1.0f})
             {
                 const float fx = k * a.radiusM * hx, fz = k * a.radiusM * hz;
-                const float gf = Gauge(wx - fx, wz - fz, rate, hx, hz, ecc);
+                const float gf = Gauge(wx - fx, wz - fz, rate, hx, hz, ecc, cut);
+                if (gf < g)
+                {
+                    g = gf;
+                    sx = fx;
+                    sz = fz;
+                }
+            }
+            if (cut && cut->On())
+            {
+                // (the backing floor's circle: the disc's point toward it)
+                const float wl = std::sqrt(wx * wx + wz * wz);
+                const float fx = a.radiusM * wx / wl, fz = a.radiusM * wz / wl;
+                const float gf = Gauge(wx - fx, wz - fz, rate, hx, hz, ecc, cut);
                 if (gf < g)
                 {
                     g = gf;
@@ -442,7 +629,7 @@ float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, flo
         }
     }
     else
-        g = SegmentGauge(wx, wz, a.ux, a.uz, a.halfM, rate, hx, hz, ecc, &sx, &sz);
+        g = SegmentGauge(wx, wz, a.ux, a.uz, a.halfM, rate, hx, hz, ecc, &sx, &sz, cut);
     if (qx)
         *qx = sx;
     if (qz)
@@ -450,8 +637,57 @@ float AnchorGauge(const Anchor& a, float wx, float wz, float rate, float hx, flo
     return g;
 }
 
-float FrontSpeed(float rate, float hx, float hz, float ecc, float nx, float nz)
+float FrontSpeed(float rate, float hx, float hz, float ecc, float nx, float nz, const LossCut* cut)
 {
+    if (cut && cut->On())
+    {
+        // (Params::heat, physics step 6) the support of the ray speeds,
+        // max over theta of max(0, V(theta)) cos(theta - phi): 24 directions,
+        // then a golden section round the best
+        auto f = [&](float th)
+        {
+            const float dx = std::cos(th), dz = std::sin(th);
+            return std::max(RaySpeed(rate, hx, hz, ecc, dx, dz, *cut), 0.0f) * (dx * nx + dz * nz);
+        };
+        constexpr int kN = 24;
+        constexpr float kStep = 6.2831853f / kN;
+        const float phi = std::atan2(nz, nx);
+        float bestT = phi, best = f(phi);
+        for (int k = 1; k < kN; ++k)
+        {
+            const float th = phi + kStep * static_cast<float>(k);
+            const float v = f(th);
+            if (v > best)
+            {
+                best = v;
+                bestT = th;
+            }
+        }
+        float lo = bestT - kStep, hi = bestT + kStep;
+        constexpr float kG = 0.618034f;
+        float a = hi - kG * (hi - lo), b = lo + kG * (hi - lo);
+        float fa = f(a), fb = f(b);
+        for (int it = 0; it < 12; ++it)
+        {
+            if (fa < fb)
+            {
+                lo = a;
+                a = b;
+                fa = fb;
+                b = lo + kG * (hi - lo);
+                fb = f(b);
+            }
+            else
+            {
+                hi = b;
+                b = a;
+                fb = fa;
+                a = hi - kG * (hi - lo);
+                fa = f(a);
+            }
+        }
+        return std::max(best, std::max(fa, fb));
+    }
     // The support function of the rear-focus ellipse (semi-major R / (1 + e)
     // about a centre e of it ahead of the focus).
     const float c = std::clamp(nx * hx + nz * hz, -1.0f, 1.0f);
@@ -481,7 +717,7 @@ float BuildUpTime(float age0Sec, float runSec, float perMin)
 }
 
 float SquareEntryGauge(const Anchor& src, float cx, float cz, float qx, float qz, float half, float rate, float hx,
-                       float hz, float ecc, float& ex, float& ez)
+                       float hz, float ecc, float& ex, float& ez, const LossCut* cut)
 {
     // The source's point nearest the centre, off the centre.
     const float px = src.cx + qx - cx, pz = src.cz + qz - cz;
@@ -496,7 +732,7 @@ float SquareEntryGauge(const Anchor& src, float cx, float cz, float qx, float qz
     for (int k = 0; k < 4; ++k)
     {
         const float kx = k & 1 ? half : -half, kz = k & 2 ? half : -half;
-        const float g = AnchorGauge(src, cx + kx - src.cx, cz + kz - src.cz, rate, hx, hz, ecc);
+        const float g = AnchorGauge(src, cx + kx - src.cx, cz + kz - src.cz, rate, hx, hz, ecc, nullptr, nullptr, cut);
         if (g < best)
         {
             best = g;
@@ -513,7 +749,7 @@ float SquareEntryGauge(const Anchor& src, float cx, float cz, float qx, float qz
         const float ecx = alongZ ? (k == 0 ? half : -half) : 0.0f, ecz = alongZ ? 0.0f : (k == 2 ? half : -half);
         const float eux = alongZ ? 0.0f : 1.0f, euz = alongZ ? 1.0f : 0.0f;
         float sx = 0.0f, sz = 0.0f;
-        const float g = SegmentGauge(px - ecx, pz - ecz, eux, euz, half, rate, -hx, -hz, ecc, &sx, &sz);
+        const float g = SegmentGauge(px - ecx, pz - ecz, eux, euz, half, rate, -hx, -hz, ecc, &sx, &sz, cut);
         if (g < best)
         {
             best = g;
@@ -625,8 +861,130 @@ float RoadEmberRate(float intensityKwM, float wind10Mps, float gapEffM, float re
            std::exp(-std::max(gapEffM - reachM, 0.0f) / kRoadEmberDecayM) * std::max(pIgnite, 0.0f);
 }
 
+GapFlux GapFluxAt(const GapFlame& f, float distM, float recvYM, float wallAtM, float wallTopM)
+{
+    GapFlux out;
+    const float len = f.flameM;
+    if (len < 0.05f || distM < 0.0f)
+        return out;
+    const bool wall = wallAtM >= 0.0f && wallTopM > 0.0f;
+    const float st = std::sin(f.tiltRad), ct = std::cos(f.tiltRad);
+    // The flame's run across the gap per metre of its length (leaned only by
+    // the wind's share across), its body's reach and the forward bursts'.
+    const float s = st * std::clamp(f.lean, 0.0f, 1.0f);
+    const float body = len * s, reach = body + 0.4f * len;
+    // Contact on ground fuel x metres past the foot of a flame len long:
+    // full under its leaning body, falling to the tip's at its reach's end.
+    auto groundContact = [s](float l, float x)
+    {
+        const float b = l * s, r = b + 0.4f * l;
+        if (l <= 0.05f || x > r)
+            return 0.0f;
+        if (x <= b)
+            return kGapContactKwM2;
+        return kGapContactKwM2 + (kGapTipContactKwM2 - kGapContactKwM2) * (x - b) / std::max(0.4f * l, 1e-3f);
+    };
+    if (wall && recvYM < wallTopM)
+    {
+        // In the wall's shadow: no radiation below its top. Ground fuel
+        // behind it takes contact only from a flame that reaches the wall
+        // and clears its top: the length left above the top laps over and
+        // lies down past it (a 2.5 m head over a 1 m wall; not a grass
+        // head's over 2 m, nor a flank's).
+        const float above = ct > 1e-3f ? len - wallTopM / ct : 0.0f;
+        if (recvYM <= 2.0f * kGapRecvYM && wallAtM <= reach && distM >= wallAtM)
+            out.qContact = groundContact(above, distM - wallAtM);
+        out.pilot = out.qContact > 0.0f;
+        return out;
+    }
+    if (!wall && recvYM <= 2.0f * kGapRecvYM)
+        out.qContact = groundContact(len, distM);
+    else if (ct > 1e-3f && (!wall || (body >= wallAtM && len * ct > wallTopM)))
+    {
+        // Above the ground (or the wall's top, once the flame clears it): in
+        // the leaning flame where its axis stands at the receiver's height,
+        // its strip's depth behind its leading surface.
+        const float l = recvYM / ct;
+        const float lead = l * s;
+        if (l <= len && distM <= lead && distM >= lead - std::max(f.depthM, 0.3f))
+            out.qContact = kGapContactKwM2 * std::clamp(2.0f * (1.0f - l / len), 0.0f, 1.0f);
+    }
+    out.pilot = out.qContact > 0.0f || (!wall && distM <= kGapPilotM);
+    // Radiation: the flame as a panel, in a frame across the gap (x toward
+    // the receiver, y up, z along the edge), its strip behind its leading
+    // edge; past a wall only its part above the top.
+    const float baseY = wall ? wallTopM : 0.0f;
+    const float above = wall ? len - wallTopM / std::max(ct, 1e-3f) : len;
+    if (above > 0.05f)
+    {
+        HeatSource src;
+        src.id = 1;
+        src.kind = HeatSourceKind::Panel;
+        src.x = -0.5f * f.depthM + (wall ? wallTopM * s / std::max(ct, 1e-3f) : 0.0f);
+        src.y = baseY;
+        src.z = 0.0f;
+        src.axisX = st * f.lean;
+        src.axisY = ct;
+        src.axisZ = st * f.leanAlong;
+        src.widthM = f.widthM;
+        src.flameM = above;
+        src.depthM = f.depthM;
+        src.faceX = 1.0f;
+        src.faceZ = 0.0f;
+        src.emissiveKwM2 = f.emissiveKwM2;
+        HeatReceiver r;
+        r.x = distM;
+        r.y = recvYM;
+        r.z = 0.0f;
+        r.nx = -1.0f;
+        r.bottomM = std::max(recvYM - kGapRecvYM, 0.0f);
+        r.topM = recvYM + kGapRecvYM;
+        r.sizeM = 0.5f;
+        out.qRad = HeatSourceRadiation(src, r);
+    }
+    return out;
+}
+
+float GapEmberTableP(float intensityKwM)
+{
+    const float m = std::max(intensityKwM, 0.0f) * 1e-3f; // MW/m
+    if (m <= 1.0f)
+        return 0.05f * m;
+    if (m <= 5.0f)
+        return 0.05f + 0.05f * (m - 1.0f);
+    if (m <= 10.0f)
+        return 0.25f + 0.07f * (m - 5.0f);
+    if (m <= 20.0f)
+        return 0.6f + 0.03f * (m - 10.0f);
+    return 0.9f;
+}
+
+float GapEmberPer100(float intensityKwM, float m1h, bool treesUpwind, float gapAlongWindM, float cosHead)
+{
+    if (cosHead < kGapEmberHeadCos)
+        return 0.0f;
+    float p = GapEmberTableP(intensityKwM);
+    p *= std::pow(0.5f, std::max(m1h - kGapEmberDryM, 0.0f) / kGapEmberHalvingM);
+    if (treesUpwind)
+        p *= 3.0f;
+    p *= std::min(std::exp(-(gapAlongWindM - kGapEmberRefM) / kRoadEmberDecayM), kGapEmberWidthMax);
+    return std::min(p, kGapEmberMaxP);
+}
+
 bool BareAt(const BurningView& v, float ox, float oz)
 {
+    // (physics step 8) beyond a wall across its square, seen from its centre
+    for (int k = 0; k < v.walls; ++k)
+    {
+        const float ex = v.wallBX[k] - v.wallAX[k], ez = v.wallBZ[k] - v.wallAZ[k];
+        const float den = ox * ez - oz * ex;
+        if (std::fabs(den) < 1e-9f)
+            continue;
+        const float t = (v.wallAX[k] * ez - v.wallAZ[k] * ex) / den;
+        const float u = (v.wallAX[k] * oz - v.wallAZ[k] * ox) / den;
+        if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f)
+            return true;
+    }
     if (v.roadHalf <= 0.0f)
         return false;
     // Its signed distance from the centre line, positive on the cell's side.
@@ -840,9 +1198,88 @@ FireGrid::~FireGrid()
 
 void FireGrid::SetMoisture(const Moisture& m)
 {
+    const Moisture old = _p.moisture;
     _p.moisture = m;
+    bool killed = false;
     for (int fm = 0; fm < kFuelModels; ++fm)
+    {
+        const bool burned = _surface[fm].burns;
         _surface[fm] = SolveSurface(fm, m);
+        killed = killed || (burned && !_surface[fm].burns);
+    }
+    // (Bug A) A cell's cached head fire (UpdateHead) went stale only with the
+    // wind, so in a fixed wind a moisture change (rain, a script's m1h) never
+    // reached a cell that had cached one. Only on a real change: the same
+    // moisture set again (fireSpreadSet's other names do) re-solves nothing.
+    if (m.m1h != old.m1h || m.m10h != old.m10h || m.m100h != old.m100h || m.mLive != old.mLive ||
+        m.foliar != old.foliar || m.mxGrass != old.mxGrass || m.curing != old.curing || m.mHerb != old.mHerb)
+        _windStamp++;
+    // (Bug B probe) every front cell in that model closes on its next visit
+    if (killed)
+        _moistureKill = true;
+}
+
+namespace
+{
+bool SameMoisture(const Moisture& a, const Moisture& b)
+{
+    return a.m1h == b.m1h && a.m10h == b.m10h && a.m100h == b.m100h && a.mLive == b.mLive && a.foliar == b.foliar &&
+           a.mxGrass == b.mxGrass && a.curing == b.curing && a.mHerb == b.mHerb;
+}
+} // namespace
+
+void FireGrid::SetMoistureClasses(const Moisture* m, int n)
+{
+    if (!m || (n != 1 && n != kMoistureClassCount))
+        return;
+    const bool fresh = _nCls != n;
+    if (fresh)
+    {
+        _nCls = n;
+        _clsMoist.assign(static_cast<std::size_t>(n), Moisture());
+        _clsSurf.assign(static_cast<std::size_t>(n) * kFuelModels, SurfaceFire());
+    }
+    bool changed = fresh, killed = false;
+    for (int c = 0; c < n; ++c)
+    {
+        Moisture& cm = _clsMoist[static_cast<std::size_t>(c)];
+        if (!fresh && SameMoisture(cm, m[c]))
+            continue;
+        cm = m[c];
+        changed = true;
+        for (int fm = 0; fm < kFuelModels; ++fm)
+        {
+            SurfaceFire& s = _clsSurf[static_cast<std::size_t>(c * kFuelModels + fm)];
+            // (the classes taking over from the one moisture: a fuel model
+            // that burned under it and not in its class counts as a crossing)
+            const bool burned = fresh ? _surface[fm].burns : s.burns;
+            s = SolveSurface(fm, cm);
+            killed = killed || (burned && !s.burns);
+        }
+    }
+    if (changed)
+        _windStamp++; // (Bug A) every cached head fire goes stale
+    if (killed)
+        _moistureKill = true;
+}
+
+void FireGrid::ClearMoistureClasses()
+{
+    if (_nCls == 0)
+        return;
+    _nCls = 0;
+    _clsMoist.clear();
+    _clsSurf.clear();
+    _windStamp++;
+}
+
+void FireGrid::SetMidflameFactor(float k)
+{
+    k = std::clamp(k, 0.0f, 1.0f);
+    if (k == _midflameK)
+        return;
+    _midflameK = k;
+    _windStamp++;
 }
 
 void FireGrid::Clear()
@@ -856,11 +1293,24 @@ void FireGrid::Clear()
     _caught.clear();
     _torches.clear();
     _pending.clear();
+    _queuedWaiting = 0;
     _seedFix.clear();
+    _walls.clear();
+    _gaps.clear();
+    _gapIndex.clear();
+    _gapEvents.clear();
+    _holds.clear();
+    _holdIndex.clear();
+    _holdEvents.clear();
     _cursor = 0;
     _acc = 0.0f;
     _stats = Stats();
     _haveBounds = false;
+    _moistureKill = false;
+    _killStepsLeft = 0;
+    _killCells = 0;
+    _syncLast.clear();
+    _gen++;
 }
 
 std::int32_t FireGrid::IndexOf(float v) const
@@ -906,6 +1356,30 @@ const Cell* FireGrid::CellAtConst(std::int32_t i, std::int32_t j) const
     return &it->second->cells[(j - tj * kTile) * kTile + (i - ti * kTile)];
 }
 
+namespace
+{
+// (physics step 8) a fuel load's tons per acre in kg/m2, and a grass flame's
+// temperature (K; FireHeatWorld.hpp kPanelFlameK)
+constexpr float kTonsPerAcreKgM2 = 0.2242f;
+constexpr float kGapFlameK = 1100.0f;
+// (physics step 8) A cell's key in the walls' and the gap ledgers' maps.
+std::uint64_t GapCellKey(std::int32_t i, std::int32_t j)
+{
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(i)) << 32) | static_cast<std::uint32_t>(j);
+}
+// The segments a..b and c..d cross (or touch).
+bool SegmentsCross(float ax, float az, float bx, float bz, float cx, float cz, float dx, float dz)
+{
+    const float rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz;
+    const float den = rx * sz - rz * sx;
+    if (std::fabs(den) < 1e-9f)
+        return false;
+    const float t = ((cx - ax) * sz - (cz - az) * sx) / den;
+    const float u = ((cx - ax) * rz - (cz - az) * rx) / den;
+    return t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f;
+}
+} // namespace
+
 void FireGrid::Classify(Cell& c, std::int32_t i, std::int32_t j)
 {
     const float x = CentreX(i), z = CentreZ(j);
@@ -925,6 +1399,18 @@ void FireGrid::Classify(Cell& c, std::int32_t i, std::int32_t j)
     c.fuelK = FuelNoiseFactor(i, j, _p.seed, _p.fuelNoise);
     c.roadHalfM = f.roadHalfM;
     c.built = f.built;
+    // (Params::heat, physics step 7) its burnable share; under kCoverMin a
+    // front does not carry there, so the cell is bare
+    c.cover = std::clamp(f.cover, 0.0f, 1.0f);
+    if (_p.heat && c.cover < kCoverMin)
+        c.model = 0;
+    // (Params::heat, physics step 8) its walls: occluders between cells
+    c.walls = 0;
+    if (_p.heat && !f.walls.empty())
+    {
+        c.walls = static_cast<std::uint8_t>(std::min<std::size_t>(f.walls.size(), 255));
+        _walls[GapCellKey(i, j)] = f.walls;
+    }
     if (f.roadHalfM > 0.0f)
     {
         const float dl = std::sqrt(f.roadDirX * f.roadDirX + f.roadDirZ * f.roadDirZ);
@@ -939,6 +1425,17 @@ void FireGrid::Classify(Cell& c, std::int32_t i, std::int32_t j)
         const float h = 0.5f * _p.cellM;
         c.gx = (_height(x + h, z) - _height(x - h, z)) / _p.cellM;
         c.gz = (_height(x, z + h) - _height(x, z - h)) / _p.cellM;
+    }
+    // (dynamic moisture) its moisture class: its slope, aspect and shade, and
+    // its height against the ring kMoistureRingM round it (a hollow, a ridge);
+    // with the switch off the open flat class, and no more height samples.
+    c.mclass = static_cast<std::uint8_t>(OpenFlatMoistureClass());
+    if (_p.heat && _height)
+    {
+        const float r = kMoistureRingM;
+        const float ring = 0.25f * (_height(x + r, z) + _height(x - r, z) + _height(x, z + r) + _height(x, z - r));
+        const int shade = f.sheltered ? 2 : (f.canopy ? 1 : 0);
+        c.mclass = static_cast<std::uint8_t>(GroundMoistureClass(c.gx, c.gz, shade, c.heightM, ring));
     }
     c.windStamp = 0;
     c.state = CellState::Unburnt;
@@ -971,21 +1468,36 @@ void FireGrid::UpdateHead(Cell& c, float wind10X, float wind10Z)
     c.windStamp = _windStamp;
     // The cell's fuel, its midflame wind and its slope set the ellipse.
     const float waf = c.sheltered ? 0.15f : Model(c.model).waf;
+    // (dynamic moisture, S7) the night's stability on the midflame wind only
+    // (1 by day and with the switch off)
+    const float mk = _midflameK;
     const HeadFire h =
-        SolveHead(_surface[c.model], wind10X * waf, wind10Z * waf, c.gx, c.gz, waf, c.model >= 1 && c.model <= 3);
+        SolveHead(Surf(c), wind10X * waf * mk, wind10Z * waf * mk, c.gx, c.gz, waf, c.model >= 1 && c.model <= 3);
     c.hRate = h.rateMps * c.fuelK;
     c.hDirX = h.dirX;
     c.hDirZ = h.dirZ;
     c.hEcc = h.eccentricity;
     c.hLB = h.lengthToBreadth;
     c.hCrown = 0.0f;
+    // (Params::heat, physics step 6) the backing floor and the loss as ray
+    // speeds: the no-wind rate times Phi_b (the 10 m wind as the night's
+    // stability leaves it for the fuel) and times Lp / (xi IR)
+    c.hBack = c.hLoss = 0.0f;
+    if (_p.heat && Surf(c).burns)
+    {
+        const SurfaceFire& s = Surf(c);
+        const float r0 = s.r0Ftmin * kFtMinToMps * c.fuelK;
+        // (step 16) held at kBackFloorShare of the no-wind rate in any wind
+        c.hBack = r0 * BackingFloorShare(std::sqrt(wind10X * wind10X + wind10Z * wind10Z) * mk);
+        c.hLoss = r0 * LossShare(s);
+    }
     // (only a conifer forest carries a crown fire: deciduous broadleaf
     // forest practically never crowns in summer)
     if (c.sheltered && c.conifer)
     {
         // Active crown fire: Rothermel (1991), 3.34 x fuel model 10 at a 0.4 wind
         // adjustment, when it beats Van Wagner's critical rate 3 / CBD (m/min).
-        const HeadFire h10 = SolveHead(_surface[10], wind10X * 0.4f, wind10Z * 0.4f, c.gx, c.gz);
+        const HeadFire h10 = SolveHead(SurfOf(c, 10), wind10X * 0.4f * mk, wind10Z * 0.4f * mk, c.gx, c.gz);
         const float crown = 3.34f * h10.rateMps;
         if (crown * 60.0f >= 3.0f / 0.12f)
             c.hCrown = crown;
@@ -994,7 +1506,7 @@ void FireGrid::UpdateHead(Cell& c, float wind10X, float wind10Z)
 
 bool FireGrid::Admit(Cell& c)
 {
-    if (c.state != CellState::Unburnt || c.model == 0 || !_surface[c.model].burns)
+    if (c.state != CellState::Unburnt || c.model == 0 || !Surf(c).burns)
         return false;
     if (static_cast<int>(_front.size() + _caught.size()) >= _p.maxFront)
     {
@@ -1022,7 +1534,7 @@ void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
     const bool oliveTorch = c.olive && c.intensityKwM >= kOliveTorchKwM &&
                             static_cast<float>((oh * 2654435761u) >> 8) / 16777216.0f < kOliveTorchShare;
     if (c.canopy && c.treeH > 0.0f &&
-        ((c.conifer && c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, _p.moisture.foliar)) || oliveTorch))
+        ((c.conifer && c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar)) || oliveTorch))
     {
         // The crown torches (its flame: TorchFlameM, TorchRatio x the
         // tree's height) once the front reaches its tree, and the cell flames
@@ -1056,6 +1568,12 @@ namespace
 float EccAt(const Cell& c, float grown)
 {
     return EccentricityOf(1.0f + (c.hLB - 1.0f) * std::clamp(grown, 0.0f, 1.0f));
+}
+// (Params::heat, physics step 7) The share of a cell's fuel that burns: its
+// intensity and heat release scale by its cover (1 with the switch off).
+float CoverShare(const Cell& c, bool heat)
+{
+    return heat ? c.cover : 1.0f;
 }
 // Its square's half extent along a unit direction.
 float HalfExtent(float cellM, float nx, float nz)
@@ -1105,7 +1623,7 @@ void FireGrid::SeedFields(std::int32_t i, std::int32_t j, Cell& c)
     // takes the next step's)
     UpdateHead(c, _windX, _windZ);
     FreezeDrawnHead(c);
-    const SurfaceFire& s = _surface[c.model];
+    const SurfaceFire& s = Surf(c);
     const Anchor& a = c.anchor;
     const float t0 = a.t, age = a.age;
     const float cx = CentreX(i), cz = CentreZ(j);
@@ -1125,7 +1643,7 @@ void FireGrid::SeedFields(std::int32_t i, std::int32_t j, Cell& c)
         // burnt there.
         const float r0 = std::max(s.r0Ftmin * kFtMinToMps * c.fuelK, 0.004f);
         c.rateMps = r0;
-        c.intensityKwM = IntensityAt(s, r0);
+        c.intensityKwM = IntensityAt(s, r0) * CoverShare(c, _p.heat);
         c.flameM = FlameLengthM(c.intensityKwM);
         c.frontX = c.frontZ = 0.0f;
         c.crossSec = 0.0f;
@@ -1158,7 +1676,7 @@ void FireGrid::SeedFields(std::int32_t i, std::int32_t j, Cell& c)
         const float tFar = BuildUpTime(age, d / veq, _p.buildUpPerMin);
         const float v = std::max(d > 0.05f && tFar > 1e-3f ? d / tFar : veq * std::max(grown, 0.02f), 0.004f);
         rateMps = std::max(veq * BuildUp(age + 0.5f * tFar, _p.buildUpPerMin), 0.004f);
-        intensity = IntensityAt(s, rateMps);
+        intensity = IntensityAt(s, rateMps) * CoverShare(c, _p.heat);
         flame = FlameLengthM(intensity);
         cross = std::min(_p.cellM / v, 900.0f);
         igniteAt = t0 + (-0.5f * _p.cellM - off) / v;
@@ -1193,7 +1711,7 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
 {
     if (!Admit(c))
         return false;
-    const SurfaceFire& s = _surface[c.model];
+    const SurfaceFire& s = Surf(c);
     const float now = static_cast<float>(_stats.simTime);
     const float late = std::clamp(now - o.eta, 0.0f, _p.stepSec);
     c.entryTime = now - late;
@@ -1239,11 +1757,22 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
             }
         }
         const float ecc = o.ecc, rate = std::max(c.hRate, 1e-3f), g = std::max(o.grown, 0.02f);
-        v = std::clamp(v, rate * (1.0f - ecc) / (1.0f + ecc) * g, rate * g);
+        if (_p.heat)
+        {
+            // (physics step 6) within the head's and the back's ray speeds,
+            // the backing floor's and less the loss (no 1e-3 floor)
+            const LossCut cut = CutOf(c);
+            const float head = std::max(RaySpeed(c.hRate, c.hDirX, c.hDirZ, ecc, c.hDirX, c.hDirZ, cut), 0.0f);
+            const float back = std::max(RaySpeed(c.hRate, c.hDirX, c.hDirZ, ecc, -c.hDirX, -c.hDirZ, cut), 0.0f);
+            const float hi = std::max(head, back) * g;
+            v = std::clamp(v, std::min(back * g, hi), hi);
+        }
+        else
+            v = std::clamp(v, rate * (1.0f - ecc) / (1.0f + ecc) * g, rate * g);
     }
     v = std::max(v, 0.004f);
     c.rateMps = v;
-    c.intensityKwM = IntensityAt(s, v);
+    c.intensityKwM = IntensityAt(s, v) * CoverShare(c, _p.heat);
     c.flameM = FlameLengthM(c.intensityKwM);
     const float nl = std::sqrt(nx * nx + nz * nz);
     c.frontX = nl > 1e-4f ? nx / nl : 0.0f;
@@ -1276,6 +1805,8 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
 
 bool FireGrid::Ignite(float x, float z)
 {
+    if (_replica)
+        return false; // (step 15) a client's grid never decides a catch
     const std::int32_t i = IndexOf(x), j = IndexOf(z);
     Cell* c = CellAt(i, j, true);
     const bool ok = c && c->model && CatchPoint(i, j, *c, x, z, 0.0f);
@@ -1290,6 +1821,8 @@ bool FireGrid::Ignite(float x, float z)
 
 int FireGrid::IgniteArea(float x, float z, float radiusM)
 {
+    if (_replica)
+        return 0;
     // Its cells all at once, all of one fire from the disc (its edge burning now).
     int n = 0;
     const std::int32_t r = static_cast<std::int32_t>(std::ceil(radiusM / _p.cellM));
@@ -1316,6 +1849,8 @@ int FireGrid::IgniteArea(float x, float z, float radiusM)
 
 int FireGrid::IgniteLine(float x0, float z0, float x1, float z1)
 {
+    if (_replica)
+        return 0;
     const float len = std::sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
     const float age = len >= kMatureLineM ? kMatureAgeSec : 0.0f;
     const int steps = std::max(1, static_cast<int>(std::ceil(len / (0.5f * _p.cellM))));
@@ -1344,7 +1879,7 @@ int FireGrid::IgniteLine(float x0, float z0, float x1, float z1)
         last = {i, j};
         haveLast = true;
         Cell* c = CellAt(i, j, true);
-        const bool burns = c && c->state == CellState::Unburnt && c->model && _surface[c->model].burns;
+        const bool burns = c && c->state == CellState::Unburnt && c->model && Surf(*c).burns;
         if (!burns)
         {
             open = false;
@@ -1400,8 +1935,10 @@ float FireGrid::TorchShape(const Cell& c, float torchAge) const
     return TorchEnvelope(kTorchDelaySec + (torchAge - kTorchDelaySec) * (kTorchSec / kOliveTorchSec));
 }
 
-float FireGrid::TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float* maxM) const
+float FireGrid::TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float* maxM, int* groupN) const
 {
+    if (groupN)
+        *groupN = 1;
     if (!c.torching || c.treeH <= 0.0f)
     {
         if (maxM)
@@ -1425,6 +1962,8 @@ float FireGrid::TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float
                     n++;
             }
         ratio = TorchRatio(n);
+        if (groupN)
+            *groupN = n;
     }
     const float full = std::max(0.0f, ratio - kTorchFootShare) * c.treeH;
     if (maxM)
@@ -1476,7 +2015,14 @@ float PartStrength(const BurningView& v, float ox, float oz, float cellM)
 
 void FireGrid::Tick(float dt, float wind10X, float wind10Z)
 {
-    if (!Active())
+    if (_replica)
+    {
+        ReplicaTick(dt);
+        return;
+    }
+    // (physics step 14) a holdover smouldering keeps the grid stepping (none
+    // with the heat switch off: as before)
+    if (!Ticking())
     {
         _acc = 0.0f;
         return;
@@ -1537,8 +2083,20 @@ void FireGrid::Step(float wind10X, float wind10Z)
         }
     }
     _seedFix.clear();
+    // (Params::heat, physics step 6) the 10 m wind for the persistence
+    // limit, and the dormant edges counted this step
+    const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
+    int dormantNow = 0;
     _keep.assign(n, 1);
     std::vector<std::uint8_t>& keep = _keep;
+    // (Bug B probe, counting only) a moisture crossing's closures are those
+    // of the steps that visit the front list round once from now.
+    if (_moistureKill)
+    {
+        _moistureKill = false;
+        _killStepsLeft = todo > 0 ? static_cast<int>((n + todo - 1) / todo) : 0;
+        _killCells = 0;
+    }
 
     for (std::size_t k = 0; k < todo; ++k)
     {
@@ -1548,10 +2106,31 @@ void FireGrid::Step(float wind10X, float wind10Z)
         if (!c)
         {
             keep[idx] = 0;
+            _stats.frontClosed++;
+            continue;
+        }
+        // (p6b) Its retry step (DormantRetryDue: once a kDormantRetrySec, not
+        // every step). Between them a dormant edge stays on, waiting, once it
+        // has burnt out (a cell still burning is visited every step: its
+        // flames may heat a road's or wall's far side, step 8's GapFace); a
+        // neighbour no ray reached is offered again only then (below).
+        const bool retryDue = DormantRetryDue(key.i, key.j, _stats.steps, _p.stepSec, _p.dormantRetrySec);
+        if (_p.heat && !retryDue && c->dormantSince != kNotDormant && c->state != CellState::Burning &&
+            now - c->dormantSince < DormantLimitSec(c->model))
+        {
+            dormantNow++;
             continue;
         }
         const float gx = CentreX(key.i), gz = CentreZ(key.j);
         bool open = false;
+        // (Params::heat, physics step 6) an offer was made; unburnt fuel
+        // under the persistence limit waits beside it (no offer reached it)
+        bool offered = false, waiting = false;
+        // (Params::heat, physics step 8) its flames at a road's or wall's near
+        // edge still to come or burning: it stays on the front for them (a
+        // gap's far side is no fuel waiting for it: it never counts for the
+        // dormant edge)
+        bool gapHold = false;
         std::uint8_t roadSides = 0, bareSides = 0, builtSides = 0;
         for (int d = 0; d < 8; ++d)
         {
@@ -1572,6 +2151,15 @@ void FireGrid::Step(float wind10X, float wind10Z)
                 // by flame contact within reach, else only by embers.
                 if (d < 4)
                     roadSides = static_cast<std::uint8_t>(roadSides | (1u << d));
+                if (_p.heat)
+                {
+                    // (physics step 8) no step across: the far edge's fuel
+                    // takes the flames' heat on its ledger, else embers
+                    if (c->state == CellState::Burning &&
+                        GapFace(*c, key.i, key.j, RoadGap(*nc, gx, gz), wind10X, wind10Z))
+                        gapHold = true;
+                    continue;
+                }
                 if (c->state != CellState::Burning)
                     continue;
                 float gapEff = 0.0f, reach = 0.0f;
@@ -1583,7 +2171,7 @@ void FireGrid::Step(float wind10X, float wind10Z)
                 }
                 const std::int32_t fi = key.i + 2 * kDi[d], fj = key.j + 2 * kDj[d];
                 Cell* fc = CellAt(fi, fj, true);
-                if (fc && fc->state == CellState::Unburnt && fc->model && _surface[fc->model].burns)
+                if (fc && fc->state == CellState::Unburnt && fc->model && Surf(*fc).burns)
                 {
                     UpdateHead(*fc, wind10X, wind10Z);
                     open = true;
@@ -1593,14 +2181,39 @@ void FireGrid::Step(float wind10X, float wind10Z)
             }
             if (nc->state != CellState::Unburnt || nc->model == 0)
                 continue;
-            const SurfaceFire& s = _surface[nc->model];
+            const SurfaceFire& s = Surf(*nc);
             if (!s.burns)
+            {
+                // (Params::heat, physics step 6) past its extinction moisture
+                // but under the persistence limit: the edge waits for it
+                if (_p.heat && s.mDead < PersistenceLimit(nc->model, s.mxDead, u10))
+                    waiting = true;
                 continue;
+            }
             UpdateHead(*nc, wind10X, wind10Z);
+            // (Params::heat, physics step 8) A wall between them: no spread
+            // through it; its far side is reached only by embers.
+            if (_p.heat && (c->walls || nc->walls))
+                if (const WallPiece* w = WallBetween(*c, key.i, key.j, *nc, ni, nj))
+                {
+                    _stats.wallBlocks++;
+                    if (c->state == CellState::Burning &&
+                        GapFace(*c, key.i, key.j, WallGap(*w, gx, gz), wind10X, wind10Z))
+                        gapHold = true;
+                    continue;
+                }
             // A road between them: flame contact, or embers only.
             bool contact = false;
             if (const Cell* road = RoadBetween(*c, *nc, gx, gz, CentreX(ni), CentreZ(nj)))
             {
+                if (_p.heat)
+                {
+                    // (physics step 8) the far side by its ledger or embers
+                    if (c->state == CellState::Burning &&
+                        GapFace(*c, key.i, key.j, RoadGap(*road, gx, gz), wind10X, wind10Z))
+                        gapHold = true;
+                    continue;
+                }
                 float gapEff = 0.0f, reach = 0.0f;
                 GapReach(*c, *road, wind10X, wind10Z, gapEff, reach);
                 if (gapEff > reach)
@@ -1611,20 +2224,110 @@ void FireGrid::Step(float wind10X, float wind10Z)
                 }
                 contact = true;
             }
+            // (Params::heat, physics step 7) into a patchy cell, or past a
+            // corner with both cells beside it bare, only when the flames
+            // bridge the gap (crown to crown and a road crossed by flame
+            // contact are their own tests); the giver tries again while it
+            // flames (its flames grow with its build-up and the wind)
+            if (_p.heat && !contact && !(c->torching && nc->hCrown > 0.0f) &&
+                !Bridges(*c, key.i, key.j, *nc, ni, nj, d, wind10X, wind10Z))
+            {
+                if (c->state == CellState::Burning)
+                    open = true;
+                continue;
+            }
+            if (_p.heat)
+            {
+                // (physics step 6) an offer only where a ray reaches. (p6b)
+                // A neighbour no ray reached waits for this cell's retry step
+                // (once a kDormantRetrySec, not every step).
+                const std::uint8_t bit = static_cast<std::uint8_t>(1u << d);
+                if ((c->refusedDirs & bit) && !retryDue)
+                {
+                    waiting = true;
+                    continue;
+                }
+                if (OfferTo(*c, key.i, key.j, *nc, ni, nj, wind10X, wind10Z, contact))
+                {
+                    offered = true;
+                    c->refusedDirs = static_cast<std::uint8_t>(c->refusedDirs & ~bit);
+                }
+                else
+                {
+                    waiting = true;
+                    c->refusedDirs = static_cast<std::uint8_t>(c->refusedDirs | bit);
+                }
+                continue;
+            }
             open = true;
             OfferTo(*c, key.i, key.j, *nc, ni, nj, wind10X, wind10Z, contact);
         }
         c->roadSides = roadSides;
         c->bareSides = bareSides;
         c->builtSides = builtSides;
+        if (_p.heat && !open)
+        {
+            // (physics step 6) A front cell that offered stays on (waking
+            // from a dormancy); one that offered nothing while fuel under the
+            // persistence limit waits beside it is a dormant edge until
+            // DormantLimitSec; else it closes (no direction offers).
+            if (offered)
+            {
+                if (c->dormantSince != kNotDormant)
+                {
+                    if (now - c->dormantSince >= kDormantWakeSec)
+                    {
+                        c->wakeT = now;
+                        _stats.wakes++;
+                    }
+                    c->dormantSince = kNotDormant;
+                }
+                open = true;
+            }
+            else if (waiting)
+            {
+                if (c->dormantSince == kNotDormant)
+                    c->dormantSince = now;
+                if (now - c->dormantSince < DormantLimitSec(c->model))
+                {
+                    open = true;
+                    dormantNow++;
+                }
+                else
+                    _stats.dormantOut++;
+            }
+        }
+        if (gapHold)
+            open = true;
         if (!open)
+        {
             keep[idx] = 0;
+            c->offFront = true;
+            _stats.frontClosed++;
+            _stats.frontClosedNoOffer++;
+            if (_killStepsLeft > 0)
+                _killCells++;
+        }
     }
     _cursor = n > 0 ? (_cursor + todo) % n : 0;
+    if (_p.heat)
+        _stats.dormant = dormantNow;
+    if (_killStepsLeft > 0 && --_killStepsLeft == 0 && _killCells > 0)
+    {
+        _stats.moistureDeletes++;
+        _stats.moistureDeleteCells += _killCells;
+        _killCells = 0;
+    }
 
     // Embers from the torching trees, and the road embers landing now.
     Torches(wind10X, wind10Z);
     Pending();
+    // (Params::heat, physics step 8) the far edges' ledgers
+    if (_p.heat)
+        GapLedgers();
+    // (physics step 14) the holdovers due this step: rain, burning out, relights
+    if (_p.heat && !_holds.empty())
+        StepHoldovers(wind10X, wind10Z);
 
     // Offers: each cell catches once the soonest front offered it has entered its square.
     for (const Offer& o : _offers)
@@ -1674,6 +2377,9 @@ void FireGrid::Step(float wind10X, float wind10Z)
         {
             c->state = CellState::Burnt;
             _stats.burnt++;
+            // (physics step 14) its heavy fuel may hold over
+            if (_p.heat && _p.holdovers)
+                MakeHoldover(_flaming[r].i, _flaming[r].j, *c);
             continue;
         }
         UpdateHead(*c, wind10X, wind10Z);
@@ -1682,6 +2388,220 @@ void FireGrid::Step(float wind10X, float wind10Z)
     _flaming.resize(w);
     _stats.burning = static_cast<int>(_flaming.size());
     _stats.front = static_cast<int>(_front.size());
+}
+
+// ---- (Params::heat, physics step 14) smoulder holdovers (FireHoldover.hpp) ----
+void FireGrid::SetHoldoverEnv(const float* m1000, const float* fuelTempC, int n, float rainMmH)
+{
+    _rainMmH = std::max(rainMmH, 0.0f);
+    if (!m1000 || !fuelTempC || n <= 0)
+    {
+        _holdM1000.clear();
+        _holdTempC.clear();
+        return;
+    }
+    _holdM1000.assign(m1000, m1000 + n);
+    _holdTempC.assign(fuelTempC, fuelTempC + n);
+}
+
+float FireGrid::HoldoverM1000(const Cell& c) const
+{
+    if (_holdM1000.empty())
+        return 0.13f;
+    const std::size_t k = _holdM1000.size() > 1 ? std::min<std::size_t>(c.mclass, _holdM1000.size() - 1) : 0;
+    return _holdM1000[k];
+}
+
+float FireGrid::HoldoverFuelTempC(const Cell& c) const
+{
+    if (_holdTempC.empty())
+        return 30.0f;
+    const std::size_t k = _holdTempC.size() > 1 ? std::min<std::size_t>(c.mclass, _holdTempC.size() - 1) : 0;
+    return _holdTempC[k];
+}
+
+namespace
+{
+std::uint32_t HoldoverCellId(std::int32_t i, std::int32_t j)
+{
+    return (static_cast<std::uint32_t>(i) * 73856093u ^ static_cast<std::uint32_t>(j) * 19349663u) * 2654435761u;
+}
+} // namespace
+
+void FireGrid::MakeHoldover(std::int32_t i, std::int32_t j, const Cell& c)
+{
+    const std::uint64_t key = GapCellKey(i, j);
+    if (_holdIndex.count(key))
+        return;
+    const HoldoverFuel fuel = HoldoverFuelOf(c.model, c.treeH, c.conifer, c.olive);
+    if (fuel == HoldoverFuel::None)
+        return;
+    // its own draws (the cell and the run's seed: the same every run)
+    const std::uint32_t id = HoldoverCellId(i, j);
+    const float m1000 = HoldoverM1000(c);
+    if (!HoldoverForms(fuel, m1000, HeatHash01(id, 1u, _p.seed)))
+        return;
+    const float now = static_cast<float>(_stats.simTime);
+    Holdover h;
+    h.key = {i, j};
+    h.fuel = fuel;
+    h.start = now;
+    h.end = now + HoldoverDurationSec(fuel, m1000, HeatHash01(id, 2u, _p.seed), HeatHash01(id, 3u, _p.seed));
+    h.rainKillMm = HoldoverRainKillMm(fuel, HeatHash01(id, 4u, _p.seed));
+    h.kw = HoldoverLawOf(fuel).kw;
+    h.intensityKwM = c.intensityKwM;
+    h.model = c.model;
+    _holdIndex.emplace(key, _holds.size());
+    _holds.push_back(h);
+    _stats.holdMade++;
+    _stats.holdovers = static_cast<int>(_holds.size());
+}
+
+void FireGrid::StepHoldovers(float wind10X, float wind10Z)
+{
+    static const int kDi[8] = {1, -1, 0, 0, 1, -1, -1, 1};
+    static const int kDj[8] = {0, 0, 1, -1, 1, 1, -1, -1};
+    const float now = static_cast<float>(_stats.simTime);
+    const long long every = std::max(1L, std::lround(kHoldoverCheckSec / std::max(_p.stepSec, 1e-3f)));
+    // the wind at the fuel: the 10 m wind under the night's stability
+    const float wind = std::sqrt(wind10X * wind10X + wind10Z * wind10Z) * _midflameK;
+    float kw = 0.0f;
+    for (std::size_t r = 0; r < _holds.size();)
+    {
+        Holdover& h = _holds[r];
+        if (now >= h.end)
+        {
+            // out: burnt out (or a quenched one's fade over)
+            if (!h.quenched)
+                _stats.holdOut++;
+            _holdIndex.erase(GapCellKey(h.key.i, h.key.j));
+            if (r + 1 < _holds.size())
+            {
+                _holds[r] = _holds.back();
+                _holdIndex[GapCellKey(_holds[r].key.i, _holds[r].key.j)] = r;
+            }
+            _holds.pop_back();
+            continue;
+        }
+        ++r;
+        if (h.quenched)
+            continue;
+        kw += h.kw;
+        const std::uint32_t id = HoldoverCellId(h.key.i, h.key.j);
+        if ((_stats.steps + static_cast<long long>(id >> 8)) % every != 0)
+            continue;
+        const float cx = CentreX(h.key.i), cz = CentreZ(h.key.j);
+        // Rain: heavy rain puts it out by its fuel's rate; light rain only slows it.
+        h.rainMm += HoldoverRainMm(_rainMmH, kHoldoverCheckSec);
+        if (h.rainMm >= h.rainKillMm)
+        {
+            h.quenched = true;
+            h.end = std::min(h.end, now + kHoldoverFadeSec);
+            _stats.holdRainOut++;
+            HoldoverEvent e;
+            e.t = _stats.simTime;
+            e.relight = false;
+            e.x = cx;
+            e.z = cz;
+            e.fuel = h.fuel;
+            e.ageSec = now - h.start;
+            e.rainMm = h.rainMm;
+            _holdEvents.push_back(e);
+            continue;
+        }
+        // Its neighbours only once its cell has left the front (a dormant edge
+        // owns them while it waits there).
+        const Cell* c = CellAtConst(h.key.i, h.key.j);
+        if (!c || !c->offFront)
+            continue;
+        int best = -1;
+        float bestM = 1e9f;
+        for (int d = 0; d < 8; ++d)
+        {
+            const std::int32_t ni = h.key.i + kDi[d], nj = h.key.j + kDj[d];
+            // (never classifies a cell: a ray meeting an unknown cell stops,
+            // so a holdover's look must not change the spread before it relights)
+            Cell* nc = CellAt(ni, nj, false);
+            if (!nc || nc->state != CellState::Unburnt || nc->offered || !Burnable(*nc) || !Surf(*nc).burns)
+                continue;
+            if ((c->walls || nc->walls) && WallBetween(*c, h.key.i, h.key.j, *nc, ni, nj))
+                continue;
+            if (RoadBetween(*c, *nc, cx, cz, CentreX(ni), CentreZ(nj)))
+                continue;
+            const float m = MoistureOf(*nc).m1h;
+            if (m < bestM)
+            {
+                bestM = m;
+                best = d;
+            }
+        }
+        if (best < 0)
+            continue;
+        const std::int32_t ni = h.key.i + kDi[best], nj = h.key.j + kDj[best];
+        Cell* nc = CellAt(ni, nj, false);
+        const HoldoverLaw law = HoldoverLawOf(h.fuel);
+        const float age = now - h.start;
+        const float chance = HoldoverRelightChance(bestM, HoldoverFuelTempC(*nc), wind, law.creeps, age,
+                                                   kHoldoverCheckSec * _p.holdoverRelightK);
+        if (chance <= 0.0f || HeatHash01(id, 16u + static_cast<std::uint32_t>(_stats.steps / every), _p.seed) >= chance)
+            continue;
+        // It lights the fine fuel at the edge it lies on: a young point fire there.
+        const float px = 0.5f * (cx + CentreX(ni)), pz = 0.5f * (cz + CentreZ(nj));
+        if (!CatchPoint(ni, nj, *nc, px, pz, 0.0f))
+            continue;
+        h.relights++;
+        _stats.holdRelights++;
+        HoldoverEvent e;
+        e.t = _stats.simTime;
+        e.x = cx;
+        e.z = cz;
+        e.nx = CentreX(ni);
+        e.nz = CentreZ(nj);
+        e.fuel = h.fuel;
+        e.ageSec = age;
+        e.m1h = bestM;
+        e.windMs = wind;
+        e.chance = chance;
+        e.rainMm = h.rainMm;
+        _holdEvents.push_back(e);
+    }
+    _stats.holdovers = static_cast<int>(_holds.size());
+    _stats.holdKw = kw;
+}
+
+void FireGrid::TakeHoldoverEvents(std::vector<HoldoverEvent>& out)
+{
+    out.insert(out.end(), _holdEvents.begin(), _holdEvents.end());
+    _holdEvents.clear();
+}
+
+void FireGrid::CollectHoldovers(std::vector<HoldoverView>& out) const
+{
+    const float now = static_cast<float>(_stats.simTime);
+    for (const Holdover& h : _holds)
+    {
+        HoldoverView v;
+        v.x = CentreX(h.key.i);
+        v.z = CentreZ(h.key.j);
+        v.fuel = h.fuel;
+        v.leftSec = std::max(h.end - now, 0.0f);
+        v.ageSec = now - h.start;
+        v.kw = h.quenched ? 0.0f : h.kw;
+        v.intensityKwM = h.intensityKwM;
+        v.model = h.model;
+        v.quenched = h.quenched;
+        out.push_back(v);
+    }
+}
+
+float FireGrid::HoldoverLeftAt(float x, float z) const
+{
+    if (_holds.empty())
+        return -1.0f;
+    const auto it = _holdIndex.find(GapCellKey(IndexOf(x), IndexOf(z)));
+    if (it == _holdIndex.end())
+        return -1.0f;
+    return std::max(_holds[it->second].end - static_cast<float>(_stats.simTime), 0.0f);
 }
 
 bool FireGrid::InteriorOut(const Cell& c, std::int32_t i, std::int32_t j, float now) const
@@ -1724,7 +2644,7 @@ bool FireGrid::InteriorOut(const Cell& c, std::int32_t i, std::int32_t j, float 
             latest = std::max(latest, 0.25f * (t[sz * 3 + sx] + t[sz * 3 + sx + 1] + t[(sz + 1) * 3 + sx] +
                                                t[(sz + 1) * 3 + sx + 1]));
     const float v = std::max(c.rateMps, 1e-3f);
-    return now >= latest + _surface[c.model].residenceSec + std::min(kEdgeNoiseM / v, kEntryNoiseMaxSec);
+    return now >= latest + Surf(c).residenceSec + std::min(kEdgeNoiseM / v, kEntryNoiseMaxSec);
 }
 
 Anchor FireGrid::LocalAnchor(const Cell& g, std::int32_t gi, std::int32_t gj)
@@ -1746,7 +2666,7 @@ Anchor FireGrid::LocalAnchor(const Cell& g, std::int32_t gi, std::int32_t gj)
     return l;
 }
 
-void FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
+bool FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
                        float wind10X, float wind10Z, bool contact)
 {
     (void)wind10X;
@@ -1755,7 +2675,15 @@ void FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n,
     const float nx = CentreX(ni), nz = CentreZ(nj);
     // Crown to crown, once the giving cell torches and the crowns can carry it.
     const float crown = g.torching && n.hCrown > 0.0f ? n.hCrown : 0.0f;
-    if (!contact && crown <= 0.0f)
+    // (Params::heat, physics step 6) the cell's loss and backing floor (not
+    // on a crown's rate), no 1e-3 m/s floor; a dormant edge past
+    // kDormantWakeSec, or one that woke from one, offers from its own piece
+    // of front at that moment (now while it waits)
+    const LossCut cut = crown > n.hRate ? LossCut{} : CutOf(n);
+    const float rateFloor = _p.heat ? 0.0f : 1e-3f;
+    const bool longDormant = g.dormantSince != kNotDormant && now - g.dormantSince >= kDormantWakeSec;
+    const bool woke = _p.heat && (longDormant || g.wakeT != kNotDormant);
+    if (!contact && crown <= 0.0f && !woke)
     {
         // The giver's anchor: the ray from its nearest point (in travel time)
         // to the cell's centre, through each cell's own ellipse.
@@ -1763,7 +2691,7 @@ void FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n,
         const float grown = BuildUp(a.age + std::max(0.0f, now - a.t), _p.buildUpPerMin);
         const float ecc = EccAt(n, grown);
         float qx = 0.0f, qz = 0.0f;
-        AnchorGauge(a, nx - a.cx, nz - a.cz, std::max(n.hRate, 1e-3f), n.hDirX, n.hDirZ, ecc, &qx, &qz);
+        AnchorGauge(a, nx - a.cx, nz - a.cz, std::max(n.hRate, rateFloor), n.hDirX, n.hDirZ, ecc, &qx, &qz, &cut);
         const float px = a.cx + qx, pz = a.cz + qz;
         const float dx = nx - px, dz = nz - pz;
         const float dist = std::sqrt(dx * dx + dz * dz);
@@ -1776,23 +2704,34 @@ void FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n,
             {
                 const float sx = slide ? nx - dx * (kAnchorSlideM / dist) : 0.0f;
                 const float sz = slide ? nz - dz * (kAnchorSlideM / dist) : 0.0f;
-                Consider(n, ni, nj, a, run, qx, qz, slide, run - runNear, sx, sz, 0.0f);
-                return;
+                return Consider(n, ni, nj, a, run, qx, qz, slide, run - runNear, sx, sz, 0.0f);
             }
         }
     }
     // Its own piece of front (and a crown's rate, or a gap crossed by flame contact).
-    const Anchor l = LocalAnchor(g, gi, gj);
+    Anchor l = LocalAnchor(g, gi, gj);
+    if (woke)
+    {
+        // (physics step 6) the piece at the moment it woke, its fire's age carried on
+        const float t = longDormant ? now : g.wakeT;
+        l.age += std::max(0.0f, t - l.t);
+        l.t = t;
+    }
     const float grown = BuildUp(l.age + std::max(0.0f, now - l.t), _p.buildUpPerMin);
     const float ecc = EccAt(n, grown);
-    const float rate = std::max(std::max(n.hRate, crown), 1e-3f);
+    const float rate = std::max(std::max(n.hRate, crown), rateFloor);
     float qx = 0.0f, qz = 0.0f;
-    const float gc = AnchorGauge(l, nx - l.cx, nz - l.cz, rate, n.hDirX, n.hDirZ, ecc, &qx, &qz);
+    const float gc = AnchorGauge(l, nx - l.cx, nz - l.cz, rate, n.hDirX, n.hDirZ, ecc, &qx, &qz, &cut);
+    if (_p.heat && gc >= kNeverSec)
+    {
+        _stats.lossRefusals++;
+        return false;
+    }
     _stats.localOffers++;
-    Consider(n, ni, nj, l, gc, qx, qz, false, 0.0f, 0.0f, 0.0f, crown);
+    return Consider(n, ni, nj, l, gc, qx, qz, false, 0.0f, 0.0f, 0.0f, crown);
 }
 
-void FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor& src, float gCentre, float qx, float qz,
+bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor& src, float gCentre, float qx, float qz,
                         bool slide, float slideRun, float slideX, float slideZ, float crownRate)
 {
     const float now = static_cast<float>(_stats.simTime);
@@ -1806,37 +2745,64 @@ void FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     // The front at the cell's centre: its normal (the gauge's gradient
     // through the cell's own ellipse) and normal speed.
     const float ecc = EccAt(n, grown);
-    const float rate = std::max(std::max(n.hRate, crownRate), 1e-3f);
+    // (Params::heat, physics step 6) the cell's loss and backing floor (not
+    // on a crown's rate), no 1e-3 m/s floor
+    const LossCut cut = crownRate > n.hRate ? LossCut{} : CutOf(n);
+    const float rate = std::max(std::max(n.hRate, crownRate), _p.heat ? 0.0f : 1e-3f);
     const float px = CentreX(ni) - (src.cx + qx), pz = CentreZ(nj) - (src.cz + qz);
     const float r = std::sqrt(px * px + pz * pz);
-    float gx = n.hDirX, gz = n.hDirZ;
-    if (r > 1e-3f)
+    float nx = n.hDirX, nz = n.hDirZ, vn = 1e-4f;
+    if (cut.On())
+        vn = std::max(GaugeNormal(px, pz, rate, n.hDirX, n.hDirZ, ecc, cut, nx, nz), 1e-4f);
+    else
     {
-        gx = px / r - ecc * n.hDirX;
-        gz = pz / r - ecc * n.hDirZ;
+        float gx = n.hDirX, gz = n.hDirZ;
+        if (r > 1e-3f)
+        {
+            gx = px / r - ecc * n.hDirX;
+            gz = pz / r - ecc * n.hDirZ;
+        }
+        const float gl = std::sqrt(gx * gx + gz * gz);
+        nx = gl > 1e-6f ? gx / gl : n.hDirX;
+        nz = gl > 1e-6f ? gz / gl : n.hDirZ;
+        vn = std::max(FrontSpeed(rate, n.hDirX, n.hDirZ, ecc, nx, nz), 1e-4f);
     }
-    const float gl = std::sqrt(gx * gx + gz * gz);
-    const float nx = gl > 1e-6f ? gx / gl : n.hDirX, nz = gl > 1e-6f ? gz / gl : n.hDirZ;
-    const float vn = std::max(FrontSpeed(rate, n.hDirX, n.hDirZ, ecc, nx, nz), 1e-4f);
     // When it enters the square: the soonest of its corners from the source
     // (a straight front reaches one first) and of its edges from the source's
     // point nearest the centre (a narrow head can reach an edge between
     // corners), carried by the ray's own time, less the edge noise's reach
     // there; and when it reaches the centre.
-    const float single = AnchorGauge(src, CentreX(ni) - src.cx, CentreZ(nj) - src.cz, rate, n.hDirX, n.hDirZ, ecc);
+    const float single = AnchorGauge(src, CentreX(ni) - src.cx, CentreZ(nj) - src.cz, rate, n.hDirX, n.hDirZ, ecc,
+                                     nullptr, nullptr, &cut);
+    if (cut.On() && (single >= kNeverSec || gCentre >= kNeverSec))
+    {
+        // (physics step 6) no ray from the source reaches the cell's centre
+        _stats.lossRefusals++;
+        return false;
+    }
     float ex = 0.0f, ez = 0.0f;
-    const float sq =
-        SquareEntryGauge(src, CentreX(ni), CentreZ(nj), qx, qz, 0.5f * _p.cellM, rate, n.hDirX, n.hDirZ, ecc, ex, ez);
+    const float sq = SquareEntryGauge(src, CentreX(ni), CentreZ(nj), qx, qz, 0.5f * _p.cellM, rate, n.hDirX, n.hDirZ,
+                                      ecc, ex, ez, &cut);
     // (the front's speed there: from the source's own nearest point to it)
     float eqx = 0.0f, eqz = 0.0f;
-    AnchorGauge(src, CentreX(ni) + ex - src.cx, CentreZ(nj) + ez - src.cz, rate, n.hDirX, n.hDirZ, ecc, &eqx, &eqz);
+    AnchorGauge(src, CentreX(ni) + ex - src.cx, CentreZ(nj) + ez - src.cz, rate, n.hDirX, n.hDirZ, ecc, &eqx, &eqz,
+                &cut);
     const float ux = CentreX(ni) + ex - (src.cx + eqx), uz = CentreZ(nj) + ez - (src.cz + eqz);
     const float ul = std::sqrt(ux * ux + uz * uz);
     float vEntry = vn;
     if (ul > 1e-3f)
     {
-        const float ax = ux / ul - ecc * n.hDirX, az = uz / ul - ecc * n.hDirZ;
-        vEntry = rate * (1.0f - ecc) / std::max(std::sqrt(ax * ax + az * az), 1e-4f);
+        if (cut.On())
+        {
+            float enx = 0.0f, enz = 0.0f;
+            const float ve = GaugeNormal(ux, uz, rate, n.hDirX, n.hDirZ, ecc, cut, enx, enz);
+            vEntry = ve > 0.0f ? ve : vn;
+        }
+        else
+        {
+            const float ax = ux / ul - ecc * n.hDirX, az = uz / ul - ecc * n.hDirZ;
+            vEntry = rate * (1.0f - ecc) / std::max(std::sqrt(ax * ax + az * az), 1e-4f);
+        }
     }
     const float gEntry =
         std::max(0.0f, sq + (gCentre - single) - std::min(kEdgeNoiseM / std::max(vEntry, 1e-4f), kEntryNoiseMaxSec));
@@ -1845,8 +2811,11 @@ void FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     for (int k = 0; k < 4; ++k)
     {
         const float kx = (k & 1 ? 0.5f : -0.5f) * _p.cellM, kz = (k & 2 ? 0.5f : -0.5f) * _p.cellM;
-        gLast = std::max(
-            gLast, AnchorGauge(src, CentreX(ni) + kx - src.cx, CentreZ(nj) + kz - src.cz, rate, n.hDirX, n.hDirZ, ecc));
+        const float gk = AnchorGauge(src, CentreX(ni) + kx - src.cx, CentreZ(nj) + kz - src.cz, rate, n.hDirX, n.hDirZ,
+                                     ecc, nullptr, nullptr, &cut);
+        // (physics step 6: a corner no ray reaches does not hold the window open)
+        if (gk < kNeverSec)
+            gLast = std::max(gLast, gk);
     }
     gLast += gCentre - single;
     const float speed = std::max(grown, 0.02f);
@@ -1862,7 +2831,7 @@ void FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     // (a near tie goes to the wider source: a straight front stays a segment)
     const float rank = eta - 0.01f * std::min(src.halfM, kAnchorSlideHalfM);
     if (rank >= o.rank)
-        return;
+        return true;
     o.rank = rank;
     o.eta = eta;
     o.etaCentre = now + (gCentre - run) / speed;
@@ -1882,6 +2851,7 @@ void FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     o.slideRun = slideRun;
     o.slideX = slideX;
     o.slideZ = slideZ;
+    return true;
 }
 
 bool FireGrid::RayRun(float x0, float z0, float x1, float z1, float grown, float nearM, float& run, float& runNear)
@@ -1915,7 +2885,7 @@ bool FireGrid::RayRun(float x0, float z0, float x1, float z1, float grown, float
         const bool last = i == iEnd && j == jEnd;
         const float s1 = last ? len : std::min(std::min(tx, tz), len);
         Cell* c = CellAt(i, j, false);
-        if (!c || c->state == CellState::Unknown || c->model == 0 || !_surface[c->model].burns)
+        if (!c || c->state == CellState::Unknown || c->model == 0 || !Surf(*c).burns)
             return false;
         if (c->roadHalfM > 0.0f)
         {
@@ -1926,10 +2896,24 @@ bool FireGrid::RayRun(float x0, float z0, float x1, float z1, float grown, float
             if (d0 * d1 < 0.0f || std::fabs(d0) < c->roadHalfM || std::fabs(d1) < c->roadHalfM)
                 return false;
         }
+        // (Params::heat, physics step 8) nor through a wall
+        if (_p.heat && c->walls)
+            if (const std::vector<WallPiece>* ws = WallsOf(i, j))
+                for (const WallPiece& w : *ws)
+                    if (SegmentsCross(x0 + bx * s0, z0 + bz * s0, x0 + bx * s1, z0 + bz * s1, w.x0, w.z0, w.x1, w.z1))
+                        return false;
         UpdateHead(*c, _windX, _windZ);
         const float e = EccAt(*c, grown);
-        const float slow =
-            c->hRate > 1e-6f ? (1.0f - e * (ux * c->hDirX + uz * c->hDirZ)) / (c->hRate * (1.0f - e)) : 1e9f;
+        float slow = c->hRate > 1e-6f ? (1.0f - e * (ux * c->hDirX + uz * c->hDirZ)) / (c->hRate * (1.0f - e)) : 1e9f;
+        if (_p.heat)
+        {
+            // (physics step 6) the ray speed with the backing floor, less
+            // the loss: a cell that cannot carry the fire this way breaks it
+            const float v = RaySpeed(c->hRate, c->hDirX, c->hDirZ, e, ux, uz, CutOf(*c));
+            if (v <= 1e-6f)
+                return false;
+            slow = 1.0f / v;
+        }
         run += (s1 - s0) * slow;
         if (s0 < nearM)
             runNear += (std::min(s1, nearM) - s0) * slow;
@@ -1976,6 +2960,63 @@ void FireGrid::GapReach(const Cell& g, const Cell& road, float wind10X, float wi
     reach = FlameReachM(g.flameM, FlameTiltRad(waf * u10, g.flameM));
 }
 
+bool FireGrid::Burnable(const Cell& c) const
+{
+    return c.model != 0 && _surface[c.model].burns && (!_p.heat || c.cover >= kCoverMin);
+}
+
+float FireGrid::ReachToward(const Cell& g, float dirX, float dirZ, float wind10X, float wind10Z) const
+{
+    // The front that way: the giver's ellipse's normal speed there at its
+    // build-up (a head's toward the wind, a flank's across it), its
+    // intensity from that and its cover, Byram's flame from that.
+    const float now = static_cast<float>(_stats.simTime);
+    const float grown = std::max(BuildUp(g.fireAge0 + std::max(0.0f, now - g.entryTime), _p.buildUpPerMin), 0.02f);
+    const LossCut cut = CutOf(g); // (physics step 6)
+    const float v = FrontSpeed(std::max(g.hRate, 1e-3f), g.hDirX, g.hDirZ, EccAt(g, grown), dirX, dirZ, &cut) * grown;
+    const float flame = FlameLengthM(IntensityAt(_surface[g.model], v) * CoverShare(g, _p.heat));
+    // Leaned by the midflame wind only as far as the wind blows that way (an
+    // upright flame reaches its depth alone).
+    const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
+    const float waf = g.sheltered ? 0.15f : Model(g.model).waf;
+    const float lean = u10 > 1e-3f ? std::max(0.0f, (wind10X * dirX + wind10Z * dirZ) / u10) : 0.0f;
+    return flame * std::sin(FlameTiltRad(waf * u10, flame)) * lean + 0.4f * flame;
+}
+
+bool FireGrid::Bridges(const Cell& g, std::int32_t gi, std::int32_t gj, const Cell& n, std::int32_t ni, std::int32_t nj,
+                       int d, float wind10X, float wind10Z)
+{
+    // A corner offer (the 8 directions' last 4) keeps the lattice's
+    // continuity only through a burnable cell beside it; past two bare ones
+    // (a one-cell bare line along the diagonal: a wall, a strip of rock) it
+    // is a gap like any other.
+    const bool diagonal = d >= 4;
+    bool sideFuel = true;
+    if (diagonal)
+    {
+        const Cell* a = CellAtConst(ni, gj);
+        const Cell* b = CellAtConst(gi, nj);
+        sideFuel = (a && Burnable(*a)) || (b && Burnable(*b));
+    }
+    const float gap = CrossingGapM(n.cover, diagonal, sideFuel, _p.cellM);
+    if (gap <= 0.0f)
+        return true;
+    // Only a flaming giver's flames bridge it.
+    if (gap < kNoCrossingM && g.state == CellState::Burning)
+    {
+        float dx = CentreX(ni) - CentreX(gi), dz = CentreZ(nj) - CentreZ(gj);
+        const float dl = std::sqrt(dx * dx + dz * dz);
+        dx /= dl;
+        dz /= dl;
+        if (ReachToward(g, dx, dz, wind10X, wind10Z) >= gap)
+            return true;
+    }
+    _stats.bridgeFails++;
+    if (diagonal && !sideFuel)
+        _stats.cornerFails++;
+    return false;
+}
+
 void FireGrid::RoadEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const Cell& road, float wind10X, float wind10Z)
 {
     // Once per cell, as its front burns out against the gap.
@@ -1996,8 +3037,9 @@ void FireGrid::RoadEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const Cell&
     const float now = static_cast<float>(_stats.simTime);
     const float grown = std::max(BuildUp(g.fireAge0 + std::max(0.0f, now - g.entryTime), _p.buildUpPerMin), 0.02f);
     const float v = FrontSpeed(std::max(g.hRate, 1e-3f), g.hDirX, g.hDirZ, EccAt(g, grown), fx, fz) * grown;
-    const float pig = std::pow(std::clamp((0.30f - _p.moisture.m1h) / 0.27f, 0.0f, 1.0f), 1.5f);
-    const float rate = RoadEmberRate(IntensityAt(_surface[g.model], v), u10, gapEff, reach, pig);
+    // (Bug C: the world's with heat on; dynamic moisture: the giver's class)
+    const float pig = GridEmberChance(MoistureOf(g).m1h, _p.heat);
+    const float rate = RoadEmberRate(IntensityAt(Surf(g), v), u10, gapEff, reach, pig);
     if (Rand() >= 1.0f - std::exp(-kRoadFrontM * rate))
         return;
     // A spot fire 1 to 5 m past the far edge, up to 3 m along the road, 5 to 25 s on.
@@ -2006,6 +3048,369 @@ void FireGrid::RoadEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const Cell&
     _pending.push_back({footX + fx * across + road.roadDX * along, footZ + fz * across + road.roadDZ * along,
                         now + 5.0f + 20.0f * Rand()});
     _stats.roadEmbers++;
+}
+
+// ---- (Params::heat, physics step 8) gaps crossed by heat ----
+void FireGrid::TakeGapEvents(std::vector<GapEvent>& out)
+{
+    out.insert(out.end(), _gapEvents.begin(), _gapEvents.end());
+    _gapEvents.clear();
+}
+
+void FireGrid::QueueSpot(float x, float z, double t, float u, SpotChance kind, float scale)
+{
+    if (_replica)
+        return;
+    PendingSpot p;
+    p.x = x;
+    p.z = z;
+    p.t = static_cast<float>(t);
+    p.queued = true;
+    p.u = u;
+    p.scale = scale;
+    p.chance = static_cast<std::uint8_t>(kind);
+    _pending.push_back(p);
+    _stats.queuedSpots++;
+    _queuedWaiting++;
+}
+
+const Cell* FireGrid::CellAtPoint(float x, float z, bool classify)
+{
+    return classify ? CellAt(IndexOf(x), IndexOf(z), true) : CellAtConst(IndexOf(x), IndexOf(z));
+}
+
+const std::vector<WallPiece>* FireGrid::WallsOf(std::int32_t i, std::int32_t j) const
+{
+    const auto it = _walls.find(GapCellKey(i, j));
+    return it == _walls.end() ? nullptr : &it->second;
+}
+
+const WallPiece* FireGrid::WallBetween(const Cell& a, std::int32_t ai, std::int32_t aj, const Cell& b, std::int32_t bi,
+                                       std::int32_t bj) const
+{
+    const float ax = CentreX(ai), az = CentreZ(aj), bx = CentreX(bi), bz = CentreZ(bj);
+    for (int k = 0; k < 2; ++k)
+    {
+        if (!(k == 0 ? a.walls : b.walls))
+            continue;
+        if (const std::vector<WallPiece>* ws = k == 0 ? WallsOf(ai, aj) : WallsOf(bi, bj))
+            for (const WallPiece& w : *ws)
+                if (SegmentsCross(ax, az, bx, bz, w.x0, w.z0, w.x1, w.z1))
+                    return &w;
+    }
+    return nullptr;
+}
+
+FireGrid::GapGeom FireGrid::RoadGap(const Cell& road, float gx, float gz) const
+{
+    GapGeom gg;
+    const float nrx = road.roadDZ, nrz = -road.roadDX;
+    const float sG = (gx - road.roadX) * nrx + (gz - road.roadZ) * nrz;
+    gg.nX = sG >= 0.0f ? -nrx : nrx;
+    gg.nZ = sG >= 0.0f ? -nrz : nrz;
+    gg.uX = road.roadDX;
+    gg.uZ = road.roadDZ;
+    gg.footX = gx - sG * nrx;
+    gg.footZ = gz - sG * nrz;
+    gg.halfM = road.roadHalfM;
+    return gg;
+}
+
+FireGrid::GapGeom FireGrid::WallGap(const WallPiece& w, float gx, float gz) const
+{
+    GapGeom gg;
+    const float dx = w.x1 - w.x0, dz = w.z1 - w.z0;
+    const float len = std::sqrt(dx * dx + dz * dz);
+    gg.uX = len > 1e-4f ? dx / len : 1.0f;
+    gg.uZ = len > 1e-4f ? dz / len : 0.0f;
+    const float t = std::clamp((gx - w.x0) * gg.uX + (gz - w.z0) * gg.uZ, 0.0f, len);
+    gg.footX = w.x0 + gg.uX * t;
+    gg.footZ = w.z0 + gg.uZ * t;
+    const float nrx = gg.uZ, nrz = -gg.uX;
+    const float sG = (gx - gg.footX) * nrx + (gz - gg.footZ) * nrz;
+    gg.nX = sG >= 0.0f ? -nrx : nrx;
+    gg.nZ = sG >= 0.0f ? -nrz : nrz;
+    gg.halfM = std::max(w.halfThickM, 0.05f);
+    gg.wall = true;
+    gg.topM = w.topM;
+    return gg;
+}
+
+bool FireGrid::TreesUpwind(std::int32_t gi, std::int32_t gj, float wind10X, float wind10Z) const
+{
+    const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
+    const float ux = u10 > 1e-3f ? wind10X / u10 : 0.0f, uz = u10 > 1e-3f ? wind10Z / u10 : 0.0f;
+    const float cx = CentreX(gi), cz = CentreZ(gj);
+    // its own cell, the cells one and two upwind, and either side of the first
+    for (float d = 0.0f; d <= kGapTreesUpwindM; d += _p.cellM)
+        for (int side = -1; side <= 1; ++side)
+        {
+            if (side != 0 && (d <= 0.0f || d > _p.cellM))
+                continue;
+            const float px = cx - ux * d - uz * _p.cellM * static_cast<float>(side);
+            const float pz = cz - uz * d + ux * _p.cellM * static_cast<float>(side);
+            const Cell* k = CellAtConst(IndexOf(px), IndexOf(pz));
+            if (k && k->state != CellState::Unknown && (k->canopy || k->treeH > 0.0f))
+                return true;
+        }
+    return false;
+}
+
+bool FireGrid::GapFace(Cell& g, std::int32_t gi, std::int32_t gj, const GapGeom& gg, float wind10X, float wind10Z)
+{
+    const float now = static_cast<float>(_stats.simTime);
+    const float cx = CentreX(gi), cz = CentreZ(gj);
+    // The far edge's fuel: the first burnable cell straight across from the
+    // giver (a road cell's verge is its bare square's, not fuel), within a
+    // cell of the edge.
+    const float pfX = gg.footX + gg.nX * gg.halfM, pfZ = gg.footZ + gg.nZ * gg.halfM;
+    Cell* r = nullptr;
+    std::int32_t ri = 0, rj = 0;
+    for (float in : {1.0f, 0.5f * _p.cellM + 1.0f})
+    {
+        ri = IndexOf(pfX + gg.nX * in);
+        rj = IndexOf(pfZ + gg.nZ * in);
+        if (ri == gi && rj == gj)
+            continue;
+        Cell* k = CellAt(ri, rj, true);
+        if (k && k->model)
+        {
+            r = k;
+            break;
+        }
+    }
+    // The near edge (the bare surface's, the wall's face) off the giver's centre.
+    const float pnX = gg.footX - gg.nX * gg.halfM, pnZ = gg.footZ - gg.nZ * gg.halfM;
+    // The front toward the gap now: its normal speed that way at its
+    // build-up now (a head's square on, a flank's along it).
+    const float grown = std::max(BuildUp(g.fireAge0 + std::max(0.0f, now - g.entryTime), _p.buildUpPerMin), 0.02f);
+    const float vn =
+        std::max(FrontSpeed(std::max(g.hRate, 1e-3f), g.hDirX, g.hDirZ, EccAt(g, grown), gg.nX, gg.nZ) * grown, 0.004f);
+    // When its front reaches the near edge: its planar front's, else (a
+    // point start) its anchor's distance at that speed; never before it caught.
+    float edgeT = 0.0f;
+    if (g.crossSec > 0.0f && (g.frontX != 0.0f || g.frontZ != 0.0f))
+        edgeT = g.centreTime + ((pnX - cx) * g.frontX + (pnZ - cz) * g.frontZ) / std::max(g.rateMps, 0.004f);
+    else
+    {
+        const float ax = pnX - g.anchor.cx, az = pnZ - g.anchor.cz, bx = cx - g.anchor.cx, bz = cz - g.anchor.cz;
+        edgeT = g.centreTime + (std::sqrt(ax * ax + az * az) - std::sqrt(bx * bx + bz * bz)) / vn;
+    }
+    edgeT = std::max(edgeT, g.entryTime);
+    const SurfaceFire& sf = Surf(g);
+    const float tr = std::max(sf.residenceSec, 1.0f);
+    // Its one ember draw, once its flames stand at the near edge.
+    if (!g.gapDrawn && now >= edgeT)
+        GapEmbers(g, gi, gj, gg, r, vn, edgeT, wind10X, wind10Z);
+    if (now > edgeT + tr)
+        return false; // its flames at the edge are out
+    // The far edge's fine fuel.
+    if (!r || r->state != CellState::Unburnt || !Surf(*r).burns)
+        return true;
+    const float intensity = IntensityAt(sf, vn) * CoverShare(g, _p.heat);
+    const float l0 = FlameLengthM(intensity);
+    // Its flame now: at full length while its front comes, then at the edge
+    // for the residence time, falling as the fuel burns out (L ~ I^0.46).
+    const float flame = now < edgeT ? l0 : l0 * std::pow(std::max(0.0f, 1.0f - (now - edgeT) / tr), 0.46f);
+    const float shortM = std::max(0.0f, (edgeT - now) * vn); // the front still short of the near edge
+    if (flame < 0.05f || shortM > 4.0f * l0 + 10.0f)
+        return true;
+    const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
+    const float waf = g.sheltered ? 0.15f : Model(g.model).waf;
+    GapFlame fl;
+    fl.flameM = flame;
+    fl.tiltRad = FlameTiltRad(waf * u10, flame);
+    fl.lean = u10 > 1e-3f ? (wind10X * gg.nX + wind10Z * gg.nZ) / u10 : 0.0f;
+    fl.leanAlong = u10 > 1e-3f ? (wind10X * gg.uX + wind10Z * gg.uZ) / u10 : 0.0f;
+    fl.depthM = std::clamp(vn * tr, 0.2f, _p.cellM);
+    fl.widthM = _p.cellM;
+    fl.emissiveKwM2 = FlameEmissive(kGapFlameK, fl.depthM);
+    // (a wall: its face where the near edge is, its top; the receiver at its far face)
+    const GapFlux q = GapFluxAt(fl, shortM + 2.0f * gg.halfM, kGapRecvYM, gg.wall ? shortM : -1.0f, gg.topM);
+    // (cap) in its flame the contact is the total (its own radiation is in
+    // Frankman's 80 to 130 kW/m2), not contact plus radiation
+    const float total = q.qContact > 0.0f ? std::max(q.qContact, q.qRad) : q.qRad;
+    if (total <= 0.01f)
+        return true;
+    const std::uint64_t key = GapCellKey(ri, rj);
+    auto it = _gapIndex.find(key);
+    if (it == _gapIndex.end())
+    {
+        it = _gapIndex.emplace(key, _gaps.size()).first;
+        _gaps.push_back(GapLedger());
+        _gaps.back().key = {ri, rj};
+    }
+    GapLedger& e = _gaps[it->second];
+    // (a giver meets one road through several neighbours: its heat once a step)
+    const std::uint64_t giver = GapCellKey(gi, gj);
+    if (e.stepTouched == static_cast<std::uint32_t>(_stats.steps) && e.lastGiver == giver)
+        return true;
+    e.lastGiver = giver;
+    const float wafR = r->sheltered ? 0.15f : Model(r->model).waf;
+    e.law = FineFuelLaw(std::max(Model(r->model).w1h * kTonsPerAcreKgM2, 0.02f), MoistureOf(*r).m1h,
+                        wafR * u10 * _midflameK);
+    const std::uint32_t step = static_cast<std::uint32_t>(_stats.steps);
+    if (e.stepTouched != step)
+    {
+        e.stepTouched = step;
+        e.qRad = e.qCon = 0.0f;
+        e.qBest = -1.0f;
+        e.pilot = false;
+    }
+    // (cap) the givers' flames in random overlap (HeatField.hpp's
+    // CombineRadiation at sigma Tf^4), not summed past their black body
+    e.qRad = CombineRadiation(e.qRad, q.qRad, RadiantBlackKwM2(fl.emissiveKwM2));
+    e.qCon = std::max(e.qCon, q.qContact);
+    e.pilot = e.pilot || q.pilot;
+    if (total > e.qBest)
+    {
+        e.qBest = total;
+        e.edgeX = gg.footX + gg.nX * gg.halfM;
+        e.edgeZ = gg.footZ + gg.nZ * gg.halfM;
+        e.uX = gg.uX;
+        e.uZ = gg.uZ;
+        e.edgeT = edgeT;
+        e.gapM = 2.0f * gg.halfM;
+        e.intensityKwM = intensity;
+    }
+    return true;
+}
+
+void FireGrid::GapEmbers(Cell& g, std::int32_t gi, std::int32_t gj, const GapGeom& gg, const Cell* far, float vn,
+                         float edgeT, float wind10X, float wind10Z)
+{
+    g.gapDrawn = true;
+    _stats.gapFaces++;
+    const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
+    if (!_p.spotting || u10 < 1e-3f)
+        return;
+    const float cosHead = (wind10X * gg.nX + wind10Z * gg.nZ) / u10;
+    const float intensity = IntensityAt(Surf(g), vn) * CoverShare(g, _p.heat);
+    // the receptive fuel's moisture: the far side's (its class), else the giver's
+    const float m1h = far && far->state != CellState::Unknown ? MoistureOf(*far).m1h : MoistureOf(g).m1h;
+    const float gapAlong = gg.wall ? kGapEmberRefM : GapAlongWindM(2.0f * gg.halfM, cosHead);
+    const float per100 = GapEmberPer100(intensity, m1h, TreesUpwind(gi, gj, wind10X, wind10Z), gapAlong, cosHead);
+    GapEvent face;
+    face.t = _stats.simTime;
+    face.x = gg.footX;
+    face.z = gg.footZ;
+    face.how = GapHow::Face;
+    face.wall = gg.wall;
+    face.delaySec = static_cast<float>(_stats.simTime) - edgeT;
+    face.gapM = 2.0f * gg.halfM;
+    face.intensityKwM = intensity;
+    face.per100 = per100;
+    face.cosHead = cosHead;
+    if (per100 <= 0.0f)
+    {
+        _gapEvents.push_back(face);
+        return;
+    }
+    _stats.gapDraws++;
+    face.thrown = Rand() < GapEmberCellChance(per100, _p.cellM);
+    _gapEvents.push_back(face);
+    if (!face.thrown)
+        return;
+    // A brand lands 1 to 5 m past the far edge, up to 3 m along it, 5 to 25 s
+    // on (the consult: within 5 to 30 s of the head's arrival).
+    const float now = static_cast<float>(_stats.simTime);
+    const float across = gg.halfM + 1.0f + 4.0f * Rand(), along = 3.0f * (2.0f * Rand() - 1.0f);
+    PendingSpot p;
+    p.x = gg.footX + gg.nX * across + gg.uX * along;
+    p.z = gg.footZ + gg.nZ * across + gg.uZ * along;
+    p.t = now + 5.0f + 20.0f * Rand();
+    p.gap = true;
+    p.wall = gg.wall;
+    p.edgeT = edgeT;
+    p.gapM = 2.0f * gg.halfM;
+    p.intensityKwM = intensity;
+    _pending.push_back(p);
+    _stats.gapEmbers++;
+}
+
+void FireGrid::GapLedgers()
+{
+    const float now = static_cast<float>(_stats.simTime);
+    const std::uint32_t step = static_cast<std::uint32_t>(_stats.steps);
+    for (std::size_t k = 0; k < _gaps.size();)
+    {
+        GapLedger& e = _gaps[k];
+        Cell* r = CellAt(e.key.i, e.key.j, false);
+        bool drop = !r || r->state != CellState::Unburnt;
+        if (!drop)
+        {
+            const bool touched = e.stepTouched == step;
+            // (cap) contact or the radiation, the larger (not both)
+            const float q = touched ? (e.qCon > 0.0f ? std::max(e.qCon, e.qRad) : e.qRad) : 0.0f;
+            if (touched)
+            {
+                e.eRad += e.qRad * _p.stepSec;
+                e.eCon += e.qCon * _p.stepSec;
+                e.qPeak = std::max(e.qPeak, q);
+            }
+            if (StepLedger(e.st, e.law, q, touched && e.pilot, _p.stepSec))
+            {
+                // It lights as a young line along the far edge, through its
+                // centre's foot on it.
+                const float rx = CentreX(e.key.i), rz = CentreZ(e.key.j);
+                const float s = (rx - e.edgeX) * e.uX + (rz - e.edgeZ) * e.uZ;
+                const Anchor line{e.edgeX + e.uX * s,
+                                  e.edgeZ + e.uZ * s,
+                                  e.uX,
+                                  e.uZ,
+                                  0.5f * _p.cellM,
+                                  now,
+                                  0.0f,
+                                  ++_anchorIds,
+                                  true,
+                                  0.0f};
+                if (CatchLine(e.key.i, e.key.j, *r, line))
+                {
+                    const bool contact = e.eCon >= e.eRad;
+                    if (contact)
+                        _stats.gapContact++;
+                    else
+                        _stats.gapRadiation++;
+                    GapEvent ev;
+                    ev.t = _stats.simTime;
+                    ev.x = line.cx;
+                    ev.z = line.cz;
+                    ev.how = contact ? GapHow::Contact : GapHow::Radiation;
+                    ev.delaySec = now - e.edgeT;
+                    ev.gapM = e.gapM;
+                    ev.intensityKwM = e.intensityKwM;
+                    ev.qPeakKwM2 = e.qPeak;
+                    _gapEvents.push_back(ev);
+                }
+                drop = true;
+            }
+            else if (!touched && e.st.acc <= 1e-3f)
+                drop = true;
+        }
+        if (drop)
+        {
+            _gapIndex.erase(GapCellKey(e.key.i, e.key.j));
+            if (k + 1 < _gaps.size())
+            {
+                _gaps[k] = _gaps.back();
+                _gapIndex[GapCellKey(_gaps[k].key.i, _gaps[k].key.j)] = k;
+            }
+            _gaps.pop_back();
+            continue;
+        }
+        ++k;
+    }
+}
+
+bool FireGrid::CatchLine(std::int32_t i, std::int32_t j, Cell& c, const Anchor& line)
+{
+    if (!Admit(c))
+        return false;
+    c.anchor = line;
+    SeedFields(i, j, c);
+    Light(i, j, c);
+    _seedFix.push_back({i, j});
+    return true;
 }
 
 void FireGrid::Pending()
@@ -2020,11 +3425,49 @@ void FireGrid::Pending()
             _pending[w++] = p;
             continue;
         }
+        if (p.queued)
+            _queuedWaiting--;
+        // (Params::heat, route) a gap's brand on a roof, a car, a bush: the
+        // receptor's, not the grass's
+        if (p.gap && _brandHook && _brandHook(p.x, p.z, static_cast<double>(p.t)))
+        {
+            _stats.brandsTaken++;
+            continue;
+        }
         // A spot fire starts young (its build-up ahead of it), as a point.
         const std::int32_t i = IndexOf(p.x), j = IndexOf(p.z);
         Cell* c = CellAt(i, j, true);
+        if (c && c->model && p.queued && p.chance != static_cast<std::uint8_t>(SpotChance::Certain))
+        {
+            // (route) its chance by the fuel it landed in
+            const float m = MoistureOf(*c).m1h;
+            const float pc = p.chance == static_cast<std::uint8_t>(SpotChance::Glowing) ? GlowingBrandChance(m)
+                                                                                        : EmberIgnitionChance(m);
+            if (p.u >= pc * p.scale * CoverShare(*c, true))
+                continue;
+        }
         if (c && c->model && CatchPoint(i, j, *c, p.x, p.z, 0.0f))
-            _stats.roadSpots++;
+        {
+            if (p.queued)
+                _stats.queuedLit++;
+            else if (!p.gap)
+                _stats.roadSpots++;
+            else
+            {
+                // (physics step 8) a brand across a gap lit
+                _stats.gapSpots++;
+                GapEvent e;
+                e.t = _stats.simTime;
+                e.x = p.x;
+                e.z = p.z;
+                e.how = GapHow::Ember;
+                e.wall = p.wall;
+                e.delaySec = now - p.edgeT;
+                e.gapM = p.gapM;
+                e.intensityKwM = p.intensityKwM;
+                _gapEvents.push_back(e);
+            }
+        }
     }
     _pending.resize(w);
 }
@@ -2033,8 +3476,9 @@ void FireGrid::Torches(float wind10X, float wind10Z)
 {
     const double now = _stats.simTime;
     const float u10 = std::sqrt(wind10X * wind10X + wind10Z * wind10Z);
-    // The fine fuel's ignition chance for a landing ember (after Schroeder 1969).
-    const float pig = std::pow(std::clamp((0.30f - _p.moisture.m1h) / 0.27f, 0.0f, 1.0f), 1.5f);
+    // The fine fuel's ignition chance for a landing ember (after Schroeder
+    // 1969; Bug C: the world's with heat on).
+    const float pig = GridEmberChance(_p.moisture.m1h, _p.heat);
     std::size_t w = 0;
     for (std::size_t r = 0; r < _torches.size(); ++r)
     {
@@ -2050,6 +3494,50 @@ void FireGrid::Torches(float wind10X, float wind10Z)
         // Embers only while the crown torches, kSpotEmbersPerTree over its torch.
         if (!_p.spotting || u10 <= kSpotMinWindMps || TorchShape(*c, age) <= 0.0f)
             continue;
+        if (_p.heat)
+        {
+            // (route) its brands as the field's: their count by the wind and
+            // its crown flame, landing glowing, lighting by the receptive
+            // fuel's cover and moisture (GlowingBrandChance)
+            float fullM = 0.0f;
+            int group = 1;
+            TorchFlameM(*c, key.i, key.j, &fullM, &group);
+            // (step 16) its own crown's brands, lofted farther by the group
+            const float ownM = c->olive ? fullM : std::max(0.0f, TorchRatio(1) - kTorchFootShare) * c->treeH;
+            const float loft = std::pow(static_cast<float>(std::min(group, kTorchGroupLoftMaxN)), kTorchGroupLoftExp);
+            const float n = TorchBrandCount(u10, ownM);
+            if (Rand() >= std::min(n / torchSec * _p.stepSec, 1.0f))
+                continue;
+            _stats.embers++;
+            _stats.torchBrands++;
+            const float cap = AlbiniTorchSpotMaxM(c->treeH, u10);
+            const float u1 = std::max(Rand(), 1e-6f), u2 = Rand();
+            const float nrm = std::sqrt(-2.0f * std::log(u1)) * std::cos(6.2831853f * u2);
+            const float dist = std::min(cap, loft * TorchBrandMedianM(u10) * std::exp(TorchBrandSigma(u10) * nrm));
+            const float side = (Rand() - 0.5f) * 0.4f;
+            const float wx = wind10X / u10, wz = wind10Z / u10;
+            const float tx = CentreX(key.i) + c->treeOX + (wx - wz * side) * dist;
+            const float tz = CentreZ(key.j) + c->treeOZ + (wz + wx * side) * dist;
+            const float roll = Rand();
+            if (_brandHook && _brandHook(tx, tz, now))
+            {
+                _stats.brandsTaken++;
+                continue;
+            }
+            const std::int32_t ti = IndexOf(tx), tj = IndexOf(tz);
+            Cell* tc = CellAt(ti, tj, true);
+            if (!tc || !tc->model)
+                continue;
+            if (roll >= GlowingBrandChance(MoistureOf(*tc).m1h) * CoverShare(*tc, true))
+                continue;
+            if (CatchPoint(ti, tj, *tc, tx, tz, 0.0f))
+            {
+                _stats.spots++;
+                _stats.torchSpots++;
+                _stats.spotMaxM = std::max(_stats.spotMaxM, dist);
+            }
+            continue;
+        }
         if (Rand() >= kSpotEmbersPerTree / torchSec * _p.stepSec)
             continue;
         _stats.embers++;
@@ -2060,10 +3548,15 @@ void FireGrid::Torches(float wind10X, float wind10Z)
         const float wx = wind10X / u10, wz = wind10Z / u10;
         const float tx = CentreX(key.i) + c->treeOX + (wx - wz * side) * dist;
         const float tz = CentreZ(key.j) + c->treeOZ + (wz + wx * side) * dist;
-        if (Rand() >= pig)
-            continue;
         const std::int32_t ti = IndexOf(tx), tj = IndexOf(tz);
-        Cell* tc = CellAt(ti, tj, true);
+        // (dynamic moisture) with the classes on, the chance of the fuel it
+        // lands in (its cell classed first; the draws keep their order)
+        Cell* tc = _nCls > 0 ? CellAt(ti, tj, true) : nullptr;
+        const float pigHere = tc ? GridEmberChance(MoistureOf(*tc).m1h, _p.heat) : pig;
+        if (Rand() >= pigHere)
+            continue;
+        if (!tc)
+            tc = CellAt(ti, tj, true);
         // A spot fire starts young (its build-up ahead of it), round, from where it landed.
         if (tc && tc->model && CatchPoint(ti, tj, *tc, tx, tz, 0.0f))
         {
@@ -2101,7 +3594,7 @@ void FireGrid::FillFront(const Cell& c, std::int32_t i, std::int32_t j, BurningV
         v.frontZ = c.frontZ;
         v.rateMps = c.rateMps;
     }
-    v.residenceSec = _surface[c.model].residenceSec;
+    v.residenceSec = Surf(c).residenceSec;
     // The front across the cell: near a seed (a point, an area, the ignition
     // line) the seed's own field, through the cell's ellipse, matched to the
     // centre's arrival (a young fire is round, a line two-sided); elsewhere
@@ -2142,6 +3635,21 @@ void FireGrid::FillFront(const Cell& c, std::int32_t i, std::int32_t j, BurningV
     v.gRun = gc + v.ageC * (v.ageC > 0.0f ? v.gGrownAhead : grown);
     const float qd = std::sqrt((v.ancX + qx) * (v.ancX + qx) + (v.ancZ + qz) * (v.ancZ + qz));
     v.exact = c.anchor.seed && qd <= kSeedExactM + c.anchor.radiusM;
+    if (_p.heat && v.exact)
+    {
+        // (Params::heat, faults fix05) A seed's own field runs on the seed's
+        // clock: the equilibrium seconds its fire has run since it started
+        // (BuildUpRun, as Consider offers by), never the centre's arrival run
+        // back at the centre's share. That arrival was made when the cell
+        // caught, with the young fire's round ellipse, so a seed off the
+        // centre (a point on a cell's edge, the cell beside it caught at
+        // once) had its run tens of equilibrium seconds ahead: the drawn
+        // burn ran out 8 to 12 m in its first half minute and then stood
+        // still for a minute or two while the fire caught up with it.
+        const float since = static_cast<float>(now - static_cast<double>(c.anchor.t));
+        v.gRun = since > 0.0f ? BuildUpRun(c.anchor.age, since, _p.buildUpPerMin)
+                              : since * std::max(BuildUp(c.anchor.age, _p.buildUpPerMin), 0.02f);
+    }
     // The arrival field round it: its own centre's and its neighbours'
     // (caught or offered: their drawn arrival, DrawnArrivalOf; bare ground:
     // its own, never drawn there; else one cell on at its own speed, a cell
@@ -2171,6 +3679,57 @@ void FireGrid::FillFront(const Cell& c, std::int32_t i, std::int32_t j, BurningV
         v.roadHalf = c.roadHalfM;
         v.roadSide = (-v.roadX) * v.roadDZ - (-v.roadZ) * v.roadDX >= 0.0f ? 1.0f : -1.0f;
     }
+    // (Params::heat, physics step 8) its walls, the pieces in line joined
+    v.walls = 0;
+    if (c.walls)
+        if (const std::vector<WallPiece>* ws = WallsOf(i, j))
+            for (const WallPiece& w : *ws)
+            {
+                float ax = w.x0 - v.x, az = w.z0 - v.z, bx = w.x1 - v.x, bz = w.z1 - v.z;
+                const float len = std::sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                if (len < 1e-3f)
+                    continue;
+                const float ux = (bx - ax) / len, uz = (bz - az) / len;
+                // its face on the centre's side (the flames stop there, not
+                // inside the stone)
+                const float side = -(ax * uz - az * ux);
+                if (std::fabs(side) > w.halfThickM)
+                {
+                    const float sx = (side > 0.0f ? 1.0f : -1.0f) * w.halfThickM;
+                    ax += uz * sx;
+                    az -= ux * sx;
+                    bx += uz * sx;
+                    bz -= ux * sx;
+                }
+                bool joined = false;
+                for (int k = 0; k < v.walls && !joined; ++k)
+                {
+                    const float kx = v.wallBX[k] - v.wallAX[k], kz = v.wallBZ[k] - v.wallAZ[k];
+                    const float kl = std::sqrt(kx * kx + kz * kz);
+                    const float kux = kx / kl, kuz = kz / kl;
+                    // in line: within 10 degrees and half a metre of its line
+                    const float off = std::fabs((ax - v.wallAX[k]) * kuz - (az - v.wallAZ[k]) * kux);
+                    if (std::fabs(ux * kuz - uz * kux) > 0.17f || off > 0.5f)
+                        continue;
+                    const float s0 = (ax - v.wallAX[k]) * kux + (az - v.wallAZ[k]) * kuz;
+                    const float s1 = (bx - v.wallAX[k]) * kux + (bz - v.wallAZ[k]) * kuz;
+                    const float lo = std::min(0.0f, std::min(s0, s1)), hi = std::max(kl, std::max(s0, s1));
+                    const float x0 = v.wallAX[k], z0 = v.wallAZ[k];
+                    v.wallAX[k] = x0 + kux * lo;
+                    v.wallAZ[k] = z0 + kuz * lo;
+                    v.wallBX[k] = x0 + kux * hi;
+                    v.wallBZ[k] = z0 + kuz * hi;
+                    joined = true;
+                }
+                if (!joined && v.walls < 2)
+                {
+                    v.wallAX[v.walls] = ax;
+                    v.wallAZ[v.walls] = az;
+                    v.wallBX[v.walls] = bx;
+                    v.wallBZ[v.walls] = bz;
+                    v.walls++;
+                }
+            }
     v.roadSides = c.roadSides;
     v.bareSides = c.bareSides;
     v.builtSides = c.builtSides;
@@ -2374,6 +3933,578 @@ bool FireGrid::Bounds(float& minX, float& minZ, float& maxX, float& maxZ) const
     maxX = (_maxI + 1) * _p.cellM;
     maxZ = (_maxJ + 1) * _p.cellM;
     return true;
+}
+
+// ---- (physics step 15) saving, and the multiplayer replica ----
+namespace
+{
+// A cell as constructed (its padding zero, as a new tile's): the delta
+// reference of a tile's first saved cell, and what a cell never touched is.
+const Cell& DefaultCell()
+{
+    alignas(Cell) static unsigned char buf[sizeof(Cell)] = {};
+    static const Cell* c = new (buf) Cell();
+    return *c;
+}
+// The sync's record keys: a kind in the top byte, a cell's (i, j) in 28 bits each.
+constexpr std::uint64_t kSyncCellKind = 1, kSyncHoldKind = 2, kSyncParamsKind = 3, kSyncClassKind = 4;
+std::uint64_t SyncKey(std::uint64_t kind, std::int32_t i, std::int32_t j)
+{
+    return (kind << 56) | ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(i)) & 0x0fffffffull) << 28) |
+           (static_cast<std::uint64_t>(static_cast<std::uint32_t>(j)) & 0x0fffffffull);
+}
+std::uint64_t SyncKind(std::uint64_t key)
+{
+    return key >> 56;
+}
+std::int32_t SyncI(std::uint64_t key)
+{
+    const std::uint32_t v = static_cast<std::uint32_t>((key >> 28) & 0x0fffffffull);
+    return static_cast<std::int32_t>(v << 4) >> 4;
+}
+std::int32_t SyncJ(std::uint64_t key)
+{
+    const std::uint32_t v = static_cast<std::uint32_t>(key & 0x0fffffffull);
+    return static_cast<std::int32_t>(v << 4) >> 4;
+}
+// The words of a cell a client never needs after its first record: its head
+// cache (the wind's: the views draw from the head it caught with), its offer
+// scratch and its dormancy (the server's own bookkeeping). Withheld from the
+// deltas; with arrival also its drawn arrival (CellSyncTrigger: a change of
+// it alone is sent only past kSyncArrivalSec).
+std::vector<std::uint8_t> CellSyncMask(bool arrival)
+{
+    const std::size_t nw = (sizeof(Cell) + 3) / 4;
+    std::vector<std::uint8_t> m((nw + 7) / 8, 0);
+    // (whole words only: a field sharing a word with a drawn one is kept)
+    auto word = [&](std::size_t off, std::size_t size)
+    {
+        if (off % 4 != 0 || size % 4 != 0)
+            return;
+        for (std::size_t k = off / 4; k < (off + size) / 4; ++k)
+            m[k >> 3] = static_cast<std::uint8_t>(m[k >> 3] | (1u << (k & 7)));
+    };
+    word(offsetof(Cell, hRate), sizeof(float));
+    word(offsetof(Cell, hDirX), sizeof(float));
+    word(offsetof(Cell, hDirZ), sizeof(float));
+    word(offsetof(Cell, hEcc), sizeof(float));
+    word(offsetof(Cell, hCrown), sizeof(float));
+    word(offsetof(Cell, hLB), sizeof(float));
+    word(offsetof(Cell, hBack), sizeof(float));
+    word(offsetof(Cell, hLoss), sizeof(float));
+    word(offsetof(Cell, dormantSince), sizeof(float));
+    word(offsetof(Cell, wakeT), sizeof(float));
+    word(offsetof(Cell, windStamp), sizeof(std::uint32_t));
+    word(offsetof(Cell, offer), sizeof(std::int32_t));
+    if (arrival)
+        word(offsetof(Cell, drawnArrival), sizeof(float));
+    return m;
+}
+const std::vector<std::uint8_t>& CellSyncIgnore()
+{
+    static const std::vector<std::uint8_t> m = CellSyncMask(false);
+    return m;
+}
+const std::vector<std::uint8_t>& CellSyncTrigger()
+{
+    static const std::vector<std::uint8_t> m = CellSyncMask(true);
+    return m;
+}
+// The moisture class record of the sync.
+struct SyncClassRec
+{
+    std::int32_t n = 0;
+    float midflame = 1.0f;
+    Moisture m;
+};
+} // namespace
+
+std::uint32_t FireGrid::SaveLayout()
+{
+    return LayoutTag({sizeof(Cell), sizeof(Anchor), sizeof(Params), sizeof(Moisture), sizeof(SurfaceFire), sizeof(Key),
+                      sizeof(Offer), sizeof(PendingSpot), sizeof(GapLedger), sizeof(GapEvent), sizeof(Holdover),
+                      sizeof(HoldoverEvent), sizeof(WallPiece), sizeof(Stats), offsetof(Cell, state),
+                      offsetof(Cell, anchor), offsetof(Cell, drawnArrival)});
+}
+
+void FireGrid::Save(SaveWriter& w) const
+{
+    static_assert(std::is_trivially_copyable_v<Cell> && std::is_trivially_copyable_v<GapLedger> &&
+                      std::is_trivially_copyable_v<Offer> && std::is_trivially_copyable_v<Holdover>,
+                  "the grid saves its cells and ledgers as bytes");
+    w.U32(SaveLayout());
+    w.Pod(_p);
+    for (int fm = 0; fm < kFuelModels; ++fm)
+        w.Pod(_surface[fm]);
+    w.I32(_nCls);
+    w.PodVec(_clsMoist);
+    w.PodVec(_clsSurf);
+    w.F32(_midflameK);
+    // The tiles in key order, each its cells that differ from a new one (by
+    // index), each a word delta against the one saved before it.
+    std::vector<std::uint64_t> keys;
+    keys.reserve(_tiles.size());
+    for (const auto& kv : _tiles)
+        keys.push_back(kv.first);
+    std::sort(keys.begin(), keys.end());
+    w.Var(keys.size());
+    const Cell& def = DefaultCell();
+    for (std::uint64_t key : keys)
+    {
+        const Tile& t = *_tiles.at(key);
+        w.U64(key);
+        std::uint32_t n = 0;
+        for (const Cell& c : t.cells)
+            if (std::memcmp(&c, &def, sizeof(Cell)) != 0)
+                n++;
+        w.Var(n);
+        const Cell* prev = &def;
+        int last = -1;
+        for (int k = 0; k < kTile * kTile; ++k)
+        {
+            const Cell& c = t.cells[k];
+            if (std::memcmp(&c, &def, sizeof(Cell)) == 0)
+                continue;
+            w.Var(static_cast<std::uint64_t>(k - last - 1));
+            last = k;
+            PutWordDelta(w, &c, prev, sizeof(Cell));
+            prev = &c;
+        }
+    }
+    w.PodVec(_front);
+    w.PodVec(_flaming);
+    w.PodVec(_offers);
+    w.PodVec(_pending);
+    w.I32(_queuedWaiting);
+    {
+        std::vector<std::uint64_t> wk;
+        for (const auto& kv : _walls)
+            wk.push_back(kv.first);
+        std::sort(wk.begin(), wk.end());
+        w.Var(wk.size());
+        for (std::uint64_t k : wk)
+        {
+            w.U64(k);
+            w.PodVec(_walls.at(k));
+        }
+    }
+    w.PodVec(_gaps);
+    w.PodVec(_gapEvents);
+    w.PodVec(_holds);
+    w.PodVec(_holdEvents);
+    w.PodVec(_holdM1000);
+    w.PodVec(_holdTempC);
+    w.F32(_rainMmH);
+    w.PodVec(_seedFix);
+    w.U32(_anchorIds);
+    w.F32(_windX);
+    w.F32(_windZ);
+    w.PodVec(_caught);
+    w.PodVec(_torches);
+    w.U64(_cursor);
+    w.F32(_acc);
+    w.U32(_windStamp);
+    w.F32(_stampWindX);
+    w.F32(_stampWindZ);
+    w.Bool(_moistureKill);
+    w.I32(_killStepsLeft);
+    w.I32(_killCells);
+    w.U32(_rng);
+    w.Pod(_stats);
+    w.Bool(_haveBounds);
+    w.I32(_minI);
+    w.I32(_minJ);
+    w.I32(_maxI);
+    w.I32(_maxJ);
+}
+
+bool FireGrid::Load(SaveReader& r, std::uint32_t version)
+{
+    Clear();
+    if (version != kSaveVersion || r.U32() != SaveLayout() || !r.Ok())
+        return false;
+    // (the params: the sim's own; the callbacks stay)
+    Params p;
+    r.Pod(p);
+    SurfaceFire surf[kFuelModels];
+    for (int fm = 0; fm < kFuelModels; ++fm)
+        r.Pod(surf[fm]);
+    const int nCls = r.I32();
+    std::vector<Moisture> clsMoist;
+    std::vector<SurfaceFire> clsSurf;
+    r.PodVec(clsMoist);
+    r.PodVec(clsSurf);
+    const float midflameK = r.F32();
+    if (!r.Ok() || (nCls != 0 && nCls != 1 && nCls != kMoistureClassCount) ||
+        clsMoist.size() != static_cast<std::size_t>(nCls) ||
+        clsSurf.size() != static_cast<std::size_t>(nCls) * kFuelModels)
+        return false;
+    const std::size_t nt = r.Count(sizeof(std::uint64_t) + 1);
+    bool ok = r.Ok();
+    for (std::size_t t = 0; ok && t < nt; ++t)
+    {
+        const std::uint64_t key = r.U64();
+        const std::size_t n = r.Count(1);
+        if (!r.Ok() || n > static_cast<std::size_t>(kTile * kTile) || _tiles.count(key))
+        {
+            ok = false;
+            break;
+        }
+        Tile* tile = new Tile();
+        _tiles.emplace(key, tile);
+        const Cell* prev = &DefaultCell();
+        int k = -1;
+        for (std::size_t m = 0; m < n; ++m)
+        {
+            k += static_cast<int>(r.Var()) + 1;
+            if (!r.Ok() || k >= kTile * kTile || !GetWordDelta(r, &tile->cells[k], prev, sizeof(Cell)))
+            {
+                ok = false;
+                break;
+            }
+            prev = &tile->cells[k];
+        }
+    }
+    ok = ok && r.PodVec(_front) && r.PodVec(_flaming) && r.PodVec(_offers) && r.PodVec(_pending);
+    _queuedWaiting = r.I32();
+    const std::size_t nw = ok ? r.Count(9) : 0;
+    for (std::size_t m = 0; ok && m < nw; ++m)
+    {
+        const std::uint64_t k = r.U64();
+        ok = r.PodVec(_walls[k]);
+    }
+    ok = ok && r.PodVec(_gaps) && r.PodVec(_gapEvents) && r.PodVec(_holds) && r.PodVec(_holdEvents) &&
+         r.PodVec(_holdM1000) && r.PodVec(_holdTempC);
+    _rainMmH = r.F32();
+    ok = ok && r.PodVec(_seedFix);
+    _anchorIds = r.U32();
+    _windX = r.F32();
+    _windZ = r.F32();
+    ok = ok && r.PodVec(_caught) && r.PodVec(_torches);
+    _cursor = static_cast<std::size_t>(r.U64());
+    _acc = r.F32();
+    _windStamp = r.U32();
+    _stampWindX = r.F32();
+    _stampWindZ = r.F32();
+    _moistureKill = r.Bool();
+    _killStepsLeft = r.I32();
+    _killCells = r.I32();
+    _rng = r.U32();
+    r.Pod(_stats);
+    _haveBounds = r.Bool();
+    _minI = r.I32();
+    _minJ = r.I32();
+    _maxI = r.I32();
+    _maxJ = r.I32();
+    if (!ok || !r.Ok())
+    {
+        Clear();
+        return false;
+    }
+    _p = p;
+    for (int fm = 0; fm < kFuelModels; ++fm)
+        _surface[fm] = surf[fm];
+    _nCls = nCls;
+    _clsMoist = std::move(clsMoist);
+    _clsSurf = std::move(clsSurf);
+    _midflameK = midflameK;
+    for (std::size_t k = 0; k < _gaps.size(); ++k)
+        _gapIndex[GapCellKey(_gaps[k].key.i, _gaps[k].key.j)] = k;
+    for (std::size_t k = 0; k < _holds.size(); ++k)
+        _holdIndex[GapCellKey(_holds[k].key.i, _holds[k].key.j)] = k;
+    _stats.tiles = static_cast<int>(_tiles.size());
+    return true;
+}
+
+// The cell (i, j) set to c on a replica: kept on the flaming list while it burns.
+void FireGrid::ApplyCell(std::int32_t i, std::int32_t j, const Cell& c)
+{
+    Cell* d = CellAt(i, j, true);
+    if (!d)
+        return;
+    const bool was = d->state == CellState::Burning;
+    std::memcpy(static_cast<void*>(d), &c, sizeof(Cell));
+    if (!was && d->state == CellState::Burning)
+        _flaming.push_back({i, j});
+    if (d->state == CellState::Burning || d->state == CellState::Burnt)
+    {
+        if (!_haveBounds)
+        {
+            _haveBounds = true;
+            _minI = _maxI = i;
+            _minJ = _maxJ = j;
+        }
+        _minI = std::min(_minI, i);
+        _maxI = std::max(_maxI, i);
+        _minJ = std::min(_minJ, j);
+        _maxJ = std::max(_maxJ, j);
+    }
+}
+
+int FireGrid::SyncWrite(SaveWriter& w, SyncSender& tx)
+{
+    int written = 0;
+    // the header: its generation, its clock, its wind, its counts
+    w.U32(_gen);
+    w.F64(_stats.simTime);
+    w.F32(_acc);
+    w.F32(_windX);
+    w.F32(_windZ);
+    w.I32(_stats.ignitions);
+    w.I32(_stats.burnt);
+    // the records: into a scratch writer, counted, then appended
+    SaveWriter body;
+    if (tx.Put(body, SyncKey(kSyncParamsKind, 0, 0), &_p, sizeof(Params)))
+        written++;
+    // the moisture classes (the views' surface fires; one record each)
+    for (int c = 0; c < std::max(_nCls, 1); ++c)
+    {
+        SyncClassRec rec;
+        rec.n = _nCls;
+        rec.midflame = _midflameK;
+        rec.m = _nCls > 0 ? _clsMoist[static_cast<std::size_t>(c)] : _p.moisture;
+        if (tx.Put(body, SyncKey(kSyncClassKind, c, 0), &rec, sizeof(rec)))
+            written++;
+    }
+    // the cells that may have changed
+    std::vector<Key> look;
+    look.reserve(_front.size() * 9 + _flaming.size() + _syncLast.size());
+    std::unordered_map<std::uint64_t, char> seen;
+    auto add = [&](std::int32_t i, std::int32_t j)
+    {
+        if (seen.emplace(GapCellKey(i, j), 1).second)
+            look.push_back({i, j});
+    };
+    for (const Key& k : _flaming)
+        add(k.i, k.j);
+    for (const Key& k : _front)
+        for (int dj = -1; dj <= 1; ++dj)
+            for (int di = -1; di <= 1; ++di)
+                add(k.i + di, k.j + dj);
+    for (const Key& k : _caught)
+        add(k.i, k.j);
+    for (const Key& k : _seedFix)
+        add(k.i, k.j);
+    for (const Key& k : _syncLast)
+        add(k.i, k.j);
+    const std::vector<std::uint8_t>& ignore = CellSyncIgnore();
+    const std::vector<std::uint8_t>& trigger = CellSyncTrigger();
+    std::vector<Key> keep;
+    for (const Key& k : look)
+    {
+        const Cell* c = CellAtConst(k.i, k.j);
+        if (!c || c->state == CellState::Unknown)
+            continue;
+        // an unburnt cell no front has offered: nothing to draw
+        if (c->state == CellState::Unburnt && c->drawnArrival >= kNoDrawnArrival)
+            continue;
+        const std::uint64_t key = SyncKey(kSyncCellKind, k.i, k.j);
+        // sent when new, when a drawn word changed (not the head cache, the
+        // scratch, the dormancy), or when its drawn arrival moved by more than
+        // kSyncArrivalSec since it was sent; a delta then carries the words
+        // that changed but those withheld (CellSyncIgnore)
+        bool send = true;
+        const std::vector<unsigned char>* sent = tx.Sent(key);
+        if (sent && sent->size() == sizeof(Cell))
+        {
+            float a = 0.0f;
+            std::memcpy(&a, sent->data() + offsetof(Cell, drawnArrival), sizeof(float));
+            send = std::fabs(a - c->drawnArrival) > kSyncArrivalSec ||
+                   WordsDiffer(c, sent->data(), sizeof(Cell), &trigger);
+        }
+        if (send && tx.Put(body, key, c, sizeof(Cell), true, &ignore, &DefaultCell()))
+            written++;
+        if (c->state == CellState::Burning || c->state == CellState::Unburnt)
+            keep.push_back(k);
+    }
+    _syncLast = std::move(keep);
+    // the holdovers (drawn: their smoke and glow), and the drops of those gone
+    std::unordered_map<std::uint64_t, char> now;
+    for (const Holdover& h : _holds)
+    {
+        const std::uint64_t key = SyncKey(kSyncHoldKind, h.key.i, h.key.j);
+        now.emplace(key, 1);
+        if (tx.Put(body, key, &h, sizeof(Holdover)))
+            written++;
+    }
+    std::vector<std::uint64_t> had;
+    tx.KeysOfKind(kSyncHoldKind << 56, ~0ull << 56, had);
+    std::sort(had.begin(), had.end());
+    for (std::uint64_t key : had)
+        if (!now.count(key))
+        {
+            tx.Drop(body, key);
+            written++;
+        }
+    w.Var(static_cast<std::uint64_t>(written));
+    w.Bytes(body.Data().data(), body.Size());
+    return written;
+}
+
+bool FireGrid::SyncApply(SaveReader& r, SyncReceiver& rx)
+{
+    const std::uint32_t gen = r.U32();
+    const double simTime = r.F64();
+    const float acc = r.F32();
+    const float windX = r.F32(), windZ = r.F32();
+    const int ignitions = r.I32(), burnt = r.I32();
+    if (!r.Ok())
+        return false;
+    if (gen != _gen)
+    {
+        // the server's grid was cleared: so is this one (its records with it)
+        Clear();
+        _gen = gen;
+        rx.ClearKind(kSyncCellKind << 56, ~0ull << 56);
+        rx.ClearKind(kSyncHoldKind << 56, ~0ull << 56);
+    }
+    // the clock: the server's, eased in when within half a second
+    const double here = _stats.simTime + _acc;
+    const double there = simTime + acc;
+    if (std::fabs(there - here) > 0.5)
+    {
+        _stats.simTime = simTime;
+        _acc = acc;
+    }
+    else
+        _acc += static_cast<float>(0.25 * (there - here));
+    _windX = windX;
+    _windZ = windZ;
+    _stats.ignitions = ignitions;
+    _stats.burnt = burnt;
+    const std::size_t n = r.Count(1);
+    bool whole = r.Ok();
+    std::vector<unsigned char> rec;
+    for (std::size_t m = 0; m < n && r.Ok(); ++m)
+    {
+        std::uint64_t key = 0;
+        bool drop = false;
+        if (!rx.Take(r, key, rec, drop, &DefaultCell(), sizeof(Cell)))
+        {
+            if (!r.Ok())
+                return false;
+            whole = false;
+            continue;
+        }
+        const std::uint64_t kind = SyncKind(key);
+        if (drop)
+        {
+            if (kind != kSyncHoldKind)
+                continue;
+            const auto it = _holdIndex.find(GapCellKey(SyncI(key), SyncJ(key)));
+            if (it == _holdIndex.end())
+                continue;
+            const std::size_t at = it->second;
+            _holdIndex.erase(it);
+            if (at + 1 < _holds.size())
+            {
+                _holds[at] = _holds.back();
+                _holdIndex[GapCellKey(_holds[at].key.i, _holds[at].key.j)] = at;
+            }
+            _holds.pop_back();
+            continue;
+        }
+        if (kind == kSyncCellKind && rec.size() == sizeof(Cell))
+        {
+            Cell c;
+            std::memcpy(static_cast<void*>(&c), rec.data(), sizeof(Cell));
+            ApplyCell(SyncI(key), SyncJ(key), c);
+        }
+        else if (kind == kSyncHoldKind && rec.size() == sizeof(Holdover))
+        {
+            Holdover h;
+            std::memcpy(static_cast<void*>(&h), rec.data(), sizeof(Holdover));
+            const std::uint64_t hk = GapCellKey(h.key.i, h.key.j);
+            const auto it = _holdIndex.find(hk);
+            if (it != _holdIndex.end())
+                _holds[it->second] = h;
+            else
+            {
+                _holdIndex.emplace(hk, _holds.size());
+                _holds.push_back(h);
+            }
+        }
+        else if (kind == kSyncParamsKind && rec.size() == sizeof(Params))
+            std::memcpy(static_cast<void*>(&_p), rec.data(), sizeof(Params));
+        else if (kind == kSyncClassKind && rec.size() == sizeof(SyncClassRec))
+        {
+            SyncClassRec cr;
+            std::memcpy(static_cast<void*>(&cr), rec.data(), sizeof(cr));
+            _midflameK = cr.midflame;
+            const int c = SyncI(key);
+            if (cr.n == 0)
+            {
+                _nCls = 0;
+                _clsMoist.clear();
+                _clsSurf.clear();
+                _p.moisture = cr.m;
+                for (int fm = 0; fm < kFuelModels; ++fm)
+                    _surface[fm] = SolveSurface(fm, cr.m);
+            }
+            else if (c >= 0 && c < cr.n && (cr.n == 1 || cr.n == kMoistureClassCount))
+            {
+                if (_nCls != cr.n)
+                {
+                    _nCls = cr.n;
+                    _clsMoist.assign(static_cast<std::size_t>(cr.n), Moisture());
+                    _clsSurf.assign(static_cast<std::size_t>(cr.n) * kFuelModels, SurfaceFire());
+                }
+                _clsMoist[static_cast<std::size_t>(c)] = cr.m;
+                for (int fm = 0; fm < kFuelModels; ++fm)
+                    _clsSurf[static_cast<std::size_t>(c * kFuelModels + fm)] = SolveSurface(fm, cr.m);
+            }
+        }
+    }
+    _stats.burning = static_cast<int>(_flaming.size());
+    _stats.holdovers = static_cast<int>(_holds.size());
+    _stats.tiles = static_cast<int>(_tiles.size());
+    return r.Ok() && whole;
+}
+
+void FireGrid::ReplicaTick(float dt)
+{
+    _acc += dt;
+    while (_acc >= _p.stepSec)
+    {
+        _acc -= _p.stepSec;
+        _stats.simTime += _p.stepSec;
+    }
+    // the burning out, as Step has it (no holdovers: the server sends those)
+    const float now = static_cast<float>(_stats.simTime);
+    std::size_t w = 0;
+    for (std::size_t r = 0; r < _flaming.size(); ++r)
+    {
+        Cell* c = CellAt(_flaming[r].i, _flaming[r].j, false);
+        if (!c || c->state != CellState::Burning)
+            continue;
+        const bool over =
+            (now - c->igniteTime >= c->flameSec && (!c->hasBack || now - c->backIgnite >= c->backFlameSec)) ||
+            InteriorOut(*c, _flaming[r].i, _flaming[r].j, now);
+        if (over)
+        {
+            c->state = CellState::Burnt;
+            continue;
+        }
+        _flaming[w++] = _flaming[r];
+    }
+    _flaming.resize(w);
+    _stats.burning = static_cast<int>(_flaming.size());
+}
+
+int FireGrid::SyncSnapshot(SaveWriter& w, const SyncSender& tx) const
+{
+    w.U32(_gen);
+    w.F64(_stats.simTime);
+    w.F32(_acc);
+    w.F32(_windX);
+    w.F32(_windZ);
+    w.I32(_stats.ignitions);
+    w.I32(_stats.burnt);
+    SaveWriter body;
+    const int n = tx.Snapshot(body);
+    w.Var(static_cast<std::uint64_t>(n));
+    w.Bytes(body.Data().data(), body.Size());
+    return n;
 }
 
 } // namespace Poseidon::firespread

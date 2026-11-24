@@ -441,6 +441,16 @@ Detonation DeflagrationFromFuel(float fuelKg, float maxKg)
     return d;
 }
 
+Detonation SprayFireballFromFuel(float fuelKg, float maxKg)
+{
+    Detonation d = DeflagrationFromFuel(fuelKg, maxKg);
+    d.radius = 0.5f * kSprayDiameterPerS * d.scale;
+    d.burnTime = kSprayDurationPerS * d.scale;
+    d.flashTime = kFuelRiseShare * d.burnTime;
+    d.columnHeight = 3.0f * d.radius;
+    return d;
+}
+
 float DetonationTemperature(const Detonation& d, float age)
 {
     const float t = std::max(age, 0.0f);
