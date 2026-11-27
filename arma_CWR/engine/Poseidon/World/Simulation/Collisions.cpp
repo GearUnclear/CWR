@@ -36,6 +36,7 @@ using Poseidon::Foundation::MStorage;
 #include <Poseidon/Dev/Diag/DiagModes.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp> // ambient-traffic danger hook (TrafficNotifyExplosionFast)
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireBlastDamage.hpp>
 #define PROFILE_COLLISIONS 1
 
 #if PROFILE_COLLISIONS
@@ -1109,9 +1110,18 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
             veh->AddImpulseNetAware(force, forcePos.CrossProduct(force));
         }
     }
-    // A burst in dry grass can start a fire (FIRE-SPREAD; no-op when off).
-    firespread::NotifyExplosion(pos, type->hit, type->indirectHit, type->indirectHitRange);
-    const float maxRadius = type->indirectHitRange * 4;
+    // A burst in dry grass can start a fire, and a tracer, a flare or an
+    // incendiary at rest there too (FIRE-SPREAD; no-op when off).
+    if (!firespread::NotifyRound(shot, directHit, pos, type))
+    {
+        firespread::NotifyExplosion(pos, type->hit, type->indirectHit, type->indirectHitRange);
+    }
+    // (blast2, FireBlastDamage.hpp) the blast the laws read, and its
+    // fragments' reach for men past the stock's 4 ranges (off: the stock's)
+    const firespread::BlastScope blastScope(owner, pos, type->indirectHit, type->indirectHitRange,
+                                            firespread::BlastFragShare(type, shot != nullptr));
+    const float stockRadius = type->indirectHitRange * 4;
+    const float maxRadius = blastScope.ReachM(stockRadius);
     const float hit = type->indirectHit;
     int xMin, xMax, zMin, zMax;
     ObjRadiusRectangle(xMin, xMax, zMin, zMax, pos, pos, maxRadius);
@@ -1144,6 +1154,10 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
                 float dist2 = obj->Position().Distance2(pos);
                 float maxDist2 = Square(maxRadius + obj->GetRadius());
                 if (dist2 > maxDist2)
+                {
+                    continue;
+                }
+                if (dist2 > Square(stockRadius + obj->GetRadius()) && !firespread::BlastFarTarget(obj))
                 {
                     continue;
                 }

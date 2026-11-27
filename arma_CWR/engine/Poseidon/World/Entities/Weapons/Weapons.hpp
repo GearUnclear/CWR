@@ -74,6 +74,11 @@ class AmmoType: public VehicleNonAIType
 
 	PackedColor _tracerColor;
 	PackedColor _tracerColorR; // tracer color in realistic mode
+	// (UD fire lane, FireIgnite.hpp) CfgAmmo udTracer (the share of its
+	// rounds that are tracers) and udIncendiary (1: an incendiary); under 0
+	// not set
+	float _udTracer = -1.0f;
+	float _udIncendiary = -1.0f;
 
 	float audibleFire;
 	float visibleFire;

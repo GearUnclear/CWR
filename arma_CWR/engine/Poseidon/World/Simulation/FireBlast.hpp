@@ -235,7 +235,9 @@ inline float BlastGrassChance(float kg, bool shaped, bool incendiary, float pig)
 // 2.6 m, a mortar's 3.8, a shell's 5.4; half to all of it out), one point in
 // ten instead a hot fragment kBlastHotMinM to kBlastHotMaxM out (times
 // kg^(1/3)); each after a smoulder of kBlastSmoulderMinSec to
-// kBlastSmoulderMaxSec (skewed short: 10 s to a few minutes).
+// kBlastSmoulderMaxSec (skewed short: 10 s to a few minutes). `chance`, when
+// 0 or more, stands for BlastGrassChance (the ignite switch's: the cell's
+// moisture and curing, FireSpreadWorld.cpp NotifyBlastAt).
 constexpr int kBlastPointsMax = 4;
 constexpr float kBlastRimPerS = 4.0f;
 constexpr float kBlastHotShare = 0.1f, kBlastHotMinM = 10.0f, kBlastHotMaxM = 30.0f;
@@ -245,10 +247,11 @@ struct BlastIgnitions
     int n = 0;
     float dx[kBlastPointsMax] = {}, dz[kBlastPointsMax] = {}, delaySec[kBlastPointsMax] = {};
 };
-inline BlastIgnitions BlastIgnitionDraws(float kg, bool shaped, bool incendiary, float pig, ObjRand& r)
+inline BlastIgnitions BlastIgnitionDraws(float kg, bool shaped, bool incendiary, float pig, ObjRand& r,
+                                         float chance = -1.0f)
 {
     BlastIgnitions b;
-    if (r.U() >= BlastGrassChance(kg, shaped, incendiary, pig))
+    if (r.U() >= (chance >= 0.0f ? chance : BlastGrassChance(kg, shaped, incendiary, pig)))
         return b;
     const float u = r.U();
     b.n = incendiary ? 2 + static_cast<int>(u * 3.0f) : (u < 0.65f ? 1 : (u < 0.9f ? 2 : 3));

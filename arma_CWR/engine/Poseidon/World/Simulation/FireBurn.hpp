@@ -211,6 +211,17 @@ class HotMask
     // multiplayer copy a client's AI paths read, cell by cell.
     void SetCell(float x, float z, HotClass c, std::uint8_t etaByte);
     std::uint8_t EtaByteAt(float x, float z) const;
+    // (flee2) The cell at (x, z) raised to class c (never lowered).
+    void Raise(float x, float z, HotClass c);
+    // (flee2) The cell (i, j)'s class and due byte (255 none), unchecked.
+    HotClass CellClass(int i, int j) const
+    {
+        return static_cast<HotClass>(_cls[static_cast<std::size_t>(j) * static_cast<std::size_t>(_nx) + i]);
+    }
+    std::uint8_t CellEta(int i, int j) const
+    {
+        return _eta[static_cast<std::size_t>(j) * static_cast<std::size_t>(_nx) + i];
+    }
 
   private:
     bool Index(float x, float z, int& i) const;
@@ -246,7 +257,194 @@ constexpr float kRefugeUpwindM = 8.0f;
 using HotFlux = std::function<float(float x, float z)>;
 constexpr float kRefugeFluxKwM2 = 1.5f;
 constexpr int kRefugeFluxSamples = 12;
+// (flee2) With reach given (whether he can walk there from where he stands:
+// fences, walls and houses in the way; the fire left out), the bearings'
+// refuges are tried best first, at most kRefugeReachChecks of them; none
+// reachable is none found. Without it, as before.
+using HotReach = std::function<bool(float x, float z)>;
+constexpr int kRefugeReachChecks = 4;
 HotRefuge FindRefuge(const HotMask& m, float x, float z, float windX, float windZ, float maxM, float speedMps,
-                     const HotFlux& flux = nullptr);
+                     const HotFlux& flux = nullptr, const HotReach& reach = nullptr);
+
+// ---- 3. (flee2) long routes, the walled in, long fronts, frightened people ----
+
+// The strategic planner (50 m fields) reads the mean of the operative cost
+// factor (HotMask::CostAt) over a field's cells, flame counted at
+// kStratFlameCost [J: a field all aflame is worth a detour of some 2 km; a
+// strip of flame across a field costs it a few times]. Cells outside the mask
+// count cool. A planned route ahead whose fields' extra cost rose by more than
+// kStratReplanRise since it was last looked at (and with a field at
+// kStratReplanField or more) is planned again, at most every kStratCheckSec.
+constexpr float kStratFlameCost = 40.0f;
+constexpr float kStratReplanRise = 1.0f;
+constexpr float kStratReplanField = 2.0f;
+constexpr float kStratCheckSec = 5.0f;
+// The means over a window of fieldM fields: out[(fz - fz0) * nfx + (fx - fx0)],
+// the fields that hold the mask's cells (field fx covers x in [fx, fx + 1) fieldM).
+void HotFieldMeans(const HotMask& m, float fieldM, std::vector<float>& out, int& fx0, int& fz0, int& nfx, int& nfz);
+
+// The class the summed field's flux gives a cell (the mask's rings are one
+// source's each; near a long front the field sums many): over kHotDangerKwM2
+// danger, over kHotCautionKwM2 caution.
+HotClass ClassOfFlux(float qKwM2);
+// The summed pass samples the field on an 8 m lattice (2 x 2 cells) within
+// kSumNearM of each man near the fire, at most kSumMaxSamples a step, in
+// chunks of kSumChunk (the heat step's parts).
+constexpr float kSumLatticeM = 8.0f;
+constexpr float kSumNearM = 40.0f;
+constexpr int kSumMaxSamples = 1024;
+constexpr int kSumChunk = 16;
+
+// The dose of a way out, by the burn ledger's own law: a copy of the man's
+// ledger stepped through the flux at each stride (q, kW/m2; stepSec each),
+// then a stay at stayKw for staySec. What it adds to his damage, and to the
+// bare skin's dose (the tie between two harmless ways).
+struct WalkDose
+{
+    float damage = 0.0f;
+    float bareTdu = 0.0f;
+};
+WalkDose WalkDoseOf(const BurnLedger& now, const float* q, int n, float stepSec, float stayKw, float staySec);
+// The flux a stride takes without the field's own look, by the mask's class
+// [the consult: grass flame contact 80 to 130 kW/m2 (Frankman et al. 2013);
+// 7 and 2.5 kW/m2 the rings' lines; a cool cell under the gate]
+constexpr float kWalkFlameKwM2 = 100.0f;
+constexpr float kWalkDangerKwM2 = 10.0f;
+constexpr float kWalkCautionKwM2 = 4.0f;
+float ClassFlux(HotClass c);
+// The ground under a point: fuel, bare (a road, a ploughed field, water's
+// edge: nothing to burn) or black (burnt out, no flame left).
+enum class GroundKind : std::uint8_t
+{
+    Fuel = 0,
+    Bare = 1,
+    Black = 2,
+};
+using HotGround = std::function<GroundKind(float x, float z)>;
+// The walled in's ways (FindRefuge found no cool ground he can reach): each
+// one's place and its estimated dose.
+enum class EscapeKind : std::uint8_t
+{
+    None = 0,
+    Black = 1,   // through the front's thinnest part onto the burnt ground behind it
+    Stay = 2,    // stay on the burnt (or bare) ground he stands on
+    House = 3,   // inside a stone house not burning
+    Wall = 4,    // crouched behind a stone wall, on its far side from the fire
+    Refuge = 5,  // (logs) FindRefuge's own
+    Through = 6, // (logs) merge 36's 30 m upwind, nothing better known
+};
+struct EscapeOption
+{
+    EscapeKind kind = EscapeKind::None;
+    float x = 0.0f, z = 0.0f;
+    float distM = 0.0f;
+    WalkDose dose;
+    float flameM = 0.0f; // flame crossed on the way (m)
+};
+// Into the black [the consult (flee\consult.md): standard practice is to
+// enter the black through a backing or flank edge, flames under 0.5 m and
+// under 1 m deep; the flux falls under 1.5 kW/m2 5 to 15 s after the front
+// leaves; 5 to 15 m behind a front it is 1 to 5 kW/m2]: along 16 bearings in
+// 2 m strides out to kBlackMaxM, through flame and its rings, to the first
+// ground black or bare and not in flame, then kBlackInM on into it (where
+// that is black or bare too), and a stay of kBlackStaySec there at its flux.
+// Each stride's flux is the field's (at most fluxLooks looks in all, flame
+// and danger strides first) or ClassFlux. The least dose (with reach given,
+// the least of those he can reach, at most kBlackReachChecks tried: a fence
+// refuses a whole side's bearings); kind None when no bearing reaches the black.
+constexpr int kBlackReachChecks = 8;
+constexpr float kBlackMaxM = 40.0f;
+constexpr float kBlackInM = 8.0f;
+constexpr float kBlackStaySec = 15.0f;
+constexpr int kBlackFluxLooks = 96;
+EscapeOption BestThroughBlack(const HotMask& m, float x, float z, const BurnLedger& now, float speedMps,
+                              const HotFlux& flux, const HotGround& ground, int fluxLooks = kBlackFluxLooks,
+                              const HotReach& reach = nullptr);
+// A leg's strides (2 m) from a to b: each one's flux as BestThroughBlack's,
+// into q (at most maxN); the number written, the flame crossed in flameM.
+int LegFlux(const HotMask& m, float ax, float az, float bx, float bz, const HotFlux& flux, int& looks, float* q,
+            int maxN, float& flameM);
+// Staying put on the burnt ground: his flux now for kStaySec [the consult:
+// on the black the flux is under 1.5 kW/m2 5 to 15 s after the front leaves].
+constexpr float kStaySec = 15.0f;
+// Inside a stone house while a grass front passes outside: under 1 kW/m2 away
+// from the windows, the air under 10 C warmer [the consult: J, Australian
+// shelter studies]; it stays there kHouseStaySec (out onto the black 1 to 2
+// min after the front passed).
+constexpr float kHouseInsideKwM2 = 0.5f;
+constexpr float kHouseStaySec = 60.0f;
+// Behind a 1 to 2.5 m stone wall, crouched: the radiant dose cut 3 to 5 times
+// [the consult, J]; held kWallStaySec; only where the lee ground will not
+// burn under him while he waits (bare or black, or no flame due by then).
+constexpr float kWallShield = 4.0f;
+constexpr float kWallStaySec = 20.0f;
+constexpr float kWallMinM = 0.9f, kWallMaxM = 3.0f;
+constexpr float kShelterMaxM = 40.0f;
+// The least-dose way among n (damage first, then the bare dose, then the
+// shorter): its index, -1 for none.
+int LeastDose(const EscapeOption* opts, int n);
+
+// Frightened people (civilians; [the consult, J, Haynes et al. 2010]): they
+// notice flame seen within kPanicSeeM (flames seen at 200 to 500 m start
+// movement; the mask's window is smaller), the flame due within
+// kPanicEtaSec, or heat felt over kPanicKwM2; they run, each his own way
+// (families keep together, lone adults scatter: the game's civilians scatter),
+// away from the flame and never straight downwind ahead of a head, out to
+// kPanicFleeM (300 to 800 m in life, stopping at a road, village or bare
+// field); they come back only once no flame is within kPanicCalmM of them
+// nor of their leader and kPanicHoldSec has passed (general return 5 to 15
+// min after the passage, flames 150 to 200 m away).
+constexpr float kPanicSeeM = 150.0f;
+constexpr float kPanicEtaSec = 120.0f;
+constexpr float kPanicKwM2 = 1.5f;
+constexpr float kPanicFleeM = 200.0f;
+constexpr float kPanicCalmM = 150.0f;
+constexpr float kPanicHoldSec = 60.0f;
+// Soldiers caught in the open break formation and run each his own way when
+// the flame is due within kBreakEtaSec or the heat felt is over kBreakKwM2
+// [the consult, J: they break when arrival is under 20 to 30 s, and always
+// when heat is felt, about 5 kW/m2].
+constexpr float kBreakEtaSec = 25.0f;
+constexpr float kBreakKwM2 = 5.0f;
+// The way a frightened man runs from flame at (fx, fz) with the wind (m/s):
+// straight away, or across the wind to his own side (and a little downwind)
+// when running away would take him downwind ahead of the head.
+void PanicBearing(float x, float z, float fx, float fz, float windX, float windZ, float& dx, float& dz);
+// The nearest flame cell within r (its centre), false when none.
+bool NearestFlame(const HotMask& m, float x, float z, float r, float& fx, float& fz);
+
+// ---- 4. (flee2) a cook-off wreck's lethal ground ----
+
+// A burning ammunition truck (or armour with HE rounds aboard) throws its
+// remaining blasts over its cook-off (FireObjects.cpp: 20 to 30 min). Its
+// ground is the blast law's own (FireBlastHurt.hpp ManWoundStrikes, an
+// ammunition load's half fragments, kCookOffRoundKg rounds): danger where a
+// standing man takes kCookDangerStrikes expected wounding strikes from its
+// biggest blast still to come (about a 5% kill a blast: 39 m for an ammunition
+// truck's 3 kg, 68 m for a 30 kg cluster, 28 m for armour's 3 kg HE), caution
+// where he takes kCookCautionStrikes (a wound in about one blast in four: 49
+// m for 3 kg). The hot mask takes them as its danger and caution classes (path
+// costs in both planners, the flee trigger, a refuge only outside), a planned
+// leg that would walk into the danger disc is planned again, and a soldier
+// inside it breaks and runs. At most kCookZonesMax a step.
+constexpr float kCookDangerStrikes = 0.65f;
+constexpr float kCookCautionStrikes = 0.3f;
+constexpr int kCookZonesMax = 8;
+struct CookZone
+{
+    float x = 0.0f, z = 0.0f;
+    float dangerM = 0.0f, cautionM = 0.0f;
+    float kg = 0.0f; // its biggest blast still to come (TNT kg)
+};
+// The distance out to which a standing man in the open takes `strikes`
+// expected wounding strikes from a cook-off blast of kg (fragK its fragment
+// share, kCookOffRoundKg its rounds).
+float CookOffStrikeReachM(float kg, float fragK, float strikes);
+CookZone CookZoneOf(float x, float z, float maxKg, float fragK);
+// Its caution and danger discs on the mask (never lowering a class).
+void StampCookZone(HotMask& m, const CookZone& c);
+bool InCookDanger(const CookZone& c, float x, float z);
+// Whether the leg a to b, from outside the danger disc, enters it.
+bool CookSegmentEnters(const CookZone& c, float ax, float az, float bx, float bz);
 
 } // namespace Poseidon::firespread

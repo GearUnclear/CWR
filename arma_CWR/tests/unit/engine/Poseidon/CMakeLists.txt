@@ -270,7 +270,10 @@ list(APPEND POSEIDON_TEST_SOURCES
     # Simulation tests (batch-03)
     World/Simulation/test_animation.cpp
     World/Simulation/test_fire_blast.cpp
+    World/Simulation/test_fire_blast_hurt.cpp
+    World/Simulation/test_fire_ignite.cpp
     World/Simulation/test_fire_burn.cpp
+    World/Simulation/test_fire_flee.cpp
     World/Simulation/test_fire_followups.cpp
     World/Simulation/test_fire_objects.cpp
     World/Simulation/test_fire_spread.cpp

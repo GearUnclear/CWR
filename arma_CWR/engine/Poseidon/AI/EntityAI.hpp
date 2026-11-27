@@ -607,6 +607,16 @@ class EntityAI: public Entity
 	virtual void FireBurnHits(float val) {}
 	protected:
 	float BlastLocalHit(const Shape *hitShape, Vector3Par pos, float val, float valRange, int tankIndex);
+	// (fire lane, #229 gaps 8 and 9: firespread::BlastRealism2; EntityAIBlast.cpp)
+	// A near blast on a man, armour or an aircraft by FireBlastHurt.hpp's laws:
+	// its hit points changed here, coef the factor DoDammage's total takes
+	// (false: not one of these, or no blast for the laws; the stock's or merge
+	// 25's law instead).
+	bool BlastLocalHit2(const Shape *hitShape, Vector3Par pos, float val, float valRange, float &coef);
+	float BlastTotalCoef(Vector3Par pos, float val, float valRange, float total) const;
+	bool BlastMan(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, float fragK, float roundKg, bool shaped, float &coef);
+	bool BlastArmour(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, bool shaped, float &coef);
+	bool BlastAir(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, bool shaped, float &coef);
 	public:
 	void DoDammage
 	(

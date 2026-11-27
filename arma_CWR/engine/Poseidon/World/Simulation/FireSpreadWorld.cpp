@@ -1,9 +1,12 @@
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/World/Simulation/FireBlast.hpp>
+#include <Poseidon/World/Simulation/FireBlastDamage.hpp>
+#include <Poseidon/World/Simulation/FireBlastHurt.hpp>
 #include <Poseidon/World/Simulation/FireBuildingShell.hpp>
 #include <Poseidon/World/Simulation/FireBurn.hpp>
 #include <Poseidon/World/Simulation/FireHeatWorld.hpp>
 #include <Poseidon/World/Simulation/FireHouseState.hpp>
+#include <Poseidon/World/Simulation/FireIgnite.hpp>
 #include <Poseidon/World/Simulation/FireMoisture.hpp>
 #include <Poseidon/World/Simulation/FireSave.hpp>
 #include <Poseidon/World/Simulation/FirePlume.hpp>
@@ -13,6 +16,7 @@
 
 #include <Evaluator/express.hpp>
 #include <Poseidon/AI/AI.hpp>
+#include <Poseidon/AI/AICenter.hpp>
 #include <Poseidon/AI/Path/ArcadeWaypoint.hpp>
 #include <Poseidon/Audio/SoundScene.hpp>
 #include <Poseidon/Core/Global.hpp>
@@ -32,8 +36,10 @@
 #include <Poseidon/World/Entities/Vehicles/Air/Helicopter.hpp>
 #include <Poseidon/World/Entities/Vehicles/Ground/Motorcycle.hpp>
 #include <Poseidon/World/Entities/Vehicles/Ground/Tank.hpp>
+#include <Poseidon/World/Entities/Vehicles/House.hpp>
 #include <Poseidon/World/Entities/Vehicles/Misc/Ship.hpp>
 #include <Poseidon/World/Entities/Vehicles/Transport.hpp>
+#include <Poseidon/World/Entities/Weapons/Shots.hpp>
 #include <Poseidon/World/MapTypes.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
@@ -83,11 +89,31 @@ bool BlastRealism()
     return on && Enabled();
 }
 
+bool Flee2()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_FLEE2");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
+}
+
 bool LodHold()
 {
     static const bool on = []
     {
         const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_LODHOLD");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
+}
+
+bool IgniteSources()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_IGNITE");
         return !(v && std::strcmp(v, "0") == 0);
     }();
     return on && Enabled();
@@ -983,6 +1009,13 @@ bool s_keepPass = true;
 // fire's mask while one is built, and the game time it was built at
 const HotMask* s_hotMask = nullptr;
 float s_hotAt = -1e9f;
+// (flee2) bumped at each change of the mask (built, summed, a client's rebuilt);
+// the strategic fields' means built from it (HotFieldCost: count, cost ms)
+std::uint32_t s_hotGen = 0;
+int s_hotFieldBuilds = 0;
+double s_hotFieldMsMax = 0.0;
+// (flee2) the cook-off wrecks' lethal ground of the last mask (CookZonesBuild)
+std::vector<CookZone> s_cookZones;
 
 class FireWorld
 {
@@ -1398,6 +1431,16 @@ class FireWorld
         Ensure();
         return ObjectLight(x, z, 1.0f, delaySec, ObjectIgniteKind::Fragment, 0);
     }
+    // (ign) A round's point start (NotifyRound; its chance already drawn): a
+    // tracer, an incendiary bullet or a flare at rest, after its delay.
+    bool RoundLight(float x, float z, float delaySec)
+    {
+        Ensure();
+        return ObjectLight(x, z, 1.0f, delaySec, ObjectIgniteKind::Brand, 0);
+    }
+    // (ign) No fuel at a point whatever its texture (the sea, a road's
+    // running surface, a building's apron).
+    bool RoundBare(float x, float z) { return PointBare(x, z); }
     int PendingIgnitions() const { return static_cast<int>(_objPending.size()); }
     // The radiant flux (kW/m2) the object fires throw on a point: each a
     // point source at its flames' middle, kObjectRadiantShare of its heat
@@ -2068,6 +2111,8 @@ class FireWorld
         int steps = 0;
         std::uint32_t top = 0; // its strongest source at the last sample (id, kW/m2)
         float topKw = 0.0f;
+        float x = 0.0f, z = 0.0f; // (flee2) where he stood, an AI's (the summed pass's lattice round him)
+        bool ai = false;
     };
     std::unordered_map<const void*, PersonBurn> _people; // by man (the key never read through)
     std::uint32_t _burnStamp = 0;
@@ -2080,6 +2125,42 @@ class FireWorld
     std::unordered_map<const void*, FledMan> _fireFled;
     std::unordered_map<const void*, double> _groupFledUntil; // a group's formation moving out (fire clock)
     std::unordered_map<const void*, int> _groupFledCmd;      // and the move it was given (its id)
+    // (flee2) the summed pass (HeatSumWork, the heat step's phase 5): the
+    // lattice points to look the field at, the next one; the walled in's ways
+    // (HeatWalledIn), the frightened (HeatPanicHold), the strategic plans
+    // looked at (HeatStratCheck) and the cost line's counts
+    void HeatSumQueue();
+    bool HeatSumWork(Clock::time_point t0, double budgetMs);
+    bool HeatWalledIn(Man* man, AIUnit* unit, float flux, Vector3& tgt, EscapeOption& pick, int& houseB, int& houseK);
+    bool HeatPanicHold(Man* man, AIUnit* unit);
+    GroundKind GroundAt(float x, float z) const;
+    bool PanicRun(Vector3Par pos, float fx, float fz, float windX, float windZ, Vector3& tgt) const;
+    void PanicFarther(Vector3Par pos, Vector3& tgt) const;
+    void HeatStratCheck(AIUnit* unit);
+    void HeatFleeCost();
+    void CookZonesBuild();
+    std::size_t _cookLogged = 0;
+    std::vector<std::pair<float, float>> _sumPts;
+    std::size_t _sumNext = 0;
+    std::vector<std::uint8_t> _sumSeen;
+    struct PanicMan
+    {
+        OLink<Object> man;
+        double at = 0.0;
+        float tx = 0.0f, tz = 0.0f;
+    };
+    std::unordered_map<const void*, PanicMan> _panic;
+    struct StratSeen
+    {
+        double at = -1e9;
+        float extra = 0.0f;
+    };
+    std::unordered_map<const void*, StratSeen> _stratSeen;
+    double _sumMsSum = 0.0, _sumMsMax = 0.0, _fleeCostAt = 0.0;
+    double _decideMsSum = 0.0, _decideMsMax = 0.0; // a flee decision's cost (FindRefuge with its reach, walled in)
+    long long _decides = 0;
+    long long _sumSamples = 0, _sumRaised = 0, _sumSteps = 0, _sumCapped = 0;
+    int _walledIn = 0, _walledKind[8] = {}, _panicked = 0, _broke = 0, _stratReplans = 0;
 
     // ---- (physics step 15) multiplayer ----
     int MpRoleNow() const;
@@ -6475,6 +6556,9 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
         AIUnit* unit = man->Brain();
         if (!unit || unit->IsPlayer() || !man->IsLocal())
             continue;
+        // (flee2) a long route ahead that turned hot is planned again
+        if (_heat && Flee2())
+            HeatStratCheck(unit);
         auto fit = _fleeUntil.find(man);
         if (fit != _fleeUntil.end() && fit->second > _clock)
             continue;
@@ -10165,6 +10249,8 @@ static void WreckBlastSound(Vector3Par pos, float kg)
 
 void FireWorld::UpdateWrecks(float dt, float wx, float wz)
 {
+    // (blast2) the cook-off blasts of the last frame, done outside the wreck loop
+    FlushCookOffBlasts();
     // (followups) a look whose vehicle is gone goes
     for (auto it = _wreckLooks.begin(); it != _wreckLooks.end();)
         it = it->second.obj.GetLink() != it->first ? _wreckLooks.erase(it) : std::next(it);
@@ -10403,6 +10489,11 @@ void FireWorld::UpdateWrecks(float dt, float wx, float wz)
             w.flashUntil = _clock + kWreckFlashSec;
             if (BlastRealism())
                 WreckBlastSound(Vector3(w.x, w.groundY + w.aboveM + 0.6f * w.heightM, w.z), kg);
+            // (blast2) its blast hurts what stands round it: an ammunition load's
+            // rounds throw half a fired round's fragments, armour's HE rounds
+            // going off inside its hull a fifth
+            QueueCookOffBlast(w.obj.GetLink(), Vector3(w.x, w.groundY + w.aboveM + 0.6f * w.heightM, w.z), kg,
+                              w.tl.ammoLoad ? kCookOffFragShare : kArmourCookOffFragShare);
             LOG_INFO(Script, "UDFIRE;event=wreckblast;id={};age={:.0f};kg={:.1f}", w.id, age, kg);
             w.blastsDone++;
         }
@@ -10509,6 +10600,12 @@ void FireWorld::HeatShadowReset()
     _fireFled.clear();
     _groupFledUntil.clear();
     _groupFledCmd.clear();
+    _sumPts.clear();
+    _sumNext = 0;
+    _panic.clear();
+    _stratSeen.clear();
+    s_cookZones.clear();
+    _cookLogged = 0;
 }
 
 void FireWorld::HeatShadowFrame(float dt)
@@ -10693,6 +10790,12 @@ bool FireWorld::HeatShadowWork(Clock::time_point t0, double budgetMs)
         else if (_heatPhase == 3)
         {
             if (_heatShadow.StepSome(kObjectChunk))
+                _heatPhase = _sumNext < _sumPts.size() ? 5 : 4;
+        }
+        else if (_heatPhase == 5)
+        {
+            // (flee2) the summed field's danger round the men, in parts
+            if (HeatSumWork(t0, budgetMs))
                 _heatPhase = 4;
         }
         else
@@ -11413,6 +11516,92 @@ constexpr float kHeatRunMps = 3.0f;        // a man making for his refuge (he ru
 constexpr float kHeatRejoinSec = 10.0f;    // at the earliest, after he made for it
 constexpr double kHeatGroupMoveSec = 15.0; // a formation sent out is left to get there this long
 constexpr float kPeopleNearM = 60.0f;      // a man farther than this from every source is not sampled
+
+// (flee2) the field's flux on a man standing at (x, z) (kW/m2), as HeatAi's look
+float StandingFlux(const HeatField& field, float x, float z)
+{
+    const float gy = GLandscape ? GLandscape->SurfaceY(x, z) : 0.0f;
+    HeatReceiver rc;
+    rc.x = x;
+    rc.z = z;
+    rc.y = gy + 0.95f;
+    rc.bottomM = gy + 0.1f;
+    rc.topM = gy + 1.8f;
+    rc.sizeM = 0.25f;
+    const HeatSample hs = field.Sample(rc);
+    return (hs.qContact > 0.0f ? std::max(hs.qContact, hs.qRad) : hs.qRad) + hs.qConv;
+}
+
+// (flee2) whether he can walk from `from` to (x, z): the operative map's
+// straight way (fences, walls, houses), or one round an obstacle by a point
+// beside it; the fire's own cost left out (FindRefuge and the dose weigh it)
+int s_reachNo = 0;
+bool ReachNoFire(AIUnit* unit, Vector3Par from, float x, float z)
+{
+    const HotMask* keep = s_hotMask;
+    s_hotMask = nullptr;
+    const Vector3 to(x, from.Y(), z);
+    bool ok = unit->IsSimplePath(from, to);
+    if (!ok)
+    {
+        const float dx = x - from.X(), dz = z - from.Z();
+        const float sides[4] = {0.25f, -0.25f, 0.5f, -0.5f};
+        for (float sd : sides)
+        {
+            const Vector3 mid(from.X() + 0.5f * dx - sd * dz, from.Y(), from.Z() + 0.5f * dz + sd * dx);
+            if (unit->IsSimplePath(from, mid) && unit->IsSimplePath(mid, to))
+            {
+                ok = true;
+                break;
+            }
+        }
+    }
+    s_hotMask = keep;
+    if (!ok)
+        ++s_reachNo;
+    return ok;
+}
+
+// (flee2) a Move into a house's position (the waypoint's own form, AIArcade)
+void IssueHouseMove(AIGroup* grp, AIUnit* unit, EntityAI* house, int pos, Vector3 tgt)
+{
+    if (!grp || !unit || !house)
+        return;
+    Command mv;
+    mv._message = Command::Move;
+    mv._destination = tgt;
+    mv._target = house;
+    mv._param = pos;
+    mv._discretion = Command::Undefined;
+    mv._context = Command::CtxMission;
+    mv._id = grp->GetNextCmdId();
+    PackedBoolArray one;
+    one.Set(unit->ID() - 1, true);
+    grp->IssueCommand(mv, one);
+    if (AISubgroup* sub = unit->GetSubgroup())
+        sub->SetSpeedMode(SpeedFull);
+}
+
+const char* EscapeName(EscapeKind k)
+{
+    switch (k)
+    {
+        case EscapeKind::Black:
+            return "black";
+        case EscapeKind::Stay:
+            return "stay";
+        case EscapeKind::House:
+            return "house";
+        case EscapeKind::Wall:
+            return "wall";
+        case EscapeKind::Through:
+            return "through";
+        case EscapeKind::Refuge:
+            return "refuge";
+        default:
+            return "none";
+    }
+}
 } // namespace
 
 void FireWorld::HotMaskBuild()
@@ -11430,6 +11619,13 @@ void FireWorld::HotMaskBuild()
     };
     for (const HeatSource& s : src)
         grow(s.x, s.z);
+    // (flee2) the cook-off wrecks' ground (none with flee2 off)
+    CookZonesBuild();
+    for (const CookZone& cz : s_cookZones)
+    {
+        grow(cz.x - cz.cautionM, cz.z - cz.cautionM);
+        grow(cz.x + cz.cautionM, cz.z + cz.cautionM);
+    }
     float look = 0.0f;
     for (const BurningView& v : _views)
     {
@@ -11446,6 +11642,8 @@ void FireWorld::HotMaskBuild()
     {
         _hot.Clear();
         s_hotMask = nullptr;
+        _sumPts.clear();
+        _sumNext = 0;
         return;
     }
     const float pad = kHotCautionMaxM + 2.0f * kHotCellM + look;
@@ -11488,6 +11686,8 @@ void FireWorld::HotMaskBuild()
         if (r > 0.0f)
             _hot.StampDisc(cx, cz, r, HotClass::Flame);
     }
+    for (const CookZone& cz : s_cookZones)
+        StampCookZone(_hot, cz);
     // Ahead: each front cell's spread for kHotLookSec along 7 bearings of its
     // ellipse (the head, 30, 60 and 90 degrees off it each side), stopping at
     // bare ground and at ground burnt out (cells not yet looked at are taken
@@ -11528,10 +11728,13 @@ void FireWorld::HotMaskBuild()
     }
     s_hotMask = &_hot;
     s_hotAt = Glob.time.toFloat();
+    ++s_hotGen;
     const double ms = MsSince(t0);
     _hotMsSum += ms;
     _hotMsMax = std::max(_hotMsMax, ms);
     _hotSteps++;
+    // (flee2) the summed field round the men near it, in the step's parts
+    HeatSumQueue();
 }
 
 void FireWorld::HeatPeopleStep()
@@ -11562,6 +11765,9 @@ void FireWorld::HeatPeopleStep()
             it = _people.emplace(man, PersonBurn()).first;
         PersonBurn& pb = it->second;
         pb.stamp = _burnStamp;
+        pb.x = pos.X();
+        pb.z = pos.Z();
+        pb.ai = unit && !unit->IsPlayer() && !man->IsDammageDestroyed();
         if (man->IsDammageDestroyed())
             continue;
         float q = 0.0f, gasC = 20.0f;
@@ -11640,6 +11846,8 @@ void FireWorld::HeatPeopleStep()
         _hotMsSum = _hotMsMax = _peopleMsSum = _peopleMsMax = 0.0;
         _hotSteps = _peopleSampled = 0;
     }
+    if (Flee2())
+        HeatFleeCost();
 }
 
 void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float windZ)
@@ -11654,20 +11862,40 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
     const Vector3 pos = man->Position();
     const HotClass cls = _hot.ClassAt(pos.X(), pos.Z());
     const float eta = _hot.EtaAt(pos.X(), pos.Z());
-    if (flux < kHotCautionKwM2 && cls < HotClass::Danger && eta > kHeatFleeEtaSec)
+    AIGroup* grp = unit->GetGroup();
+    // (flee2) a civilian is frightened (FireBurn.hpp kPanic*): flame seen,
+    // the flame due and heat felt move him earlier, he runs his own way,
+    // farther, and does not drift back while the fire is near
+    const bool f2 = Flee2();
+    const bool civ = f2 && grp && grp->GetCenter() && grp->GetCenter()->GetSide() == TCivilian;
+    float seenX = 0.0f, seenZ = 0.0f;
+    bool seen = false;
+    if (civ)
+    {
+        if (HeatPanicHold(man, unit))
+            return;
+        seen = NearestFlame(_hot, pos.X(), pos.Z(), kPanicSeeM, seenX, seenZ);
+        if (!seen && flux < kPanicKwM2 && cls < HotClass::Caution && eta > kPanicEtaSec)
+            return;
+    }
+    else if (flux < kHotCautionKwM2 && cls < HotClass::Danger && eta > kHeatFleeEtaSec)
         return;
+    // (flee2) a soldier caught in the open by a fast front breaks and runs alone
+    bool inCook = false;
+    for (const CookZone& c : s_cookZones)
+        inCook = inCook || InCookDanger(c, pos.X(), pos.Z());
+    const bool broke = f2 && !civ && (eta <= kBreakEtaSec || flux >= kBreakKwM2 || inCook);
     // his formation on its way out (a move this gave it in the last
     // kHeatGroupMoveSec): he goes with it, unless the flame's ring reaches
     // him (then he steps out alone); it is not sent again meanwhile (a move
     // given again and again never starts)
-    AIGroup* grp = unit->GetGroup();
     AISubgroup* main = grp ? grp->MainSubgroup() : nullptr;
     const bool inMain = main && unit->GetSubgroup() == main && main->Leader();
     bool groupBusy = false;
     {
         const auto git = _groupFledUntil.find(grp);
         groupBusy = inMain && git != _groupFledUntil.end() && git->second > _clock;
-        if (groupBusy && cls < HotClass::Danger && flux < kHotDangerKwM2)
+        if (groupBusy && cls < HotClass::Danger && flux < kHotDangerKwM2 && !broke && !civ)
             return;
     }
     // on his way to a refuge still good: let him go on
@@ -11697,17 +11925,53 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
         const HeatSample hs = field.Sample(rc);
         return (hs.qContact > 0.0f ? std::max(hs.qContact, hs.qRad) : hs.qRad) + hs.qConv;
     };
-    const HotRefuge r = FindRefuge(_hot, pos.X(), pos.Z(), windX, windZ, kHeatRefugeMaxM, kHeatRunMps, look);
+    // (flee2) only where he can walk to (fences, walls, houses in the way)
+    HotReach reach = nullptr;
+    if (f2)
+        reach = [unit, pos](float x, float z) { return ReachNoFire(unit, pos, x, z); };
+    // (flee2) a civilian who has only seen the flame runs from it
+    const bool early = civ && seen && flux < kHotCautionKwM2 && cls < HotClass::Danger && eta > kHeatFleeEtaSec;
+    HotRefuge r;
     Vector3 tgt;
-    if (r.found)
-        tgt = Vector3(r.x, 0.0f, r.z);
+    EscapeOption pick;
+    pick.kind = EscapeKind::Refuge;
+    int houseB = -1, houseK = -1;
+    const auto tDecide = Clock::now();
+    if (early && PanicRun(pos, seenX, seenZ, windX, windZ, tgt))
+    {
+        r.found = true;
+        r.x = tgt.X();
+        r.z = tgt.Z();
+        r.distM = kPanicFleeM;
+    }
     else
     {
-        // walled in: through the flame into the burnt ground upwind (the
-        // guidance's "into the black"), 30 m
-        const float wl = std::sqrt(windX * windX + windZ * windZ);
-        const float ux = wl > 0.5f ? -windX / wl : 1.0f, uz = wl > 0.5f ? -windZ / wl : 0.0f;
-        tgt = Vector3(pos.X() + 30.0f * ux, 0.0f, pos.Z() + 30.0f * uz);
+        r = FindRefuge(_hot, pos.X(), pos.Z(), windX, windZ, kHeatRefugeMaxM, kHeatRunMps, look, reach);
+        if (r.found)
+            tgt = Vector3(r.x, 0.0f, r.z);
+        else if (f2 && HeatWalledIn(man, unit, flux, tgt, pick, houseB, houseK))
+        {
+            // (flee2) walled in: the least-dose way (FireBurn.hpp EscapeKind)
+        }
+        else
+        {
+            // walled in: through the flame into the burnt ground upwind (the
+            // guidance's "into the black"), 30 m
+            const float wl = std::sqrt(windX * windX + windZ * windZ);
+            const float ux = wl > 0.5f ? -windX / wl : 1.0f, uz = wl > 0.5f ? -windZ / wl : 0.0f;
+            tgt = Vector3(pos.X() + 30.0f * ux, 0.0f, pos.Z() + 30.0f * uz);
+            pick.kind = EscapeKind::Through;
+        }
+        // (flee2) a frightened man keeps going, out along his way while it stays cool
+        if (civ && r.found)
+            PanicFarther(pos, tgt);
+    }
+    if (f2)
+    {
+        const double ms = MsSince(tDecide);
+        _decideMsSum += ms;
+        _decideMsMax = std::max(_decideMsMax, ms);
+        _decides++;
     }
     // A man in his formation whose group is not on a move of its own (it
     // waits, holds, or its move is done): the whole formation moves out, its
@@ -11717,8 +11981,9 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
     // on a move keeps its order; its men step out alone and rejoin.
     const Command* mc = main ? main->GetCommand() : nullptr;
     const auto own = _groupFledCmd.find(grp);
+    const bool alone = civ || broke || (pick.kind != EscapeKind::Refuge && pick.kind != EscapeKind::Through);
     const bool groupMove =
-        inMain && !groupBusy &&
+        inMain && !groupBusy && !alone &&
         (!mc || mc->_message != Command::Move || (own != _groupFledCmd.end() && own->second == mc->_id));
     if (groupMove)
     {
@@ -11738,17 +12003,44 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
     }
     else
     {
-        IssueSoloMove(grp, unit, tgt);
+        EntityAI* house = houseB >= 0 ? dyn_cast<EntityAI>(_bld[static_cast<std::size_t>(houseB)].obj) : nullptr;
+        if (house)
+        {
+            if (GLandscape)
+                tgt[1] = GLandscape->SurfaceY(tgt.X(), tgt.Z());
+            IssueHouseMove(grp, unit, house, houseK, tgt);
+        }
+        else
+            IssueSoloMove(grp, unit, tgt);
         FledMan f;
         f.man = man;
         f.at = _clock;
         f.tx = tgt.X();
         f.tz = tgt.Z();
         _fireFled[man] = f;
+        if (civ)
+        {
+            PanicMan pm;
+            pm.man = man;
+            pm.at = _clock;
+            pm.tx = tgt.X();
+            pm.tz = tgt.Z();
+            if (_panic.find(man) == _panic.end())
+                _panicked++;
+            _panic[man] = pm;
+        }
+        else if (broke)
+            _broke++;
     }
     _fleeUntil[man] = static_cast<float>(_clock) + 5.0f;
     _stats.fled++;
     _burnFled++;
+    if (f2)
+        LOG_INFO(Script,
+                 "UDFIRE;event=fleeway;id={};way={};civ={};broke={};early={};tx={:.1f};tz={:.1f};dmg={:.3f};"
+                 "bare={:.0f};flame={:.0f};clock={:.1f}",
+                 (const char*)man->GetDebugName(), EscapeName(pick.kind), civ ? 1 : 0, broke ? 1 : 0, early ? 1 : 0,
+                 tgt.X(), tgt.Z(), pick.dose.damage, pick.dose.bareTdu, pick.flameM, _clock);
     LOG_INFO(Script,
              "UDFIRE;event=heatflee;id={};x={:.1f};z={:.1f};q={:.1f};cls={};eta={:.0f};tx={:.1f};tz={:.1f};dist={:.0f};"
              "danger={};found={};leader={};group={};clock={:.1f}",
@@ -11786,6 +12078,24 @@ void FireWorld::HeatRejoin()
             ++it;
             continue;
         }
+        // (flee2) a frightened man comes back only once no flame is near
+        // him nor his leader, after kPanicHoldSec
+        if (Flee2())
+        {
+            const auto pit = _panic.find(man);
+            if (pit != _panic.end())
+            {
+                float fx = 0.0f, fz = 0.0f;
+                const Vector3 lp = lead->Position();
+                if (_clock - pit->second.at < kPanicHoldSec || NearestFlame(_hot, p.X(), p.Z(), kPanicCalmM, fx, fz) ||
+                    NearestFlame(_hot, lp.X(), lp.Z(), kPanicCalmM, fx, fz))
+                {
+                    ++it;
+                    continue;
+                }
+                _panic.erase(pit);
+            }
+        }
         Command cmd;
         cmd._message = Command::Join;
         cmd._destination = VZero;
@@ -11801,6 +12111,428 @@ void FireWorld::HeatRejoin()
                  (const char*)man->GetDebugName(), p.X(), p.Z(), _clock - it->second.at, _clock);
         it = _fireFled.erase(it);
     }
+}
+
+// ---- (flee2; FireBurn.hpp section 3) long routes, the walled in, long fronts, frightened people ----
+
+void FireWorld::HeatSumQueue()
+{
+    _sumPts.clear();
+    _sumNext = 0;
+    if (!Flee2() || _hot.Empty() || _people.empty())
+        return;
+    const int lw = (_hot.Width() + 1) / 2, lh = (_hot.Height() + 1) / 2;
+    _sumSeen.assign(static_cast<std::size_t>(lw) * static_cast<std::size_t>(lh), 0);
+    const int reach = static_cast<int>(std::ceil(kSumNearM / kSumLatticeM));
+    const float r2 = (kSumNearM + 0.5f * kSumLatticeM) * (kSumNearM + 0.5f * kSumLatticeM);
+    for (const auto& kv : _people)
+    {
+        const PersonBurn& pb = kv.second;
+        if (!pb.ai)
+            continue;
+        const int ci = static_cast<int>(std::floor((pb.x - _hot.X0()) / kSumLatticeM));
+        const int cj = static_cast<int>(std::floor((pb.z - _hot.Z0()) / kSumLatticeM));
+        for (int dj = -reach; dj <= reach; ++dj)
+            for (int di = -reach; di <= reach; ++di)
+            {
+                const int i = ci + di, j = cj + dj;
+                if (i < 0 || j < 0 || i >= lw || j >= lh)
+                    continue;
+                const float px = _hot.X0() + (static_cast<float>(i) + 0.5f) * kSumLatticeM;
+                const float pz = _hot.Z0() + (static_cast<float>(j) + 0.5f) * kSumLatticeM;
+                if ((px - pb.x) * (px - pb.x) + (pz - pb.z) * (pz - pb.z) > r2)
+                    continue;
+                std::uint8_t& seen = _sumSeen[static_cast<std::size_t>(j) * static_cast<std::size_t>(lw) + i];
+                if (seen)
+                    continue;
+                seen = 1;
+                // a block already all danger or flame: the sum can add nothing
+                bool low = false;
+                for (int b = 0; b < 4 && !low; ++b)
+                {
+                    const int ii = 2 * i + (b & 1), jj = 2 * j + (b >> 1);
+                    if (ii < _hot.Width() && jj < _hot.Height() && _hot.CellClass(ii, jj) < HotClass::Danger)
+                        low = true;
+                }
+                if (!low)
+                    continue;
+                if (_sumPts.size() >= static_cast<std::size_t>(kSumMaxSamples))
+                {
+                    _sumCapped++;
+                    return;
+                }
+                _sumPts.emplace_back(px, pz);
+            }
+    }
+}
+
+void FireWorld::CookZonesBuild()
+{
+    s_cookZones.clear();
+    if (!Flee2())
+        return;
+    for (const Wreck& w : _wrecks)
+    {
+        if (w.blastsDone >= w.tl.blasts || s_cookZones.size() >= static_cast<std::size_t>(kCookZonesMax))
+            continue;
+        float kg = 0.0f;
+        for (int i = w.blastsDone; i < w.tl.blasts && i < kWreckBlastsMax; ++i)
+            kg = std::max(kg, w.tl.blastKg[i]);
+        if (kg <= 0.0f)
+            continue;
+        s_cookZones.push_back(CookZoneOf(w.x, w.z, kg, w.tl.ammoLoad ? kCookOffFragShare : kArmourCookOffFragShare));
+    }
+    if (s_cookZones.size() != _cookLogged)
+    {
+        _cookLogged = s_cookZones.size();
+        for (const CookZone& c : s_cookZones)
+            LOG_INFO(Script,
+                     "UDFIRE;event=cookzone;x={:.1f};z={:.1f};kg={:.1f};danger={:.0f};caution={:.0f};n={};clock={:.1f}",
+                     c.x, c.z, c.kg, c.dangerM, c.cautionM, s_cookZones.size(), _clock);
+    }
+}
+
+bool FireWorld::HeatSumWork(Clock::time_point, double)
+{
+    const auto t0 = Clock::now();
+    const HeatField& field = _heatShadow.Field();
+    const std::size_t end = std::min(_sumPts.size(), _sumNext + static_cast<std::size_t>(kSumChunk));
+    for (; _sumNext < end; ++_sumNext)
+    {
+        const float x = _sumPts[_sumNext].first, z = _sumPts[_sumNext].second;
+        const HotClass c = ClassOfFlux(StandingFlux(field, x, z));
+        _sumSamples++;
+        if (c == HotClass::Cool)
+            continue;
+        const float h = 0.5f * kHotCellM;
+        _hot.Raise(x - h, z - h, c);
+        _hot.Raise(x + h, z - h, c);
+        _hot.Raise(x - h, z + h, c);
+        _hot.Raise(x + h, z + h, c);
+        _sumRaised++;
+    }
+    const double ms = MsSince(t0);
+    _sumMsSum += ms;
+    _sumMsMax = std::max(_sumMsMax, ms);
+    if (_sumNext < _sumPts.size())
+        return false;
+    _sumPts.clear();
+    _sumNext = 0;
+    _sumSteps++;
+    ++s_hotGen;
+    return true;
+}
+
+GroundKind FireWorld::GroundAt(float x, float z) const
+{
+    const float cellM = _grid->GetParams().cellM;
+    const Cell* c = _grid->CellAtIndex(static_cast<std::int32_t>(std::floor(x / cellM)),
+                                       static_cast<std::int32_t>(std::floor(z / cellM)));
+    // (cells not looked at yet are taken as fuel, as HotMaskBuild does)
+    if (!c || c->state == CellState::Unknown || c->state == CellState::Burning)
+        return GroundKind::Fuel;
+    if (c->state == CellState::Burnt)
+        return GroundKind::Black;
+    return c->model == 0 ? GroundKind::Bare : GroundKind::Fuel;
+}
+
+bool FireWorld::HeatWalledIn(Man* man, AIUnit* unit, float flux, Vector3& tgt, EscapeOption& pick, int& houseB,
+                             int& houseK)
+{
+    const Vector3 pos = man->Position();
+    const auto pit = _people.find(man);
+    const BurnLedger now = pit != _people.end() ? pit->second.l : BurnLedger();
+    const HeatField& field = _heatShadow.Field();
+    const HotFlux look = [&field](float x, float z) { return StandingFlux(field, x, z); };
+    const HotGround ground = [this](float x, float z) { return GroundAt(x, z); };
+    const HotReach reach = [unit, pos](float x, float z) { return ReachNoFire(unit, pos, x, z); };
+    constexpr int kLegMax = 32;
+    const float stepSec = 2.0f / kHeatRunMps;
+    EscapeOption opts[4];
+    int n = 0;
+    // into the black
+    opts[n++] = BestThroughBlack(_hot, pos.X(), pos.Z(), now, kHeatRunMps, look, ground, kBlackFluxLooks, reach);
+    // staying on the burnt (or bare) ground he stands on
+    if (ground(pos.X(), pos.Z()) != GroundKind::Fuel)
+    {
+        EscapeOption o;
+        o.kind = EscapeKind::Stay;
+        o.x = pos.X();
+        o.z = pos.Z();
+        o.dose = WalkDoseOf(now, nullptr, 0, stepSec, flux, kStaySec);
+        opts[n++] = o;
+    }
+    // a shelter's dose: the leg there, then the stay; kept when the least of
+    // its kind so far and he can reach it (a few tries)
+    EscapeOption house, wall;
+    int tries = 0;
+    houseB = houseK = -1;
+    const auto consider = [&](EscapeOption o, float stay, float staySec, int bi, int k)
+    {
+        float q[kLegMax];
+        int looks = 24;
+        const int m = LegFlux(_hot, pos.X(), pos.Z(), o.x, o.z, look, looks, q, kLegMax, o.flameM);
+        o.distM = std::sqrt((o.x - pos.X()) * (o.x - pos.X()) + (o.z - pos.Z()) * (o.z - pos.Z()));
+        o.dose = WalkDoseOf(now, q, m, stepSec, stay, staySec);
+        EscapeOption& best = o.kind == EscapeKind::House ? house : wall;
+        const EscapeOption pair[2] = {best, o};
+        if (LeastDose(pair, 2) != 1 || tries >= 2 * kRefugeReachChecks)
+            return;
+        ++tries;
+        if (!reach(o.x, o.z))
+            return;
+        best = o;
+        if (o.kind == EscapeKind::House)
+        {
+            houseB = bi;
+            houseK = k;
+        }
+    };
+    // inside a stone house not burning: its house position nearest him
+    for (int bi = 0; bi < static_cast<int>(_bld.size()); ++bi)
+    {
+        const Building& b = _bld[static_cast<std::size_t>(bi)];
+        if (!b.obj || b.live || b.destroyed || b.catchAt >= 0.0 || b.shellStage >= 0 ||
+            b.Gap(pos.X(), pos.Z()) > kShelterMaxM)
+            continue;
+        if (b.kind != BuildingKind::StoneHouse && b.kind != BuildingKind::Masonry && b.kind != BuildingKind::Church &&
+            b.kind != BuildingKind::Never)
+            continue;
+        const IPaths* ip = b.obj->GetIPaths();
+        if (!ip || ip->NPos() <= 0 || !dyn_cast<EntityAI>(b.obj))
+            continue;
+        EscapeOption o;
+        o.kind = EscapeKind::House;
+        int k = -1;
+        float bestD = 1e30f;
+        for (int p = 0; p < ip->NPos() && p < 16; ++p)
+        {
+            const Vector3 hp = ip->GetPosition(ip->GetPos(p));
+            const float d = (hp.X() - pos.X()) * (hp.X() - pos.X()) + (hp.Z() - pos.Z()) * (hp.Z() - pos.Z());
+            if (d < bestD)
+            {
+                bestD = d;
+                k = p;
+                o.x = hp.X();
+                o.z = hp.Z();
+            }
+        }
+        if (k >= 0)
+            consider(o, kHouseInsideKwM2, kHouseStaySec, bi, k);
+    }
+    // behind a stone wall (the occluders WallPieceOf knows, 0.9 to 2.4 m):
+    // on its far side from the flame nearest it, at its point nearest him
+    if (GLandscape)
+    {
+        const int gx = static_cast<int>(std::floor(pos.X() * InvLandGrid));
+        const int gz = static_cast<int>(std::floor(pos.Z() * InvLandGrid));
+        for (int cz = gz - 1; cz <= gz + 1; ++cz)
+            for (int cx = gx - 1; cx <= gx + 1; ++cx)
+            {
+                if (!InRange(cz, cx))
+                    continue;
+                const ObjectList& list = GLandscape->GetObjects(cz, cx);
+                for (int i = 0; i < list.Size(); ++i)
+                {
+                    Object* obj = list[i];
+                    const LODShape* shape = obj ? obj->GetShape() : nullptr;
+                    WallPiece wp;
+                    if (!shape || shape->GetMapType() != MapFence || !WallPieceOf(obj, shape, wp) ||
+                        wp.topM < kWallMinM || wp.topM > kWallMaxM)
+                        continue;
+                    const float sx = wp.x1 - wp.x0, sz = wp.z1 - wp.z0;
+                    const float sl2 = std::max(sx * sx + sz * sz, 1e-4f);
+                    const float t = std::clamp(((pos.X() - wp.x0) * sx + (pos.Z() - wp.z0) * sz) / sl2, 0.1f, 0.9f);
+                    const float px = wp.x0 + sx * t, pz = wp.z0 + sz * t;
+                    if ((px - pos.X()) * (px - pos.X()) + (pz - pos.Z()) * (pz - pos.Z()) > kShelterMaxM * kShelterMaxM)
+                        continue;
+                    float fx = 0.0f, fz = 0.0f;
+                    if (!NearestFlame(_hot, px, pz, 60.0f, fx, fz))
+                        continue;
+                    float awx = px - fx, awz = pz - fz;
+                    const float al = std::max(std::sqrt(awx * awx + awz * awz), 0.1f);
+                    awx /= al;
+                    awz /= al;
+                    const float sl = std::sqrt(sl2);
+                    float nx = -sz / sl, nz = sx / sl;
+                    float facing = nx * awx + nz * awz;
+                    if (facing < 0.0f)
+                    {
+                        nx = -nx;
+                        nz = -nz;
+                        facing = -facing;
+                    }
+                    if (facing < 0.3f)
+                        continue; // the wall end-on to the fire shields nothing
+                    EscapeOption o;
+                    o.kind = EscapeKind::Wall;
+                    o.x = px + nx * (wp.halfThickM + 0.8f);
+                    o.z = pz + nz * (wp.halfThickM + 0.8f);
+                    // the lee must not burn under him while he waits there
+                    const float legSec =
+                        std::sqrt((o.x - pos.X()) * (o.x - pos.X()) + (o.z - pos.Z()) * (o.z - pos.Z())) / kHeatRunMps;
+                    if (ground(o.x, o.z) == GroundKind::Fuel && _hot.EtaAt(o.x, o.z) <= legSec + kWallStaySec)
+                        continue;
+                    consider(o, look(o.x, o.z) / kWallShield, kWallStaySec, -1, -1);
+                }
+            }
+    }
+    if (house.kind != EscapeKind::None)
+        opts[n++] = house;
+    if (wall.kind != EscapeKind::None)
+        opts[n++] = wall;
+    // (flee2) none of them inside a cook-off's lethal ground
+    for (int k = 0; k < n; ++k)
+        for (const CookZone& c : s_cookZones)
+            if (InCookDanger(c, opts[k].x, opts[k].z))
+                opts[k].kind = EscapeKind::None;
+    const int i = LeastDose(opts, n);
+    if (i < 0)
+        return false;
+    pick = opts[i];
+    tgt = Vector3(pick.x, 0.0f, pick.z);
+    if (pick.kind != EscapeKind::House)
+        houseB = houseK = -1;
+    _walledIn++;
+    _walledKind[static_cast<int>(pick.kind) & 7]++;
+    return true;
+}
+
+bool FireWorld::PanicRun(Vector3Par pos, float fx, float fz, float windX, float windZ, Vector3& tgt) const
+{
+    float ax = 0.0f, az = 0.0f;
+    PanicBearing(pos.X(), pos.Z(), fx, fz, windX, windZ, ax, az);
+    const float d0 = (pos.X() - fx) * (pos.X() - fx) + (pos.Z() - fz) * (pos.Z() - fz);
+    const float angles[5] = {0.0f, 0.7f, -0.7f, 1.4f, -1.4f};
+    for (float a : angles)
+    {
+        const float c = std::cos(a), sn = std::sin(a);
+        const float dx = ax * c - az * sn, dz = ax * sn + az * c;
+        const float ex = pos.X() + dx * kPanicFleeM, ez = pos.Z() + dz * kPanicFleeM;
+        if ((ex - fx) * (ex - fx) + (ez - fz) * (ez - fz) <= d0)
+            continue; // never toward the flame
+        bool ok = true;
+        for (float d = 8.0f; d <= kPanicFleeM && ok; d += 8.0f)
+        {
+            const float px = pos.X() + dx * d, pz = pos.Z() + dz * d;
+            ok = _hot.ClassAt(px, pz) <= HotClass::Caution;
+        }
+        if (!ok || _hot.ClassAt(ex, ez) != HotClass::Cool || _hot.EtaAt(ex, ez) < kHotNoEta)
+            continue;
+        tgt = Vector3(ex, 0.0f, ez);
+        return true;
+    }
+    return false;
+}
+
+void FireWorld::PanicFarther(Vector3Par pos, Vector3& tgt) const
+{
+    float dx = tgt.X() - pos.X(), dz = tgt.Z() - pos.Z();
+    const float l = std::sqrt(dx * dx + dz * dz);
+    if (l < 4.0f || l >= kPanicFleeM)
+        return;
+    dx /= l;
+    dz /= l;
+    float far = l;
+    for (float d = l + 8.0f; d <= kPanicFleeM + 1e-3f; d += 8.0f)
+    {
+        const float px = pos.X() + dx * d, pz = pos.Z() + dz * d;
+        if (_hot.ClassAt(px, pz) != HotClass::Cool || _hot.EtaAt(px, pz) < kHotNoEta)
+            break;
+        far = d;
+    }
+    tgt = Vector3(pos.X() + dx * far, 0.0f, pos.Z() + dz * far);
+}
+
+bool FireWorld::HeatPanicHold(Man* man, AIUnit* unit)
+{
+    const auto it = _panic.find(man);
+    if (it == _panic.end())
+        return false;
+    if (it->second.man.GetLink() != man)
+    {
+        _panic.erase(it);
+        return false;
+    }
+    const PanicMan& p = it->second;
+    const Vector3 pos = man->Position();
+    float fx = 0.0f, fz = 0.0f;
+    // calm again: no flame near him for a while (HeatRejoin brings him back)
+    if (_clock - p.at >= kPanicHoldSec && !NearestFlame(_hot, pos.X(), pos.Z(), kPanicCalmM, fx, fz))
+        return false;
+    // his place no longer safe: he runs again
+    if (_hot.ClassAt(p.tx, p.tz) != HotClass::Cool || _hot.EtaAt(p.tx, p.tz) < kHotNoEta)
+        return false;
+    AISubgroup* sub = unit->GetSubgroup();
+    const Command* cmd = sub ? sub->GetCommand() : nullptr;
+    if (cmd && cmd->_message == Command::Move)
+    {
+        const float dx = cmd->_destination.X() - p.tx, dz = cmd->_destination.Z() - p.tz;
+        if (dx * dx + dz * dz < 25.0f)
+            return true; // on his way there
+        // an order of his own back toward the flame while it is near: he runs again
+        if (NearestFlame(_hot, cmd->_destination.X(), cmd->_destination.Z(), kPanicCalmM, fx, fz))
+            return false;
+    }
+    return true;
+}
+
+void FireWorld::HeatStratCheck(AIUnit* unit)
+{
+    if (!GLandscape || _hot.Empty() || !HotGroundLive())
+        return;
+    const AIUnit::PlanningMode mode = unit->GetPlanningMode();
+    if (mode != AIUnit::LeaderPlanned && mode != AIUnit::VehiclePlanned)
+        return;
+    const IAIPathPlanner& pl = unit->GetPlanner();
+    if (pl.IsSearching() || pl.GetPlanSize() < 2)
+        return;
+    StratSeen& seen = _stratSeen[unit];
+    if (_clock - seen.at < kStratCheckSec)
+        return;
+    seen.at = _clock;
+    const float fieldM = GLandscape->GetLandGrid();
+    float extra = 0.0f, worst = 1.0f;
+    for (int i = std::max(pl.FindBestIndex(unit->Position()), 0); i < pl.GetPlanSize(); ++i)
+    {
+        Vector3 p;
+        pl.GetPlanPosition(i, p);
+        const float f = HotFieldCost(static_cast<int>(std::floor(p.X() / fieldM)),
+                                     static_cast<int>(std::floor(p.Z() / fieldM)), fieldM);
+        extra += f - 1.0f;
+        worst = std::max(worst, f);
+    }
+    const float was = seen.extra;
+    seen.extra = extra;
+    if (extra <= was + kStratReplanRise || worst < kStratReplanField)
+        return;
+    unit->SetWantedPosition(unit->GetWantedPosition(), mode, true);
+    _stratReplans++;
+    const Vector3 at = unit->Position();
+    LOG_INFO(Script,
+             "UDFIRE;event=heatreplan;id={};x={:.1f};z={:.1f};extra={:.1f};was={:.1f};worst={:.1f};clock={:.1f}",
+             (const char*)unit->GetDebugName(), at.X(), at.Z(), extra, was, worst, _clock);
+}
+
+void FireWorld::HeatFleeCost()
+{
+    if (_clock - _fleeCostAt < 10.0)
+        return;
+    _fleeCostAt = _clock;
+    LOG_INFO(Script,
+             "UDFIRE;event=fleecost;sumsteps={};samples={};raised={};capped={};summs={:.4f};summsmax={:.3f};walled={};"
+             "black={};stay={};house={};wall={};panicked={};broke={};replans={};reachno={};decides={};decidems={:.4f};"
+             "decidemsmax={:.3f};fieldbuilds={};fieldmsmax={:.3f};cookzones={};clock={:.1f}",
+             _sumSteps, _sumSamples, _sumRaised, _sumCapped, _sumSteps ? _sumMsSum / _sumSteps : 0.0, _sumMsMax,
+             _walledIn, _walledKind[1], _walledKind[2], _walledKind[3], _walledKind[4], _panicked, _broke,
+             _stratReplans, s_reachNo, _decides, _decides ? _decideMsSum / _decides : 0.0, _decideMsMax,
+             s_hotFieldBuilds, s_hotFieldMsMax, s_cookZones.size(), _clock);
+    _sumMsSum = _sumMsMax = _decideMsSum = _decideMsMax = 0.0;
+    _decides = 0;
+    s_hotFieldBuilds = 0;
+    s_hotFieldMsMax = 0.0;
+    _sumSteps = _sumSamples = _sumRaised = _sumCapped = 0;
+    s_reachNo = 0;
 }
 
 void FireWorld::HeatOverlayDraw()
@@ -15505,6 +16237,7 @@ void FireWorld::MpRebuildHot()
     }
     s_hotMask = &_hot;
     s_hotAt = Glob.time.toFloat();
+    ++s_hotGen;
 }
 
 // ---- events: what a machine applies that the server (or a vehicle's owner) decided ----
@@ -15760,16 +16493,150 @@ void NotifyBlastAt(Vector3Par pos, float kg, bool shaped, bool incendiary)
     // Only on (or just over) the ground.
     if (pos.Y() - GLandscape->SurfaceY(pos.X(), pos.Z()) > 2.0f)
         return;
-    const float m1 = w.MoistureRef().m1h;
+    // (ign) with the ignite switch: the burst's own cell, its dead fine fuel
+    // and the grass's curing (an incendiary: the consult's white phosphorus
+    // odds, a green field's floor kIncendiaryCuringFloor); off, the fixed
+    // moisture as before
+    const bool ign = IgniteSources();
+    const float m1 = ign ? w.FineM1hAt(pos.X(), pos.Z(), false) : w.MoistureRef().m1h;
     const float pig = std::pow(std::clamp((0.20f - m1) / 0.17f, 0.0f, 1.0f), 1.5f);
+    float chance = -1.0f;
+    if (ign)
+    {
+        const float cure =
+            CuringIgniteFactor(w.MoistureAt(pos.X(), pos.Z()).curing, incendiary ? kIncendiaryCuringFloor : 0.0f);
+        chance = (incendiary ? IncendiaryChance(m1) : BlastGrassChance(kg, shaped, false, pig)) * cure;
+    }
     ObjRand r(BlastSeed(pos.X(), pos.Z(), Glob.time.toFloat(), s_bldRunSeed, 0xb1a57001U));
-    const BlastIgnitions b = BlastIgnitionDraws(kg, shaped, incendiary, pig, r);
+    const BlastIgnitions b = BlastIgnitionDraws(kg, shaped, incendiary, pig, r, chance);
     LOG_INFO(Script,
              "UDFIRE;event=blastlit;kg={:.2f};shaped={};inc={};pig={:.2f};chance={:.3f};points={};x={:.1f};z={:.1f}",
-             kg, shaped ? 1 : 0, incendiary ? 1 : 0, pig, BlastGrassChance(kg, shaped, incendiary, pig), b.n, pos.X(),
-             pos.Z());
+             kg, shaped ? 1 : 0, incendiary ? 1 : 0, pig,
+             chance >= 0.0f ? chance : BlastGrassChance(kg, shaped, incendiary, pig), b.n, pos.X(), pos.Z());
     for (int i = 0; i < b.n; ++i)
         w.BlastLight(pos.X() + b.dx[i], pos.Z() + b.dz[i], b.delaySec[i]);
+}
+
+// ---- (ign, gap 1) Rounds that start fires (FireIgnite.hpp) ----
+namespace
+{
+RoundFire RoundFireOfAmmo(const AmmoType& a)
+{
+    return RoundFireOf(a._simulation == AmmoShotBullet, a.hit, a.indirectHit, a._tracerColorR.A8(), a._udTracer,
+                       a._udIncendiary);
+}
+// A round rests where it struck when that is the ground or a static thing
+// near it (a wall's foot, a trunk, a bush): kRoundRestAboveM over the ground
+// at most. A man or a vehicle keeps it.
+constexpr float kRoundRestAboveM = 1.5f;
+bool RoundRests(const Object* directHit, Vector3Par pos)
+{
+    if (directHit && (dyn_cast<const Person>(directHit) || dyn_cast<const Transport>(directHit)))
+        return false;
+    return pos.Y() - GLandscape->SurfaceY(pos.X(), pos.Z()) <= kRoundRestAboveM;
+}
+// The fuel at a point as a round sees it: its model, its receptive share
+// (FireIgnite.hpp PointReceptive), its dead fine fuel moisture and whether
+// it carries a fire there (FuelCarry).
+struct RoundCell
+{
+    int model = 0;
+    float receptive = 0.0f, m1h = 0.06f, curing = 1.0f, cover = 1.0f, carry = 1.0f;
+};
+RoundCell RoundCellAt(FireWorld& w, float x, float z, float curingFloor)
+{
+    RoundCell c;
+    if (w.RoundBare(x, z))
+        return c;
+    const Fuel f = w.FuelProbe(x, z);
+    c.model = f.model;
+    c.cover = w.Heat() ? f.cover : 1.0f;
+    c.curing = w.MoistureAt(x, z).curing;
+    c.m1h = w.FineM1hAt(x, z, false);
+    c.receptive = PointReceptive(c.model, c.cover, c.curing, curingFloor);
+    if (c.model > 0)
+    {
+        float wx = 0.0f, wz = 0.0f;
+        w.BaseWind(wx, wz);
+        const bool grass = PointFuelOf(c.model) == PointFuel::Grass;
+        const float mx = grass ? std::max(kGrassExtinction, Model(c.model).mxDead) : Model(c.model).mxDead;
+        const float limit =
+            grass ? std::max(GrassPersistenceLimit(std::sqrt(wx * wx + wz * wz)), mx) : mx + kLitterPersistenceMargin;
+        c.carry = FuelCarry(c.m1h, mx, limit);
+    }
+    return c;
+}
+} // namespace
+
+bool NotifyRound(const Shot* shot, const Object* directHit, Vector3Par pos, const AmmoType* type)
+{
+    if (!type || !IgniteSources() || !GLandscape)
+        return false;
+    const RoundFire f = RoundFireOfAmmo(*type);
+    // an incendiary burst (a shell, a bomb, a grenade marked udIncendiary):
+    // the blast's roll, as an incendiary
+    if (f.incendiary && f.burst && type->_simulation != AmmoShotIlluminating)
+    {
+        if (pos.Y() - GLandscape->SurfaceY(pos.X(), pos.Z()) <= 2.0f)
+            NotifyBlastAt(pos, BlastKg(type->indirectHit, type->indirectHitRange),
+                          BlastShaped(type->indirectHit, type->indirectHitRange), true);
+        return true;
+    }
+    if (type->_simulation == AmmoShotIlluminating)
+    {
+        // a flare that lands still burning (a server's copy of another
+        // machine's shot: its burn not known, nothing)
+        const IlluminatingShell* fl = shot ? dyn_cast<const IlluminatingShell>(shot) : nullptr;
+        const float left = fl ? fl->BurnLeftSec() : 0.0f;
+        if (left <= 0.0f || !RoundRests(directHit, pos))
+            return false;
+        FireWorld& w = FireWorld::Get();
+        if (w.WreckBlast())
+            return false;
+        const RoundCell c = RoundCellAt(w, pos.X(), pos.Z(), kFlareCuringFloor);
+        const float p = FlareChance(c.m1h, left, c.carry, c.receptive);
+        ObjRand r(BlastSeed(pos.X(), pos.Z(), Glob.time.toFloat(), s_bldRunSeed, 0xf1a3e001U));
+        const bool lit = r.U() < p;
+        LOG_INFO(Script,
+                 "UDFIRE;event=roundlit;kind=flare;lit={};p={:.3f};left={:.1f};m1h={:.3f};curing={:.2f};cover={:.2f};"
+                 "model={};carry={:.2f};x={:.1f};z={:.1f}",
+                 lit ? 1 : 0, p, left, c.m1h, c.curing, c.cover, c.model, c.carry, pos.X(), pos.Z());
+        if (lit)
+            w.RoundLight(pos.X(), pos.Z(), FlareDelaySec(r.U()));
+        return false;
+    }
+    // a bullet: one draw against its most settles nearly every round before
+    // anything is looked up (the bounded cost under sustained fire)
+    const float pMax = RoundChanceMax(f);
+    if (!(pMax > 0.0f))
+        return false;
+    ObjRand r(BlastSeed(pos.X(), pos.Z(), Glob.time.toFloat(), s_bldRunSeed, 0x7ace0001U));
+    const float u = r.U();
+    if (u >= pMax || !RoundRests(directHit, pos))
+        return false;
+    FireWorld& w = FireWorld::Get();
+    if (w.WreckBlast())
+        return false;
+    const ShotBullet* b = shot ? dyn_cast<const ShotBullet>(shot) : nullptr;
+    const float flight = b ? b->FlightSec() : -1.0f;
+    const RoundCell c = RoundCellAt(w, pos.X(), pos.Z(), 0.0f);
+    const float p = RoundChance(f, c.m1h, flight, c.receptive * c.carry);
+    const bool lit = u < p;
+    LOG_INFO(Script,
+             "UDFIRE;event=roundlit;kind={};lit={};p={:.4f};flight={:.2f};m1h={:.3f};curing={:.2f};cover={:.2f};"
+             "model={};carry={:.2f};x={:.1f};z={:.1f}",
+             f.tracerShare > 0.0f ? "tracer" : "api", lit ? 1 : 0, p, flight, c.m1h, c.curing, c.cover, c.model,
+             c.carry, pos.X(), pos.Z());
+    if (lit)
+        w.RoundLight(pos.X(), pos.Z(), RoundDelaySec(PointFuelOf(c.model), r.U()));
+    return false;
+}
+
+void NotifyShellLanded(Vector3Par pos, const AmmoType* type)
+{
+    if (!type || type->_udIncendiary <= 0.0f || !IgniteSources() || !GLandscape)
+        return;
+    NotifyBlastAt(pos, BlastKg(type->indirectHit, type->indirectHitRange), false, true);
 }
 
 void NotifyBuildingHeat(Vector3Par pos, float radiusM)
@@ -15825,6 +16692,14 @@ bool WreckFireballSpray(const Object* vehicle)
         return false;
     const WreckRead rd = ReadWreck(vehicle);
     return rd.ok && rd.cfg.cls != WreckClass::Tanker;
+}
+
+// (blast2, FireBlastDamage.hpp) one blast's draws on one target, from the
+// run's seed as a tank's roll's
+std::uint32_t BlastHurtSeed(Vector3Par blastWorld, Vector3Par targetWorld, std::uint32_t salt)
+{
+    return BlastSeed(blastWorld.X(), blastWorld.Z(), Glob.time.toFloat(), s_bldRunSeed,
+                     PointSeed(targetWorld.X(), targetWorld.Z()) ^ salt);
 }
 
 int RollBlastTank(const Object* vehicle, Vector3Par blastWorld, float kg, float distM, bool shaped, float& delaySec)
@@ -15886,12 +16761,51 @@ float HotGroundBlocked()
 
 bool HotPathBlocked(float ax, float az, float bx, float bz, float skipM)
 {
-    return HotGroundLive() && s_hotMask->SegmentBlocked(ax, az, bx, bz, skipM);
+    if (!HotGroundLive())
+        return false;
+    if (s_hotMask->SegmentBlocked(ax, az, bx, bz, skipM))
+        return true;
+    // (flee2) a leg that would walk into a cook-off's lethal ground
+    if (!s_cookZones.empty() && Flee2())
+        for (const CookZone& c : s_cookZones)
+            if (CookSegmentEnters(c, ax, az, bx, bz))
+                return true;
+    return false;
 }
 
 bool HotGroundNear(float x, float z, float r)
 {
     return HotGroundLive() && s_hotMask->AnyHot(x, z, r);
+}
+
+namespace
+{
+// (flee2) the strategic fields' means, built on the first ask after a mask
+std::vector<float> s_hotFields;
+int s_hotFx0 = 0, s_hotFz0 = 0, s_hotNfx = 0, s_hotNfz = 0;
+const HotMask* s_hotFieldsOf = nullptr;
+std::uint32_t s_hotFieldsGen = 0;
+float s_hotFieldsM = 0.0f;
+} // namespace
+
+float HotFieldCost(int fx, int fz, float fieldM)
+{
+    if (!HotGroundLive() || !Flee2())
+        return 1.0f;
+    if (s_hotFieldsOf != s_hotMask || s_hotFieldsGen != s_hotGen || s_hotFieldsM != fieldM)
+    {
+        const auto t0 = Clock::now();
+        HotFieldMeans(*s_hotMask, fieldM, s_hotFields, s_hotFx0, s_hotFz0, s_hotNfx, s_hotNfz);
+        s_hotFieldMsMax = std::max(s_hotFieldMsMax, MsSince(t0));
+        s_hotFieldBuilds++;
+        s_hotFieldsOf = s_hotMask;
+        s_hotFieldsGen = s_hotGen;
+        s_hotFieldsM = fieldM;
+    }
+    const int i = fx - s_hotFx0, j = fz - s_hotFz0;
+    if (i < 0 || j < 0 || i >= s_hotNfx || j >= s_hotNfz)
+        return 1.0f;
+    return s_hotFields[static_cast<std::size_t>(j) * static_cast<std::size_t>(s_hotNfx) + static_cast<std::size_t>(i)];
 }
 
 bool NotifyWreck(const Object* vehicle, float fireballRadiusM)

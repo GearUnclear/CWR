@@ -1,4 +1,5 @@
 #include <Poseidon/World/Simulation/FireBurn.hpp>
+#include <Poseidon/World/Simulation/FireBlastHurt.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -233,6 +234,15 @@ void HotMask::SetCell(float x, float z, HotClass c, std::uint8_t etaByte)
     _eta[static_cast<std::size_t>(i)] = etaByte;
 }
 
+void HotMask::Raise(float x, float z, HotClass c)
+{
+    int i = 0;
+    if (!Index(x, z, i))
+        return;
+    std::uint8_t& v = _cls[static_cast<std::size_t>(i)];
+    v = std::max(v, static_cast<std::uint8_t>(c));
+}
+
 std::uint8_t HotMask::EtaByteAt(float x, float z) const
 {
     int i = 0;
@@ -330,7 +340,7 @@ bool HotMask::AnyHot(float x, float z, float r) const
 }
 
 HotRefuge FindRefuge(const HotMask& m, float x, float z, float windX, float windZ, float maxM, float speedMps,
-                     const HotFlux& flux)
+                     const HotFlux& flux, const HotReach& reach)
 {
     HotRefuge best;
     const float wl = std::sqrt(windX * windX + windZ * windZ);
@@ -353,6 +363,13 @@ HotRefuge FindRefuge(const HotMask& m, float x, float z, float windX, float wind
         return flux(px, pz) < kRefugeFluxKwM2;
     };
     float bestScore = 1e30f;
+    // (flee2) each bearing's refuge, to try best first when reach is given
+    struct Cand
+    {
+        float score;
+        HotRefuge r;
+    };
+    std::vector<Cand> cands;
     for (int b = 0; b < 16; ++b)
     {
         const float a = static_cast<float>(b) * (2.0f * kPi / 16.0f);
@@ -376,7 +393,17 @@ HotRefuge FindRefuge(const HotMask& m, float x, float z, float windX, float wind
             const float along = dx * wdx + dz * wdz;
             const float score =
                 fd + 6.0f * static_cast<float>(danger) + (along > 0.0f ? kRefugeDownwindM : kRefugeUpwindM) * along;
-            if (score < bestScore)
+            if (reach)
+            {
+                Cand c{score, HotRefuge{}};
+                c.r.found = true;
+                c.r.x = x + dx * fd;
+                c.r.z = z + dz * fd;
+                c.r.distM = fd;
+                c.r.dangerCells = danger;
+                cands.push_back(c);
+            }
+            else if (score < bestScore)
             {
                 bestScore = score;
                 best.found = true;
@@ -388,7 +415,347 @@ HotRefuge FindRefuge(const HotMask& m, float x, float z, float windX, float wind
             break;
         }
     }
+    if (reach)
+    {
+        std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score < b.score; });
+        const std::size_t n = std::min<std::size_t>(cands.size(), static_cast<std::size_t>(kRefugeReachChecks));
+        for (std::size_t i = 0; i < n; ++i)
+            if (reach(cands[i].r.x, cands[i].r.z))
+                return cands[i].r;
+        return HotRefuge{};
+    }
     return best;
+}
+
+// ---- 3. (flee2) long routes, the walled in, long fronts, frightened people ----
+
+void HotFieldMeans(const HotMask& m, float fieldM, std::vector<float>& out, int& fx0, int& fz0, int& nfx, int& nfz)
+{
+    out.clear();
+    fx0 = fz0 = nfx = nfz = 0;
+    if (m.Empty() || fieldM <= 0.0f)
+        return;
+    const float x1 = m.X0() + static_cast<float>(m.Width()) * kHotCellM;
+    const float z1 = m.Z0() + static_cast<float>(m.Height()) * kHotCellM;
+    fx0 = static_cast<int>(std::floor(m.X0() / fieldM));
+    fz0 = static_cast<int>(std::floor(m.Z0() / fieldM));
+    nfx = static_cast<int>(std::floor((x1 - 1e-3f) / fieldM)) - fx0 + 1;
+    nfz = static_cast<int>(std::floor((z1 - 1e-3f) / fieldM)) - fz0 + 1;
+    // each field's extra cost summed over its cells, then over its full count
+    out.assign(static_cast<std::size_t>(nfx) * static_cast<std::size_t>(nfz), 0.0f);
+    for (int j = 0; j < m.Height(); ++j)
+    {
+        const float cz = m.Z0() + (static_cast<float>(j) + 0.5f) * kHotCellM;
+        const int fz = std::clamp(static_cast<int>(std::floor(cz / fieldM)) - fz0, 0, nfz - 1);
+        for (int i = 0; i < m.Width(); ++i)
+        {
+            const HotClass c = m.CellClass(i, j);
+            const std::uint8_t e = m.CellEta(i, j);
+            if (c == HotClass::Cool && e == 255)
+                continue;
+            const float cx = m.X0() + (static_cast<float>(i) + 0.5f) * kHotCellM;
+            const int fx = std::clamp(static_cast<int>(std::floor(cx / fieldM)) - fx0, 0, nfx - 1);
+            const float cost = c == HotClass::Flame ? kStratFlameCost : m.CostAt(cx, cz);
+            out[static_cast<std::size_t>(fz) * static_cast<std::size_t>(nfx) + static_cast<std::size_t>(fx)] +=
+                cost - 1.0f;
+        }
+    }
+    const float perField = std::max((fieldM / kHotCellM) * (fieldM / kHotCellM), 1.0f);
+    for (float& v : out)
+        v = 1.0f + v / perField;
+}
+
+HotClass ClassOfFlux(float qKwM2)
+{
+    return qKwM2 >= kHotDangerKwM2 ? HotClass::Danger : qKwM2 >= kHotCautionKwM2 ? HotClass::Caution : HotClass::Cool;
+}
+
+WalkDose WalkDoseOf(const BurnLedger& now, const float* q, int n, float stepSec, float stayKw, float staySec)
+{
+    BurnLedger b = now;
+    for (int k = 0; k < n; ++k)
+    {
+        // the gas round his head is the flame's while he is in it
+        const float gas = q[k] >= 0.5f * kWalkFlameKwM2 ? kFlameGasC : 20.0f;
+        StepBurnLedger(b, q[k], gas, stepSec);
+    }
+    for (float t = 0.0f; t < staySec - 1e-3f; t += 1.0f)
+        StepBurnLedger(b, stayKw, 20.0f, std::min(1.0f, staySec - t));
+    WalkDose d;
+    d.damage = b.damage - now.damage;
+    d.bareTdu = b.bare - now.bare;
+    return d;
+}
+
+float ClassFlux(HotClass c)
+{
+    switch (c)
+    {
+        case HotClass::Flame:
+            return kWalkFlameKwM2;
+        case HotClass::Danger:
+            return kWalkDangerKwM2;
+        case HotClass::Caution:
+            return kWalkCautionKwM2;
+        default:
+            return 1.0f;
+    }
+}
+
+namespace
+{
+// One stride's flux: the field's in flame and danger while looks are left,
+// else its class's.
+float StrideFlux(const HotMask& m, float px, float pz, const HotFlux& flux, int& looks)
+{
+    const HotClass c = m.ClassAt(px, pz);
+    if (flux && looks > 0 && c >= HotClass::Danger)
+    {
+        --looks;
+        return flux(px, pz);
+    }
+    return ClassFlux(c);
+}
+} // namespace
+
+int LegFlux(const HotMask& m, float ax, float az, float bx, float bz, const HotFlux& flux, int& looks, float* q,
+            int maxN, float& flameM)
+{
+    flameM = 0.0f;
+    const float dx = bx - ax, dz = bz - az;
+    const float len = std::sqrt(dx * dx + dz * dz);
+    const int n = std::min(maxN, std::max(1, static_cast<int>(std::ceil(len / 2.0f))));
+    for (int k = 0; k < n; ++k)
+    {
+        const float t = (static_cast<float>(k) + 0.5f) / static_cast<float>(n);
+        const float px = ax + dx * t, pz = az + dz * t;
+        if (m.ClassAt(px, pz) == HotClass::Flame)
+            flameM += len / static_cast<float>(n);
+        q[k] = StrideFlux(m, px, pz, flux, looks);
+    }
+    return n;
+}
+
+EscapeOption BestThroughBlack(const HotMask& m, float x, float z, const BurnLedger& now, float speedMps,
+                              const HotFlux& flux, const HotGround& ground, int fluxLooks, const HotReach& reach)
+{
+    EscapeOption best;
+    if (!ground || m.Empty())
+        return best;
+    constexpr int kMaxStrides = static_cast<int>((kBlackMaxM + kBlackInM) / 2.0f) + 2;
+    const float stepSec = 2.0f / std::max(speedMps, 0.5f);
+    // the bearings marched on the mask first, their flux looked at after, the
+    // ones crossing the least flame first (the field's looks are few)
+    struct Way
+    {
+        float dx, dz, endD, flameM;
+    };
+    std::vector<Way> ways;
+    for (int b = 0; b < 16; ++b)
+    {
+        const float a = static_cast<float>(b) * (2.0f * kPi / 16.0f);
+        const float dx = std::sin(a), dz = std::cos(a);
+        float flameM = 0.0f, edge = -1.0f;
+        for (float d = 2.0f; d <= kBlackMaxM; d += 2.0f)
+        {
+            const float px = x + dx * d, pz = z + dz * d;
+            if (m.ClassAt(px, pz) == HotClass::Flame)
+            {
+                flameM += 2.0f;
+                continue;
+            }
+            if (ground(px, pz) != GroundKind::Fuel)
+            {
+                edge = d;
+                break;
+            }
+        }
+        if (edge < 0.0f)
+            continue;
+        // on into it, as far as it stays black (or bare) and out of flame
+        float endD = edge;
+        for (float d = edge + 2.0f; d <= edge + kBlackInM; d += 2.0f)
+        {
+            const float px = x + dx * d, pz = z + dz * d;
+            if (m.ClassAt(px, pz) == HotClass::Flame || ground(px, pz) == GroundKind::Fuel)
+                break;
+            endD = d;
+        }
+        ways.push_back(Way{dx, dz, endD, flameM});
+    }
+    std::stable_sort(ways.begin(), ways.end(), [](const Way& a, const Way& b) { return a.flameM < b.flameM; });
+    int looks = fluxLooks;
+    float q[kMaxStrides];
+    std::vector<EscapeOption> opts;
+    for (const Way& w : ways)
+    {
+        int n = 0;
+        for (float d = 2.0f; d <= w.endD + 1e-3f && n < kMaxStrides; d += 2.0f)
+            q[n++] = StrideFlux(m, x + w.dx * d, z + w.dz * d, flux, looks);
+        const float ex = x + w.dx * w.endD, ez = z + w.dz * w.endD;
+        float stay = ClassFlux(m.ClassAt(ex, ez));
+        if (flux && looks > 0)
+        {
+            --looks;
+            stay = flux(ex, ez);
+        }
+        EscapeOption o;
+        o.kind = EscapeKind::Black;
+        o.x = ex;
+        o.z = ez;
+        o.distM = w.endD;
+        o.flameM = w.flameM;
+        o.dose = WalkDoseOf(now, q, n, stepSec, stay, kBlackStaySec);
+        opts.push_back(o);
+    }
+    // the least dose he can reach
+    for (int k = 0; k < kBlackReachChecks; ++k)
+    {
+        const int i = LeastDose(opts.data(), static_cast<int>(opts.size()));
+        if (i < 0)
+            break;
+        if (!reach || reach(opts[static_cast<std::size_t>(i)].x, opts[static_cast<std::size_t>(i)].z))
+            return opts[static_cast<std::size_t>(i)];
+        opts[static_cast<std::size_t>(i)].kind = EscapeKind::None;
+    }
+    return best;
+}
+
+int LeastDose(const EscapeOption* opts, int n)
+{
+    int best = -1;
+    for (int i = 0; i < n; ++i)
+    {
+        const EscapeOption& o = opts[i];
+        if (o.kind == EscapeKind::None)
+            continue;
+        if (best < 0)
+        {
+            best = i;
+            continue;
+        }
+        const EscapeOption& b = opts[best];
+        // damage first (a hundredth of the game's damage counts as a tie),
+        // then the bare skin's dose (5 TDU a tie), then the shorter way
+        const bool tieDamage = std::fabs(o.dose.damage - b.dose.damage) <= 0.01f;
+        const bool tieBare = std::fabs(o.dose.bareTdu - b.dose.bareTdu) <= 5.0f;
+        if (o.dose.damage < b.dose.damage - 0.01f || (tieDamage && o.dose.bareTdu < b.dose.bareTdu - 5.0f) ||
+            (tieDamage && tieBare && o.distM < b.distM))
+            best = i;
+    }
+    return best;
+}
+
+void PanicBearing(float x, float z, float fx, float fz, float windX, float windZ, float& dx, float& dz)
+{
+    float rx = x - fx, rz = z - fz;
+    const float rl = std::sqrt(rx * rx + rz * rz);
+    if (rl < 0.1f)
+    {
+        rx = 1.0f;
+        rz = 0.0f;
+    }
+    else
+    {
+        rx /= rl;
+        rz /= rl;
+    }
+    dx = rx;
+    dz = rz;
+    const float wl = std::sqrt(windX * windX + windZ * windZ);
+    if (wl <= 0.5f)
+        return;
+    const float wdx = windX / wl, wdz = windZ / wl;
+    if (rx * wdx + rz * wdz <= 0.5f)
+        return;
+    // the flank nearer him, and a little downwind
+    const float side = (rx * -wdz + rz * wdx) >= 0.0f ? 1.0f : -1.0f;
+    const float ax = -wdz * side + 0.35f * wdx, az = wdx * side + 0.35f * wdz;
+    const float l = std::sqrt(ax * ax + az * az);
+    dx = ax / l;
+    dz = az / l;
+}
+
+bool NearestFlame(const HotMask& m, float x, float z, float r, float& fx, float& fz)
+{
+    if (m.Empty())
+        return false;
+    const int i0 = std::max(0, static_cast<int>(std::floor((x - r - m.X0()) / kHotCellM)));
+    const int i1 = std::min(m.Width() - 1, static_cast<int>(std::floor((x + r - m.X0()) / kHotCellM)));
+    const int j0 = std::max(0, static_cast<int>(std::floor((z - r - m.Z0()) / kHotCellM)));
+    const int j1 = std::min(m.Height() - 1, static_cast<int>(std::floor((z + r - m.Z0()) / kHotCellM)));
+    float best = r * r;
+    bool found = false;
+    for (int j = j0; j <= j1; ++j)
+    {
+        const float cz = m.Z0() + (static_cast<float>(j) + 0.5f) * kHotCellM;
+        for (int i = i0; i <= i1; ++i)
+        {
+            if (m.CellClass(i, j) != HotClass::Flame)
+                continue;
+            const float cx = m.X0() + (static_cast<float>(i) + 0.5f) * kHotCellM;
+            const float d2 = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+            if (d2 <= best)
+            {
+                best = d2;
+                fx = cx;
+                fz = cz;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+// ---- 4. (flee2) a cook-off wreck's lethal ground ----
+
+float CookOffStrikeReachM(float kg, float fragK, float strikes)
+{
+    const auto at = [&](float d)
+    { return ManWoundStrikes(kg, d, ManStance::Standing, 1.0f, fragK, false, kCookOffRoundKg); };
+    float lo = 1.0f, hi = kManReachMaxM;
+    if (at(hi) >= strikes)
+        return hi;
+    if (at(lo) < strikes)
+        return lo;
+    for (int i = 0; i < 24; ++i)
+    {
+        const float m = 0.5f * (lo + hi);
+        (at(m) >= strikes ? lo : hi) = m;
+    }
+    return hi;
+}
+
+CookZone CookZoneOf(float x, float z, float maxKg, float fragK)
+{
+    CookZone c;
+    c.x = x;
+    c.z = z;
+    c.kg = maxKg;
+    c.dangerM = CookOffStrikeReachM(maxKg, fragK, kCookDangerStrikes);
+    c.cautionM = std::max(CookOffStrikeReachM(maxKg, fragK, kCookCautionStrikes), c.dangerM);
+    return c;
+}
+
+void StampCookZone(HotMask& m, const CookZone& c)
+{
+    m.StampDisc(c.x, c.z, c.cautionM, HotClass::Caution);
+    m.StampDisc(c.x, c.z, c.dangerM, HotClass::Danger);
+}
+
+bool InCookDanger(const CookZone& c, float x, float z)
+{
+    return (x - c.x) * (x - c.x) + (z - c.z) * (z - c.z) <= c.dangerM * c.dangerM;
+}
+
+bool CookSegmentEnters(const CookZone& c, float ax, float az, float bx, float bz)
+{
+    if (InCookDanger(c, ax, az))
+        return false; // he is in it: the way out is FindRefuge's
+    const float dx = bx - ax, dz = bz - az;
+    const float l2 = dx * dx + dz * dz;
+    const float t = l2 > 1e-6f ? std::clamp(((c.x - ax) * dx + (c.z - az) * dz) / l2, 0.0f, 1.0f) : 0.0f;
+    return InCookDanger(c, ax + dx * t, az + dz * t);
 }
 
 } // namespace Poseidon::firespread

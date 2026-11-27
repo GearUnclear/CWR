@@ -50,6 +50,7 @@
 #include <Poseidon/World/Simulation/FireBlast.hpp>
 #include <Poseidon/Foundation/Logging/Logging.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireBlastDamage.hpp>
 
 extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 
@@ -140,6 +141,17 @@ float EntityAI::LocalHit(Vector3Par pos, float val, float valRange)
         // time showed in is suitable for all vehicles
         valRange *= 0.25; // smaller area around direct hit
                           // val *= 2; // but stronger effect
+    }
+
+    // (fire lane, #229 gaps 8 and 9) a near blast on a man, armour or an aircraft
+    if (valRange > 0 && firespread::BlastRealism2() && !IsDammageDestroyed())
+    {
+        float coef = 1.0f;
+        if (BlastLocalHit2(hitShape, pos, val, valRange, coef))
+        {
+            Deanimate(_shape->FindHitpoints());
+            return coef;
+        }
     }
 
     // (fire lane, #229 blast realism) a near blast on a soft vehicle

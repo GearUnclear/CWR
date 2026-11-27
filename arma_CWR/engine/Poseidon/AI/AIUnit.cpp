@@ -359,6 +359,15 @@ static float AIUnitGetFieldCost(int x, int z, void* param)
             GeographyInfo geogr = GLandscape->GetGeography(x, z);
             float cost = veh->GetCost(geogr) * veh->GetFieldCost(geogr);
             cost *= LandGrid; // cost = time for distance == LandGrid
+            // (flee2) the fire's hot ground on the field (HotFieldCost)
+            if (firespread::HotGroundLive())
+            {
+                const float fire = firespread::HotFieldCost(x, z, LandGrid);
+                if (fire > 1.0f)
+                {
+                    cost *= fire;
+                }
+            }
 
             // exposure
             float exposure = veh->CalculateExposure(x, z); // dammage (in $) per time cost

@@ -1158,7 +1158,7 @@ void NetworkClient::OnMessage(int from, NetworkMessage* msg, NetworkMessageType 
             // (UD fire lane, physics step 15) a burst another machine's shot
             // made: the server's fire decides whether it lights the grass (the
             // shot's owner's own fire is a replica and lights nothing)
-            if (ammo && IsBotClient())
+            if (ammo && IsBotClient() && !firespread::NotifyRound(ask.shot, ask.directHit, ask.pos, ammo))
             {
                 firespread::NotifyExplosion(ask.pos, ammo->hit, ammo->indirectHit, ammo->indirectHitRange);
             }

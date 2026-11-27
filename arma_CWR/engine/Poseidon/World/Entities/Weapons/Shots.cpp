@@ -15,6 +15,7 @@
 #include <Poseidon/Graphics/Textures/TexturePreload.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
 #include <Poseidon/World/Scene/ObjLine.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <Poseidon/Foundation/Enums/EnumNames.hpp>
 
@@ -1453,10 +1454,12 @@ void SmokeShell::Simulate(float deltaT, SimulationImportance prec)
         }
     }
 
+    bool touched = false;
     if (position[1] < surfaceY)
     {
         position[1] = surfaceY;
         _speed = VZero;
+        touched = true;
     }
     if (deltaT > 0)
     {
@@ -1477,6 +1480,16 @@ void SmokeShell::Simulate(float deltaT, SimulationImportance prec)
         {
             position[1] = surfaceY;
             _speed = VZero;
+            touched = true;
+        }
+    }
+    // (UD fire lane) an incendiary's (CfgAmmo udIncendiary) first touch of the ground lights it
+    if (touched && !_fireLanded)
+    {
+        _fireLanded = true;
+        if (IsLocal())
+        {
+            firespread::NotifyShellLanded(position, Type());
         }
     }
 
@@ -1495,7 +1508,7 @@ DEFINE_CASTING(ShotBullet)
 
 ShotBullet::ShotBullet(EntityAI* parent, const AmmoType* type) : ShotShell(parent, type)
 {
-    _timeToLive = 3;
+    _timeToLive = kLifeSec;
     _shape = GScene->Preloaded(BulletLine);
 
     _beg = VZero;

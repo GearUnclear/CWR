@@ -26,6 +26,9 @@
 namespace Poseidon
 {
 class IAnimator;
+class Object;
+class Shot;
+class AmmoType;
 }
 
 namespace Poseidon::firespread
@@ -71,6 +74,19 @@ float HotGroundCost(float x, float z);
 float HotGroundBlocked();
 bool HotPathBlocked(float ax, float az, float bx, float bz, float skipM);
 bool HotGroundNear(float x, float z, float r);
+// (flee2) POSEIDON_XP_FIRESPREAD_FLEE2, default on, "0" off (merge 36's
+// people exactly); false with the fire lane off, and read only under the heat
+// physics. On: the strategic planner's fields cost the fire (HotFieldCost) and
+// a long route ahead that turns hot is planned again; the hot ground's
+// danger round the men near a fire comes from the heat field's summed flux;
+// a man walled in takes the least-dose way (into the black, staying on it, a
+// stone house, behind a stone wall); civilians panic and soldiers caught in
+// the open break (FireBurn.hpp section 3).
+bool Flee2();
+// (flee2) The strategic planner's fire cost factor of land field (fx, fz)
+// (fieldM a side): 1 cool or with flee2 off; the mean of its cells' cost,
+// flame dear (FireBurn.hpp HotFieldMeans).
+float HotFieldCost(int fx, int fz, float fieldM);
 
 // (ex, #229 section 2) The blast realism: on with the fire lane, off with
 // POSEIDON_XP_FIRESPREAD_BLAST=0 (read once; a sub-switch so a review can
@@ -112,6 +128,27 @@ void NotifyExplosion(Vector3Par pos, float hit, float indirectHit, float indirec
 // BlastIgnitionDraws, its draws from the place, the time and the run's seed);
 // an incendiary nearly always. Nothing while the fire lane is off.
 void NotifyBlastAt(Vector3Par pos, float kg, bool shaped, bool incendiary = false);
+// (ign, gap 1) The point ignitions from rounds (FireIgnite.hpp):
+// POSEIDON_XP_FIRESPREAD_IGNITE, default on, "0" off; false with the fire
+// lane off. On: a tracer that comes to rest in fine fuel while its trace
+// burns, an incendiary bullet, an illumination flare that lands burning and
+// a smoke shell marked incendiary light the ground by the cell's dead fine
+// fuel moisture, its cover and the grass's curing (CfgAmmo udTracer and
+// udIncendiary may say what a round is); an incendiary burst rolls as
+// NotifyBlastAt's incendiary; and NotifyBlastAt reads the burst's own cell
+// (its moisture and curing) instead of the fixed moisture. Off: none of it.
+bool IgniteSources();
+// (ign) A round at rest (Landscape::ExplosionDammage, every impact on the
+// machine that owns the shot; a server's for another machine's): shot (may
+// be null) says how long it flew or how long a flare burns on, directHit
+// what it struck (a man or a vehicle keeps it). True when it took the
+// round's burst roll itself (an incendiary burst): the caller then skips
+// NotifyExplosion. False and nothing done while IgniteSources is off.
+bool NotifyRound(const Shot* shot, const Object* directHit, Vector3Par pos, const AmmoType* type);
+// (ign) A smoke shell's first touch of the ground (SmokeShell::Simulate):
+// one marked incendiary (CfgAmmo udIncendiary 1, a napalm gel bomblet)
+// lights there as an incendiary burst. Nothing while IgniteSources is off.
+void NotifyShellLanded(Vector3Par pos, const AmmoType* type);
 // (ex) A near blast's roll on a soft vehicle's fuel tank (FireBlast.hpp
 // RollTank: the tank by the vehicle's class, its draws from the blast's place,
 // the time and the run's seed): the outcome (0 missed, 1 holed, 2 catches

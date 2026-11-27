@@ -145,7 +145,11 @@ class ShotBullet: public ShotShell
 	Vector3 _beg,_end; // world space line
 
 	public:
+	// A bullet's life from the muzzle (s; the stock's, whatever the config says)
+	static constexpr float kLifeSec = 3.0f;
 	ShotBullet( EntityAI *parent, const AmmoType *type );
+	// (UD fire lane) the seconds since it left the muzzle (a tracer's trace burns out)
+	float FlightSec() const {return kLifeSec - _timeToLive;}
 
 	float GetMass() const override {return 0.05;}
 	float GetInvMass() const override {return 1.0/0.05;}
@@ -251,6 +255,8 @@ public:
 	void Simulate( float deltaT, SimulationImportance prec ) override;
 
 	void SetLight( ColorVal color );
+	// (UD fire lane) the seconds it burns on (0 not yet lit or burnt out)
+	float BurnLeftSec() const {return _light && _timeToLive > 0 ? _timeToLive : 0.0f;}
 
 	NetworkMessageType GetNMType(NetworkMessageClass cls) const override;
 
@@ -269,6 +275,7 @@ class SmokeShell: public ShotShell
 
 protected:
 	SmokeSource _smoke;
+	bool _fireLanded = false; // (UD fire lane) its first touch of the ground told (firespread::NotifyShellLanded)
 
 public:
 	SmokeShell( EntityAI *parent, const AmmoType *type );
