@@ -1,0 +1,6 @@
+afdb4d60c9ed2646f4b75a1d3b65d116e2264cf2
+Merge branch 'main' into graphics-remaster
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-p0-6
+archived: 2026-11-30
+files in lane.patch: 17; untracked copied: 9/9

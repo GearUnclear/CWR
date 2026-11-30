@@ -1,0 +1,6 @@
+1b007a91e8363568660143a2e716a149d0443af0
+graphics: sun glare as a Graphics option (off by default)
+contained in: origin/fire-spread origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-surf-c
+archived: 2026-11-30
+files in lane.patch: 2; untracked copied: 146/146

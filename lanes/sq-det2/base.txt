@@ -1,0 +1,6 @@
+02b67fb1f06f5aa1c7f1b0dce44604cf45b4aab8
+docs: perf tooling batch 1, the corrected #216 picture, GL debug context
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-det2
+archived: 2026-11-30
+files in lane.patch: 14; untracked copied: 0/0

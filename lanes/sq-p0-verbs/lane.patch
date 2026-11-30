@@ -1,0 +1,2823 @@
+diff --git a/arma_CWR/cmake/GenerateBuildInfo.cmake b/arma_CWR/cmake/GenerateBuildInfo.cmake
+index cfaa2119..6598f519 100644
+--- a/arma_CWR/cmake/GenerateBuildInfo.cmake
++++ b/arma_CWR/cmake/GenerateBuildInfo.cmake
+@@ -69,3 +69,77 @@ if(NOT CONTENT STREQUAL OLD_CONTENT)
+     file(MAKE_DIRECTORY "${OUTPUT_DIR}")
+     file(WRITE "${OUTPUT_FILE}" "${CONTENT}")
+ endif()
++
++# Build provenance (build_id, triBuildId): which source the binary was built
++# from, uncommitted work included, so two builds of one commit with different
++# local changes never report the same id. It has its own header so that a
++# source edit recompiles one small file (Core/BuildProvenance.cpp), not every
++# file that reads BuildInfo.hpp. The target runs on every build.
++#   build id = git describe --always --dirty --abbrev=8, then
++#              "+<first 12 hex of a SHA-256>" when engine/ or apps/ differ
++#              from HEAD: the hash covers `git diff HEAD --binary -- engine
++#              apps` plus the path and SHA-256 of every untracked, not ignored
++#              file there.
++if(DEFINED OUTPUT_ID_FILE)
++    execute_process(
++        COMMAND git -c safe.directory=${SOURCE_DIR} describe --always --dirty --abbrev=8
++        WORKING_DIRECTORY ${SOURCE_DIR}
++        OUTPUT_VARIABLE GIT_DESCRIBE
++        OUTPUT_STRIP_TRAILING_WHITESPACE
++        ERROR_QUIET
++    )
++    if(NOT GIT_DESCRIBE)
++        set(GIT_DESCRIBE "unknown")
++    endif()
++    execute_process(
++        COMMAND git -c safe.directory=${SOURCE_DIR} -c core.quotepath=off diff HEAD --binary -- engine apps
++        WORKING_DIRECTORY ${SOURCE_DIR}
++        OUTPUT_VARIABLE TREE_DIFF
++        ERROR_QUIET
++    )
++    execute_process(
++        COMMAND git -c safe.directory=${SOURCE_DIR} -c core.quotepath=off ls-files --others --exclude-standard -- engine apps
++        WORKING_DIRECTORY ${SOURCE_DIR}
++        OUTPUT_VARIABLE UNTRACKED
++        OUTPUT_STRIP_TRAILING_WHITESPACE
++        ERROR_QUIET
++    )
++    set(TREE_STATE "${TREE_DIFF}")
++    if(NOT UNTRACKED STREQUAL "")
++        string(REPLACE "\n" ";" UNTRACKED_LIST "${UNTRACKED}")
++        foreach(f IN LISTS UNTRACKED_LIST)
++            if(EXISTS "${SOURCE_DIR}/${f}" AND NOT IS_DIRECTORY "${SOURCE_DIR}/${f}")
++                file(SHA256 "${SOURCE_DIR}/${f}" FILE_HASH)
++                string(APPEND TREE_STATE "untracked ${f} ${FILE_HASH}\n")
++            endif()
++        endforeach()
++    endif()
++    if(TREE_STATE STREQUAL "")
++        set(BUILD_ID "${GIT_DESCRIBE}")
++    else()
++        string(SHA256 TREE_HASH "${TREE_STATE}")
++        string(SUBSTRING "${TREE_HASH}" 0 12 TREE_HASH)
++        set(BUILD_ID "${GIT_DESCRIBE}+${TREE_HASH}")
++    endif()
++    message(STATUS "OFPR build: build_id=${BUILD_ID}")
++
++    set(ID_CONTENT [=[
++#pragma once
++
++namespace Poseidon::BuildInfo
++{
++inline constexpr char BuildId[] = "@BUILD_ID@";
++} // namespace Poseidon::BuildInfo
++]=])
++    string(CONFIGURE "${ID_CONTENT}" ID_CONTENT @ONLY)
++    if(EXISTS "${OUTPUT_ID_FILE}")
++        file(READ "${OUTPUT_ID_FILE}" OLD_ID_CONTENT)
++    else()
++        set(OLD_ID_CONTENT "")
++    endif()
++    if(NOT ID_CONTENT STREQUAL OLD_ID_CONTENT)
++        get_filename_component(OUTPUT_ID_DIR "${OUTPUT_ID_FILE}" DIRECTORY)
++        file(MAKE_DIRECTORY "${OUTPUT_ID_DIR}")
++        file(WRITE "${OUTPUT_ID_FILE}" "${ID_CONTENT}")
++    endif()
++endif()
+diff --git a/arma_CWR/engine/Poseidon/CMakeLists.txt b/arma_CWR/engine/Poseidon/CMakeLists.txt
+index 733dc6a8..4a351786 100644
+--- a/arma_CWR/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/engine/Poseidon/CMakeLists.txt
+@@ -38,6 +38,8 @@ file(GLOB_RECURSE POSEIDON_ALL_SOURCES CONFIGURE_DEPENDS
+ 
+ set(ALL_SOURCES ${POSEIDON_ALL_SOURCES})
+ set(POSEIDON_BUILD_INFO_HEADER "${CMAKE_BINARY_DIR}/generated/Poseidon/Core/BuildInfo.hpp")
++# Build provenance (BuildId), regenerated on every build: Core/BuildProvenance.cpp alone reads it.
++set(POSEIDON_BUILD_ID_HEADER "${CMAKE_BINARY_DIR}/generated/Poseidon/Core/BuildId.hpp")
+ 
+ # ============================================================
+ # Platform Exclusions (apply to ALL sources before split)
+@@ -152,13 +154,17 @@ add_custom_target(PoseidonBuildInfo
+     COMMAND ${CMAKE_COMMAND}
+         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+         -DOUTPUT_FILE=${POSEIDON_BUILD_INFO_HEADER}
++        -DOUTPUT_ID_FILE=${POSEIDON_BUILD_ID_HEADER}
+         -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
+         -P ${CMAKE_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake
+     DEPENDS ${CMAKE_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake
+-    BYPRODUCTS "${POSEIDON_BUILD_INFO_HEADER}"
++    BYPRODUCTS "${POSEIDON_BUILD_INFO_HEADER}" "${POSEIDON_BUILD_ID_HEADER}"
+     VERBATIM
+ )
+ add_dependencies(Poseidon PoseidonBuildInfo)
++set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/Core/BuildProvenance.cpp" PROPERTIES
++    OBJECT_DEPENDS "${POSEIDON_BUILD_ID_HEADER}"
++)
+ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/Core/Version.cpp" PROPERTIES
+     OBJECT_DEPENDS "${POSEIDON_BUILD_INFO_HEADER}"
+ )
+diff --git a/arma_CWR/engine/Poseidon/Core/BuildProvenance.cpp b/arma_CWR/engine/Poseidon/Core/BuildProvenance.cpp
+new file mode 100644
+index 00000000..83face09
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Core/BuildProvenance.cpp
+@@ -0,0 +1,13 @@
++#include <Poseidon/Core/BuildProvenance.hpp>
++
++#include <Poseidon/Core/BuildId.hpp>
++
++namespace Poseidon::BuildProvenance
++{
++
++const char* BuildId()
++{
++    return BuildInfo::BuildId;
++}
++
++} // namespace Poseidon::BuildProvenance
+diff --git a/arma_CWR/engine/Poseidon/Core/BuildProvenance.hpp b/arma_CWR/engine/Poseidon/Core/BuildProvenance.hpp
+new file mode 100644
+index 00000000..217821e4
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Core/BuildProvenance.hpp
+@@ -0,0 +1,14 @@
++#pragma once
++
++namespace Poseidon::BuildProvenance
++{
++
++// Which source this binary was built from, for perf runs and captures
++// (build_id=, triBuildId): `git describe --always --dirty --abbrev=8` of the
++// tree at build time, then "+<12 hex>" when engine/ or apps/ held uncommitted
++// changes or untracked files, a hash of exactly those (cmake/
++// GenerateBuildInfo.cmake). Two builds of one commit with different local
++// changes therefore report different ids; a clean build reports the commit.
++const char* BuildId();
++
++} // namespace Poseidon::BuildProvenance
+diff --git a/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.cpp b/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.cpp
+index 8eaca11a..10b3903d 100644
+--- a/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.cpp
++++ b/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.cpp
+@@ -1,10 +1,64 @@
+ #include <Poseidon/Dev/Diag/FrameProfiler.hpp>
+ 
++#include <cstdio>
++
+ namespace Poseidon
+ {
+ namespace Dev
+ {
+ 
++namespace
++{
++int Clamp(int n, int count)
++{
++    return n <= 0 || n > count ? count : n;
++}
++} // namespace
++
++std::string FrameProfiler::RingLog(int n) const
++{
++    n = Clamp(n, _count);
++    std::string s;
++    s.reserve(static_cast<size_t>(n) * 36);
++    char b[96];
++    for (int i = n - 1; i >= 0; --i)
++    {
++        const FrameRecord& r = Frame(i);
++        std::snprintf(b, sizeof(b), "%.2f,%.2f,%.2f,%.2f,%.2f;", r.totalMs, r.ms[PhaseDrawObjects], r.ms[PhaseSwap],
++                      r.ms[PhaseDrawLandObjects], r.ms[PhaseDrawLandscape]);
++        s += b;
++    }
++    return s;
++}
++
++std::string FrameProfiler::RingCsv(int n) const
++{
++    n = Clamp(n, _count);
++    std::string s = "i,total";
++    for (int p = 0; p < PhaseCount; ++p)
++    {
++        s += ',';
++        s += PhaseName(p);
++    }
++    s += ",draws\n";
++    s.reserve(s.size() + static_cast<size_t>(n) * (12 + PhaseCount * 7));
++    char b[32];
++    for (int i = n - 1; i >= 0; --i)
++    {
++        const FrameRecord& r = Frame(i);
++        std::snprintf(b, sizeof(b), "%d,%.2f", n - 1 - i, r.totalMs);
++        s += b;
++        for (int p = 0; p < PhaseCount; ++p)
++        {
++            std::snprintf(b, sizeof(b), ",%.2f", r.ms[p]);
++            s += b;
++        }
++        std::snprintf(b, sizeof(b), ",%d\n", r.drawCalls);
++        s += b;
++    }
++    return s;
++}
++
+ FrameProfiler& GFrameProfiler()
+ {
+     static FrameProfiler instance;
+diff --git a/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.hpp b/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.hpp
+index 43704220..06a2219c 100644
+--- a/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.hpp
++++ b/arma_CWR/engine/Poseidon/Dev/Diag/FrameProfiler.hpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
++#include <string>
+ 
+ namespace Poseidon
+ {
+@@ -132,6 +133,15 @@ class FrameProfiler
+         _count = 0;
+     }
+ 
++    // The last n frames of the ring, oldest first (n <= 0 or more than the
++    // ring holds: every frame it holds), for triPerfRing.
++    // RingLog: "total,drw:obj,swap,land:obj,drw:land;" per frame, the round-1
++    // triPerfRing log format the measurement parsers read.
++    // RingCsv: a header line "i,total,<every phase name>,draws", then one line
++    // per frame (i = 0 for the oldest), times in ms with two decimals.
++    std::string RingLog(int n) const;
++    std::string RingCsv(int n) const;
++
+   private:
+     using Clock = std::chrono::steady_clock;
+     using TimePoint = Clock::time_point;
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+index 598ac042..64502f77 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+@@ -187,6 +187,19 @@ GameValue TriSetVsync(const GameState*, GameValuePar);
+ GameValue TriTextInputActive(const GameState*);
+ GameValue TriPerfDumpShapes(const GameState*, GameValuePar);
+ GameValue TriPerfReset(const GameState*, GameValuePar);
++GameValue TriPerfRing(const GameState*, GameValuePar);
++GameValue TriGpuRing(const GameState*, GameValuePar);
++GameValue TriBuildId(const GameState*);
++GameValue TriSetFpsCap(const GameState*, GameValuePar);
++GameValue TriResizeWindow(const GameState*, GameValuePar);
++GameValue TriSetWindowMode(const GameState*, GameValuePar);
++GameValue TriMinimize(const GameState*);
++GameValue TriRestore(const GameState*);
++GameValue TriGraphicsReset(const GameState*, GameValuePar);
++GameValue TriRetryMission(const GameState*);
++GameValue TriCpuStats(const GameState*, GameValuePar);
++GameValue TriSimStats(const GameState*);
++GameValue TriPipeStats(const GameState*, GameValuePar);
+ GameValue TriPinObjectDetail(const GameState*, GameValuePar);
+ GameValue TriSceneStats(const GameState*);
+ GameValue TriSettleScene(const GameState*, GameValuePar);
+@@ -3273,6 +3286,19 @@ INIT_MODULE(GameStateExtTest, 3)
+     GGameState.NewFunction(GameFunction(GameString, "triSetVsync", TriSetVsync, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfDumpShapes", TriPerfDumpShapes, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfReset", TriPerfReset, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPerfRing", TriPerfRing, GameScalar | GameArray));
++    GGameState.NewFunction(GameFunction(GameString, "triGpuRing", TriGpuRing, GameScalar | GameArray));
++    GGameState.NewNularOp(GameNular(GameString, "triBuildId", TriBuildId));
++    GGameState.NewFunction(GameFunction(GameString, "triSetFpsCap", TriSetFpsCap, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triResizeWindow", TriResizeWindow, GameArray));
++    GGameState.NewFunction(GameFunction(GameString, "triSetWindowMode", TriSetWindowMode, GameString));
++    GGameState.NewNularOp(GameNular(GameString, "triMinimize", TriMinimize));
++    GGameState.NewNularOp(GameNular(GameString, "triRestore", TriRestore));
++    GGameState.NewFunction(GameFunction(GameString, "triGraphicsReset", TriGraphicsReset, GameString));
++    GGameState.NewNularOp(GameNular(GameString, "triRetryMission", TriRetryMission));
++    GGameState.NewFunction(GameFunction(GameString, "triCpuStats", TriCpuStats, GameBool));
++    GGameState.NewNularOp(GameNular(GameString, "triSimStats", TriSimStats));
++    GGameState.NewFunction(GameFunction(GameString, "triPipeStats", TriPipeStats, GameBool));
+     GGameState.NewFunction(GameFunction(GameString, "triPinObjectDetail", TriPinObjectDetail, GameScalar));
+     GGameState.NewNularOp(GameNular(GameString, "triSceneStats", TriSceneStats));
+     GGameState.NewFunction(GameFunction(GameString, "triSettleScene", TriSettleScene, GameArray));
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestHitch.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestHitch.cpp
+new file mode 100644
+index 00000000..8475a7fe
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestHitch.cpp
+@@ -0,0 +1,216 @@
++#include <Evaluator/express.hpp>
++#include <Poseidon/AI/AICenter.hpp>
++#include <Poseidon/Core/resincl.hpp>
++#include <Poseidon/Foundation/Logging/Logging.hpp>
++#include <Poseidon/Graphics/Core/Engine.hpp>
++#include <Poseidon/Graphics/Shared/WindowMode.hpp>
++#include <Poseidon/UI/Map/UIMap.hpp>
++#include <SDL3/SDL_video.h>
++
++#include <chrono>
++#include <cstdio>
++#include <cstring>
++#include <string>
++
++using namespace Poseidon;
++
++// Window and lifecycle verbs for the hitch scenarios (PERF-PLAN 3.5: resize,
++// window mode, minimise and restore, a device reset, a mission retry). Each
++// one drives the path the player's action takes and logs how long the call
++// itself took ("[tri] <verb> ... ms=<n>"); the frames after it carry the rest
++// of the hitch, which the frame rings (triPerfRing, triGpuRing) record. GLOBAL
++// scope like the rest of the tri verb surface (registered, with forward decls,
++// in GameStateExtTestAudio.cpp). With none of them called, play is unchanged.
++
++namespace
++{
++using HitchClock = std::chrono::steady_clock;
++
++double MsSince(HitchClock::time_point t0)
++{
++    return std::chrono::duration<double, std::milli>(HitchClock::now() - t0).count();
++}
++
++// The game's window: the first SDL window (the game opens one), or null
++// without a video subsystem (the dummy renderer, unit tests). Not the keyboard
++// focus: tri's hidden-desktop runs never have it.
++SDL_Window* GameWindow()
++{
++    int count = 0;
++    SDL_Window** windows = SDL_GetWindows(&count);
++    SDL_Window* w = windows && count > 0 ? windows[0] : nullptr;
++    SDL_free(windows);
++    return w;
++}
++
++std::string ArgString(GameValuePar arg)
++{
++    if (arg.GetType() != GameString)
++        return {};
++    GameStringType s = static_cast<GameStringType>(arg);
++    return (const char*)s ? (const char*)s : "";
++}
++
++std::string Ok(const char* what, double ms)
++{
++    char buf[96];
++    std::snprintf(buf, sizeof(buf), "OK:%s:%.1f", what, ms);
++    return buf;
++}
++} // namespace
++
++/// Window mode words of triSetWindowMode: "fullscreen", "borderless",
++/// "windowed". False for any other word.
++bool TriParseWindowMode(const std::string& word, WindowMode& mode)
++{
++    if (word == "fullscreen")
++        mode = WindowMode::Fullscreen;
++    else if (word == "borderless")
++        mode = WindowMode::Borderless;
++    else if (word == "windowed")
++        mode = WindowMode::Windowed;
++    else
++        return false;
++    return true;
++}
++
++/// triResizeWindow [w, h]: resize the game window as a drag of its border
++/// does, through Engine::SwitchRes at the current pixel size (windowed: the
++/// window and the frame target follow; fullscreen: the display mode nearest to
++/// w x h). w and h are 64..16384. Returns "OK:<W>x<H>:<ms>" with the engine's
++/// size after the call (a window manager may grant another size) and the time
++/// the call took, or "FAIL:<why>".
++GameValue TriResizeWindow(const GameState* /*state*/, GameValuePar arg)
++{
++    if (!GEngine)
++        return GameValue("FAIL:no engine");
++    if (arg.GetType() != GameArray)
++        return GameValue("FAIL:expected [w, h]");
++    const GameArrayType& a = arg;
++    if (a.Size() != 2 || a[0].GetType() != GameScalar || a[1].GetType() != GameScalar)
++        return GameValue("FAIL:expected [w, h]");
++    const int w = toInt(static_cast<float>(static_cast<GameScalarType>(a[0])));
++    const int h = toInt(static_cast<float>(static_cast<GameScalarType>(a[1])));
++    if (w < 64 || h < 64 || w > 16384 || h > 16384)
++        return GameValue("FAIL:size out of range");
++    const HitchClock::time_point t0 = HitchClock::now();
++    const bool ok = GEngine->SwitchRes(w, h, GEngine->PixelSize());
++    const double ms = MsSince(t0);
++    char size[48];
++    std::snprintf(size, sizeof(size), "%dx%d", GEngine->Width(), GEngine->Height());
++    LOG_INFO(Core, "[tri] triResizeWindow {}x{} -> {} ok={} ms={:.1f}", w, h, size, ok ? 1 : 0, ms);
++    if (!ok)
++        return GameValue("FAIL:SwitchRes refused");
++    return GameValue(Ok(size, ms).c_str());
++}
++
++/// triSetWindowMode "<fullscreen|borderless|windowed>": switch the window mode
++/// as the Display screen does (Engine::SetWindowMode). The switch completes
++/// asynchronously (SDL confirms it with events a few frames later); read it
++/// back with triGetWindowMode. Returns "OK:<mode>:<ms>" (the call's own time)
++/// or "FAIL:<why>".
++GameValue TriSetWindowMode(const GameState* /*state*/, GameValuePar arg)
++{
++    if (!GEngine)
++        return GameValue("FAIL:no engine");
++    const std::string word = ArgString(arg);
++    WindowMode mode = WindowMode::Windowed;
++    if (!TriParseWindowMode(word, mode))
++        return GameValue("FAIL:expected fullscreen, borderless or windowed");
++    const HitchClock::time_point t0 = HitchClock::now();
++    const bool ok = GEngine->SetWindowMode(mode);
++    const double ms = MsSince(t0);
++    LOG_INFO(Core, "[tri] triSetWindowMode {} ok={} ms={:.1f}", word, ok ? 1 : 0, ms);
++    if (!ok)
++        return GameValue("FAIL:SetWindowMode refused");
++    return GameValue(Ok(word.c_str(), ms).c_str());
++}
++
++/// triMinimize: minimise the game window (SDL_MinimizeWindow), as the taskbar
++/// button does; the engine sees the same window events. Returns "OK:<ms>" or
++/// "FAIL:no window".
++GameValue TriMinimize(const GameState* /*state*/)
++{
++    SDL_Window* w = GameWindow();
++    if (!w)
++        return GameValue("FAIL:no window");
++    const HitchClock::time_point t0 = HitchClock::now();
++    const bool ok = SDL_MinimizeWindow(w);
++    const double ms = MsSince(t0);
++    LOG_INFO(Core, "[tri] triMinimize ok={} ms={:.1f}", ok ? 1 : 0, ms);
++    if (!ok)
++        return GameValue("FAIL:SDL_MinimizeWindow");
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%.1f", ms);
++    return GameValue(buf);
++}
++
++/// triRestore: restore the minimised game window (SDL_RestoreWindow). Returns
++/// "OK:<ms>" or "FAIL:no window".
++GameValue TriRestore(const GameState* /*state*/)
++{
++    SDL_Window* w = GameWindow();
++    if (!w)
++        return GameValue("FAIL:no window");
++    const HitchClock::time_point t0 = HitchClock::now();
++    const bool ok = SDL_RestoreWindow(w);
++    const double ms = MsSince(t0);
++    LOG_INFO(Core, "[tri] triRestore ok={} ms={:.1f}", ok ? 1 : 0, ms);
++    if (!ok)
++        return GameValue("FAIL:SDL_RestoreWindow");
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%.1f", ms);
++    return GameValue(buf);
++}
++
++/// triGraphicsReset "<hard|content>": a device reset. "hard" (or "") rebuilds
++/// every device resource with the window and context kept (Engine::ResetHard,
++/// the development harness's reset); "content" drops what is tied to game
++/// content, the textures above all, which reload on demand over the next
++/// frames (Engine::ResetForRemount, the mod re-mount's reset). Logs "[tri]
++/// triGraphicsReset <mode> ok=<0|1> ms=<n>" and returns "OK:<mode>:<ms>" or
++/// "FAIL:<why>".
++GameValue TriGraphicsReset(const GameState* /*state*/, GameValuePar arg)
++{
++    if (!GEngine)
++        return GameValue("FAIL:no engine");
++    std::string mode = ArgString(arg);
++    if (mode.empty())
++        mode = "hard";
++    if (mode != "hard" && mode != "content")
++        return GameValue("FAIL:expected hard or content");
++    const HitchClock::time_point t0 = HitchClock::now();
++    bool ok = true;
++    if (mode == "hard")
++        ok = GEngine->ResetHard();
++    else
++        GEngine->ResetForRemount();
++    const double ms = MsSince(t0);
++    LOG_INFO(Core, "[tri] triGraphicsReset {} ok={} ms={:.1f}", mode, ok ? 1 : 0, ms);
++    if (!ok)
++        return GameValue("FAIL:reset failed");
++    return GameValue(Ok(mode.c_str(), ms).c_str());
++}
++
++/// triRetryMission: retry the running mission as the pause menu's Retry does
++/// (DisplayMission::OnChildDestroyed with IDD_INTERRUPT / IDC_INT_RETRY, which
++/// runs RetryMission: the autosave when there is one, else a fresh start of
++/// the mission). Only from the mission display itself, with no menu or dialog
++/// open over it, and only while the mission has a retry left (a retry with
++/// none left aborts the mission). Returns "OK:<ms>" (the reload's time) or
++/// "FAIL:<why>".
++GameValue TriRetryMission(const GameState* /*state*/)
++{
++    Display* disp = CurrentDisplay();
++    if (!disp || disp->IDD() != IDD_MISSION)
++        return GameValue("FAIL:not on the mission display (a menu is open, or no mission)");
++    if (GStats._mission._lives == 0)
++        return GameValue("FAIL:no retry left");
++    const HitchClock::time_point t0 = HitchClock::now();
++    disp->OnChildDestroyed(IDD_INTERRUPT, IDC_INT_RETRY);
++    const double ms = MsSince(t0);
++    LOG_INFO(Core, "[tri] triRetryMission ms={:.1f}", ms);
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%.1f", ms);
++    return GameValue(buf);
++}
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp
+new file mode 100644
+index 00000000..66f949be
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp
+@@ -0,0 +1,214 @@
++#include <Evaluator/express.hpp>
++#include <Poseidon/Core/BuildProvenance.hpp>
++#include <Poseidon/Core/Game/GameLoop.hpp>
++#include <Poseidon/Dev/Diag/FrameProfiler.hpp>
++#include <Poseidon/Foundation/Logging/Logging.hpp>
++#include <Poseidon/Graphics/Core/GpuTimings.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
++
++#include <algorithm>
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <string>
++
++using namespace Poseidon;
++
++// Measurement verbs for the perf bench (tests/rendering/captures/gate): the
++// per-frame rings, the build id, the pinned configuration and the counters. GLOBAL scope like the rest of the tri verb
++// surface (registered, with forward decls, in GameStateExtTestAudio.cpp). Each verb only reads or resets bookkeeping;
++// with none of them called, play is unchanged.
++
++std::string GetTriOutputDir();
++
++namespace
++{
++// The label part of a ring file name: letters, digits, '.', '-' and '_' kept,
++// anything else '_'; empty when no label was given.
++std::string FileLabel(const std::string& label)
++{
++    std::string out;
++    out.reserve(label.size());
++    for (char c : label)
++    {
++        const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
++                          c == '-' || c == '_';
++        out += keep ? c : '_';
++    }
++    return out;
++}
++
++// "<n>" or [<n>, "<label>"]: the frame count and the file label of a ring verb.
++void RingArgs(GameValuePar arg, int& n, std::string& label)
++{
++    n = 0;
++    label.clear();
++    if (arg.GetType() == GameArray)
++    {
++        const GameArrayType& a = arg;
++        if (a.Size() > 0 && a[0].GetType() == GameScalar)
++            n = toInt(static_cast<float>(static_cast<GameScalarType>(a[0])));
++        if (a.Size() > 1 && a[1].GetType() == GameString)
++        {
++            GameStringType s = static_cast<GameStringType>(a[1]);
++            label = (const char*)s ? (const char*)s : "";
++        }
++    }
++    else if (arg.GetType() == GameScalar)
++    {
++        n = toInt(static_cast<float>(static_cast<GameScalarType>(arg)));
++    }
++}
++
++// Writes `csv` to <TRI_OUTPUT_DIR>/<stem>-<label>.csv (or <stem>-<k>.csv, k
++// counting the unlabelled files of this stem); returns the path, empty when
++// the file could not be written.
++std::string WriteRingCsv(const char* stem, const std::string& label, int& unlabelled, const std::string& csv)
++{
++    const std::string dir = GetTriOutputDir();
++    std::error_code ec;
++    std::filesystem::create_directories(dir, ec);
++    const std::string tag = label.empty() ? std::to_string(unlabelled++) : FileLabel(label);
++    const std::string path = dir + "/" + stem + "-" + tag + ".csv";
++    std::ofstream f(path, std::ios::binary | std::ios::trunc);
++    if (!f)
++        return {};
++    f << csv;
++    return f ? path : std::string();
++}
++} // namespace
++
++/// triPerfRing <n> or [<n>, "<label>"]: the last n frames of the CPU frame
++/// profiler's ring (n <= 0: all it holds, at most 256), oldest first. Logs
++/// "[tri] triPerfRing total,drw:obj,swap,land:obj,drw:land;..." (the round-1
++/// format) and writes every phase and the draw calls per frame to
++/// <TRI_OUTPUT_DIR>/perfring-<label>.csv (Dev::FrameProfiler::RingCsv; an
++/// unlabelled call numbers its file instead). Returns "OK:<n>" (frames
++/// written), "FAIL:no_frames" or "FAIL:csv".
++GameValue TriPerfRing(const GameState* /*state*/, GameValuePar arg)
++{
++    static int s_unlabelled = 0;
++    const Dev::FrameProfiler& perf = Dev::GFrameProfiler();
++    if (perf.FrameCount() == 0)
++        return GameValue("FAIL:no_frames");
++    int n = 0;
++    std::string label;
++    RingArgs(arg, n, label);
++    if (n <= 0 || n > perf.FrameCount())
++        n = perf.FrameCount();
++    LOG_INFO(Core, "[tri] triPerfRing {}", perf.RingLog(n));
++    const std::string path = WriteRingCsv("perfring", label, s_unlabelled, perf.RingCsv(n));
++    if (path.empty())
++        return GameValue("FAIL:csv");
++    LOG_INFO(Core, "[tri] triPerfRing csv={} frames={}", path, n);
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%d", n);
++    return GameValue(buf);
++}
++
++/// triGpuRing <n> or [<n>, "<label>"]: the last n frames' GPU times
++/// (Poseidon::gpu::GpuFrameRing: frame, world, pass1, ground, rest, post, up
++/// to 256 frames since triGpuTimes last started a window), oldest first. Logs
++/// "[tri] triGpuRing frame,world,pass1,ground,rest,post;..." and writes
++/// <TRI_OUTPUT_DIR>/gpuring-<label>.csv (an empty field: not measured that
++/// frame). The records trail the CPU frame by the read-back delay. Returns
++/// "OK:<n>", "FAIL:no_frames" (timing off or nothing read back yet) or
++/// "FAIL:csv".
++GameValue TriGpuRing(const GameState* /*state*/, GameValuePar arg)
++{
++    static int s_unlabelled = 0;
++    const gpu::GpuFrameRing& ring = gpu::GGpuFrameRing();
++    if (ring.Count() == 0)
++        return GameValue("FAIL:no_frames");
++    int n = 0;
++    std::string label;
++    RingArgs(arg, n, label);
++    if (n <= 0 || n > ring.Count())
++        n = ring.Count();
++    LOG_INFO(Core, "[tri] triGpuRing {}", ring.LogText(n));
++    const std::string path = WriteRingCsv("gpuring", label, s_unlabelled, ring.CsvText(n));
++    if (path.empty())
++        return GameValue("FAIL:csv");
++    LOG_INFO(Core, "[tri] triGpuRing csv={} frames={}", path, n);
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%d", n);
++    return GameValue(buf);
++}
++
++/// triBuildId: the build provenance of this binary (Core/BuildProvenance.hpp):
++/// "<git describe --always --dirty>" of the source it was built from, plus
++/// "+<12 hex>" when engine/ or apps/ held local changes. Logs "[tri]
++/// build_id=<id>" and returns the id.
++GameValue TriBuildId(const GameState* /*state*/)
++{
++    const char* id = BuildProvenance::BuildId();
++    LOG_INFO(Core, "[tri] build_id={}", id);
++    return GameValue(id);
++}
++
++/// triSetFpsCap <n>: the frame cap RenderFrame paces to (Poseidon::gUserFpsCap,
++/// the Graphics screen's fpsCap; 0 = unlimited), for benches that pin the
++/// configuration instead of inheriting the user's. Session-only: graphics.cfg
++/// is not written, and applying the Graphics screen sets it again. n is
++/// clamped to 0..1000. Returns "OK:<cap>"; read it back with triGetFpsCap.
++GameValue TriSetFpsCap(const GameState* /*state*/, GameValuePar arg)
++{
++    const int cap = std::clamp(toInt(static_cast<float>(static_cast<GameScalarType>(arg))), 0, 1000);
++    gUserFpsCap = cap;
++    LOG_INFO(Core, "[tri] triSetFpsCap {}", cap);
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%d", cap);
++    return GameValue(buf);
++}
++
++/// triCpuStats <on>: the CPU sub-scopes (Graphics/Core/PerfCounters.hpp
++/// CpuScopes: occlusion tests and occluder draws, run building, the opaque
++/// draw loop, grass, Pass2 sort and draw, shadow collection and GL, the
++/// census, and per object class one object in 16, scaled up). It returns the
++/// summary of the window so far, "<scope>=<avg ms>/<p95 ms>/<calls per frame>
++/// ... n=<frames>", then applies <on>: true starts a new window (turning the
++/// timers on when off), false stops timing. Off by default; while off each
++/// timer costs one load and a branch. A scope reads 0 until its site is
++/// instrumented. The millisecond fields of triSimStats are timed only while
++/// this is on.
++GameValue TriCpuStats(const GameState* /*state*/, GameValuePar arg)
++{
++    perf::CpuScopes& scopes = perf::GCpuScopes();
++    const std::string summary = scopes.Summary();
++    const bool on = static_cast<bool>(arg);
++    scopes.SetEnabled(on);
++    LOG_INFO(Core, "[tri] triCpuStats {} -> {}", summary, on ? "on" : "off");
++    return GameValue(summary.c_str());
++}
++
++/// triSimStats: the simulation counters averaged per frame over the frame
++/// profiler's window (triPerfReset restarts it): AI sight through the fog by
++/// caller, its marches, the marches with the landscape visibility already 0,
++/// sight checks out of the cone, combat-light records, DrawDecal calls,
++/// simulated cloudlets, spatial hash use and SensorList::SmartUpdateAll (which
++/// runs outside every profiled phase), with CPU ms where triCpuStats is on.
++/// "fogsight target=<n> script=<n> other=<n> marches=<n> landvis0=<n>
++/// outcone=<n> | combat records=<n> cpu=<ms> | decals calls=<n> cpu=<ms> |
++/// cloudlets=<n> hashes=<n> | sensors updates=<n> cpu=<ms> | n=<frames>".
++/// A counter reads 0 until its site is instrumented.
++GameValue TriSimStats(const GameState* /*state*/)
++{
++    const std::string s = perf::GPerfCounters().SimSummary();
++    LOG_INFO(Core, "[tri] triSimStats {}", s);
++    return GameValue(s.c_str());
++}
++
++/// triPipeStats <on>: GL_ARB_pipeline_statistics_query around the world
++/// pass's ground and opaque-object spans (primitives submitted, clipping in
++/// and out, vertex and fragment shader invocations), read back a few frames
++/// later without waiting into the counters triPerfStats prints ("pipe=..."
++/// onwards). Samples only while GPU timing is on (triGpuTimes true), from the
++/// next frame. Off by default: no query is issued. Returns "OK:on" or
++/// "OK:off".
++GameValue TriPipeStats(const GameState* /*state*/, GameValuePar arg)
++{
++    const bool on = static_cast<bool>(arg);
++    gpu::SetPipelineStatsWanted(on);
++    LOG_INFO(Core, "[tri] triPipeStats {}", on ? "on" : "off");
++    return GameValue(on ? "OK:on" : "OK:off");
++}
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+index e98582c4..14be8645 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+@@ -541,14 +541,22 @@ static const char* HorizonMapState()
+ /// compares across the hillCull switch too). With drawGrouping off, any light
+ /// slot (a street lamp that has once been on keeps its slot) turns instancing
+ /// off for the whole scene (Pass1), which multiplies the draw calls for the
+-/// same objects.
++/// same objects. Then the last closed frame's geometry counters
++/// (Graphics/Core/PerfCounters.hpp): ";tris=<triangles>;lodsw=<objects that
++/// switched draw level>;lodhist=<draws at level 0>/.../<level 7 or coarser>"
++/// (0 until the scene counts them).
+ GameValue TriSceneStats(const GameState* /*state*/)
+ {
+-    char buf[224];
+-    snprintf(buf, sizeof(buf), "draws=%d;objects=%d;culled=%d;lights=%d;lod=%g;pin=%g;horizon=%s", LastFrameDrawCalls(),
+-             GScene ? GScene->DrawnObjectCount() : -1, GScene ? GScene->HillHiddenObjectCount() : -1,
+-             GScene ? GScene->NLights() : -1, GScene ? GScene->GetLodInvWidth() : 0.0f,
+-             GScene ? GScene->GetObjectDetailPin() : 0.0f, HorizonMapState());
++    const Poseidon::perf::FrameCounters& c = Poseidon::perf::GPerfCounters().Last();
++    char buf[400];
++    snprintf(buf, sizeof(buf),
++             "draws=%d;objects=%d;culled=%d;lights=%d;lod=%g;pin=%g;horizon=%s;tris=%d;lodsw=%d;"
++             "lodhist=%d/%d/%d/%d/%d/%d/%d/%d",
++             LastFrameDrawCalls(), GScene ? GScene->DrawnObjectCount() : -1,
++             GScene ? GScene->HillHiddenObjectCount() : -1, GScene ? GScene->NLights() : -1,
++             GScene ? GScene->GetLodInvWidth() : 0.0f, GScene ? GScene->GetObjectDetailPin() : 0.0f, HorizonMapState(),
++             c.tris, c.lodSwitches, c.lodHist0, c.lodHist1, c.lodHist2, c.lodHist3, c.lodHist4, c.lodHist5, c.lodHist6,
++             c.lodHist7);
+     return GameValue(buf);
+ }
+ 
+@@ -707,6 +715,8 @@ GameValue TriFogSight(const GameState* /*state*/, GameValuePar arg)
+     const std::shared_ptr<const remaster::FogSightSnapshot> sight = remaster::FogSightNow();
+     const bool volumetric = sight && sight->volumetric;
+     const float ai = sight ? remaster::FogSightTransmittance(*sight, p[0], p[1]) : 1.0f;
++    if (sight)
++        Poseidon::perf::CountFogSight(Poseidon::perf::GPerfCounters().Frame(), Poseidon::perf::FogSightCaller::Script);
+     const std::shared_ptr<const remaster::FogSightMap> map = sight ? sight->map : nullptr;
+     remaster::FogMedium drawnMedium;
+     const bool drawn = remaster::GetDrawnFogMedium(drawnMedium);
+@@ -759,6 +769,8 @@ GameValue TriAiSight(const GameState* /*state*/, GameValuePar arg)
+     const std::shared_ptr<const remaster::FogSightSnapshot> sight = remaster::FogSightNow();
+     const bool volumetric = sight && sight->volumetric;
+     const float tAi = sight ? remaster::FogSightTransmittance(*sight, from, to) : 1.0f;
++    if (sight)
++        Poseidon::perf::CountFogSight(Poseidon::perf::GPerfCounters().Frame(), Poseidon::perf::FogSightCaller::Script);
+     const std::shared_ptr<const remaster::FogSightMap> map = sight ? sight->map : nullptr;
+     remaster::FogMedium drawnMedium;
+     const bool drawn = remaster::GetDrawnFogMedium(drawnMedium);
+@@ -855,19 +867,23 @@ GameValue TriPinCloudDrift(const GameState* /*state*/, GameValuePar arg)
+     return GameValue(buf);
+ }
+ 
+-/// triGpuTimes <on>: GPU timestamp timing for cost checks. true turns it on
+-/// (and resets the averages), false turns it off; either way it returns the
+-/// current summary, e.g. "frame 6.12 ms | world 4.80 (shadow 0.62) | post
+-/// 0.71: ao 0.30 bloom 0.21 shafts 0.05 composite 0.15". Results trail the
+-/// frame by a few frames: enable, wait a second, then read.
++/// triGpuTimes <on>: GPU timestamp timing for cost checks. It returns the
++/// summary of the window so far, e.g. "frame 6.12 ms | world 4.80 (shadow
++/// 0.62) | post 0.71: ao 0.30 bloom 0.21 shafts 0.05 composite 0.15", then
++/// applies <on>: true turns timing on, or, when it is already on, starts a new
++/// window (the averages, the minimum and the triGpuRing records restart, and
++/// the frames still in flight are dropped); false turns it off. So one call
++/// both reads a window and starts the next, and "false then true" still
++/// restarts it as before. Results trail the frame by a few frames: enable,
++/// wait a second, then read (read triGpuRing before this call).
+ GameValue TriGpuTimes(const GameState* /*state*/, GameValuePar arg)
+ {
+     if (!GEngine)
+         return GameValue("FAIL:no engine");
+     const bool on = static_cast<bool>(arg);
+-    if (on != GEngine->GpuTimingEnabled())
+-        GEngine->SetGpuTimingEnabled(on);
+-    return GameValue(GEngine->GpuTimingSummary().c_str());
++    const std::string summary = GEngine->GpuTimingSummary();
++    GEngine->SetGpuTimingEnabled(on);
++    return GameValue(summary.c_str());
+ }
+ 
+ /// triEnableShadowMaps — turn on the durable shadow-map (depth-buffer) path. Off
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.cpp
+index f0a2f271..816b3bd1 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.cpp
+@@ -189,4 +189,99 @@ std::string GpuTimings::Summary() const
+     return out.empty() ? "gpu: no sections measured yet" : out;
+ }
+ 
++void GpuFrameRing::Push(const GpuTimings& t)
++{
++    Record& r = _ring[_head];
++    for (int c = 0; c < kSections; ++c)
++        r.ms[c] = t.LastMs(kColumns[c]);
++    _head = (_head + 1) % kSize;
++    if (_count < kSize)
++        ++_count;
++}
++
++void GpuFrameRing::Reset()
++{
++    _head = 0;
++    _count = 0;
++}
++
++namespace
++{
++void AppendRecord(std::string& out, const GpuFrameRing::Record& r)
++{
++    char buf[24];
++    for (int c = 0; c < GpuFrameRing::kSections; ++c)
++    {
++        if (c > 0)
++            out += ',';
++        if (r.ms[c] >= 0.0f)
++        {
++            std::snprintf(buf, sizeof(buf), "%.3f", r.ms[c]);
++            out += buf;
++        }
++    }
++}
++
++int ClampCount(int n, int count)
++{
++    return n <= 0 || n > count ? count : n;
++}
++} // namespace
++
++std::string GpuFrameRing::LogText(int n) const
++{
++    n = ClampCount(n, _count);
++    std::string out;
++    out.reserve(static_cast<size_t>(n) * 40);
++    for (int i = n - 1; i >= 0; --i)
++    {
++        AppendRecord(out, Frame(i));
++        out += ';';
++    }
++    return out;
++}
++
++std::string GpuFrameRing::CsvText(int n) const
++{
++    n = ClampCount(n, _count);
++    std::string out = "i";
++    for (Section s : kColumns)
++    {
++        out += ',';
++        out += SectionName(s);
++    }
++    out += '\n';
++    out.reserve(out.size() + static_cast<size_t>(n) * 44);
++    char buf[16];
++    for (int i = n - 1; i >= 0; --i)
++    {
++        std::snprintf(buf, sizeof(buf), "%d,", n - 1 - i);
++        out += buf;
++        AppendRecord(out, Frame(i));
++        out += '\n';
++    }
++    return out;
++}
++
++GpuFrameRing& GGpuFrameRing()
++{
++    static GpuFrameRing s_ring;
++    return s_ring;
++}
++
++namespace
++{
++bool s_pipelineStatsWanted = false;
++} // namespace
++
++void SetPipelineStatsWanted(bool on)
++{
++    s_pipelineStatsWanted = on;
++}
++
++bool PipelineStatsWanted()
++{
++    return s_pipelineStatsWanted;
++}
++
+ } // namespace Poseidon::gpu
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.hpp
+index 73c0b0d1..c7d8237a 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/GpuTimings.hpp
+@@ -159,4 +159,54 @@ class GpuTimings
+     int _frames = 0;
+ };
+ 
++// The last frames' GPU times, one record per frame the backend read back
++// (triGpuRing): frame, world, pass1, ground, rest and post, in that order, -1
++// where the frame did not measure the section. The records trail the CPU frame
++// by the read-back delay (a few frames), so they cover the same span of frames
++// as the CPU profiler's ring, not the same frames one for one. Reset with the
++// averages (Engine::SetGpuTimingEnabled).
++class GpuFrameRing
++{
++  public:
++    static constexpr int kSize = 256;
++    static constexpr int kSections = 6;
++    // The sections of a record, in column order.
++    static constexpr Section kColumns[kSections] = {Section::Frame,  Section::World, Section::Pass1,
++                                                    Section::Ground, Section::Rest,  Section::Post};
++    struct Record
++    {
++        std::array<float, kSections> ms{};
++    };
++
++    // Adds the last frame `t` measured (GpuTimings::LastMs of each column).
++    void Push(const GpuTimings& t);
++    void Reset();
++    int Count() const { return _count; }
++    // newest = Frame(0), oldest = Frame(Count() - 1)
++    const Record& Frame(int back) const { return _ring[(_head - 1 - back + 2 * kSize) % kSize]; }
++    // The last n records (n <= 0 or more than the ring holds: all), oldest
++    // first. LogText: "frame,world,pass1,ground,rest,post;" per record; CsvText: the
++    // header "i,frame,world,pass1,ground,rest,post", then one line per record
++    // (i = 0 for the oldest). Times in ms with three decimals; a section the
++    // frame did not measure is an empty field in both.
++    std::string LogText(int n) const;
++    std::string CsvText(int n) const;
++
++  private:
++    std::array<Record, kSize> _ring{};
++    int _head = 0;
++    int _count = 0;
++};
++
++GpuFrameRing& GGpuFrameRing();
++
++// GL_ARB_pipeline_statistics_query around the world pass's ground span
++// (WorldBegin to GroundEnd) and opaque-object span (GroundEnd to Pass1End),
++// while GPU timing is on and this is set (triPipeStats). The backend adds the
++// results to the frame-cost counters (PerfCounters.hpp, groundPrims ...
++// pass1Fs) of the frame that reads them back, a few frames after the GPU ran
++// them, and never waits for one. Off by default: no query is issued.
++void SetPipelineStatsWanted(bool on);
++bool PipelineStatsWanted();
++
+ } // namespace Poseidon::gpu
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+index d2655b2f..d209ad6e 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+@@ -1,6 +1,16 @@
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ 
++#include <Poseidon/Dev/Diag/FrameProfiler.hpp>
++
++#include <algorithm>
++#include <chrono>
+ #include <cstdio>
++#include <vector>
++
++#if defined(_M_X64) || defined(__x86_64__)
++#include <immintrin.h>
++#define POSEIDON_PERF_TSC 1
++#endif
+ 
+ namespace Poseidon::perf
+ {
+@@ -15,12 +25,90 @@ struct Field
+ };
+ using FC = FrameCounters;
+ constexpr Field kFieldList[] = {
+-    {&FC::lightSlots, nullptr}, {&FC::activeLights, nullptr}, {&FC::opaqueObjects, nullptr}, {&FC::runs, nullptr},
+-    {&FC::runObjects, nullptr}, {&FC::litObjects, nullptr},   {&FC::hillRan, nullptr},       {&FC::hillIdle, nullptr},
+-    {&FC::hillTested, nullptr}, {&FC::hillHidden, nullptr},   {&FC::hillBuilds, nullptr},    {&FC::hillWedges, nullptr},
+-    {nullptr, &FC::hillMs},     {nullptr, &FC::lodMs},        {nullptr, &FC::occlusionMs},   {&FC::litUploads, nullptr},
+-    {&FC::litSkips, nullptr},   {&FC::litBytes, nullptr},     {&FC::vsUploads, nullptr},     {&FC::vsSkips, nullptr},
+-    {&FC::vsBytes, nullptr},    {&FC::tileLights, nullptr},   {&FC::tileRefs, nullptr},      {nullptr, &FC::tileMs},
++    {&FC::lightSlots, nullptr},
++    {&FC::activeLights, nullptr},
++    {&FC::opaqueObjects, nullptr},
++    {&FC::runs, nullptr},
++    {&FC::runObjects, nullptr},
++    {&FC::litObjects, nullptr},
++    {&FC::hillRan, nullptr},
++    {&FC::hillIdle, nullptr},
++    {&FC::hillTested, nullptr},
++    {&FC::hillHidden, nullptr},
++    {&FC::hillBuilds, nullptr},
++    {&FC::hillWedges, nullptr},
++    {nullptr, &FC::hillMs},
++    {nullptr, &FC::lodMs},
++    {nullptr, &FC::occlusionMs},
++    {&FC::litUploads, nullptr},
++    {&FC::litSkips, nullptr},
++    {&FC::litBytes, nullptr},
++    {&FC::vsUploads, nullptr},
++    {&FC::vsSkips, nullptr},
++    {&FC::vsBytes, nullptr},
++    {&FC::tileLights, nullptr},
++    {&FC::tileRefs, nullptr},
++    {nullptr, &FC::tileMs},
++    // P0-15 (e)
++    {&FC::landFitDraws, nullptr},
++    {&FC::vbRewrites, nullptr},
++    {nullptr, &FC::vbRewriteKB},
++    {&FC::vbDynUploads, nullptr},
++    {nullptr, &FC::vbDynKB},
++    {&FC::occTested, nullptr},
++    {&FC::occCulled, nullptr},
++    {&FC::cloudlets, nullptr},
++    {&FC::programBinds, nullptr},
++    {&FC::textureBinds, nullptr},
++    {&FC::samplerBinds, nullptr},
++    {&FC::uboRangeBinds, nullptr},
++    {&FC::refuseScene, nullptr},
++    {&FC::refuseStatic, nullptr},
++    {&FC::refuseOwnVertices, nullptr},
++    {&FC::refuseLit, nullptr},
++    {&FC::refuseShape, nullptr},
++    {&FC::refuseLod, nullptr},
++    {&FC::refusePass, nullptr},
++    {&FC::refuseSpecial, nullptr},
++    {&FC::refuseFogBand, nullptr},
++    // P0-15 (c)
++    {&FC::tris, nullptr},
++    {&FC::lodSwitches, nullptr},
++    {&FC::lodHist0, nullptr},
++    {&FC::lodHist1, nullptr},
++    {&FC::lodHist2, nullptr},
++    {&FC::lodHist3, nullptr},
++    {&FC::lodHist4, nullptr},
++    {&FC::lodHist5, nullptr},
++    {&FC::lodHist6, nullptr},
++    {&FC::lodHist7, nullptr},
++    {&FC::pipeGround, nullptr},
++    {&FC::pipePass1, nullptr},
++    {nullptr, &FC::groundPrims},
++    {nullptr, &FC::groundClipIn},
++    {nullptr, &FC::groundClipOut},
++    {nullptr, &FC::groundVs},
++    {nullptr, &FC::groundFs},
++    {nullptr, &FC::pass1Prims},
++    {nullptr, &FC::pass1ClipIn},
++    {nullptr, &FC::pass1ClipOut},
++    {nullptr, &FC::pass1Vs},
++    {nullptr, &FC::pass1Fs},
++    // P0-15 (f)
++    {&FC::fogSightTarget, nullptr},
++    {&FC::fogSightScript, nullptr},
++    {&FC::fogSightOther, nullptr},
++    {&FC::fogMarches, nullptr},
++    {&FC::fogMarchesLandVis0, nullptr},
++    {&FC::fogOutOfCone, nullptr},
++    {&FC::combatLightRecords, nullptr},
++    {nullptr, &FC::combatLightMs},
++    {&FC::decalCalls, nullptr},
++    {nullptr, &FC::decalMs},
++    {&FC::simCloudlets, nullptr},
++    {&FC::simHashes, nullptr},
++    {&FC::sensorUpdates, nullptr},
++    {nullptr, &FC::sensorMs},
+ };
+ // The list holds every member (all are 4 bytes), and the header sized the sums
+ // for it.
+@@ -32,8 +120,94 @@ double Value(const FrameCounters& c, const Field& f)
+ {
+     return f.i ? static_cast<double>(c.*(f.i)) : static_cast<double>(c.*(f.f));
+ }
++
++// A member's window sum, looked up by its pointer.
++struct Sums
++{
++    double v[Counters::kFields];
++    double operator()(int FrameCounters::* m) const
++    {
++        for (int i = 0; i < kListed; ++i)
++            if (kFieldList[i].i == m)
++                return v[i];
++        return 0.0;
++    }
++    double operator()(float FrameCounters::* m) const
++    {
++        for (int i = 0; i < kListed; ++i)
++            if (kFieldList[i].f == m)
++                return v[i];
++        return 0.0;
++    }
++};
+ } // namespace
+ 
++static_assert(Counters::kWindow == Dev::FrameProfiler::kRingSize,
++              "PerfCounters: the window covers the frames of the profiler's ring");
++
++void CountRunRefusal(FrameCounters& c, RunRefusal r)
++{
++    switch (r)
++    {
++        case RunRefusal::Scene:
++            ++c.refuseScene;
++            break;
++        case RunRefusal::Static:
++            ++c.refuseStatic;
++            break;
++        case RunRefusal::OwnVertices:
++            ++c.refuseOwnVertices;
++            break;
++        case RunRefusal::Lit:
++            ++c.refuseLit;
++            break;
++        case RunRefusal::Shape:
++            ++c.refuseShape;
++            break;
++        case RunRefusal::Lod:
++            ++c.refuseLod;
++            break;
++        case RunRefusal::Pass:
++            ++c.refusePass;
++            break;
++        case RunRefusal::Special:
++            ++c.refuseSpecial;
++            break;
++        case RunRefusal::FogBand:
++            ++c.refuseFogBand;
++            break;
++        case RunRefusal::Count:
++            break;
++    }
++}
++
++void CountLod(FrameCounters& c, int lod)
++{
++    if (lod < 0)
++        return;
++    int* const buckets[8] = {&c.lodHist0, &c.lodHist1, &c.lodHist2, &c.lodHist3,
++                             &c.lodHist4, &c.lodHist5, &c.lodHist6, &c.lodHist7};
++    ++*buckets[lod < 7 ? lod : 7];
++}
++
++void CountFogSight(FrameCounters& c, FogSightCaller who)
++{
++    switch (who)
++    {
++        case FogSightCaller::Target:
++            ++c.fogSightTarget;
++            break;
++        case FogSightCaller::Script:
++            ++c.fogSightScript;
++            break;
++        case FogSightCaller::Other:
++            ++c.fogSightOther;
++            break;
++    }
++}
++
++Counters::Counters() : _ring(new FrameCounters[kWindow]()) {}
++
+ Counters& GPerfCounters()
+ {
+     static Counters s_counters;
+@@ -42,37 +216,41 @@ Counters& GPerfCounters()
+ 
+ void Counters::EndFrame()
+ {
+-    for (int i = 0; i < kListed; ++i)
+-        _sum[i] += Value(_frame, kFieldList[i]);
+-    ++_frames;
++    _ring[_head] = _frame;
++    _head = (_head + 1) % kWindow;
++    if (_count < kWindow)
++        ++_count;
+     _last = _frame;
+     _frame = FrameCounters();
++    if (gCpuScopesOn && this == &GPerfCounters())
++        GCpuScopes().EndFrame();
+ }
+ 
+ void Counters::ResetWindow()
+ {
+-    for (double& s : _sum)
+-        s = 0.0;
+-    _frames = 0;
++    _head = 0;
++    _count = 0;
+ }
+ 
+-std::string Counters::Summary() const
++void Counters::WindowSums(double (&sum)[kFields]) const
+ {
+-    const double n = _frames > 0 ? static_cast<double>(_frames) : 1.0;
+-    auto avg = [&](int FrameCounters::* m)
+-    {
+-        for (int i = 0; i < kListed; ++i)
+-            if (kFieldList[i].i == m)
+-                return _sum[i] / n;
+-        return 0.0;
+-    };
+-    auto avgf = [&](float FrameCounters::* m)
++    for (double& v : sum)
++        v = 0.0;
++    for (int b = 0; b < _count; ++b)
+     {
++        const FrameCounters& c = WindowFrame(b);
+         for (int i = 0; i < kListed; ++i)
+-            if (kFieldList[i].f == m)
+-                return _sum[i] / n;
+-        return 0.0;
+-    };
++            sum[i] += Value(c, kFieldList[i]);
++    }
++}
++
++std::string Counters::Summary() const
++{
++    Sums sum;
++    WindowSums(sum.v);
++    const double n = _count > 0 ? static_cast<double>(_count) : 1.0;
++    auto avg = [&](int FrameCounters::* m) { return sum(m) / n; };
++    auto avgf = [&](float FrameCounters::* m) { return sum(m) / n; };
+     char buf[640];
+     std::snprintf(buf, sizeof(buf),
+                   "objs opaque=%.0f runs=%.0f runobj=%.0f litobj=%.0f lights=%.0f/%.0f | hill ran=%.2f idle=%.2f "
+@@ -84,7 +262,212 @@ std::string Counters::Summary() const
+                   avgf(&FC::hillMs), avgf(&FC::lodMs), avgf(&FC::occlusionMs), avg(&FC::litUploads), avg(&FC::litSkips),
+                   avg(&FC::litBytes) / 1024.0, avg(&FC::vsUploads), avg(&FC::vsSkips), avg(&FC::vsBytes) / 1024.0,
+                   avg(&FC::tileLights), avg(&FC::tileRefs), avgf(&FC::tileMs));
++    std::string out = buf;
++    std::snprintf(buf, sizeof(buf),
++                  " | geo landfit=%.0f vbrw=%.0f vbKB=%.1f vbdyn=%.0f vbdynKB=%.1f occT=%.0f occC=%.0f cloudlets=%.0f"
++                  " | binds prog=%.0f tex=%.0f smp=%.0f uboB=%.0f"
++                  " | refuse=%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f",
++                  avg(&FC::landFitDraws), avg(&FC::vbRewrites), avgf(&FC::vbRewriteKB), avg(&FC::vbDynUploads),
++                  avgf(&FC::vbDynKB), avg(&FC::occTested), avg(&FC::occCulled), avg(&FC::cloudlets),
++                  avg(&FC::programBinds), avg(&FC::textureBinds), avg(&FC::samplerBinds), avg(&FC::uboRangeBinds),
++                  avg(&FC::refuseScene), avg(&FC::refuseStatic), avg(&FC::refuseOwnVertices), avg(&FC::refuseLit),
++                  avg(&FC::refuseShape), avg(&FC::refuseLod), avg(&FC::refusePass), avg(&FC::refuseSpecial),
++                  avg(&FC::refuseFogBand));
++    out += buf;
++    std::snprintf(buf, sizeof(buf), " | tris=%.0f lodsw=%.0f lodhist=%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f",
++                  avg(&FC::tris), avg(&FC::lodSwitches), avg(&FC::lodHist0), avg(&FC::lodHist1), avg(&FC::lodHist2),
++                  avg(&FC::lodHist3), avg(&FC::lodHist4), avg(&FC::lodHist5), avg(&FC::lodHist6), avg(&FC::lodHist7));
++    out += buf;
++    // The pipeline statistics: over the frames that read a result back.
++    const double ng = sum(&FC::pipeGround) > 0.0 ? sum(&FC::pipeGround) : 1.0;
++    const double np = sum(&FC::pipePass1) > 0.0 ? sum(&FC::pipePass1) : 1.0;
++    std::snprintf(buf, sizeof(buf),
++                  " | pipe=%.0f/%.0f gprims=%.0f gclipin=%.0f gclipout=%.0f gvs=%.0f gfs=%.0f p1prims=%.0f "
++                  "p1clipin=%.0f p1clipout=%.0f p1vs=%.0f p1fs=%.0f",
++                  sum(&FC::pipeGround), sum(&FC::pipePass1), sum(&FC::groundPrims) / ng, sum(&FC::groundClipIn) / ng,
++                  sum(&FC::groundClipOut) / ng, sum(&FC::groundVs) / ng, sum(&FC::groundFs) / ng,
++                  sum(&FC::pass1Prims) / np, sum(&FC::pass1ClipIn) / np, sum(&FC::pass1ClipOut) / np,
++                  sum(&FC::pass1Vs) / np, sum(&FC::pass1Fs) / np);
++    out += buf;
++    return out;
++}
++
++std::string Counters::SimSummary() const
++{
++    Sums sum;
++    WindowSums(sum.v);
++    const double n = _count > 0 ? static_cast<double>(_count) : 1.0;
++    auto avg = [&](int FrameCounters::* m) { return sum(m) / n; };
++    auto avgf = [&](float FrameCounters::* m) { return sum(m) / n; };
++    char buf[640];
++    std::snprintf(buf, sizeof(buf),
++                  "fogsight target=%.1f script=%.1f other=%.1f marches=%.1f landvis0=%.1f outcone=%.1f | combat "
++                  "records=%.1f cpu=%.3f | decals calls=%.1f cpu=%.3f | cloudlets=%.1f hashes=%.1f | sensors "
++                  "updates=%.2f cpu=%.3f | n=%d",
++                  avg(&FC::fogSightTarget), avg(&FC::fogSightScript), avg(&FC::fogSightOther), avg(&FC::fogMarches),
++                  avg(&FC::fogMarchesLandVis0), avg(&FC::fogOutOfCone), avg(&FC::combatLightRecords),
++                  avgf(&FC::combatLightMs), avg(&FC::decalCalls), avgf(&FC::decalMs), avg(&FC::simCloudlets),
++                  avg(&FC::simHashes), avg(&FC::sensorUpdates), avgf(&FC::sensorMs), _count);
+     return buf;
+ }
+ 
++// --- CPU sub-scopes ---
++
++bool gCpuScopesOn = false;
++
++namespace
++{
++constexpr const char* kScopeNames[CpuScopes::kCount] = {
++    "occtest", "occrender", "runbuild", "drawloop", "grass",   "p2sort",  "p2draw",    "shcollect",
++    "shgl",    "census",    "obj.bld",  "obj.veg",  "obj.veh", "obj.man", "obj.other",
++};
++
++std::int64_t SteadyNs()
++{
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
++        .count();
++}
++} // namespace
++
++CpuScopes::CpuScopes() : _ring(new FrameRecord[kWindow]()) {}
++
++const char* CpuScopes::Name(CpuScope s)
++{
++    const int i = static_cast<int>(s);
++    return i >= 0 && i < kCount ? kScopeNames[i] : "?";
++}
++
++std::uint64_t CpuScopes::Now()
++{
++#ifdef POSEIDON_PERF_TSC
++    return __rdtsc();
++#else
++    return static_cast<std::uint64_t>(SteadyNs());
++#endif
++}
++
++void CpuScopes::FixTicksPerMs(double ticksPerMs)
++{
++    _ticksPerMs = ticksPerMs;
++    _fixed = true;
++}
++
++void CpuScopes::SetEnabled(bool on)
++{
++    if (on)
++    {
++        ResetWindow();
++        _calTicks = Now();
++        _calNs = SteadyNs();
++    }
++    _enabled = on;
++    if (this == &GCpuScopes())
++        gCpuScopesOn = on;
++}
++
++void CpuScopes::Add(CpuScope s, std::uint64_t ticks, int weight)
++{
++    const int i = static_cast<int>(s);
++    if (i < 0 || i >= kCount)
++        return;
++    _ticks[i] += ticks * static_cast<std::uint64_t>(weight > 0 ? weight : 1);
++    ++_calls[i];
++}
++
++void CpuScopes::EndFrame()
++{
++    if (!_fixed)
++    {
++#ifdef POSEIDON_PERF_TSC
++        // Calibrate the TSC against steady_clock over everything since the
++        // window started; it settles within a frame or two.
++        const double ms = static_cast<double>(SteadyNs() - _calNs) * 1e-6;
++        if (ms > 0.5)
++            _ticksPerMs = static_cast<double>(Now() - _calTicks) / ms;
++#else
++        _ticksPerMs = 1e6;
++#endif
++    }
++    FrameRecord& r = _ring[_head];
++    const double scale = _ticksPerMs > 0.0 ? 1.0 / _ticksPerMs : 0.0;
++    for (int i = 0; i < kCount; ++i)
++    {
++        r.ms[i] = static_cast<float>(static_cast<double>(_ticks[i]) * scale);
++        r.calls[i] = _calls[i];
++        _ticks[i] = 0;
++        _calls[i] = 0;
++    }
++    _head = (_head + 1) % kWindow;
++    if (_count < kWindow)
++        ++_count;
++}
++
++void CpuScopes::ResetWindow()
++{
++    _head = 0;
++    _count = 0;
++    for (int i = 0; i < kCount; ++i)
++    {
++        _ticks[i] = 0;
++        _calls[i] = 0;
++    }
++}
++
++float CpuScopes::WindowMs(int back, CpuScope s) const
++{
++    return _ring[(_head - 1 - back + 2 * kWindow) % kWindow].ms[static_cast<int>(s)];
++}
++
++std::string CpuScopes::Summary() const
++{
++    if (_count == 0)
++        return _enabled ? "cpu: no frames measured yet" : "cpu: scopes off";
++    std::string out;
++    std::vector<float> vals(static_cast<size_t>(_count));
++    char buf[96];
++    for (int s = 0; s < kCount; ++s)
++    {
++        double sum = 0.0;
++        long long calls = 0;
++        for (int b = 0; b < _count; ++b)
++        {
++            const FrameRecord& r = _ring[(_head - 1 - b + 2 * kWindow) % kWindow];
++            vals[static_cast<size_t>(b)] = r.ms[s];
++            sum += r.ms[s];
++            calls += r.calls[s];
++        }
++        const int nth = (_count * 95) / 100;
++        std::nth_element(vals.begin(), vals.begin() + nth, vals.end());
++        std::snprintf(buf, sizeof(buf), "%s%s=%.3f/%.3f/%.1f", out.empty() ? "" : " ", kScopeNames[s], sum / _count,
++                      vals[static_cast<size_t>(nth)], static_cast<double>(calls) / _count);
++        out += buf;
++    }
++    std::snprintf(buf, sizeof(buf), " n=%d", _count);
++    out += buf;
++    return out;
++}
++
++CpuScopes& GCpuScopes()
++{
++    static CpuScopes s_scopes;
++    return s_scopes;
++}
++
++bool CpuObjectSample()
++{
++    static unsigned s_next = 0;
++    if (!gCpuScopesOn)
++        return false;
++    return (s_next++ % CpuScopes::kObjectSampleEvery) == 0;
++}
++
++CpuMsTimer::~CpuMsTimer()
++{
++    if (!_t0)
++        return;
++    const double tpm = GCpuScopes().TicksPerMs();
++    if (tpm > 0.0)
++        _field += static_cast<float>(static_cast<double>(CpuScopes::Now() - _t0) / tpm);
++}
++
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+index 3ed86a26..4f708286 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <cstdint>
++#include <memory>
+ #include <string>
+ 
+ // Frame-cost counters of the object pass and the constant uploads: how many
+@@ -7,7 +9,14 @@
+ // horizon table cost, how many uniform-buffer uploads the mirrors skipped. The scene and the GL33 backend count into
+ // the frame being drawn; World::Simulate closes the frame next to the frame profiler. triPerfStats prints the averages
+ // over the profiler's window, so they cover the same frames as its CPU phases (triPerfReset restarts both). Pure
+-// bookkeeping, no engine state.
++// bookkeeping, no engine state. The window is the last kWindow closed frames, the frame profiler's ring
++// (Dev::FrameProfiler::kRingSize), so a long window still covers the same frames as its CPU phases.
++//
++// The perf squad's counters (PERF-PLAN P0-15) follow the original ones: the geometry and bind counters, the
++// instanced-run refusals, the pipeline statistics, the simulation counters (triSimStats) and the CPU sub-scopes
++// (CpuScopes, triCpuStats). A counter reads 0 until its owner adds the increment at its site; the sites are listed
++// in the perf squad's INFRA-C1 notes. Counting is a plain add, on in every build; the CPU sub-scopes and the
++// millisecond fields of the simulation counters are timed only while triCpuStats is on.
+ 
+ namespace Poseidon::perf
+ {
+@@ -43,39 +52,273 @@ struct FrameCounters
+     int tileLights = 0;  // lights in the frame's list
+     int tileRefs = 0;    // tile entries: a light counts once per tile its reach covers
+     float tileMs = 0.0f; // CPU: gather, rank, bin and upload
++
++    // --- P0-15 (e): land fits, vertex buffer rewrites, occlusion, cloudlets, binds (M2's scratch counters) ---
++    int landFitDraws = 0;     // Object::Animate: draws that fitted ClipLandKeep/ClipLandOn points to the terrain
++    int vbRewrites = 0;       // static vertex buffers rewritten (VertexBufferGL33::CopyVertices, not dynamic)
++    float vbRewriteKB = 0.0f; // their vertex bytes, kB
++    int vbDynUploads = 0;     // dynamic vertex buffer uploads (CopyVertices, dynamic)
++    float vbDynKB = 0.0f;     // their vertex bytes, kB
++    int occTested = 0;        // objects tested against the occluders (Pass1's object occlusion)
++    int occCulled = 0;        // of those, hidden
++    int cloudlets = 0;        // whole-alpha objects drawn in Pass2 (passNum 2: cloudlets, objects under 0xd0)
++    int programBinds = 0;     // glUseProgram calls that changed the program
++    int textureBinds = 0;     // texture unit binds
++    int samplerBinds = 0;     // sampler object binds
++    int uboRangeBinds = 0;    // glBindBufferRange on a uniform block
++    // Instanced-run refusals by the first rule that failed (RunRefusal below)
++    int refuseScene = 0;       // a scene or routing gate (lights, proxy, OnSurface, IsColored, camera object)
++    int refuseStatic = 0;      // not Static()
++    int refuseOwnVertices = 0; // its draw rewrites its own vertices (land fit, damage, animation)
++    int refuseLit = 0;         // a local light lights it
++    int refuseShape = 0;       // another shape than the run's head
++    int refuseLod = 0;         // another draw level
++    int refusePass = 0;        // another pass
++    int refuseSpecial = 0;     // other render flags
++    int refuseFogBand = 0;     // outside the head's fog band
++    // --- P0-15 (c): geometry ---
++    int tris = 0;        // triangles submitted by the world's draws
++    int lodSwitches = 0; // objects whose draw level differs from their last frame's
++    // Draws per draw level (CountLod): level 0 .. 6, and 7 or coarser.
++    int lodHist0 = 0;
++    int lodHist1 = 0;
++    int lodHist2 = 0;
++    int lodHist3 = 0;
++    int lodHist4 = 0;
++    int lodHist5 = 0;
++    int lodHist6 = 0;
++    int lodHist7 = 0;
++    // GL_ARB_pipeline_statistics_query (triPipeStats, gpu::SetPipelineStatsWanted): the ground and the
++    // opaque-object spans of the world pass, added by the frame that read them back (pipeGround / pipePass1 = 1).
++    int pipeGround = 0;
++    int pipePass1 = 0;
++    float groundPrims = 0.0f;   // GL_PRIMITIVES_SUBMITTED
++    float groundClipIn = 0.0f;  // GL_CLIPPING_INPUT_PRIMITIVES
++    float groundClipOut = 0.0f; // GL_CLIPPING_OUTPUT_PRIMITIVES
++    float groundVs = 0.0f;      // GL_VERTEX_SHADER_INVOCATIONS
++    float groundFs = 0.0f;      // GL_FRAGMENT_SHADER_INVOCATIONS
++    float pass1Prims = 0.0f;
++    float pass1ClipIn = 0.0f;
++    float pass1ClipOut = 0.0f;
++    float pass1Vs = 0.0f;
++    float pass1Fs = 0.0f;
++    // --- P0-15 (f): simulation (triSimStats) ---
++    int fogSightTarget = 0;     // AI sight through the fog (FogSightTransmittance) from target tracking
++    int fogSightScript = 0;     // ... from scripts and tri verbs
++    int fogSightOther = 0;      // ... from anywhere else
++    int fogMarches = 0;         // fog-sight ray marches
++    int fogMarchesLandVis0 = 0; // of those, with the landscape visibility already 0
++    int fogOutOfCone = 0;       // sight checks outside the observer's cone
++    int combatLightRecords = 0; // combat lights recorded this frame (CombatLights)
++    float combatLightMs = 0.0f; // CPU: their records and upkeep (timed while triCpuStats is on)
++    int decalCalls = 0;         // Object::DrawDecal calls
++    float decalMs = 0.0f;       // CPU: Object::DrawDecal (timed while triCpuStats is on)
++    int simCloudlets = 0;       // cloudlets simulated (smoke, dust)
++    int simHashes = 0;          // spatial hash inserts and lookups of the simulation
++    int sensorUpdates = 0;      // SensorList::SmartUpdateAll calls
++    float sensorMs = 0.0f;      // CPU: SensorList::SmartUpdateAll, outside every profiled phase today
++};
++
++// The first rule an object failed to join or head an instanced run
++// (InstancedRunRules.hpp CanHead / CanJoin, plus the caller's scene gates).
++enum class RunRefusal : int
++{
++    Scene,
++    Static,
++    OwnVertices,
++    Lit,
++    Shape,
++    Lod,
++    Pass,
++    Special,
++    FogBand,
++    Count
++};
++// Adds one refusal to the frame's counter of rule r.
++void CountRunRefusal(FrameCounters& c, RunRefusal r);
++// Adds one draw at draw level `lod` to the frame's level histogram (7 or more: the last bucket; below 0: ignored).
++void CountLod(FrameCounters& c, int lod);
++
++// Who asked for AI sight through the fog.
++enum class FogSightCaller : int
++{
++    Target,
++    Script,
++    Other
+ };
++void CountFogSight(FrameCounters& c, FogSightCaller who);
+ 
+ class Counters
+ {
+   public:
++    // The window: as many frames as the frame profiler's ring holds.
++    static constexpr int kWindow = 256;
++
++    Counters();
+     // The frame being drawn: the scene and the backend add to it.
+     FrameCounters& Frame() { return _frame; }
+     // The last closed frame.
+     const FrameCounters& Last() const { return _last; }
+-    // Closes the frame: it becomes Last() and joins the window's sums.
++    // Closes the frame: it becomes Last() and joins the window (the oldest
++    // frame leaves it once it holds kWindow frames). Closes the CPU sub-scopes'
++    // frame too (GCpuScopes, when on).
+     void EndFrame();
+     // Starts a new window (triPerfReset).
+     void ResetWindow();
+-    int WindowFrames() const { return _frames; }
++    int WindowFrames() const { return _count; }
++    // The window's frames: newest = WindowFrame(0), oldest = WindowFrame(WindowFrames() - 1).
++    const FrameCounters& WindowFrame(int back) const { return _ring[(_head - 1 - back + 2 * kWindow) % kWindow]; }
+     // Per-frame averages over the window, for triPerfStats:
+     // "objs opaque=<n> runs=<n> runobj=<n> litobj=<n> lights=<slots>/<on> | hill ran=<share> idle=<share>
+     //  tested=<n> hidden=<n> kept=<n> builds=<n> wedges=<n> hillcpu=<ms> | prep lod=<ms> occ=<ms> |
+     //  ubo lit=<uploads>/<skips> litKB=<kB> vs=<uploads>/<skips> vsKB=<kB> | tiles lights=<n> refs=<n>
+-    //  tilecpu=<ms>"
++    //  tilecpu=<ms> | geo landfit=<n> vbrw=<n> vbKB=<kB> vbdyn=<n> vbdynKB=<kB> occT=<n> occC=<n> cloudlets=<n>
++    //  | binds prog=<n> tex=<n> smp=<n> uboB=<n> | refuse=<scene>/<static>/<own>/<lit>/<shape>/<lod>/<pass>/
++    //  <special>/<fog> | tris=<n> lodsw=<n> lodhist=<l0>/.../<l7+> | pipe=<ground frames>/<pass1 frames>
++    //  gprims=<n> gclipin=<n> gclipout=<n> gvs=<n> gfs=<n> p1prims=<n> p1clipin=<n> p1clipout=<n> p1vs=<n>
++    //  p1fs=<n>" (the pipeline fields average over the frames that read a result back, the rest over every
++    //  frame of the window).
+     std::string Summary() const;
++    // Per-frame averages of the simulation counters, for triSimStats:
++    // "fogsight target=<n> script=<n> other=<n> marches=<n> landvis0=<n> outcone=<n> | combat records=<n>
++    //  cpu=<ms> | decals calls=<n> cpu=<ms> | cloudlets=<n> hashes=<n> | sensors updates=<n> cpu=<ms>
++    //  | n=<window frames>".
++    std::string SimSummary() const;
+ 
+     // One per FrameCounters member (PerfCounters.cpp lists them; a static_assert
+     // there keeps the count).
+-    static constexpr int kFields = 24;
++    static constexpr int kFields = 81;
+ 
+   private:
++    // Sums over the window, in double so a long window does not round.
++    void WindowSums(double (&sum)[kFields]) const;
++
+     FrameCounters _frame;
+     FrameCounters _last;
+-    // Sums over the window, in double so a long window does not round.
+-    double _sum[kFields] = {};
+-    int _frames = 0;
++    std::unique_ptr<FrameCounters[]> _ring; // kWindow frames
++    int _head = 0;
++    int _count = 0;
+ };
+ 
+ Counters& GPerfCounters();
+ 
++// --- P0-15 (b): CPU sub-scopes (triCpuStats) ---
++
++// The parts of the frame the CPU phases of the frame profiler do not split.
++// The Object* scopes are per object class, timed on one object in
++// CpuScopes::kObjectSampleEvery (CpuObjectSample) and scaled up by that factor.
++enum class CpuScope : int
++{
++    OcclusionTest,   // Pass1: the object occlusion tests
++    OcclusionRender, // Pass1: drawing the occluders
++    RunBuild,        // Pass1: building the instanced runs
++    DrawLoop,        // Pass1: the opaque draw loop
++    Grass,           // the grass (clutter) pass
++    Pass2Sort,       // Pass2: sorting the alpha objects
++    Pass2Draw,       // Pass2: drawing them
++    ShadowCollect,   // the shadow-map casters' collection
++    ShadowGL,        // the shadow-map depth pass's GL work
++    Census,          // the per-frame object census
++    ObjBuilding,     // one object's draw, sampled: buildings
++    ObjVegetation,   // trees and bushes
++    ObjVehicle,      // vehicles
++    ObjMan,          // soldiers and civilians
++    ObjOther,        // anything else
++    Count
++};
++
++class CpuScopes
++{
++  public:
++    static constexpr int kCount = static_cast<int>(CpuScope::Count);
++    static constexpr int kObjectSampleEvery = 16;
++    static constexpr int kWindow = 256;
++
++    CpuScopes();
++    // On (true) starts a new window; off stops timing.
++    void SetEnabled(bool on);
++    bool Enabled() const { return _enabled; }
++    // A scope's ticks (Now() units); weight scales a sampled scope up.
++    void Add(CpuScope s, std::uint64_t ticks, int weight = 1);
++    // Closes the frame (Counters::EndFrame calls it while on).
++    void EndFrame();
++    void ResetWindow();
++    int WindowFrames() const { return _count; }
++    // The frame's ms of scope s, newest = back 0.
++    float WindowMs(int back, CpuScope s) const;
++    // "<name>=<avg ms>/<p95 ms>/<calls per frame> ..." over the window, then " frames=<n>"
++    // ("off" while off and never measured).
++    std::string Summary() const;
++    static const char* Name(CpuScope s);
++
++    // The clock: the TSC on x86-64, steady_clock nanoseconds elsewhere.
++    static std::uint64_t Now();
++    // Ticks per millisecond, calibrated against steady_clock since SetEnabled(true); tests fix it.
++    double TicksPerMs() const { return _ticksPerMs; }
++    void FixTicksPerMs(double ticksPerMs);
++
++  private:
++    struct FrameRecord
++    {
++        float ms[kCount];
++        int calls[kCount];
++    };
++    std::unique_ptr<FrameRecord[]> _ring;
++    std::uint64_t _ticks[kCount] = {};
++    int _calls[kCount] = {};
++    int _head = 0;
++    int _count = 0;
++    double _ticksPerMs = 0.0;
++    bool _fixed = false;
++    bool _enabled = false;
++    std::uint64_t _calTicks = 0;
++    std::int64_t _calNs = 0;
++};
++
++CpuScopes& GCpuScopes();
++// Read inline by the timers below: one load and a branch while off.
++extern bool gCpuScopesOn;
++
++// Times one scope while triCpuStats is on.
++class CpuScopeTimer
++{
++  public:
++    explicit CpuScopeTimer(CpuScope s, int weight = 1)
++        : _s(s), _weight(weight), _t0(gCpuScopesOn ? CpuScopes::Now() : 0)
++    {
++    }
++    ~CpuScopeTimer()
++    {
++        if (_t0)
++            GCpuScopes().Add(_s, CpuScopes::Now() - _t0, _weight);
++    }
++    CpuScopeTimer(const CpuScopeTimer&) = delete;
++    CpuScopeTimer& operator=(const CpuScopeTimer&) = delete;
++
++  private:
++    CpuScope _s;
++    int _weight;
++    std::uint64_t _t0;
++};
++
++// True for one object in CpuScopes::kObjectSampleEvery (a running count), and
++// only while triCpuStats is on: wrap that object's draw in
++// CpuScopeTimer(CpuScope::Obj..., CpuScopes::kObjectSampleEvery).
++bool CpuObjectSample();
++
++// Adds the elapsed milliseconds to `field` (a FrameCounters ms field) while
++// triCpuStats is on.
++class CpuMsTimer
++{
++  public:
++    explicit CpuMsTimer(float& field) : _field(field), _t0(gCpuScopesOn ? CpuScopes::Now() : 0) {}
++    ~CpuMsTimer();
++    CpuMsTimer(const CpuMsTimer&) = delete;
++    CpuMsTimer& operator=(const CpuMsTimer&) = delete;
++
++  private:
++    float& _field;
++    std::uint64_t _t0;
++};
++
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+index 1368c509..8cbe7cef 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+@@ -2,20 +2,161 @@
+ // points of the frame, read back kGpuFrames frames later. A result the GPU has
+ // not produced yet is dropped instead of waited for, so measuring never stalls
+ // the frame. The durations and their averages live in Poseidon::gpu::GpuTimings.
++// While timing is on and Poseidon::gpu::PipelineStatsWanted() (triPipeStats),
++// the same marks also bracket GL_ARB_pipeline_statistics_query sets around the
++// world pass's ground and opaque-object spans, read back the same way into the
++// frame-cost counters (PerfCounters.hpp).
+ 
+ #include <PoseidonGL33/EngineGL33.hpp>
+ 
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
++
+ #include <cstring>
+ 
+ using Poseidon::gpu::kMarkCount;
+ using Poseidon::gpu::Mark;
+ 
++namespace
++{
++// Slots whose frame was being recorded when the window restarted: their stamps
++// straddle the restart, so the read-back drops them instead of submitting them.
++std::uint32_t s_gpuDropSlots = 0;
++
++// Pipeline statistics (triPipeStats): per frame slot, a query set per span
++// (0 = ground: WorldBegin to GroundEnd, 1 = opaque objects: GroundEnd to
++// Pass1End). Only one query per target may be active, and the two spans follow
++// each other, so one span is open at a time.
++constexpr int kPipeSlots = EngineGL33::kGpuFrames;
++constexpr int kPipeSpans = 2;
++constexpr int kPipeQueries = 5;
++constexpr GLenum kPipeTargets[kPipeQueries] = {GL_PRIMITIVES_SUBMITTED_ARB, GL_CLIPPING_INPUT_PRIMITIVES_ARB,
++                                               GL_CLIPPING_OUTPUT_PRIMITIVES_ARB, GL_VERTEX_SHADER_INVOCATIONS_ARB,
++                                               GL_FRAGMENT_SHADER_INVOCATIONS_ARB};
++GLuint s_pipeQ[kPipeSlots][kPipeSpans][kPipeQueries] = {};
++std::uint32_t s_pipeDone[kPipeSlots] = {}; // bit k: span k began and ended at its own marks
++bool s_pipeActive = false;                 // this frame samples them
++int s_pipeOpen = -1;                       // the span whose queries are active, or -1
++int s_pipeOpenSlot = 0;
++
++void PipeEnd(bool complete)
++{
++    if (s_pipeOpen < 0)
++        return;
++    for (GLenum target : kPipeTargets)
++        glEndQuery(target);
++    if (complete)
++        s_pipeDone[s_pipeOpenSlot] |= 1u << s_pipeOpen;
++    s_pipeOpen = -1;
++}
++
++void PipeBegin(int slot, int span)
++{
++    for (int k = 0; k < kPipeQueries; ++k)
++        glBeginQuery(kPipeTargets[k], s_pipeQ[slot][span][k]);
++    s_pipeOpen = span;
++    s_pipeOpenSlot = slot;
++}
++
++// At a timestamp mark of the frame in `slot`: open or close the spans.
++void PipeAtMark(int slot, Mark mark)
++{
++    switch (mark)
++    {
++        case Mark::WorldBegin:
++            PipeEnd(false);
++            PipeBegin(slot, 0);
++            break;
++        case Mark::GroundEnd:
++        {
++            const bool ground = s_pipeOpen == 0;
++            PipeEnd(ground);
++            if (ground)
++                PipeBegin(slot, 1);
++            break;
++        }
++        case Mark::Pass1End:
++            PipeEnd(s_pipeOpen == 1);
++            break;
++        case Mark::WorldEnd:
++        case Mark::FrameEnd:
++            PipeEnd(false);
++            break;
++        default:
++            break;
++    }
++}
++
++// Reads the slot's finished spans into the counters of the frame being drawn;
++// a span the GPU has not finished is dropped, never waited for.
++void PipeReadBack(int slot)
++{
++    if (!s_pipeDone[slot])
++        return;
++    Poseidon::perf::FrameCounters& c = Poseidon::perf::GPerfCounters().Frame();
++    for (int span = 0; span < kPipeSpans; ++span)
++    {
++        if (!((s_pipeDone[slot] >> span) & 1u))
++            continue;
++        GLuint64 v[kPipeQueries] = {};
++        bool ready = true;
++        for (int k = 0; k < kPipeQueries && ready; ++k)
++        {
++            GLint available = 0;
++            glGetQueryObjectiv(s_pipeQ[slot][span][k], GL_QUERY_RESULT_AVAILABLE, &available);
++            ready = available != 0;
++            if (ready)
++                glGetQueryObjectui64v(s_pipeQ[slot][span][k], GL_QUERY_RESULT, &v[k]);
++        }
++        if (!ready)
++            continue;
++        float* const out[2][kPipeQueries] = {
++            {&c.groundPrims, &c.groundClipIn, &c.groundClipOut, &c.groundVs, &c.groundFs},
++            {&c.pass1Prims, &c.pass1ClipIn, &c.pass1ClipOut, &c.pass1Vs, &c.pass1Fs}};
++        for (int k = 0; k < kPipeQueries; ++k)
++            *out[span][k] += static_cast<float>(v[k]);
++        ++(span == 0 ? c.pipeGround : c.pipePass1);
++    }
++    s_pipeDone[slot] = 0;
++}
++
++void PipeDestroy(bool haveContext)
++{
++    if (s_pipeQ[0][0][0] && haveContext)
++    {
++        if (s_pipeOpen >= 0)
++            PipeEnd(false);
++        glDeleteQueries(kPipeSlots * kPipeSpans * kPipeQueries, &s_pipeQ[0][0][0]);
++    }
++    std::memset(s_pipeQ, 0, sizeof(s_pipeQ));
++    std::memset(s_pipeDone, 0, sizeof(s_pipeDone));
++    s_pipeOpen = -1;
++    s_pipeActive = false;
++}
++} // namespace
++
+ void EngineGL33::SetGpuTimingEnabled(bool enabled)
+ {
+     if (enabled == _gpuTiming)
++    {
++        if (!enabled)
++            return;
++        // Already on: start a new window. The frames still in flight were
++        // issued before it, so they are dropped too: the in-flight slots are
++        // forgotten and the frame being recorded is dropped at its read-back.
++        _gpuTimings.Reset();
++        Poseidon::gpu::GGpuFrameRing().Reset();
++        for (int i = 0; i < kGpuFrames; ++i)
++            if (i != _gpuSlot)
++                _gpuRecorded[i] = 0;
++        s_gpuDropSlots = _gpuRecorded[_gpuSlot] ? 1u << _gpuSlot : 0u;
++        std::memset(s_pipeDone, 0, sizeof(s_pipeDone));
++        LOG_DEBUG(Graphics, "GL33: GPU timing window restarted");
+         return;
++    }
+     _gpuTiming = enabled;
+     _gpuTimings.Reset();
++    Poseidon::gpu::GGpuFrameRing().Reset();
++    s_gpuDropSlots = 0;
+     if (!enabled)
+         DestroyGpuQueries();
+     LOG_INFO(Graphics, "GL33: GPU timing {}", enabled ? "on" : "off");
+@@ -55,6 +196,7 @@ void EngineGL33::DestroyGpuQueries()
+         glDeleteQueries(kGpuFrames * kMarkCount, &_gpuQueries[0][0]);
+     std::memset(_gpuQueries, 0, sizeof(_gpuQueries));
+     std::memset(_gpuRecorded, 0, sizeof(_gpuRecorded));
++    PipeDestroy(_glContext != nullptr);
+ }
+ 
+ void EngineGL33::GpuFrameBegin()
+@@ -83,9 +225,26 @@ void EngineGL33::GpuFrameBegin()
+             stamps[m] = value;
+             read |= 1u << m;
+         }
+-        _gpuTimings.Submit(stamps, read);
++        if (s_gpuDropSlots & (1u << _gpuSlot))
++            s_gpuDropSlots &= ~(1u << _gpuSlot);
++        else
++        {
++            _gpuTimings.Submit(stamps, read);
++            Poseidon::gpu::GGpuFrameRing().Push(_gpuTimings);
++        }
+     }
+     _gpuRecorded[_gpuSlot] = 0;
++    // Pipeline statistics: a span left open by a frame that never reached its
++    // closing mark is dropped; the slot's finished spans are read back; then
++    // this frame samples them only while they are wanted and supported.
++    PipeEnd(false);
++    PipeReadBack(_gpuSlot);
++    const bool wantPipe = Poseidon::gpu::PipelineStatsWanted() && GLAD_GL_ARB_pipeline_statistics_query;
++    if (wantPipe && !s_pipeQ[0][0][0])
++        glGenQueries(kPipeSlots * kPipeSpans * kPipeQueries, &s_pipeQ[0][0][0]);
++    else if (!wantPipe && s_pipeQ[0][0][0])
++        PipeDestroy(true);
++    s_pipeActive = wantPipe;
+     GpuMark(Mark::FrameBegin);
+ }
+ 
+@@ -98,4 +257,6 @@ void EngineGL33::GpuMark(Mark mark)
+         return; // the first occurrence in a frame counts
+     glQueryCounter(_gpuQueries[_gpuSlot][m], GL_TIMESTAMP);
+     _gpuRecorded[_gpuSlot] |= 1u << m;
++    if (s_pipeActive)
++        PipeAtMark(_gpuSlot, mark);
+ }
+diff --git a/arma_CWR/engine/Trident/src/main.rs b/arma_CWR/engine/Trident/src/main.rs
+index 61f92282..5f13b74e 100644
+--- a/arma_CWR/engine/Trident/src/main.rs
++++ b/arma_CWR/engine/Trident/src/main.rs
+@@ -383,9 +383,10 @@ async fn main() -> anyhow::Result<()> {
+             // Boot game with ephemeral config
+             let tmp_dir = tempfile::tempdir()?;
+             let user_dir = tmp_dir.path().to_string_lossy().to_string();
++            let cache_dir = scenarios::poseidon_cache_dir(&user_dir);
+             let env_vars = [
+                 ("POSEIDON_USER_DIR", user_dir.as_str()),
+-                ("POSEIDON_CACHE_DIR", user_dir.as_str()),
++                ("POSEIDON_CACHE_DIR", cache_dir.as_str()),
+             ];
+ 
+             let mut game = client::GameInstance::spawn_with_env(
+diff --git a/arma_CWR/engine/Trident/src/scenarios/integration.rs b/arma_CWR/engine/Trident/src/scenarios/integration.rs
+index 2e5b456d..01fd41be 100644
+--- a/arma_CWR/engine/Trident/src/scenarios/integration.rs
++++ b/arma_CWR/engine/Trident/src/scenarios/integration.rs
+@@ -1238,7 +1238,7 @@ async fn run_mission_test(
+         cmd.arg("-C").arg(&work_dir);
+     }
+     cmd.env("POSEIDON_USER_DIR", &user_dir)
+-        .env("POSEIDON_CACHE_DIR", &user_dir)
++        .env("POSEIDON_CACHE_DIR", super::poseidon_cache_dir(&user_dir))
+         .env("POSEIDON_TEMP_DIR", &user_dir)
+         .env("TRI_OUTPUT_DIR", output_dir.as_os_str())
+         .env("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
+@@ -1461,9 +1461,10 @@ async fn run_sqf_test(
+         (Some(tmp), p)
+     };
+     let output_str = output_dir.to_string_lossy().to_string();
++    let cache_dir = super::poseidon_cache_dir(&user_dir);
+     let env_vars = [
+         ("POSEIDON_USER_DIR", user_dir.as_str()),
+-        ("POSEIDON_CACHE_DIR", user_dir.as_str()),
++        ("POSEIDON_CACHE_DIR", cache_dir.as_str()),
+         ("POSEIDON_TEMP_DIR", user_dir.as_str()),
+         ("TRI_OUTPUT_DIR", output_str.as_str()),
+         ("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0"),
+diff --git a/arma_CWR/engine/Trident/src/scenarios/mod.rs b/arma_CWR/engine/Trident/src/scenarios/mod.rs
+index 45da66bb..8781cad5 100644
+--- a/arma_CWR/engine/Trident/src/scenarios/mod.rs
++++ b/arma_CWR/engine/Trident/src/scenarios/mod.rs
+@@ -15,3 +15,37 @@ pub struct ScenarioResult {
+ pub mod integration;
+ pub mod multi;
+ pub mod stress;
++
++/// The game's `POSEIDON_CACHE_DIR` for a launch: `TRI_POSEIDON_CACHE_DIR` from
++/// tri's own environment when it is set and not empty, else the launch's user
++/// dir (the default: every launch starts with an empty cache).
++///
++/// The cache dir holds the GL program binary cache (`gl33_shaders.bin`), so a
++/// shared dir gives a warm program-cache lane across launches. It also holds
++/// the portrait cache, the MP mission cache and the land cache, which are then
++/// shared too.
++pub fn poseidon_cache_dir(user_dir: &str) -> String {
++    cache_dir_from(std::env::var("TRI_POSEIDON_CACHE_DIR").ok(), user_dir)
++}
++
++fn cache_dir_from(shared: Option<String>, user_dir: &str) -> String {
++    shared
++        .filter(|d| !d.is_empty())
++        .unwrap_or_else(|| user_dir.to_string())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::cache_dir_from;
++
++    #[test]
++    fn cache_dir_defaults_to_the_user_dir() {
++        assert_eq!(cache_dir_from(None, "u"), "u");
++        assert_eq!(cache_dir_from(Some(String::new()), "u"), "u");
++    }
++
++    #[test]
++    fn cache_dir_follows_tri_poseidon_cache_dir() {
++        assert_eq!(cache_dir_from(Some("D:/warm".to_string()), "u"), "D:/warm");
++    }
++}
+diff --git a/arma_CWR/engine/Trident/src/scenarios/multi.rs b/arma_CWR/engine/Trident/src/scenarios/multi.rs
+index 2812941d..b9a26e1d 100644
+--- a/arma_CWR/engine/Trident/src/scenarios/multi.rs
++++ b/arma_CWR/engine/Trident/src/scenarios/multi.rs
+@@ -2343,9 +2343,10 @@ pub async fn run_multi_test(
+             .iter()
+             .map(|e| (e.name.clone(), expand_placeholders(&e.value, &replacements)))
+             .collect();
++        let cache_dir = super::poseidon_cache_dir(&user_dir_str);
+         let mut env_vars: Vec<(&str, &str)> = vec![
+             ("POSEIDON_USER_DIR", user_dir_str.as_str()),
+-            ("POSEIDON_CACHE_DIR", user_dir_str.as_str()),
++            ("POSEIDON_CACHE_DIR", cache_dir.as_str()),
+             ("POSEIDON_TEMP_DIR", user_dir_str.as_str()),
+             ("POSEIDON_TEST_MACHINE_ID", machine_id.as_str()),
+             ("TRI_OUTPUT_DIR", output_str.as_str()),
+diff --git a/arma_CWR/engine/Trident/src/scenarios/stress.rs b/arma_CWR/engine/Trident/src/scenarios/stress.rs
+index 7afc12fd..30d98fb3 100644
+--- a/arma_CWR/engine/Trident/src/scenarios/stress.rs
++++ b/arma_CWR/engine/Trident/src/scenarios/stress.rs
+@@ -657,9 +657,10 @@ async fn spawn_game_instance(
+     let user_dir_str = user_dir.to_string_lossy().to_string();
+     let output_str = inst_output.to_string_lossy().to_string();
+     let machine_id = format!("trident:stress:{}", inst.name);
++    let cache_dir = super::poseidon_cache_dir(&user_dir_str);
+     let env_vars = [
+         ("POSEIDON_USER_DIR", user_dir_str.as_str()),
+-        ("POSEIDON_CACHE_DIR", user_dir_str.as_str()),
++        ("POSEIDON_CACHE_DIR", cache_dir.as_str()),
+         ("POSEIDON_TEMP_DIR", user_dir_str.as_str()),
+         ("POSEIDON_TEST_MACHINE_ID", machine_id.as_str()),
+         ("TRI_OUTPUT_DIR", output_str.as_str()),
+diff --git a/arma_CWR/tests/rendering/captures/capture_lib.sqf b/arma_CWR/tests/rendering/captures/capture_lib.sqf
+index aec46794..f8b6a007 100644
+--- a/arma_CWR/tests/rendering/captures/capture_lib.sqf
++++ b/arma_CWR/tests/rendering/captures/capture_lib.sqf
+@@ -214,6 +214,9 @@ capClear = {
+ //     this mode only. triGpuTimes false -> true resets GpuTimings
+ //     (EngineGL33::SetGpuTimingEnabled). The scene stats are read before the
+ //     reset, which also clears the frame the draw count comes from.
++//  5. build= is triBuildId, the binary's build provenance (git describe of the
++//     source it was built from, "+<hash>" for local changes), on the mode and
++//     shot lines, so pictures and timings from two builds are never confused.
+ capMode = {
+     capModeName = _this;
+     capPinRes = triPinObjectDetail capDetail;
+@@ -223,7 +226,8 @@ capMode = {
+     capGpuOff = triGpuTimes false;
+     capGpuOn = triGpuTimes true;
+     capPerfRes = triPerfReset 0;
+-    format ["view=%1;event=mode;mode=%2;lit=%3;detail=%4;settle=%5;%6", capView, capModeName, capLit, capPinRes, capSettleRes, capModeStats] call capLog;
++    capBuild = triBuildId;
++    format ["view=%1;event=mode;mode=%2;lit=%3;detail=%4;settle=%5;%6;build=%7", capView, capModeName, capLit, capPinRes, capSettleRes, capModeStats, capBuild] call capLog;
+ }
+ 
+ // Read the timers after the settle frames. GPU results trail the frame by a
+@@ -241,5 +245,5 @@ capReadTimers = {
+ capRecord = {
+     private ["_head"];
+     _head = format ["view=%1;event=shot;label=%2;mode=%3;lit=%4;cam=%5;fps=%6;%7;feat=%8", capView, _this, capModeName, capLit, triCamView, triFps, triSceneStats, triFeatureState];
+-    format ["%1;perf=%2;gpu=%3", _head, capPerf, capGpu] call capLog;
++    format ["%1;build=%2;perf=%3;gpu=%4", _head, capBuild, capPerf, capGpu] call capLog;
+ }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 573aad94..45975280 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -443,6 +443,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     Game/test_tri_generic_asserts.cpp
+     Game/test_tri_value_getters.cpp
+     Game/test_tri_capture_verbs.cpp
++    Game/test_tri_perf_verbs.cpp
+     Dev/Debug/test_dev_mode_gates.cpp
+ 
+     # Network tests
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Game/test_tri_perf_verbs.cpp b/arma_CWR/tests/unit/engine/Poseidon/Game/test_tri_perf_verbs.cpp
+new file mode 100644
+index 00000000..920f72ab
+--- /dev/null
++++ b/arma_CWR/tests/unit/engine/Poseidon/Game/test_tri_perf_verbs.cpp
+@@ -0,0 +1,651 @@
++#include <catch2/catch_test_macros.hpp>
++#include <Evaluator/express.hpp>
++#include <Poseidon/Core/BuildProvenance.hpp>
++#include <Poseidon/Core/Game/GameLoop.hpp>
++#include <Poseidon/Dev/Diag/FrameProfiler.hpp>
++#include <Poseidon/Graphics/Core/GpuTimings.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
++#include <Poseidon/Graphics/Dummy/EngineDummy.hpp>
++#include <Poseidon/Graphics/Shared/WindowMode.hpp>
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++
++// The measurement verbs of the perf bench (tests/rendering/captures/gate) and
++// the bookkeeping behind them: the CPU and GPU per-frame rings and their CSV
++// files, the GPU timer's window restart, the counters' window.
++
++using namespace Poseidon;
++
++GameValue TriPerfRing(const GameState*, GameValuePar);
++GameValue TriGpuRing(const GameState*, GameValuePar);
++GameValue TriGpuTimes(const GameState*, GameValuePar);
++GameValue TriBuildId(const GameState*);
++GameValue TriSetFpsCap(const GameState*, GameValuePar);
++GameValue TriResizeWindow(const GameState*, GameValuePar);
++GameValue TriSetWindowMode(const GameState*, GameValuePar);
++GameValue TriMinimize(const GameState*);
++GameValue TriRestore(const GameState*);
++GameValue TriGraphicsReset(const GameState*, GameValuePar);
++GameValue TriRetryMission(const GameState*);
++GameValue TriCpuStats(const GameState*, GameValuePar);
++GameValue TriSimStats(const GameState*);
++GameValue TriPipeStats(const GameState*, GameValuePar);
++GameValue TriSceneStats(const GameState*);
++
++namespace
++{
++
++struct InitFixture
++{
++    InitFixture()
++    {
++        static bool done = false;
++        if (!done)
++        {
++            GGameState.Init();
++            done = true;
++        }
++    }
++};
++
++struct GEngineGuard
++{
++    Engine* prev;
++    explicit GEngineGuard(Engine* tmp) : prev(GEngine) { GEngine = tmp; }
++    ~GEngineGuard() { GEngine = prev; }
++};
++
++std::string Text(const GameValue& v)
++{
++    return std::string(((RString)(GameStringType)v).Data());
++}
++
++GameValue Pair(float n, const char* label)
++{
++    GameValue arr = GGameState.CreateGameValue(GameArray);
++    GameArrayType& a = arr;
++    a.Resize(2);
++    a[0] = GameValue(n);
++    a[1] = GameValue(RString(label));
++    return arr;
++}
++
++void SetEnv(const char* name, const std::string& value)
++{
++#ifdef _WIN32
++    _putenv_s(name, value.c_str());
++#else
++    setenv(name, value.c_str(), 1);
++#endif
++}
++
++// Points TRI_OUTPUT_DIR at a fresh folder for one case and puts it back after.
++struct OutputDirGuard
++{
++    std::string dir;
++    std::string prev;
++    bool hadPrev = false;
++    explicit OutputDirGuard(const char* name)
++    {
++        if (const char* p = std::getenv("TRI_OUTPUT_DIR"))
++        {
++            prev = p;
++            hadPrev = true;
++        }
++        dir = (std::filesystem::temp_directory_path() / "ud-tri-perf-verbs" / name).string();
++        std::error_code ec;
++        std::filesystem::remove_all(dir, ec);
++        SetEnv("TRI_OUTPUT_DIR", dir);
++    }
++    ~OutputDirGuard()
++    {
++        SetEnv("TRI_OUTPUT_DIR", hadPrev ? prev : std::string());
++        std::error_code ec;
++        std::filesystem::remove_all(dir, ec);
++    }
++};
++
++std::vector<std::string> Lines(const std::string& text)
++{
++    std::vector<std::string> out;
++    std::istringstream in(text);
++    std::string line;
++    while (std::getline(in, line))
++        out.push_back(line);
++    return out;
++}
++
++std::string ReadFile(const std::string& path)
++{
++    std::ifstream f(path, std::ios::binary);
++    std::stringstream ss;
++    ss << f.rdbuf();
++    return ss.str();
++}
++
++std::string LastField(const std::string& line)
++{
++    return line.substr(line.rfind(',') + 1);
++}
++
++// One frame of GPU stamps (ms from a common origin) for GpuTimings::Submit.
++struct GpuFrame
++{
++    std::uint64_t stamps[gpu::kMarkCount] = {};
++    std::uint32_t recorded = 0;
++    void Set(gpu::Mark m, double ms)
++    {
++        stamps[static_cast<int>(m)] = static_cast<std::uint64_t>(1e9 + ms * 1e6);
++        recorded |= 1u << static_cast<int>(m);
++    }
++};
++
++GpuFrame WorldFrame(double scale)
++{
++    GpuFrame f;
++    f.Set(gpu::Mark::FrameBegin, 0.0);
++    f.Set(gpu::Mark::WorldBegin, 0.5 * scale);
++    f.Set(gpu::Mark::GroundEnd, 1.5 * scale);
++    f.Set(gpu::Mark::Pass1End, 4.0 * scale);
++    f.Set(gpu::Mark::WorldEnd, 5.0 * scale);
++    f.Set(gpu::Mark::PostEnd, 6.0 * scale);
++    f.Set(gpu::Mark::FrameEnd, 7.0 * scale);
++    return f;
++}
++
++// Engine stand-in for the GPU timer: counts the calls the verb makes and
++// answers a summary that names how many windows were started.
++class TimingEngine : public EngineDummy
++{
++  public:
++    bool on = false;
++    int windows = 0;
++    std::vector<bool> calls;
++    void SetGpuTimingEnabled(bool enabled) override
++    {
++        calls.push_back(enabled);
++        if (enabled)
++            ++windows; // turning on and restarting both start a window
++        on = enabled;
++    }
++    bool GpuTimingEnabled() const override { return on; }
++    std::string GpuTimingSummary() const override
++    {
++        return on ? "window " + std::to_string(windows) : "gpu: timing off";
++    }
++};
++
++} // namespace
++
++TEST_CASE("FrameProfiler ring: log and CSV list the last frames oldest first", "[tri][perf][triPerfRing]")
++{
++    Dev::FrameProfiler p;
++    for (int draws : {10, 20, 30})
++    {
++        p.BeginFrame();
++        p.Mark(Dev::FrameProfiler::PhaseSetup);
++        p.EndFrame(draws);
++    }
++    const std::vector<std::string> all = Lines(p.RingCsv(0));
++    REQUIRE(all.size() == 4);
++    CHECK(all[0].rfind("i,total,setup,drw:init,", 0) == 0);
++    CHECK(LastField(all[0]) == "draws");
++    // i, total, one column per phase, draws.
++    CHECK(std::count(all[0].begin(), all[0].end(), ',') == Dev::FrameProfiler::PhaseCount + 2);
++    CHECK(all[1].rfind("0,", 0) == 0);
++    CHECK(LastField(all[1]) == "10");
++    CHECK(LastField(all[3]) == "30");
++
++    const std::vector<std::string> last2 = Lines(p.RingCsv(2));
++    REQUIRE(last2.size() == 3);
++    CHECK(LastField(last2[1]) == "20");
++    CHECK(LastField(last2[2]) == "30");
++
++    const std::string log = p.RingLog(2);
++    CHECK(std::count(log.begin(), log.end(), ';') == 2);
++    CHECK(std::count(log.begin(), log.end(), ',') == 8); // five fields per frame
++    CHECK(p.RingLog(99) == p.RingLog(0));
++}
++
++TEST_CASE("GpuFrameRing: one record per read-back frame, empty where unmeasured", "[tri][perf][triGpuRing]")
++{
++    gpu::GpuTimings t;
++    gpu::GpuFrameRing ring;
++    GpuFrame a = WorldFrame(1.0);
++    t.Submit(a.stamps, a.recorded);
++    ring.Push(t);
++    GpuFrame b = WorldFrame(2.0);
++    b.recorded &= ~(1u << static_cast<int>(gpu::Mark::PostEnd)); // no post pass this frame
++    t.Submit(b.stamps, b.recorded);
++    ring.Push(t);
++    REQUIRE(ring.Count() == 2);
++
++    const std::vector<std::string> csv = Lines(ring.CsvText(0));
++    REQUIRE(csv.size() == 3);
++    CHECK(csv[0] == "i,frame,world,pass1,ground,rest,post");
++    // frame, world, pass1, ground, rest, post: the raw last-frame times, not the averages.
++    CHECK(csv[1] == "0,7.000,4.500,2.500,1.000,1.000,1.000");
++    CHECK(csv[2] == "1,14.000,9.000,5.000,2.000,2.000,");
++    CHECK(ring.LogText(1) == "14.000,9.000,5.000,2.000,2.000,;");
++
++    for (int i = 0; i < gpu::GpuFrameRing::kSize + 10; ++i)
++        ring.Push(t);
++    CHECK(ring.Count() == gpu::GpuFrameRing::kSize);
++    ring.Reset();
++    CHECK(ring.Count() == 0);
++    CHECK(Lines(ring.CsvText(0)).size() == 1);
++}
++
++TEST_CASE("PerfCounters window: the last 256 frames, the profiler's ring", "[tri][perf][PerfCounters]")
++{
++    perf::Counters c;
++    for (int i = 0; i < 44; ++i)
++    {
++        c.Frame().runs = 1;
++        c.EndFrame();
++    }
++    for (int i = 0; i < perf::Counters::kWindow; ++i)
++    {
++        c.Frame().runs = 3;
++        c.EndFrame();
++    }
++    CHECK(c.WindowFrames() == Dev::FrameProfiler::kRingSize);
++    CHECK(c.WindowFrame(0).runs == 3);
++    CHECK(c.Summary().find("runs=3 ") != std::string::npos);
++    c.ResetWindow();
++    CHECK(c.WindowFrames() == 0);
++    c.Frame().runs = 5;
++    c.EndFrame();
++    CHECK(c.Summary().find("runs=5 ") != std::string::npos);
++}
++
++TEST_CASE("triPerfRing writes the CPU ring as CSV under TRI_OUTPUT_DIR", "[tri][perf][triPerfRing]")
++{
++    InitFixture fix;
++    OutputDirGuard out("perfring");
++    Dev::FrameProfiler& p = Dev::GFrameProfiler();
++    p.Reset();
++    CHECK(Text(TriPerfRing(nullptr, GameValue(0.0f))) == "FAIL:no_frames");
++    for (int draws : {7, 8, 9})
++    {
++        p.BeginFrame();
++        p.EndFrame(draws);
++    }
++    CHECK(Text(TriPerfRing(nullptr, Pair(2.0f, "noon fields"))) == "OK:2");
++    const std::vector<std::string> csv = Lines(ReadFile(out.dir + "/perfring-noon_fields.csv"));
++    REQUIRE(csv.size() == 3);
++    CHECK(LastField(csv[1]) == "8");
++    CHECK(LastField(csv[2]) == "9");
++    // More than the ring holds: all of it; unlabelled files are numbered.
++    CHECK(Text(TriPerfRing(nullptr, GameValue(500.0f))) == "OK:3");
++    p.Reset();
++}
++
++TEST_CASE("triGpuRing writes the GPU ring as CSV under TRI_OUTPUT_DIR", "[tri][perf][triGpuRing]")
++{
++    InitFixture fix;
++    OutputDirGuard out("gpuring");
++    gpu::GpuFrameRing& ring = gpu::GGpuFrameRing();
++    ring.Reset();
++    CHECK(Text(TriGpuRing(nullptr, GameValue(0.0f))) == "FAIL:no_frames");
++    gpu::GpuTimings t;
++    GpuFrame f = WorldFrame(1.0);
++    t.Submit(f.stamps, f.recorded);
++    ring.Push(t);
++    CHECK(Text(TriGpuRing(nullptr, Pair(0.0f, "a"))) == "OK:1");
++    const std::vector<std::string> csv = Lines(ReadFile(out.dir + "/gpuring-a.csv"));
++    REQUIRE(csv.size() == 2);
++    CHECK(csv[1] == "0,7.000,4.500,2.500,1.000,1.000,1.000");
++    ring.Reset();
++}
++
++TEST_CASE("triGpuTimes true returns the window so far, then starts a new one", "[tri][perf][triGpuTimes]")
++{
++    InitFixture fix;
++    TimingEngine eng;
++    GEngineGuard guard(&eng);
++    // Off: turning on starts the first window.
++    CHECK(Text(TriGpuTimes(nullptr, GameValue(true))) == "gpu: timing off");
++    CHECK(eng.on);
++    CHECK(eng.windows == 1);
++    // Already on: the summary is the window's, read before the restart, and
++    // the restart reaches the backend (it used to be skipped when already on).
++    CHECK(Text(TriGpuTimes(nullptr, GameValue(true))) == "window 1");
++    CHECK(eng.windows == 2);
++    CHECK(Text(TriGpuTimes(nullptr, GameValue(true))) == "window 2");
++    // The legacy reset still works: false then true.
++    CHECK(Text(TriGpuTimes(nullptr, GameValue(false))) == "window 3");
++    CHECK_FALSE(eng.on);
++    CHECK(Text(TriGpuTimes(nullptr, GameValue(true))) == "gpu: timing off");
++    CHECK(eng.windows == 4);
++    CHECK(eng.calls == std::vector<bool>{true, true, true, false, true});
++}
++
++TEST_CASE("triBuildId answers the build provenance baked in at build time", "[tri][perf][triBuildId]")
++{
++    InitFixture fix;
++    const std::string id = Text(TriBuildId(nullptr));
++    CHECK(id == BuildProvenance::BuildId());
++    REQUIRE_FALSE(id.empty());
++    // It rides in UDCAP key=value lines: no separators or spaces inside.
++    CHECK(id.find_first_of("; |=\t\r\n") == std::string::npos);
++    // "+<12 hex>" marks local changes under engine/ or apps/.
++    const size_t plus = id.find('+');
++    if (plus != std::string::npos)
++    {
++        const std::string hash = id.substr(plus + 1);
++        CHECK(hash.size() == 12);
++        CHECK(hash.find_first_not_of("0123456789abcdef") == std::string::npos);
++    }
++}
++
++TEST_CASE("capture_lib logs build= on every mode and shot line", "[tri][perf][triBuildId]")
++{
++    const auto root = std::filesystem::path(TESTS_ROOT_DIR).parent_path();
++    const std::string lib = ReadFile((root / "tests" / "rendering" / "captures" / "capture_lib.sqf").string());
++    REQUIRE_FALSE(lib.empty());
++    CHECK(lib.find("capBuild = triBuildId;") != std::string::npos);
++    CHECK(lib.find("event=mode;mode=%2;lit=%3;detail=%4;settle=%5;%6;build=%7") != std::string::npos);
++    CHECK(lib.find("\"%1;build=%2;perf=%3;gpu=%4\", _head, capBuild, capPerf, capGpu") != std::string::npos);
++}
++
++TEST_CASE("triSetFpsCap pins the frame cap RenderFrame paces to", "[tri][perf][triSetFpsCap]")
++{
++    InitFixture fix;
++    const int before = gUserFpsCap;
++    CHECK(Text(TriSetFpsCap(nullptr, GameValue(60.0f))) == "OK:60");
++    CHECK(gUserFpsCap == 60);
++    CHECK(Text(TriSetFpsCap(nullptr, GameValue(0.0f))) == "OK:0"); // unlimited
++    CHECK(gUserFpsCap == 0);
++    CHECK(Text(TriSetFpsCap(nullptr, GameValue(-5.0f))) == "OK:0");
++    CHECK(Text(TriSetFpsCap(nullptr, GameValue(5000.0f))) == "OK:1000");
++    gUserFpsCap = before;
++}
++
++namespace
++{
++// Engine stand-in for the window and lifecycle verbs: records what they ask.
++class WindowEngine : public EngineDummy
++{
++  public:
++    int w = 1280, h = 720, bpp = 0;
++    int switchCalls = 0;
++    bool refuseSwitch = false;
++    std::vector<WindowMode> modes;
++    int hardResets = 0, contentResets = 0;
++    bool SwitchRes(int nw, int nh, int nbpp) override
++    {
++        ++switchCalls;
++        if (refuseSwitch)
++            return false;
++        w = nw;
++        h = nh;
++        bpp = nbpp;
++        return true;
++    }
++    int Width() const override { return w; }
++    int Height() const override { return h; }
++    int PixelSize() const override { return 32; }
++    bool SetWindowMode(WindowMode mode) override
++    {
++        modes.push_back(mode);
++        return true;
++    }
++    bool ResetHard() override
++    {
++        ++hardResets;
++        return true;
++    }
++    void ResetForRemount() override { ++contentResets; }
++};
++
++GameValue Size(float w, float h)
++{
++    GameValue arr = GGameState.CreateGameValue(GameArray);
++    GameArrayType& a = arr;
++    a.Resize(2);
++    a[0] = GameValue(w);
++    a[1] = GameValue(h);
++    return arr;
++}
++
++bool StartsWith(const std::string& s, const char* prefix)
++{
++    return s.rfind(prefix, 0) == 0;
++}
++} // namespace
++
++TEST_CASE("triResizeWindow goes through SwitchRes at the current pixel size", "[tri][perf][hitch]")
++{
++    InitFixture fix;
++    WindowEngine eng;
++    GEngineGuard guard(&eng);
++    CHECK(StartsWith(Text(TriResizeWindow(nullptr, Size(1600.0f, 900.0f))), "OK:1600x900:"));
++    CHECK(eng.bpp == 32);
++    CHECK(eng.switchCalls == 1);
++    // Out of range or malformed: refused before the engine is asked.
++    CHECK(StartsWith(Text(TriResizeWindow(nullptr, Size(32.0f, 900.0f))), "FAIL:"));
++    CHECK(StartsWith(Text(TriResizeWindow(nullptr, GameValue(5.0f))), "FAIL:"));
++    CHECK(eng.switchCalls == 1);
++    eng.refuseSwitch = true;
++    CHECK(Text(TriResizeWindow(nullptr, Size(800.0f, 600.0f))) == "FAIL:SwitchRes refused");
++}
++
++TEST_CASE("triSetWindowMode maps its words onto the engine's window modes", "[tri][perf][hitch]")
++{
++    InitFixture fix;
++    WindowEngine eng;
++    GEngineGuard guard(&eng);
++    CHECK(StartsWith(Text(TriSetWindowMode(nullptr, GameValue(RString("borderless")))), "OK:borderless:"));
++    CHECK(StartsWith(Text(TriSetWindowMode(nullptr, GameValue(RString("fullscreen")))), "OK:fullscreen:"));
++    CHECK(StartsWith(Text(TriSetWindowMode(nullptr, GameValue(RString("windowed")))), "OK:windowed:"));
++    CHECK(StartsWith(Text(TriSetWindowMode(nullptr, GameValue(RString("maximised")))), "FAIL:"));
++    CHECK(eng.modes == std::vector<WindowMode>{WindowMode::Borderless, WindowMode::Fullscreen, WindowMode::Windowed});
++}
++
++TEST_CASE("triGraphicsReset runs the hard or the content reset and times it", "[tri][perf][hitch]")
++{
++    InitFixture fix;
++    WindowEngine eng;
++    GEngineGuard guard(&eng);
++    CHECK(StartsWith(Text(TriGraphicsReset(nullptr, GameValue(RString("")))), "OK:hard:"));
++    CHECK(StartsWith(Text(TriGraphicsReset(nullptr, GameValue(RString("hard")))), "OK:hard:"));
++    CHECK(StartsWith(Text(TriGraphicsReset(nullptr, GameValue(RString("content")))), "OK:content:"));
++    CHECK(StartsWith(Text(TriGraphicsReset(nullptr, GameValue(RString("soft")))), "FAIL:"));
++    CHECK(eng.hardResets == 2);
++    CHECK(eng.contentResets == 1);
++}
++
++TEST_CASE("Window and lifecycle verbs fail cleanly without a window or a mission", "[tri][perf][hitch]")
++{
++    InitFixture fix;
++    // No video subsystem in the unit tests: no SDL window to act on.
++    CHECK(Text(TriMinimize(nullptr)) == "FAIL:no window");
++    CHECK(Text(TriRestore(nullptr)) == "FAIL:no window");
++    // No world, so no mission display.
++    CHECK(StartsWith(Text(TriRetryMission(nullptr)), "FAIL:not on the mission display"));
++    GEngineGuard noEngine(nullptr);
++    CHECK(Text(TriResizeWindow(nullptr, Size(800.0f, 600.0f))) == "FAIL:no engine");
++    CHECK(Text(TriGraphicsReset(nullptr, GameValue(RString("hard")))) == "FAIL:no engine");
++}
++
++TEST_CASE("tri hands TRI_POSEIDON_CACHE_DIR to the game as its cache dir", "[tri][perf][hitch]")
++{
++    // Trident (Rust) cannot run here; check the launch sites read the shared
++    // helper, so no launch path keeps the per-launch cache dir by itself.
++    const auto root = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "engine" / "Trident" / "src";
++    const std::string mod = ReadFile((root / "scenarios" / "mod.rs").string());
++    CHECK(mod.find("std::env::var(\"TRI_POSEIDON_CACHE_DIR\")") != std::string::npos);
++    for (const char* rel : {"main.rs", "scenarios/integration.rs", "scenarios/multi.rs", "scenarios/stress.rs"})
++    {
++        INFO(rel);
++        const std::string src = ReadFile((root / rel).string());
++        REQUIRE_FALSE(src.empty());
++        CHECK(src.find("poseidon_cache_dir(") != std::string::npos);
++        CHECK(src.find("(\"POSEIDON_CACHE_DIR\", user_dir") == std::string::npos);
++        CHECK(src.find(".env(\"POSEIDON_CACHE_DIR\", &user_dir)") == std::string::npos);
++    }
++}
++
++TEST_CASE("PerfCounters: the P0-15 counters average over the window", "[tri][perf][PerfCounters]")
++{
++    perf::Counters c;
++    for (int f = 0; f < 2; ++f)
++    {
++        perf::FrameCounters& fc = c.Frame();
++        fc.landFitDraws = 100 + 100 * f; // 100, 200
++        fc.vbRewrites = 10;
++        fc.vbRewriteKB = 64.0f;
++        fc.vbDynUploads = 30;
++        fc.occTested = 500;
++        fc.occCulled = 50;
++        fc.cloudlets = 7;
++        fc.programBinds = 40;
++        fc.uboRangeBinds = 90;
++        fc.tris = 1000000;
++        perf::CountRunRefusal(fc, perf::RunRefusal::OwnVertices);
++        perf::CountRunRefusal(fc, perf::RunRefusal::FogBand);
++        perf::CountRunRefusal(fc, perf::RunRefusal::FogBand);
++        perf::CountLod(fc, 0);
++        perf::CountLod(fc, 3);
++        perf::CountLod(fc, 12); // coarser than 6: the last bucket
++        perf::CountLod(fc, -1); // no level: not counted
++        if (f == 1)
++        {
++            // Only this frame read pipeline statistics back.
++            fc.pipeGround = 1;
++            fc.groundPrims = 3000.0f;
++            fc.pipePass1 = 1;
++            fc.pass1Fs = 2.0e6f;
++        }
++        c.EndFrame();
++    }
++    const std::string s = c.Summary();
++    INFO(s);
++    CHECK(s.find(" | geo landfit=150 vbrw=10 vbKB=64.0 vbdyn=30 vbdynKB=0.0 occT=500 occC=50 cloudlets=7") !=
++          std::string::npos);
++    CHECK(s.find(" | binds prog=40 tex=0 smp=0 uboB=90") != std::string::npos);
++    CHECK(s.find(" | refuse=0/0/1/0/0/0/0/0/2") != std::string::npos);
++    CHECK(s.find(" | tris=1000000 lodsw=0 lodhist=1/0/0/1/0/0/0/1") != std::string::npos);
++    // Pipeline statistics average over the frames that read them, not the window.
++    CHECK(s.find(" | pipe=1/1 gprims=3000 ") != std::string::npos);
++    CHECK(s.find(" p1fs=2000000") != std::string::npos);
++    // The original fields stay first and unchanged.
++    CHECK(s.rfind("objs opaque=0 runs=0 ", 0) == 0);
++    // It rides in UDCAP lines after triPerfStats' own fields.
++    CHECK(s.find(';') == std::string::npos);
++    CHECK(s.find("fps=") == std::string::npos);
++    CHECK(s.find("frame=") == std::string::npos);
++    CHECK(s.find("calls=") == std::string::npos);
++}
++
++TEST_CASE("PerfCounters: the simulation counters for triSimStats", "[tri][perf][triSimStats]")
++{
++    perf::Counters c;
++    perf::FrameCounters& fc = c.Frame();
++    perf::CountFogSight(fc, perf::FogSightCaller::Target);
++    perf::CountFogSight(fc, perf::FogSightCaller::Target);
++    perf::CountFogSight(fc, perf::FogSightCaller::Script);
++    fc.fogMarches = 40;
++    fc.decalCalls = 12;
++    fc.decalMs = 0.25f;
++    fc.sensorUpdates = 1;
++    fc.sensorMs = 1.5f;
++    c.EndFrame();
++    c.EndFrame(); // an empty frame halves the averages
++    const std::string s = c.SimSummary();
++    INFO(s);
++    CHECK(s.rfind("fogsight target=1.0 script=0.5 other=0.0 marches=20.0 ", 0) == 0);
++    CHECK(s.find("| decals calls=6.0 cpu=0.125 |") != std::string::npos);
++    CHECK(s.find("| sensors updates=0.50 cpu=0.750 | n=2") != std::string::npos);
++}
++
++TEST_CASE("CpuScopes: ticks become per-frame ms, weighted samples scale up", "[tri][perf][triCpuStats]")
++{
++    perf::CpuScopes scopes;
++    scopes.FixTicksPerMs(1000.0);
++    scopes.SetEnabled(true);
++    CHECK(scopes.Summary() == "cpu: no frames measured yet");
++    scopes.Add(perf::CpuScope::DrawLoop, 2000);
++    scopes.Add(perf::CpuScope::DrawLoop, 1000);
++    scopes.Add(perf::CpuScope::ObjBuilding, 50, perf::CpuScopes::kObjectSampleEvery);
++    scopes.EndFrame();
++    CHECK(scopes.WindowMs(0, perf::CpuScope::DrawLoop) == 3.0f);
++    CHECK(scopes.WindowMs(0, perf::CpuScope::ObjBuilding) == 0.8f);
++    scopes.EndFrame(); // an empty frame
++    const std::string s = scopes.Summary();
++    INFO(s);
++    CHECK(s.find("drawloop=1.500/3.000/1.0") != std::string::npos); // avg / p95 / calls per frame
++    CHECK(s.find("obj.bld=0.400/0.800/0.5") != std::string::npos);
++    CHECK(s.find(" n=2") != std::string::npos);
++    CHECK(s.find(';') == std::string::npos);
++    scopes.SetEnabled(true); // a new window
++    CHECK(scopes.WindowFrames() == 0);
++    scopes.SetEnabled(false);
++    CHECK(scopes.Summary() == "cpu: scopes off");
++}
++
++TEST_CASE("CPU sub-scope timers record nothing while triCpuStats is off", "[tri][perf][triCpuStats]")
++{
++    perf::CpuScopes& g = perf::GCpuScopes();
++    g.SetEnabled(false);
++    CHECK_FALSE(perf::gCpuScopesOn);
++    {
++        perf::CpuScopeTimer t(perf::CpuScope::Grass);
++        float ms = 0.0f;
++        perf::CpuMsTimer m(ms);
++    }
++    for (int i = 0; i < 64; ++i)
++        CHECK_FALSE(perf::CpuObjectSample());
++    g.SetEnabled(true);
++    CHECK(perf::gCpuScopesOn);
++    int sampled = 0;
++    for (int i = 0; i < 64; ++i)
++        sampled += perf::CpuObjectSample() ? 1 : 0;
++    CHECK(sampled == 64 / perf::CpuScopes::kObjectSampleEvery);
++    {
++        perf::CpuScopeTimer t(perf::CpuScope::Grass);
++    }
++    g.EndFrame();
++    CHECK(g.WindowFrames() == 1);
++    CHECK(g.Summary().find("grass=") != std::string::npos);
++    g.SetEnabled(false);
++    CHECK_FALSE(perf::gCpuScopesOn);
++}
++
++TEST_CASE("triCpuStats, triSimStats and triPipeStats read and switch the counters", "[tri][perf][triCpuStats]")
++{
++    InitFixture fix;
++    perf::GCpuScopes().SetEnabled(true); // an empty window
++    perf::GCpuScopes().SetEnabled(false);
++    CHECK(Text(TriCpuStats(nullptr, GameValue(true))) == "cpu: scopes off");
++    CHECK(perf::gCpuScopesOn);
++    CHECK(Text(TriCpuStats(nullptr, GameValue(false))) == "cpu: no frames measured yet");
++    CHECK_FALSE(perf::gCpuScopesOn);
++
++    perf::Counters& pc = perf::GPerfCounters();
++    pc.ResetWindow();
++    pc.Frame().decalCalls = 3;
++    pc.Frame().tris = 4321;
++    pc.Frame().lodSwitches = 9;
++    perf::CountLod(pc.Frame(), 1);
++    pc.EndFrame();
++    CHECK(Text(TriSimStats(nullptr)).find("decals calls=3.0 ") != std::string::npos);
++    const std::string scene = Text(TriSceneStats(nullptr));
++    INFO(scene);
++    CHECK(scene.find(";horizon=") != std::string::npos);
++    CHECK(scene.find(";tris=4321;lodsw=9;lodhist=0/1/0/0/0/0/0/0") != std::string::npos);
++    pc.ResetWindow();
++
++    CHECK(Text(TriPipeStats(nullptr, GameValue(true))) == "OK:on");
++    CHECK(gpu::PipelineStatsWanted());
++    CHECK(Text(TriPipeStats(nullptr, GameValue(false))) == "OK:off");
++    CHECK_FALSE(gpu::PipelineStatsWanted());
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_contextControlsConfig.cpp b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_contextControlsConfig.cpp
+index dce1aca0..ce852765 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_contextControlsConfig.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_contextControlsConfig.cpp
+@@ -14,6 +14,7 @@
+ #include <array>
+ #include <algorithm>
+ #include <filesystem>
++#include <fstream>
+ #include <random>
+ #include <string>
+ 
+@@ -325,7 +326,6 @@ TEST_CASE("ContextControlsConfig: a full version-1 config parses and migrates",
+ }
+ 
+ #include <Poseidon/Input/InputDeviceConstants.hpp>
+-#include <fstream>
+ #include <sstream>
+ 
+ namespace

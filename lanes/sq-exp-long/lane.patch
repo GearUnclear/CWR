@@ -1,0 +1,2632 @@
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+index 598ac042..2084a89e 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+@@ -187,6 +187,10 @@ GameValue TriSetVsync(const GameState*, GameValuePar);
+ GameValue TriTextInputActive(const GameState*);
+ GameValue TriPerfDumpShapes(const GameState*, GameValuePar);
+ GameValue TriPerfReset(const GameState*, GameValuePar);
++GameValue TriPerfRing(const GameState*, GameValuePar);
++GameValue TriResetTemporal(const GameState*, GameValuePar);
++GameValue TriPaSampleStart(const GameState*, GameValuePar);
++GameValue TriPaSampleStop(const GameState*, GameValuePar);
+ GameValue TriPinObjectDetail(const GameState*, GameValuePar);
+ GameValue TriSceneStats(const GameState*);
+ GameValue TriSettleScene(const GameState*, GameValuePar);
+@@ -3273,6 +3277,10 @@ INIT_MODULE(GameStateExtTest, 3)
+     GGameState.NewFunction(GameFunction(GameString, "triSetVsync", TriSetVsync, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfDumpShapes", TriPerfDumpShapes, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfReset", TriPerfReset, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPerfRing", TriPerfRing, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triResetTemporal", TriResetTemporal, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPaSampleStart", TriPaSampleStart, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPaSampleStop", TriPaSampleStop, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPinObjectDetail", TriPinObjectDetail, GameScalar));
+     GGameState.NewNularOp(GameNular(GameString, "triSceneStats", TriSceneStats));
+     GGameState.NewFunction(GameFunction(GameString, "triSettleScene", TriSettleScene, GameArray));
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+index e98582c4..f0a7440b 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+@@ -488,6 +488,57 @@ GameValue TriPerfStats(const GameState* /*state*/, GameValuePar /*arg*/)
+     return GameValue(buf);
+ }
+ 
++/// triPerfRing <n>: PERF AUDIT SCRATCH. Logs the last n frames of the profiler
++/// ring, oldest first, as "total,drw:obj,swap,land:obj,drw:land;..." and returns
++/// "OK:<n>".
++GameValue TriPerfRing(const GameState* /*state*/, GameValuePar arg)
++{
++    Dev::FrameProfiler& perf = Dev::GFrameProfiler();
++    int n = toInt(static_cast<float>(arg));
++    if (n <= 0 || n > perf.FrameCount())
++        n = perf.FrameCount();
++    std::string s;
++    s.reserve(static_cast<size_t>(n) * 36);
++    char b[96];
++    for (int i = n - 1; i >= 0; --i)
++    {
++        const auto& r = perf.Frame(i);
++        snprintf(b, sizeof(b), "%.2f,%.2f,%.2f,%.2f,%.2f;", r.totalMs, r.ms[Dev::FrameProfiler::PhaseDrawObjects],
++                 r.ms[Dev::FrameProfiler::PhaseSwap], r.ms[Dev::FrameProfiler::PhaseDrawLandObjects],
++                 r.ms[Dev::FrameProfiler::PhaseDrawLandscape]);
++        s += b;
++    }
++    LOG_INFO(Core, "[tri] triPerfRing {}", s);
++    snprintf(b, sizeof(b), "OK:%d", n);
++    return GameValue(b);
++}
++
++/// triResetTemporal <seed>: PERF AUDIT SCRATCH (measure2). Zeroes the TAA and
++/// fog sequences, drops their histories and seeds GRandGen. Returns "OK".
++GameValue TriResetTemporal(const GameState* /*state*/, GameValuePar arg)
++{
++    const bool ok = Poseidon::perf::PaResetTemporal();
++    GRandGen.SetSeed(toInt(static_cast<float>(arg)));
++    LOG_INFO(Core, "[tri] triResetTemporal {}", ok ? 1 : 0);
++    return GameValue(ok ? "OK" : "FAIL:no_backend");
++}
++
++/// triPaSampleStart <hz> / triPaSampleStop 0: PERF AUDIT SCRATCH (measure2)
++/// main-thread sampling profiler (PaSampler.cpp).
++GameValue TriPaSampleStart(const GameState* /*state*/, GameValuePar arg)
++{
++    const bool ok = Poseidon::perf::PaSamplerStart(toInt(static_cast<float>(arg)));
++    LOG_INFO(Core, "[tri] triPaSampleStart {}", ok ? 1 : 0);
++    return GameValue(ok ? "OK" : "FAIL");
++}
++
++GameValue TriPaSampleStop(const GameState* /*state*/, GameValuePar /*arg*/)
++{
++    const std::string r = Poseidon::perf::PaSamplerStop();
++    LOG_INFO(Core, "[tri] triPaSampleStop {}", r);
++    return GameValue(r.c_str());
++}
++
+ /// triPerfReset: clear the frame-profiler ring (start a fresh measurement
+ /// window) and the frame-cost counters' window with it.
+ GameValue TriPerfReset(const GameState* /*state*/, GameValuePar /*arg*/)
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PaSampler.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PaSampler.cpp
+new file mode 100644
+index 00000000..31512af7
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PaSampler.cpp
+@@ -0,0 +1,204 @@
++// PERF AUDIT SCRATCH (measure2): an in-process sampling profiler for the main
++// thread (nsys needs elevation on this machine). triPaSampleStart <hz> starts a
++// thread that suspends the main thread at about hz, unwinds its stack with the
++// x64 unwind tables into a preallocated buffer and resumes it.
++// triPaSampleStop writes collapsed stacks ("root;...;leaf count") to
++// <PA_SAMPLER_OUT>/<n>.txt, symbolised with dbghelp. Never committed.
++#ifdef _WIN32
++#include <windows.h>
++#include <dbghelp.h>
++
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <map>
++#include <string>
++#include <thread>
++#include <unordered_map>
++#include <vector>
++
++namespace Poseidon::perf
++{
++namespace
++{
++constexpr int kMaxDepth = 64;
++constexpr int kMaxSamples = 120000;
++std::vector<DWORD64> s_buf;
++std::vector<unsigned char> s_depth;
++std::atomic<int> s_count{0};
++std::atomic<bool> s_run{false};
++std::thread s_thread;
++HANDLE s_main = nullptr;
++int s_files = 0;
++
++void SampleLoop(int periodUs)
++{
++    LARGE_INTEGER freq, t0, t;
++    QueryPerformanceFrequency(&freq);
++    QueryPerformanceCounter(&t0);
++    long long next = 0;
++    while (s_run.load(std::memory_order_relaxed))
++    {
++        // wait for the next tick (Sleep(0) spin keeps the period near periodUs)
++        for (;;)
++        {
++            QueryPerformanceCounter(&t);
++            long long us = (t.QuadPart - t0.QuadPart) * 1000000 / freq.QuadPart;
++            if (us >= next)
++            {
++                next = us + periodUs;
++                break;
++            }
++            if (next - us > 1500)
++                Sleep(1);
++            else
++                Sleep(0);
++        }
++        const int i = s_count.load(std::memory_order_relaxed);
++        if (i >= kMaxSamples)
++            break;
++        if (SuspendThread(s_main) == static_cast<DWORD>(-1))
++            break;
++        CONTEXT ctx = {};
++        ctx.ContextFlags = CONTEXT_FULL;
++        int d = 0;
++        if (GetThreadContext(s_main, &ctx))
++        {
++            DWORD64* out = &s_buf[static_cast<size_t>(i) * kMaxDepth];
++            while (d < kMaxDepth && ctx.Rip)
++            {
++                out[d++] = ctx.Rip;
++                DWORD64 imageBase = 0;
++                PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
++                if (!f)
++                {
++                    // leaf function: return address on top of the stack
++                    if (!ctx.Rsp)
++                        break;
++                    ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
++                    ctx.Rsp += 8;
++                }
++                else
++                {
++                    PVOID handlerData = nullptr;
++                    DWORD64 establisher = 0;
++                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, f, &ctx, &handlerData, &establisher,
++                                     nullptr);
++                }
++            }
++        }
++        ResumeThread(s_main);
++        s_depth[static_cast<size_t>(i)] = static_cast<unsigned char>(d);
++        s_count.store(i + 1, std::memory_order_relaxed);
++    }
++}
++} // namespace
++
++bool PaSamplerStart(int hz)
++{
++    if (s_run.load())
++        return false;
++    if (s_buf.empty())
++    {
++        s_buf.resize(static_cast<size_t>(kMaxSamples) * kMaxDepth);
++        s_depth.resize(kMaxSamples);
++    }
++    if (!s_main)
++        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &s_main,
++                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
++    s_count = 0;
++    s_run = true;
++    const int periodUs = hz > 0 ? 1000000 / hz : 1000;
++    s_thread = std::thread(SampleLoop, periodUs);
++    return true;
++}
++
++std::string PaSamplerStop()
++{
++    if (!s_run.load())
++        return "FAIL:not_running";
++    s_run = false;
++    s_thread.join();
++    const int n = s_count.load();
++    HANDLE proc = GetCurrentProcess();
++    static bool symInit = false;
++    if (!symInit)
++    {
++        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
++        symInit = SymInitialize(proc, nullptr, TRUE) != FALSE;
++    }
++    std::unordered_map<DWORD64, std::string> names;
++    alignas(SYMBOL_INFO) char symBuf[sizeof(SYMBOL_INFO) + 512];
++    auto name = [&](DWORD64 a) -> const std::string&
++    {
++        auto it = names.find(a);
++        if (it != names.end())
++            return it->second;
++        std::string s;
++        auto* si = reinterpret_cast<SYMBOL_INFO*>(symBuf);
++        memset(si, 0, sizeof(SYMBOL_INFO));
++        si->SizeOfStruct = sizeof(SYMBOL_INFO);
++        si->MaxNameLen = 500;
++        DWORD64 disp = 0;
++        if (SymFromAddr(proc, a, &disp, si))
++            s = si->Name;
++        else
++        {
++            IMAGEHLP_MODULE64 mi = {};
++            mi.SizeOfStruct = sizeof(mi);
++            char b[64];
++            if (SymGetModuleInfo64(proc, a, &mi))
++                s = std::string(mi.ModuleName) + "!?";
++            else
++            {
++                snprintf(b, sizeof(b), "0x%llx", static_cast<unsigned long long>(a));
++                s = b;
++            }
++        }
++        for (char& c : s)
++            if (c == ';' || c == ' ')
++                c = '_';
++        return names.emplace(a, s).first->second;
++    };
++    std::map<std::string, int> stacks;
++    for (int i = 0; i < n; ++i)
++    {
++        const int d = s_depth[static_cast<size_t>(i)];
++        std::string key;
++        for (int k = d - 1; k >= 0; --k)
++        {
++            if (!key.empty())
++                key += ';';
++            key += name(s_buf[static_cast<size_t>(i) * kMaxDepth + k]);
++        }
++        ++stacks[key];
++    }
++    const char* dir = std::getenv("PA_SAMPLER_OUT");
++    char path[600];
++    snprintf(path, sizeof(path), "%s/sample-%d.txt", dir ? dir : ".", s_files++);
++    if (FILE* f = fopen(path, "wb"))
++    {
++        for (const auto& kv : stacks)
++            fprintf(f, "%s %d\n", kv.first.c_str(), kv.second);
++        fclose(f);
++    }
++    char r[700];
++    snprintf(r, sizeof(r), "OK:%d:%s", n, path);
++    return r;
++}
++
++} // namespace Poseidon::perf
++#else
++#include <string>
++namespace Poseidon::perf
++{
++bool PaSamplerStart(int)
++{
++    return false;
++}
++std::string PaSamplerStop()
++{
++    return "FAIL:unsupported";
++}
++} // namespace Poseidon::perf
++#endif
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+index d2655b2f..3509a7b2 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+@@ -1,6 +1,7 @@
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ 
+ #include <cstdio>
++#include <cstdlib>
+ 
+ namespace Poseidon::perf
+ {
+@@ -34,6 +35,45 @@ double Value(const FrameCounters& c, const Field& f)
+ }
+ } // namespace
+ 
++namespace
++{
++float s_paFrame[PaCount] = {};
++double s_paSum[PaCount] = {};
++} // namespace
++
++float& PaFrame(int i)
++{
++    return s_paFrame[i];
++}
++
++namespace
++{
++PaHook s_resetHook = nullptr;
++void* s_resetSelf = nullptr;
++} // namespace
++
++void PaSetResetTemporal(PaHook hook, void* self)
++{
++    s_resetHook = hook;
++    s_resetSelf = self;
++}
++
++bool PaResetTemporal()
++{
++    if (!s_resetHook)
++        return false;
++    s_resetHook(s_resetSelf);
++    return true;
++}
++
++float PaEnv(const char* name, float def)
++{
++    const char* v = std::getenv(name);
++    if (!v || !*v)
++        return def;
++    return static_cast<float>(std::atof(v));
++}
++
+ Counters& GPerfCounters()
+ {
+     static Counters s_counters;
+@@ -45,6 +85,11 @@ void Counters::EndFrame()
+     for (int i = 0; i < kListed; ++i)
+         _sum[i] += Value(_frame, kFieldList[i]);
+     ++_frames;
++    for (int i = 0; i < PaCount; ++i)
++    {
++        s_paSum[i] += s_paFrame[i];
++        s_paFrame[i] = 0.0f;
++    }
+     _last = _frame;
+     _frame = FrameCounters();
+ }
+@@ -53,6 +98,8 @@ void Counters::ResetWindow()
+ {
+     for (double& s : _sum)
+         s = 0.0;
++    for (double& s : s_paSum)
++        s = 0.0;
+     _frames = 0;
+ }
+ 
+@@ -84,7 +131,37 @@ std::string Counters::Summary() const
+                   avgf(&FC::hillMs), avgf(&FC::lodMs), avgf(&FC::occlusionMs), avg(&FC::litUploads), avg(&FC::litSkips),
+                   avg(&FC::litBytes) / 1024.0, avg(&FC::vsUploads), avg(&FC::vsSkips), avg(&FC::vsBytes) / 1024.0,
+                   avg(&FC::tileLights), avg(&FC::tileRefs), avgf(&FC::tileMs));
+-    return buf;
++    // PERF AUDIT SCRATCH: the pipeline statistics are sampled on some frames
++    // only (PaPipeFrames counts them), so they are averaged over those frames.
++    const double pf = s_paSum[PaPipeFrames] > 0.0 ? s_paSum[PaPipeFrames] : 1.0;
++    char pa[512];
++    std::snprintf(pa, sizeof(pa),
++                  " | pa landfit=%.0f landskip=%.0f vbrw=%.0f vbKB=%.1f occT=%.0f occC=%.0f farskip=%.0f cloudskip=%.0f"
++                  " vbdyn=%.0f vbdynKB=%.1f pipeN=%.0f prims=%.0f clip=%.0f vsinv=%.0f fsinv=%.0f samples=%.0f",
++                  s_paSum[PaLandFit] / n, s_paSum[PaLandSkipped] / n, s_paSum[PaVbRewrite] / n,
++                  s_paSum[PaVbRewriteKB] / n, s_paSum[PaOccTested] / n, s_paSum[PaOccCulled] / n,
++                  s_paSum[PaFarSkipped] / n, s_paSum[PaCloudSkipped] / n, s_paSum[PaVbDynRewrite] / n,
++                  s_paSum[PaVbDynKB] / n, s_paSum[PaPipeFrames], s_paSum[PaPipePrims] / pf, s_paSum[PaPipeClip] / pf,
++                  s_paSum[PaPipeVs] / pf, s_paSum[PaPipeFs] / pf, s_paSum[PaPipeSamples] / pf);
++    // EXP-A scratch (perf squad): one more block, " | xa key=value ...".
++    char xa[1400];
++    auto a = [&](int i) { return s_paSum[i] / n; };
++    std::snprintf(
++        xa, sizeof(xa),
++        " | xa clouddecal=%.1f hillskiptest=%.1f sortN=%.0f/%.0f/%.0f/%.0f sortMs=%.3f/%.3f/%.3f/%.3f"
++        " sortCmp=%.0f/%.0f/%.0f/%.0f foghidden=%.1f fogculled=%.1f fogMs=%.3f fogvol=%.2f runheads=%.1f"
++        " nohead=off:%.1f,static:%.1f,ownvert:%.1f,lit:%.1f,other:%.1f"
++        " runend=shape:%.1f,lod:%.1f,pass:%.1f,static:%.1f,special:%.1f,band:%.1f,ownvert:%.1f,lit:%.1f,"
++        "cap:%.1f,list:%.1f runshort=%.1f singles=%.1f progbinds=%.0f texbinds=%.0f vaobinds=%.0f worldup=%.0f"
++        " instdraws=%.0f",
++        a(PaCloudDecal), a(PaHillSkipTest), a(PaSortN0), a(PaSortN1), a(PaSortN2), a(PaSortN3), a(PaSortMs0),
++        a(PaSortMs1), a(PaSortMs2), a(PaSortMs3), a(PaSortCmp0), a(PaSortCmp1), a(PaSortCmp2), a(PaSortCmp3),
++        a(PaFogHidden), a(PaFogCulled), a(PaFogMs), a(PaFogVolFrames), a(PaRunHeads), a(PaRunNoHeadOff),
++        a(PaRunNoHeadStatic), a(PaRunNoHeadOwnVert), a(PaRunNoHeadLit), a(PaRunNoHeadOther), a(PaRunEndShape),
++        a(PaRunEndLod), a(PaRunEndPass), a(PaRunEndStatic), a(PaRunEndSpecial), a(PaRunEndBand), a(PaRunEndOwnVert),
++        a(PaRunEndLit), a(PaRunEndCap), a(PaRunEndList), a(PaRunShort), a(PaRunSingles), a(PaProgBinds), a(PaTexBinds),
++        a(PaVaoBinds), a(PaWorldUploads), a(PaInstDraws));
++    return std::string(buf) + pa + xa;
+ }
+ 
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+index 3ed86a26..dfc83261 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+@@ -78,4 +78,79 @@ class Counters
+ 
+ Counters& GPerfCounters();
+ 
++// PERF AUDIT SCRATCH (measure2): extra per-frame counters, averaged over the
++// same window and appended to Summary() as " | pa ...". Never committed.
++enum PaCounter : int
++{
++    PaLandFit,
++    PaVbRewrite,
++    PaVbRewriteKB,
++    PaOccTested,
++    PaOccCulled,
++    PaFarSkipped,
++    PaCloudSkipped,
++    PaPipePrims,
++    PaPipeClip,
++    PaPipeVs,
++    PaPipeFs,
++    PaPipeSamples,
++    PaPipeFrames,
++    PaLandSkipped,
++    PaVbDynRewrite,
++    PaVbDynKB,
++    // EXP-A scratch (perf squad, 2026-10-31): never committed.
++    PaCloudDecal,   // cloudlet decals drawn (EXP-P3)
++    PaHillSkipTest, // occlusion tests skipped because the hill test hid the object (EXP-L10)
++    PaSortN0,       // entries per sort: 0 occluders (CmpRevDistObj), 1 shape, 2 surface, 3 alpha (W3-11)
++    PaSortN1,
++    PaSortN2,
++    PaSortN3,
++    PaSortMs0, // ms per sort
++    PaSortMs1,
++    PaSortMs2,
++    PaSortMs3,
++    PaSortCmp0, // comparator calls per sort (PA_SORT_STATS=2 only)
++    PaSortCmp1,
++    PaSortCmp2,
++    PaSortCmp3,
++    PaFogHidden,    // opaque objects whose transmittance to their nearest point is under 1/2048 (EXP-L13)
++    PaFogCulled,    // of those, not drawn (PA_FOGCULL=2)
++    PaFogMs,        // ms spent on the fog test
++    PaFogVolFrames, // frames whose fog test used the drawn volumetric medium
++    PaRunHeads,     // EXP-L8: objects that start a run attempt (one per loop step)
++    PaRunNoHeadOff, // runs not allowed (local lights without drawGrouping)
++    PaRunNoHeadStatic,
++    PaRunNoHeadOwnVert,
++    PaRunNoHeadLit,
++    PaRunNoHeadOther, // proxies, OnSurface, IsColored, camera object
++    PaRunEndShape,    // a run attempt ended because the next object has another shape (natural end)
++    PaRunEndLod,
++    PaRunEndPass,
++    PaRunEndStatic,
++    PaRunEndSpecial,
++    PaRunEndBand,
++    PaRunEndOwnVert,
++    PaRunEndLit,
++    PaRunEndCap,    // InstancedRunAdd refused (cap)
++    PaRunEndList,   // end of the list
++    PaRunShort,     // batchable head whose run stayed under 4 (drawn scalar)
++    PaRunSingles,   // scalar draws (objects drawn outside a run)
++    PaProgBinds,    // EXP-L9: world program selections (DoSelectPixelShader)
++    PaTexBinds,     // real glBindTexture through GL33Bind
++    PaVaoBinds,     // real glBindVertexArray through GL33Bind
++    PaWorldUploads, // per-draw world-matrix UBO writes in EmitDraw
++    PaInstDraws,    // instanced draws (_instCount > 1) in EmitDraw
++    PaCount
++};
++float& PaFrame(int i);
++// getenv as a float (def when unset or empty).
++float PaEnv(const char* name, float def = 0.0f);
++// triResetTemporal's backend hook (EngineGL33 sets it).
++using PaHook = void (*)(void* self);
++void PaSetResetTemporal(PaHook hook, void* self);
++bool PaResetTemporal();
++// In-process main-thread sampler (PaSampler.cpp).
++bool PaSamplerStart(int hz);
++std::string PaSamplerStop();
++
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+index c35eeef0..3f57050b 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+@@ -154,7 +154,8 @@ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+     // "3D content was meant to be drawn" signal; HUD-only frames
+     // (menus, options screen) are intentionally exempt.
+     const bool had3DContent = !si.worldOpaqueDraws.empty() || !si.worldTransparentDraws.empty();
+-    if (had3DContent)
++    static const bool s_paNoProbe = getenv("PA_NO_PROBE") != nullptr; // PERF AUDIT SCRATCH
++    if (had3DContent && !s_paNoProbe)
+     {
+         const int cx = f.camera.viewport.x + f.camera.viewport.width / 2;
+         const int cy = f.camera.viewport.y + f.camera.viewport.height / 2;
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
+index db31bdda..1366e699 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
+@@ -14,6 +14,7 @@
+ #include <Poseidon/Input/InputSubsystem.hpp>
+ #include <Poseidon/World/Simulation/Animation/Animation.hpp>
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ 
+ #include <Poseidon/Graphics/Rendering/Primitives/Edges.hpp>
+ #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
+@@ -75,18 +76,75 @@ bool Shape::HasBlendSections() const
+ 
+ SectionClassFilter GSectionFilter = SectionClassFilter::All;
+ 
++// W1-9: an object's fitted copy of a land-following level (LandFitCache.hpp)
++// that the next Shape::Draw draws from instead of the level's shared buffer.
++static VertexBuffer* GDrawBufferOverride = nullptr;
++
++namespace LandFit
++{
++// The test Shape::Draw uses to pick the hardware T&L path, which draws from
++// the vertex buffer. The software path below transforms the CPU vertices.
++static bool DrawsFromVertexBufferImpl(bool hasBuffer, ClipFlags clip, int spec)
++{
++    // if engine has T&L interface, use it
++    // cannot use T&L on some surface types (OnSurface?)
++    Engine* engine = GEngine;
++    bool tlAble = ((spec & OnSurface) == 0 || engine->GetTLOnSurface()) && (clip & ClipUser0) == 0;
++    return engine->GetTL() && EnableHWTLState && tlAble && hasBuffer;
++}
++
++bool DrawsFromVertexBuffer(const Shape& shape, unsigned int clip, int spec)
++{
++    return DrawsFromVertexBufferImpl(shape.GetVertexBuffer() != nullptr, clip, spec);
++}
++
++ScopedDrawBuffer::ScopedDrawBuffer(VertexBuffer* buffer) : _previous(GDrawBufferOverride)
++{
++    GDrawBufferOverride = buffer;
++}
++
++ScopedDrawBuffer::~ScopedDrawBuffer()
++{
++    GDrawBufferOverride = _previous;
++}
++} // namespace LandFit
++
+ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags clip, int spec,
+                  const Matrix4& transform, const Matrix4& invTransform)
+ {
+ #ifndef ACCESS_ONLY
+-    // if engine has T&L interface, use it
+-    // cannot use T&L on some surface types (OnSurface?)
++    // W1-9: draw from the object's fitted copy for this draw only. Taken here
++    // (not left armed) so nothing this draw calls can pick it up again; the
++    // level's own buffer is back when the draw returns.
++    struct BufferSwap
++    {
++        Shape& shape;
++        Ref<VertexBuffer> saved;
++        bool active = false;
++        explicit BufferSwap(Shape& s) : shape(s)
++        {
++            if (VertexBuffer* fitted = GDrawBufferOverride)
++            {
++                GDrawBufferOverride = nullptr;
++                saved = shape._buffer;
++                shape._buffer = fitted;
++                active = true;
++            }
++        }
++        ~BufferSwap()
++        {
++            if (active)
++            {
++                shape._buffer = saved;
++            }
++        }
++        BufferSwap(const BufferSwap&) = delete;
++        BufferSwap& operator=(const BufferSwap&) = delete;
++    } bufferSwap(*this);
+ 
+     Engine* engine = GEngine;
+ 
+-    bool tlAble = ((spec & OnSurface) == 0 || engine->GetTLOnSurface()) && (clip & ClipUser0) == 0;
+-
+-    if (engine->GetTL() && EnableHWTLState && tlAble && _buffer)
++    if (LandFit::DrawsFromVertexBufferImpl(_buffer.NotNull(), clip, spec))
+     {
+         if (BeginFaces() < EndFaces() && NSections() > 0)
+         {
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/LandFitCache.hpp b/arma_CWR/engine/Poseidon/World/Scene/LandFitCache.hpp
+new file mode 100644
+index 00000000..87cb907e
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/World/Scene/LandFitCache.hpp
+@@ -0,0 +1,236 @@
++#pragma once
++
++#include <cstdint>
++#include <cstring>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++// Per-object fitted geometry (perf plan W1-9, survey S2-1(a)).
++//
++// A land-following shape (ClipLandKeep / ClipLandOn vertices: bushes, trees
++// fitted to the slope) is shared by every object that uses it, and
++// Object::Animate refits its vertices to the terrain under the object being
++// drawn, every draw. The shared vertex buffer then had to be re-uploaded per
++// draw, which serialised the GPU behind each upload (about 3,100 uploads and
++// 22 ms of pass1 at the valley at a 4 km view distance, measurements-2 1b).
++//
++// Instead, an object of the plain classes (Object, ObjectPlain: they use
++// Object::Animate unchanged) is fitted once per (object, LOD level): the fitted
++// vertices go into a vertex buffer the cache owns, and the bounds the fit
++// produces are kept with it. The entry is valid while everything the fit reads
++// is unchanged, which the key below holds: the level, the object's world
++// matrix (a move, a rotation or a fall changes it), the terrain height version
++// and the object's damage. Anything else (a destroyed object, a shape whose
++// every vertex is ClipLandOn, the software path) keeps today's per-draw fit.
++//
++// This header holds the engine-free core (the key and the table), so the unit
++// tests can pin the invalidation rules, plus the declarations of the engine
++// side (Object.cpp, ShapeDraw.cpp).
++
++namespace Poseidon
++{
++class Shape;
++class VertexBuffer;
++class Landscape;
++} // namespace Poseidon
++
++namespace Poseidon::LandFit
++{
++
++// Everything a land fit reads, as values. Two keys are equal only when every
++// float is bit-identical, so a fit is reused only for exactly the same input.
++struct FitKey
++{
++    const void* level = nullptr; // the Shape of the LOD level (its vertices never change after load)
++    int levelIndex = -1;         // the LOD index (an object holds one entry per level in use)
++    int nPos = 0;                // vertex count of that level (guards a reloaded level at the same address)
++    float transform[12] = {};    // the object's world matrix: aside, up, direction, position
++    std::uint64_t terrain = 0;   // terrain height version (TerrainVersion)
++    float damage = 0.0f;         // Object::GetTotalDammage
++
++    bool operator==(const FitKey& o) const
++    {
++        return level == o.level && levelIndex == o.levelIndex && nPos == o.nPos && terrain == o.terrain &&
++               std::memcmp(transform, o.transform, sizeof(transform)) == 0 &&
++               std::memcmp(&damage, &o.damage, sizeof(damage)) == 0;
++    }
++    bool operator!=(const FitKey& o) const { return !(*this == o); }
++};
++
++// The key of one fit. `matrix` is the object's world matrix as rows: aside,
++// up, direction, position (12 floats).
++inline FitKey MakeFitKey(const void* level, int levelIndex, int nPos, const float matrix[12], std::uint64_t terrain,
++                         float damage)
++{
++    FitKey key;
++    key.level = level;
++    key.levelIndex = levelIndex;
++    key.nPos = nPos;
++    std::memcpy(key.transform, matrix, sizeof(key.transform));
++    key.terrain = terrain;
++    key.damage = damage;
++    return key;
++}
++
++// One fitted entry per (owner, LOD level). The owner is an object address: the
++// key alone decides validity (an entry built for a dead object is reused only
++// by an object at the same address with the same level, matrix, terrain and
++// damage, whose fit is the same), and entries nobody draws age out.
++template <class Payload>
++class FitTable
++{
++  public:
++    struct Entry
++    {
++        FitKey key;
++        Payload payload;
++        std::uint32_t lastUsed = 0;
++    };
++
++    // The entry of (owner, key.levelIndex) when its key equals `key`; nullptr
++    // when there is none or it is stale (a stale entry stays until Store
++    // replaces it or Sweep drops it).
++    Entry* Find(const void* owner, const FitKey& key, std::uint32_t frame)
++    {
++        auto it = _owners.find(owner);
++        if (it == _owners.end())
++            return nullptr;
++        for (Entry& e : it->second)
++        {
++            if (e.key.levelIndex != key.levelIndex)
++                continue;
++            if (e.key != key)
++                return nullptr;
++            e.lastUsed = frame;
++            return &e;
++        }
++        return nullptr;
++    }
++
++    // Stores (or replaces) the entry of (owner, key.levelIndex).
++    Entry& Store(const void* owner, const FitKey& key, Payload&& payload, std::uint32_t frame)
++    {
++        std::vector<Entry>& levels = _owners[owner];
++        for (Entry& e : levels)
++        {
++            if (e.key.levelIndex == key.levelIndex)
++            {
++                e.key = key;
++                e.payload = std::move(payload);
++                e.lastUsed = frame;
++                return e;
++            }
++        }
++        levels.push_back(Entry{key, std::move(payload), frame});
++        ++_entries;
++        return levels.back();
++    }
++
++    // Drops every entry of an owner.
++    void Forget(const void* owner)
++    {
++        auto it = _owners.find(owner);
++        if (it == _owners.end())
++            return;
++        _entries -= it->second.size();
++        _owners.erase(it);
++    }
++
++    // Drops the entries not used in the last `maxAge` frames; returns how many.
++    std::size_t Sweep(std::uint32_t frame, std::uint32_t maxAge)
++    {
++        std::size_t dropped = 0;
++        for (auto it = _owners.begin(); it != _owners.end();)
++        {
++            std::vector<Entry>& levels = it->second;
++            for (std::size_t i = levels.size(); i-- > 0;)
++            {
++                if (frame - levels[i].lastUsed > maxAge)
++                {
++                    levels.erase(levels.begin() + static_cast<std::ptrdiff_t>(i));
++                    ++dropped;
++                }
++            }
++            it = levels.empty() ? _owners.erase(it) : std::next(it);
++        }
++        _entries -= dropped;
++        return dropped;
++    }
++
++    void Clear()
++    {
++        _owners.clear();
++        _entries = 0;
++    }
++    std::size_t Size() const { return _entries; }
++
++  private:
++    std::unordered_map<const void*, std::vector<Entry>> _owners;
++    std::size_t _entries = 0;
++};
++
++// Folds a terrain description into a version: changes whenever the landscape,
++// its grid, a strided sample of its heights or the edit count changes.
++inline std::uint64_t MixVersion(std::uint64_t h, std::uint64_t v)
++{
++    h ^= v;
++    h *= 1099511628211ull;
++    return h;
++}
++
++// Counters of one frame (perf plan P0-15(e) `landFitDraws`, M2's dynamic
++// upload counter). Until INFRA-C1's PerfCounters API carries them, they live
++// here; LandFit::Stats() exposes them and POSEIDON_LANDFIT_STATS=1 logs a
++// window average every 256 frames.
++struct FrameStats
++{
++    int fits = 0;          // land fits run (Object::Animate's land branch, uncached draws included)
++    int cacheBuilds = 0;   // fitted entries built (a first draw, or a stale key)
++    int cacheDraws = 0;    // draws from an object's fitted buffer
++    int cacheBounds = 0;   // AnimatedMinMax answered from the cache
++    int dynUploads = 0;    // dynamic vertex buffer uploads (VertexBufferGL33)
++    int dynUploadKB = 0;   // their size
++    int dynSkipped = 0;    // dynamic buffer updates skipped because the vertices were unchanged
++    int staticUploads = 0; // static vertex buffer re-uploads (dirty)
++    int entries = 0;       // cache size at the end of the frame
++};
++
++// --- Engine side (Object.cpp) ---
++
++// The frame's counters (the GL33 backend adds its uploads here).
++FrameStats& Stats();
++// Called once per frame by Scene::BeginObjects: closes the counters, refreshes
++// the terrain version and ages out unused entries.
++void BeginFrame(const Landscape* land);
++// The current terrain height version.
++std::uint64_t TerrainVersion();
++// Landscape::HeightChange calls this (an editor reshaping the ground).
++void NoteTerrainEdit();
++// Drops every entry (Scene teardown); their buffers are freed here, on the
++// render thread, while the context is alive.
++void ClearAll();
++
++// --- Engine side (ShapeDraw.cpp) ---
++
++// True when Shape::Draw would draw `shape` with these clip flags and special
++// flags from its vertex buffer (the TL path); the software path reads the CPU
++// vertices instead, so a fitted copy is of no use there.
++bool DrawsFromVertexBuffer(const Shape& shape, unsigned int clip, int spec);
++
++// While alive, the next Shape::Draw draws from `buffer` instead of the shape's
++// own vertex buffer (the object's fitted copy); the shape's buffer is restored
++// when that draw returns.
++class ScopedDrawBuffer
++{
++  public:
++    explicit ScopedDrawBuffer(VertexBuffer* buffer);
++    ~ScopedDrawBuffer();
++    ScopedDrawBuffer(const ScopedDrawBuffer&) = delete;
++    ScopedDrawBuffer& operator=(const ScopedDrawBuffer&) = delete;
++
++  private:
++    VertexBuffer* _previous;
++};
++
++} // namespace Poseidon::LandFit
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+index b4c5519b..b6a1a3cc 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+@@ -1,6 +1,7 @@
+ #include <Poseidon/Core/Application.hpp>
+ 
+ #include <Poseidon/World/Scene/Object.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/World/Scene/ObjectScriptVars.hpp>
+ #include <Poseidon/World/Scene/Object2DMapping.hpp>
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
+@@ -9,6 +10,7 @@
+ #include <Poseidon/Graphics/Textures/TexturePreload.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp> // EXP-A scratch
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
+ #include <Poseidon/Graphics/Rendering/Effects/Smokes.hpp>
+@@ -31,6 +33,9 @@
+ #include <stdio.h>
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <typeinfo>
+ #include <Poseidon/Foundation/Containers/StreamArray.hpp>
+ #include <Poseidon/Foundation/Framework/Log.hpp>
+ #include <Poseidon/Foundation/Math/MathDefs.hpp>
+@@ -319,6 +324,236 @@ float Object::CloudletClippingCoef() const
+     return 1;
+ }
+ 
++// W1-9: per-object fitted geometry (LandFitCache.hpp).
++namespace LandFit
++{
++namespace
++{
++// What a fit leaves behind for later draws of the same (object, level).
++struct FitPayload
++{
++    Ref<VertexBuffer> buffer;           // the fitted vertices; null until the object is first drawn
++    Vector3 minMax[2] = {VZero, VZero}; // MinMaxDynamic of the fitted level (AnimatedMinMax)
++    Vector3 bCenter = VZero;            // BSphereDynamic of the fitted level (Draw's clip test)
++    float bRadius = 0.0f;
++};
++using Table = FitTable<FitPayload>;
++using FitEntry = Table::Entry;
++
++// Entries not drawn for this many frames are dropped (swept every 64 frames);
++// past the hard cap everything but the last two frames' entries goes.
++constexpr std::uint32_t kMaxAgeFrames = 600;
++constexpr std::size_t kHardCapEntries = 32768;
++// Fitted buffers built per frame at most; the rest of the frame's
++// land-following objects keep the per-draw fit, so a mission start or a fast
++// camera does not hitch on thousands of buffer creations in one frame.
++constexpr int kMaxBuildsPerFrame = 512;
++constexpr int kStatFields = 9;
++
++struct State
++{
++    Table table;
++    FrameStats frame;
++    double sums[kStatFields] = {};
++    int windowFrames = 0;
++    std::uint32_t frameNo = 1;
++    int bufferBuilds = 0; // fitted buffers made this frame (kMaxBuildsPerFrame)
++    std::uint64_t terrain = 0;
++    std::uint64_t edits = 0;
++};
++
++// Never destroyed: at exit the fitted buffers must not be freed after the GL
++// context has gone (ClearAll frees them with the scene).
++State& GState()
++{
++    static State* s_state = new State;
++    return *s_state;
++}
++
++// The classes whose Animate, Deanimate, AnimatedMinMax and AnimatedBSphere are
++// Object's own; any other class may move vertices its own way (ForestPlain
++// fits forests with its own code, vehicles animate, buildings open doors).
++bool PlainClass(const Object& obj)
++{
++    const std::type_info& t = typeid(obj);
++    return t == typeid(ObjectPlain) || t == typeid(Object);
++}
++
++// True when Object::Animate's land branch is the only change a draw of this
++// level makes to its vertices.
++bool Cacheable(const Object& obj, const Shape* shape)
++{
++    if (!shape || !GLOB_LAND || shape->NPos() <= 0)
++        return false;
++    if (!(shape->GetOrHints() & (ClipLandKeep | ClipLandOn)))
++        return false; // nothing to fit
++    if ((shape->GetAndHints() & ClipLandMask) == ClipLandOn)
++        return false; // every vertex on the surface: drawn through SurfaceSplit
++    if (obj.IsDestroyed() && obj.GetDestroyed() > 0)
++        return false; // destruction blends the vertices
++    return PlainClass(obj);
++}
++
++FitKey MakeKey(const Object& obj, int level, const Shape* shape)
++{
++    const Matrix4& m = obj.Transform();
++    const Vector3 rows[4] = {m.DirectionAside(), m.DirectionUp(), m.Direction(), m.Position()};
++    float matrix[12];
++    for (int r = 0; r < 4; r++)
++    {
++        matrix[r * 3 + 0] = rows[r].X();
++        matrix[r * 3 + 1] = rows[r].Y();
++        matrix[r * 3 + 2] = rows[r].Z();
++    }
++    return MakeFitKey(shape, level, shape->NPos(), matrix, GState().terrain, obj.GetTotalDammage());
++}
++
++// Runs the object's own fit once and keeps what it produced; with `withBuffer`
++// also a static vertex buffer of the fitted vertices. Null when that buffer
++// could not be made (the caller then fits per draw, as before).
++FitEntry* Build(Object& obj, int level, Shape* shape, const FitKey& key, bool withBuffer)
++{
++    State& st = GState();
++    FitPayload payload;
++    obj.Animate(level);
++    shape->MinMaxDynamic(payload.minMax);
++    shape->BSphereDynamic(payload.bCenter, payload.bRadius);
++    if (withBuffer)
++    {
++        payload.buffer = GEngine->CreateVertexBuffer(*shape, VBStatic);
++        st.bufferBuilds++;
++    }
++    obj.Deanimate(level);
++    if (withBuffer && !payload.buffer)
++    {
++        return nullptr;
++    }
++    st.frame.cacheBuilds++;
++    return &st.table.Store(&obj, key, std::move(payload), st.frameNo);
++}
++
++// The fitted entry a draw of (obj, level) can use, building it while the
++// frame's budget allows; null keeps the per-draw fit.
++const FitPayload* ForDraw(Object& obj, int level, Shape* shape)
++{
++    State& st = GState();
++    const FitKey key = MakeKey(obj, level, shape);
++    FitEntry* entry = st.table.Find(&obj, key, st.frameNo);
++    if (!entry || !entry->payload.buffer)
++    {
++        if (st.bufferBuilds >= kMaxBuildsPerFrame)
++            return nullptr;
++        entry = Build(obj, level, shape, key, true);
++        if (!entry)
++            return nullptr;
++    }
++    st.frame.cacheDraws++;
++    return &entry->payload;
++}
++
++// The fitted bounds of (obj, level), fitting once when there is no entry.
++const FitPayload* ForBounds(Object& obj, int level, Shape* shape)
++{
++    State& st = GState();
++    const FitKey key = MakeKey(obj, level, shape);
++    FitEntry* entry = st.table.Find(&obj, key, st.frameNo);
++    if (!entry)
++    {
++        entry = Build(obj, level, shape, key, false);
++    }
++    if (!entry)
++        return nullptr;
++    st.frame.cacheBounds++;
++    return &entry->payload;
++}
++
++// A strided sample of the heights (as the hill cull's SampleTerrain) notices a
++// new island; the edit count catches a single reshaped grid vertex.
++std::uint64_t SampleTerrainVersion(const Landscape* land, std::uint64_t edits)
++{
++    std::uint64_t h = 1469598103934665603ull;
++    h = MixVersion(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(land)));
++    h = MixVersion(h, edits);
++    if (!land)
++        return h;
++    const int range = land->GetTerrainRange();
++    const float grid = land->GetTerrainGrid();
++    std::uint32_t bits = 0;
++    std::memcpy(&bits, &grid, sizeof(bits));
++    h = MixVersion(h, static_cast<std::uint64_t>(range));
++    h = MixVersion(h, bits);
++    const int step = range > 64 ? range / 64 : 1;
++    for (int z = 0; z < range; z += step)
++    {
++        for (int x = (z / step) % step; x < range; x += step)
++        {
++            const float v = land->ClippedData(z, x);
++            std::memcpy(&bits, &v, sizeof(bits));
++            h = MixVersion(h, bits);
++        }
++    }
++    return h;
++}
++} // namespace
++
++FrameStats& Stats()
++{
++    return GState().frame;
++}
++
++std::uint64_t TerrainVersion()
++{
++    return GState().terrain;
++}
++
++void NoteTerrainEdit()
++{
++    GState().edits++;
++}
++
++void ClearAll()
++{
++    GState().table.Clear();
++}
++
++void BeginFrame(const Landscape* land)
++{
++    State& st = GState();
++    // close the frame's counters
++    FrameStats& f = st.frame;
++    f.entries = static_cast<int>(st.table.Size());
++    const int values[kStatFields] = {f.fits,        f.cacheBuilds, f.cacheDraws,    f.cacheBounds, f.dynUploads,
++                                     f.dynUploadKB, f.dynSkipped,  f.staticUploads, f.entries};
++    for (int i = 0; i < kStatFields; i++)
++        st.sums[i] += values[i];
++    st.windowFrames++;
++    static const bool s_log = std::getenv("POSEIDON_LANDFIT_STATS") != nullptr;
++    if (st.windowFrames >= 256)
++    {
++        if (s_log)
++        {
++            const double n = st.windowFrames;
++            LOG_INFO(Graphics,
++                     "event=landfit frames={} fits={:.1f} builds={:.1f} cacheDraws={:.1f} cacheBounds={:.1f} "
++                     "dynUploads={:.1f} dynKB={:.1f} dynSkipped={:.1f} staticUploads={:.1f} entries={:.0f}",
++                     st.windowFrames, st.sums[0] / n, st.sums[1] / n, st.sums[2] / n, st.sums[3] / n, st.sums[4] / n,
++                     st.sums[5] / n, st.sums[6] / n, st.sums[7] / n, st.sums[8] / n);
++        }
++        for (double& v : st.sums)
++            v = 0.0;
++        st.windowFrames = 0;
++    }
++    st.frame = FrameStats{};
++    st.bufferBuilds = 0;
++    st.frameNo++;
++    st.terrain = SampleTerrainVersion(land, st.edits);
++    if (st.table.Size() > kHardCapEntries)
++        st.table.Sweep(st.frameNo, 2);
++    else if ((st.frameNo & 63) == 0)
++        st.table.Sweep(st.frameNo, kMaxAgeFrames);
++}
++} // namespace LandFit
++
+ void Object::Animate(int level)
+ {
+     Shape* shape = _shape->Level(level);
+@@ -382,6 +617,7 @@ void Object::Animate(int level)
+     }
+     else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND)
+     {
++        LandFit::Stats().fits++;
+         // save original position
+         shape->SaveOriginalPos();
+         Matrix4Val toWorld = Transform();
+@@ -435,6 +671,19 @@ void Object::Animate(int level)
+ 
+ void Object::AnimatedMinMax(int level, Vector3* minMax)
+ {
++    // W1-9: a land-following plain object's fitted bounds are kept with its fit
++    {
++        Shape* shape = GetShape()->Level(level);
++        if (LandFit::Cacheable(*this, shape))
++        {
++            if (const LandFit::FitPayload* fit = LandFit::ForBounds(*this, level, shape))
++            {
++                minMax[0] = fit->minMax[0];
++                minMax[1] = fit->minMax[1];
++                return;
++            }
++        }
++    }
+     // default implementation - slow, but robust
+     Animate(level);
+ 
+@@ -915,16 +1164,37 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+         return;
+     }
+ 
++    // W1-9: a land-following plain object drawn through the vertex buffer
++    // draws its own fitted copy, fitted once (LandFitCache.hpp), instead of
++    // refitting the shared level and re-uploading it on every draw.
++    const LandFit::FitPayload* fit = nullptr;
++    if (LandFit::Cacheable(*this, sShape) &&
++        LandFit::DrawsFromVertexBuffer(*sShape, clipFlags, sShape->Special() | GetObjSpecial()))
++    {
++        fit = LandFit::ForDraw(*this, forceLOD, sShape);
++    }
++
+     // test if reference points to valid object
+     // get object position in clipping coordinates
+-    Animate(forceLOD);
++    if (!fit)
++    {
++        Animate(forceLOD);
++    }
+ 
+     if (clipFlags)
+     {
+         // try to clip bounding sphere
+         Vector3 bCenter;
+         float bRadius;
+-        AnimatedBSphere(forceLOD, bCenter, bRadius, true);
++        if (fit)
++        {
++            bCenter = fit->bCenter;
++            bRadius = fit->bRadius;
++        }
++        else
++        {
++            AnimatedBSphere(forceLOD, bCenter, bRadius, true);
++        }
+ 
+         // note: this we may be inside of proxy object
+         Vector3 bCenterW = pos.PositionModelToWorld(bCenter);
+@@ -998,6 +1268,11 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+             int specAdj = (special & ~OnSurface) | IsOnSurface;
+             split->Draw(this, lights, clipFlags, specAdj, pos.Transform(), invTransform);
+         }
++        else if (fit)
++        {
++            LandFit::ScopedDrawBuffer fitted(fit->buffer);
++            sShape->Draw(this, lights, clipFlags, special, pos.Transform(), invTransform);
++        }
+         else
+         {
+             sShape->Draw(this, lights, clipFlags, special, pos.Transform(), invTransform);
+@@ -1005,7 +1280,10 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+ 
+         GScene->SetConstantFog(-1);
+     }
+-    Deanimate(forceLOD);
++    if (!fit)
++    {
++        Deanimate(forceLOD);
++    }
+ }
+ 
+ int Object::GetProxyComplexity(int level, const FrameBase& pos, float dist2) const
+@@ -1226,6 +1504,22 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+     {
+         // never draw too small objects
+         Texture* texture = shape->FaceIndexed(0).GetTexture();
++        // EXP-A scratch (perf squad EXP-P3, never committed): count cloudlet
++        // decals; PA_PARTICLE_ONETEX=1 draws every cloudlet with the first
++        // cloudlet texture seen in the session, so consecutive cloudlets share
++        // one texture and one mip level (measurement only: the picture changes).
++        if (dynamic_cast<const Cloudlet*>(this))
++        {
++            Poseidon::perf::PaFrame(Poseidon::perf::PaCloudDecal) += 1.0f;
++            static const bool s_paOneTex = Poseidon::perf::PaEnv("PA_PARTICLE_ONETEX") != 0.0f;
++            static Texture* s_paFirstTex = nullptr;
++            if (s_paOneTex && texture)
++            {
++                if (!s_paFirstTex)
++                    s_paFirstTex = texture;
++                texture = s_paFirstTex;
++            }
++        }
+         // calculate single-point single-normal lighting
+         // world space normal is opposite to camera direction
+         ClipFlags hints = shape->GetOrHints();
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+index 772688c0..da5b8abd 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+@@ -1,6 +1,8 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp> // EXP-A scratch
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/Core/Config/EngineConfig.hpp>
+ #include <Poseidon/Core/Global.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/Input/InputSubsystem.hpp>
+ #include <SDL3/SDL_scancode.h>
+ #include <Random/randomGen.hpp>
+@@ -225,6 +227,9 @@ Scene::~Scene()
+         delete _camera, _camera = nullptr;
+     }
+     _skyTexture = nullptr;
++    // W1-9: the fitted land-following buffers go with the scene, while the
++    // render context is still alive
++    LandFit::ClearAll();
+     _landscape.Free();
+     GLandscape = nullptr;
+ }
+@@ -581,6 +586,11 @@ void Scene::SetObjectLODBias(float bias)
+ 
+ void Scene::PinObjectDetail(float factor)
+ {
++    // EXP-A scratch (perf squad EXP-L7, never committed): PA_PIN=<f> turns the
++    // capture rig's pin 1 into pin f, so a bench job can run pins 2 and 4.
++    static const float s_paPin = Poseidon::perf::PaEnv("PA_PIN");
++    if (s_paPin > 0.0f && factor == 1.0f)
++        factor = s_paPin;
+     if (factor > 0.0f)
+         saturate(factor, 1.0f, 16.0f);
+     else
+@@ -752,6 +762,8 @@ void Scene::BeginObjects()
+ 
+     _shadowCache.CleanUp(); // remove old shadows
+     GetOcclusions()->Clear();
++    // W1-9: close the fitted-geometry counters, refresh the terrain version
++    LandFit::BeginFrame(_landscape);
+ 
+ #if _ENABLE_CHEATS
+ #if !DENSITY_LOD
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index f0fc3356..72edfedc 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -41,6 +41,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/World/Scene/InstancedRunRules.hpp>
+ #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
++#include <Poseidon/Graphics/Remaster/VolumetricFog.hpp> // EXP-A scratch
+ #include <Poseidon/Graphics/Remaster/FeatureGates.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
+ #include <Poseidon/Graphics/Rendering/Primitives/Poly.hpp>
+@@ -148,6 +149,93 @@ static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
+     return 0;
+ }
+ 
++// EXP-A scratch (perf squad EXP-L4b, never committed): the Pass1 shape order
++// with PA_F2B=1 draws the finest LOD of a shape first (S4-A4 step 1: runs and
++// heads unchanged); PA_F2B=2 also draws nearest first inside a (shape, LOD)
++// block (an approximation of step 2: run heads and members can shift, so
++// members' constant fog can change slightly). Never used for CmpCoveredAreaObj.
++static int CmpShapeObjF2B(const SortObjectItem* p1, const SortObjectItem* p2)
++{
++    static const int s_mode = static_cast<int>(Poseidon::perf::PaEnv("PA_F2B"));
++    const SortObject* o1 = *p1;
++    const SortObject* o2 = *p2;
++    int sDif = o1->passNum - o2->passNum;
++    if (sDif)
++    {
++        return sDif;
++    }
++    LODShape* s1 = o1->object->GetShape();
++    LODShape* s2 = o2->object->GetShape();
++    sDif = (intptr_t)s2 - (intptr_t)s1;
++    if (sDif)
++    {
++        Shape* ss1 = s1->Level(0);
++        Shape* ss2 = s2->Level(0);
++        int cDiff = ss1->NFaces() - ss2->NFaces();
++        if (cDiff)
++        {
++            return cDiff;
++        }
++        return sDif;
++    }
++    sDif = o1->drawLOD - o2->drawLOD; // finest first
++    if (sDif)
++    {
++        return sDif;
++    }
++    Coord fDif = s_mode >= 2 ? o1->distance2 - o2->distance2 : o2->distance2 - o1->distance2;
++    if (fDif < 0)
++    {
++        return -1;
++    }
++    if (fDif > 0)
++    {
++        return +1;
++    }
++    return 0;
++}
++
++// EXP-A scratch (perf squad W3-11 profile, never committed). PA_SORT_STATS=1
++// times the four draw-list sorts (0 occluders by distance, 1 shape, 2 surface,
++// 3 alpha) and counts their entries; =2 also counts comparator calls through a
++// counting wrapper (its times then include the wrapper). Unset: plain QSort.
++namespace
++{
++using PaSortCmp = int (*)(const SortObjectItem*, const SortObjectItem*);
++PaSortCmp s_paSortInner = nullptr;
++int s_paSortCalls = 0;
++int PaSortCounting(const SortObjectItem* a, const SortObjectItem* b)
++{
++    ++s_paSortCalls;
++    return s_paSortInner(a, b);
++}
++void PaSort(int which, SortObjectItem* data, int n, PaSortCmp cmp)
++{
++    static const int s_mode = static_cast<int>(Poseidon::perf::PaEnv("PA_SORT_STATS"));
++    if (s_mode == 0)
++    {
++        QSort(data, n, cmp);
++        return;
++    }
++    using namespace Poseidon::perf;
++    const auto t0 = std::chrono::steady_clock::now();
++    if (s_mode >= 2)
++    {
++        s_paSortInner = cmp;
++        s_paSortCalls = 0;
++        QSort(data, n, PaSortCounting);
++        PaFrame(PaSortCmp0 + which) += static_cast<float>(s_paSortCalls);
++    }
++    else
++    {
++        QSort(data, n, cmp);
++    }
++    PaFrame(PaSortMs0 + which) +=
++        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
++    PaFrame(PaSortN0 + which) += static_cast<float>(n);
++}
++} // namespace
++
+ void Scene::EndObjects()
+ {
+     // sort by screen size
+@@ -427,7 +515,14 @@ int Scene::LevelFromDistance2(LODShape* shape, float distance2, float oScale, Ve
+     float pixelLimit = 0.125;
+     float detail2 = distance2 * Square(_lodInvWidth);
+ 
+-    if (Square(diameter) < Square(pixelLimit * scale) * detail2)
++    // EXP-A scratch (perf squad EXP-L7, never committed): PA_PIXLIMIT_FIXED=1
++    // makes the tiny-object cull use the unpinned width (_minLodInvWidth) while
++    // the level choice keeps the pinned one; PA_LOD_COARSEST=1 draws every
++    // visible object at its coarsest visual level (same objects as today).
++    static const bool s_paPixFixed = Poseidon::perf::PaEnv("PA_PIXLIMIT_FIXED") != 0.0f;
++    static const bool s_paCoarsest = Poseidon::perf::PaEnv("PA_LOD_COARSEST") != 0.0f;
++    const float cull2 = s_paPixFixed ? distance2 * Square(_minLodInvWidth) : detail2;
++    if (Square(diameter) < Square(pixelLimit * scale) * cull2)
+     {
+         return LOD_INVISIBLE;
+     }
+@@ -437,7 +532,7 @@ int Scene::LevelFromDistance2(LODShape* shape, float distance2, float oScale, Ve
+         return 0;
+     }
+ 
+-    float resol2 = detail2 * Square(scale);
++    float resol2 = s_paCoarsest ? 1e30f : detail2 * Square(scale);
+     // disable decal LODs
+     int level = shape->FindSqrtLevel(resol2, true);
+ 
+@@ -1416,6 +1511,62 @@ static InstancedRun::RunEntry InstancedRunEntry(const SortObject* so, const LODS
+     return entry;
+ }
+ 
++// EXP-A scratch (perf squad EXP-L8, never committed): why objects are not in
++// instanced runs, and two wider join rules. PA_NO_FOGBAND=1 drops the distance
++// band (members then take the head's constant fog: the picture can change);
++// PA_RUN_EXACTFOG=1 replaces the band by "same fog class as the head" (both
++// NoFogNeeded, both per-vertex fog, or the same ConstFogUsed value), the S2-2 /
++// S3-6 rule; nothing else (no nearest-member mip hint, no CmpShapeObj fix).
++bool NoFogNeeded(float dist2, const Shape* shape, float bRadius);
++namespace Poseidon
++{
++float ConstFogUsed(float dist2, const Shape* shape, float bRadius);
++}
++namespace
++{
++int PaRunMode()
++{
++    static const int s_mode = Poseidon::perf::PaEnv("PA_RUN_EXACTFOG") != 0.0f ? 2
++                              : Poseidon::perf::PaEnv("PA_NO_FOGBAND") != 0.0f ? 1
++                                                                               : 0;
++    return s_mode;
++}
++// The constant fog Object::Draw would use: 0 no fog, -1 per vertex, else the value.
++float PaFogClass(const SortObject* so, const Shape* level, int special)
++{
++    if (render::Has(render::SplitLegacy(special).routing, render::Routing::FogDisabled))
++        return 0.0f;
++    const Object* obj = so->object;
++    const float dist2 = GScene->GetCamera()->Position().Distance2(obj->Position());
++    const float radius = obj->Scale() * obj->GetShape()->BoundingSphere();
++    if (NoFogNeeded(dist2, level, radius))
++        return 0.0f;
++    return Poseidon::ConstFogUsed(dist2, level, radius);
++}
++// The first rule that keeps `m` out of `head`'s run (PaRunEnd* index), or -1.
++int PaRunRefusal(const InstancedRun::RunEntry& head, const InstancedRun::RunEntry& m, bool bandOk)
++{
++    using namespace Poseidon::perf;
++    if (m.shape != head.shape)
++        return PaRunEndShape;
++    if (m.drawLOD != head.drawLOD)
++        return PaRunEndLod;
++    if (m.passNum != head.passNum)
++        return PaRunEndPass;
++    if (!m.isStatic)
++        return PaRunEndStatic;
++    if (m.special != head.special)
++        return PaRunEndSpecial;
++    if (!bandOk)
++        return PaRunEndBand;
++    if (m.ownVertices)
++        return PaRunEndOwnVert;
++    if (m.localLit)
++        return PaRunEndLit;
++    return -1;
++}
++} // namespace
++
+ void Scene::DrawObjectsAndShadowsPass1()
+ {
+     // select first objects - those with highest visual priority
+@@ -1537,8 +1688,77 @@ void Scene::DrawObjectsAndShadowsPass1()
+     }
+ #endif
+ 
++    // EXP-A scratch (perf squad EXP-L10, never committed): PA_HILL_FIRST=1 runs the
++    // hill cull before the object occlusion pass, and the occlusion pass skips
++    // TestBBox for a hill-hidden object (it is not drawn anyway) but still
++    // renders it as an occluder (S2-4 order, W3-1 a1). Diagnostic: an object both
++    // tests would hide now casts its shadow from its draw LOD.
++    static const bool s_paHillFirst = Poseidon::perf::PaEnv("PA_HILL_FIRST") != 0.0f;
++    auto runHillCull = [&]()
++    {
++        _hillHiddenObjects = 0;
++        if (hillCull && _camera && GetLandscape())
++        {
++            HillCull& hc = GHillCull();
++            if (!hc.governor.ShouldRun())
++            {
++                counters.hillIdle = 1;
++            }
++            else if (EnsureHillTerrain(hc, *GetLandscape()))
++            {
++                const Clock::time_point hillT0 = Clock::now();
++                const Vector3 eye = _camera->Position();
++                const float range = GetFogMaxRange();
++                if (!hc.table.Matches(eye.X(), eye.Y(), eye.Z(), range))
++                {
++                    hc.table.Build(hc.terrain, eye.X(), eye.Y(), eye.Z(), range, TerrainOcclusion::Params());
++                    ++counters.hillBuilds;
++                }
++                const int wedgesBefore = hc.table.WedgesBuilt();
++                const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
++                int tested = 0;
++                for (int i = 0; i < _drawMergers.Size(); i++)
++                {
++                    SortObject* oi = _drawMergers[i];
++                    Object* obj = oi->object;
++                    if (oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3)
++                    {
++                        continue;
++                    }
++                    const Vector3 pos = obj->Position();
++                    const TerrainOcclusion::Result r = hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
++                    if (r == TerrainOcclusion::Result::NotTested)
++                    {
++                        continue;
++                    }
++                    ++tested;
++                    if (r == TerrainOcclusion::Result::Hidden)
++                    {
++                        oi->hillHidden = true;
++                        obj->PrepareDrawTextures(oi->drawLOD, *obj);
++                        ++_hillHiddenObjects;
++                    }
++                }
++                hc.governor.Report(tested, _hillHiddenObjects);
++                counters.hillRan = 1;
++                counters.hillTested = tested;
++                counters.hillHidden = _hillHiddenObjects;
++                counters.hillWedges += hc.table.WedgesBuilt() - wedgesBefore;
++                counters.hillMs += msSince(hillT0);
++            }
++        }
++    };
++    if (s_paHillFirst)
++    {
++        runHillCull();
++    }
++
+     const Clock::time_point occT0 = Clock::now();
+-    if (EnableObjOcc)
++    // PERF AUDIT SCRATCH (measure2): PA_NO_OCC=1 skips the object occlusion
++    // pass; PA_OCC_RANGE=<m> tests and renders only objects within m.
++    static const bool s_paNoOcc = Poseidon::perf::PaEnv("PA_NO_OCC") != 0.0f;
++    static const float s_paOccRange = Poseidon::perf::PaEnv("PA_OCC_RANGE");
++    if (EnableObjOcc && !s_paNoOcc)
+     {
+         // sort only what needs to checked/drawn for occlusion
+         // this will remove especially cloudlets from occlusion testing
+@@ -1569,7 +1789,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+                 occSort.Add(_drawMergers[i]);
+             }
+         }
+-        QSort(occSort.Data(), occSort.Size(), CmpRevDistObj);
++        PaSort(0, occSort.Data(), occSort.Size(), CmpRevDistObj);
+ // before drawing anything draw cockpit occlusion
+ // check if we are in internal view
+ #if 1
+@@ -1619,12 +1839,20 @@ void Scene::DrawObjectsAndShadowsPass1()
+             {
+                 continue;
+             }
++            if (s_paOccRange > 0.0f && oi->distance2 > s_paOccRange * s_paOccRange)
++            {
++                continue;
++            }
+             // if object is small and simple if should not be tested nor rendered
+             bool occluded = false;
+             // check object distance
+             // if the objects is very near, do not check occlusion
+ 
+-            if (shape->CanBeOccluded())
++            if (s_paHillFirst && oi->hillHidden && shape->CanBeOccluded())
++            {
++                Poseidon::perf::PaFrame(Poseidon::perf::PaHillSkipTest) += 1.0f;
++            }
++            else if (shape->CanBeOccluded())
+             {
+                 // do not occlude things that are very near
+                 // the test would be very slow and is very like to fail
+@@ -1633,9 +1861,11 @@ void Scene::DrawObjectsAndShadowsPass1()
+                     Vector3 minMax[2];
+                     obj->AnimatedMinMax(oi->drawLOD, minMax);
+                     // check if object is occluded by objects
++                    Poseidon::perf::PaFrame(Poseidon::perf::PaOccTested) += 1.0f;
+                     if (!GetOcclusions()->TestBBox(*oi->object, minMax, oi->orClip))
+                     {
+                         occluded = true;
++                        Poseidon::perf::PaFrame(Poseidon::perf::PaOccCulled) += 1.0f;
+                     }
+                 }
+             }
+@@ -1687,59 +1917,77 @@ void Scene::DrawObjectsAndShadowsPass1()
+     // Hiding any draw is safe for the shadow-map pass: it sets its own
+     // sampler and polygon offset, so the depth its casters store does not
+     // depend on which draw came last before it.
+-    _hillHiddenObjects = 0;
+-    if (hillCull && _camera && GetLandscape())
++    if (!s_paHillFirst)
+     {
+-        HillCull& hc = GHillCull();
+-        if (!hc.governor.ShouldRun())
+-        {
+-            counters.hillIdle = 1;
+-        }
+-        else if (EnsureHillTerrain(hc, *GetLandscape()))
++        runHillCull();
++    }
++
++    // EXP-A scratch (perf squad EXP-L13, never committed): PA_FOGCULL=1 counts the
++    // static opaque objects (passNum 0 and 1) to be drawn whose transmittance from
++    // the eye to their nearest point (centre minus radius toward the eye) is under
++    // 1/2048, through the medium the renderer's fog drew (FogSeenTransmittanceFrom,
++    // the drawn view) or, when it drew none, the classic fog (1 - Fog8 / 255).
++    // PA_FOGCULL=2 also flags them hillHidden: not drawn, sorts and shadow casts as
++    // before (W2-12 prototype; no fogged-background check, so the picture can change).
++    {
++        static const int s_paFogCull = static_cast<int>(Poseidon::perf::PaEnv("PA_FOGCULL"));
++        if (s_paFogCull > 0 && _camera)
+         {
+-            const Clock::time_point hillT0 = Clock::now();
++            const Clock::time_point fogT0 = Clock::now();
++            remaster::FogMedium drawnMedium;
++            const bool drawn = remaster::GetDrawnFogMedium(drawnMedium);
++            const std::shared_ptr<const remaster::FogSightMap> map = remaster::FogSightMapInUse();
++            const bool vol = drawn && map;
++            if (vol)
++                Poseidon::perf::PaFrame(Poseidon::perf::PaFogVolFrames) += 1.0f;
+             const Vector3 eye = _camera->Position();
+-            const float range = GetFogMaxRange();
+-            if (!hc.table.Matches(eye.X(), eye.Y(), eye.Z(), range))
+-            {
+-                hc.table.Build(hc.terrain, eye.X(), eye.Y(), eye.Z(), range, TerrainOcclusion::Params());
+-                ++counters.hillBuilds;
+-            }
+-            const int wedgesBefore = hc.table.WedgesBuilt();
++            const float eyeA[3] = {eye.X(), eye.Y(), eye.Z()};
+             const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
+-            int tested = 0;
+             for (int i = 0; i < _drawMergers.Size(); i++)
+             {
+                 SortObject* oi = _drawMergers[i];
+                 Object* obj = oi->object;
+-                if (oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3)
++                if (oi->drawLOD == LOD_INVISIBLE || oi->hillHidden || !obj || !obj->Static() || obj == cameraOn ||
++                    oi->passNum > 1)
+                 {
+                     continue;
+                 }
+                 const Vector3 pos = obj->Position();
+-                const TerrainOcclusion::Result r = hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
+-                if (r == TerrainOcclusion::Result::NotTested)
++                const float d = std::sqrt(oi->distance2);
++                const float r = obj->GetRadius();
++                if (!(d > r) || d <= 0.0f)
+                 {
+                     continue;
+                 }
+-                ++tested;
+-                if (r == TerrainOcclusion::Result::Hidden)
++                const float k = (d - r) / d;
++                float t;
++                if (vol)
+                 {
+-                    oi->hillHidden = true;
+-                    obj->PrepareDrawTextures(oi->drawLOD, *obj);
+-                    ++_hillHiddenObjects;
++                    const float to[3] = {eyeA[0] + (pos.X() - eyeA[0]) * k, eyeA[1] + (pos.Y() - eyeA[1]) * k,
++                                         eyeA[2] + (pos.Z() - eyeA[2]) * k};
++                    t = remaster::FogSeenTransmittanceFrom(drawnMedium, *map, eyeA, to);
++                }
++                else
++                {
++                    t = 1.0f - Fog8(Square(d - r)) * (1.0f / 255.0f);
++                }
++                if (t < 1.0f / 2048.0f)
++                {
++                    Poseidon::perf::PaFrame(Poseidon::perf::PaFogHidden) += 1.0f;
++                    if (s_paFogCull >= 2)
++                    {
++                        oi->hillHidden = true;
++                        obj->PrepareDrawTextures(oi->drawLOD, *obj);
++                        Poseidon::perf::PaFrame(Poseidon::perf::PaFogCulled) += 1.0f;
++                    }
+                 }
+             }
+-            hc.governor.Report(tested, _hillHiddenObjects);
+-            counters.hillRan = 1;
+-            counters.hillTested = tested;
+-            counters.hillHidden = _hillHiddenObjects;
+-            counters.hillWedges += hc.table.WedgesBuilt() - wedgesBefore;
+-            counters.hillMs += msSince(hillT0);
++            Poseidon::perf::PaFrame(Poseidon::perf::PaFogMs) += msSince(fogT0);
+         }
+     }
+ 
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpShapeObj);
++    static const bool s_paF2B = Poseidon::perf::PaEnv("PA_F2B") != 0.0f; // EXP-A scratch (EXP-L4b)
++    PaSort(1, _drawMergers.Data(), _drawMergers.Size(), s_paF2B ? CmpShapeObjF2B : CmpShapeObj);
+     // first of all draw non-alpha objects
+ 
+ #if DRAW_OBJS
+@@ -1774,6 +2022,15 @@ void Scene::DrawObjectsAndShadowsPass1()
+                 i++;
+                 continue;
+             }
++            // PERF AUDIT SCRATCH (measure2): PA_FAR_SKIP=<m> skips the opaque
++            // draw of objects farther than m (measurement only).
++            static const float s_paFarSkip = Poseidon::perf::PaEnv("PA_FAR_SKIP");
++            if (s_paFarSkip > 0.0f && oi->distance2 > s_paFarSkip * s_paFarSkip)
++            {
++                Poseidon::perf::PaFrame(Poseidon::perf::PaFarSkipped) += 1.0f;
++                i++;
++                continue;
++            }
+             PoseidonAssert(oi->drawLOD >= 0);
+             Shape* sShape = shape->LevelOpaque(oi->drawLOD);
+             if (!sShape)
+@@ -1798,9 +2055,22 @@ void Scene::DrawObjectsAndShadowsPass1()
+             {
+                 ++counters.litObjects;
+             }
++            Poseidon::perf::PaFrame(Poseidon::perf::PaRunHeads) += 1.0f;
++            if (!headBatchable)
++            {
++                using namespace Poseidon::perf;
++                PaFrame(!runsAllowed       ? PaRunNoHeadOff
++                        : !head.isStatic   ? PaRunNoHeadStatic
++                        : head.ownVertices ? PaRunNoHeadOwnVert
++                        : head.localLit    ? PaRunNoHeadLit
++                                           : PaRunNoHeadOther) += 1.0f;
++            }
+             if (headBatchable)
+             {
+                 GEngine->InstancedRunReset();
++                const int paMode = PaRunMode();
++                const float headFog = paMode == 2 ? PaFogClass(oi, sShape, head.special) : 0.0f;
++                int paEnd = Poseidon::perf::PaRunEndList;
+                 if (GEngine->InstancedRunAdd(oi->object->Transform()))
+                 {
+                     while (runEnd < _drawMergers.Size())
+@@ -1811,18 +2081,38 @@ void Scene::DrawObjectsAndShadowsPass1()
+                             runEnd++; // in the run's span, never drawn
+                             continue;
+                         }
+-                        if (!InstancedRun::CanJoin(head,
+-                                                   InstancedRunEntry(oj, shape, oi->drawLOD, sShape, lightsPerObject)))
++                        const InstancedRun::RunEntry member =
++                            InstancedRunEntry(oj, shape, oi->drawLOD, sShape, lightsPerObject);
++                        bool bandOk = member.distance2 >= head.distance2 * InstancedRun::kFogBandLo &&
++                                      member.distance2 <= head.distance2 * InstancedRun::kFogBandHi;
++                        if (paMode == 1)
++                        {
++                            bandOk = true;
++                        }
++                        else if (paMode == 2)
++                        {
++                            bandOk = member.shape == head.shape && member.drawLOD == head.drawLOD &&
++                                     PaFogClass(oj, sShape, member.special) == headFog;
++                        }
++                        const int refusal = PaRunRefusal(head, member, bandOk);
++                        if (refusal >= 0)
+                         {
++                            paEnd = refusal;
+                             break;
+                         }
+                         if (!GEngine->InstancedRunAdd(oj->object->Transform()))
+                         {
++                            paEnd = Poseidon::perf::PaRunEndCap;
+                             break;
+                         }
+                         runEnd++;
+                     }
+                 }
++                else
++                {
++                    paEnd = Poseidon::perf::PaRunEndCap;
++                }
++                Poseidon::perf::PaFrame(paEnd) += 1.0f;
+             }
+ 
+             // The run's span may hold hidden objects (hillHidden): they joined no
+@@ -1834,6 +2124,14 @@ void Scene::DrawObjectsAndShadowsPass1()
+             }
+             GSectionFilter = SectionClassFilter::OpaqueAndCutout;
+             counters.opaqueObjects += runLen;
++            if (headBatchable && runLen < 4)
++            {
++                Poseidon::perf::PaFrame(Poseidon::perf::PaRunShort) += 1.0f;
++            }
++            if (!(headBatchable && runLen >= 4))
++            {
++                Poseidon::perf::PaFrame(Poseidon::perf::PaRunSingles) += static_cast<float>(runLen);
++            }
+             if (headBatchable && runLen >= 4)
+             {
+                 ++counters.runs;
+@@ -1944,7 +2242,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+         // PassOrder, not distance: a fresh decal carries distance2~=0
+         // (SetAutoCenter(false)) and would tie the road tile under the vehicle,
+         // letting the road repaint over it.  Re-sorted by distance below.
+-        QSort(_drawMergers.Data(), nDraw, CmpSurfaceObj);
++        PaSort(2, _drawMergers.Data(), nDraw, CmpSurfaceObj);
+         for (int i = 0; i < nDraw; i++)
+         {
+             SortObject* oi = _drawMergers[i];
+@@ -2018,7 +2316,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+     // particle mask before the translucent objects go on top.
+     GEngine->BeginTranslucentObjects();
+     GEngine->EnableReorderQueues(false);
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);
++    PaSort(3, _drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);
+     // last draw alpha objects (not roads - they are already drawn)
+     for (int i = 0; i < nDraw; i++)
+     {
+@@ -2034,7 +2332,12 @@ void Scene::DrawObjectsAndShadowsPass2()
+         {
+             continue;
+         }
+-        if (oi->passNum == 2)
++        static const bool s_paSkipCloudlets = Poseidon::perf::PaEnv("PA_SKIP_CLOUDLETS") != 0.0f; // PERF AUDIT SCRATCH
++        if (oi->passNum == 2 && s_paSkipCloudlets)
++        {
++            Poseidon::perf::PaFrame(Poseidon::perf::PaCloudSkipped) += 1.0f;
++        }
++        else if (oi->passNum == 2)
+         {
+             // whole-alpha object (cloudlets, <0xd0 objects): draw all of it here
+             DrawSortObject(oi);
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+index 9321f895..1b00d1fa 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+@@ -6,6 +6,7 @@
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+ #include <Poseidon/Core/Global.hpp>
+ #include <Random/randomGen.hpp>
+@@ -945,6 +946,8 @@ void Landscape::HeightChange(int x, int z, float y)
+ {
+     PoseidonAssert(this_TerrainInRange(x, z));
+     SetData(x, z, y);
++    // W1-9: objects fitted to the old ground refit
++    LandFit::NoteTerrainEdit();
+     // FlushCache();
+ }
+ 
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+index a7e46cb6..0b6c0bf2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+@@ -284,7 +284,9 @@ EngineGL33::EngineGL33(int width, int height, bool windowed, int bpp)
+     // on in all builds because the day-to-day RelWithDebInfo build is
+     // what we develop against, and gating on _DEBUG would leave us without
+     // the per-error GL log there.
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG | SDL_GL_CONTEXT_DEBUG_FLAG);
++    // PERF AUDIT SCRATCH: PA_NO_GLDEBUG=1 requests a non-debug context.
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG |
++                                                  (getenv("PA_NO_GLDEBUG") ? 0 : SDL_GL_CONTEXT_DEBUG_FLAG));
+ 
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 12b609db..79e160d5 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -414,6 +414,14 @@ class EngineGL33 : public Engine
+ 
+     // GL sampler objects: 8 combos of point(4) | clampU(1) | clampV(2)
+     unsigned int _samplerObjects[8] = {};
++    // PERF AUDIT SCRATCH (PA_TAA_SAMPLERSET=1): a second sampler set that carries
++    // the TAA LOD bias, bound instead of mutating _samplerObjects.
++    unsigned int _samplerBiased[8] = {};
++    float _samplerBiasedValue = 0.0f;
++    bool _useBiasedSet = false;
++    unsigned int CurSampler(int i) const { return _useBiasedSet ? _samplerBiased[i] : _samplerObjects[i]; }
++    // PERF AUDIT SCRATCH (measure2): triResetTemporal
++    void PaResetTemporalState();
+     void CreateSamplerStates();
+     void DestroySamplerStates();
+     void ApplySamplerState();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+index 1368c509..c876fd4d 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <cstring>
+ 
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
++
+ using Poseidon::gpu::kMarkCount;
+ using Poseidon::gpu::Mark;
+ 
+@@ -47,6 +49,62 @@ void EngineGL33::GpuMarkWorldPhase(WorldPhase phase)
+     if (!_worldPassOpen)
+         return;
+     GpuMark(phase == WorldPhase::GroundDrawn ? Mark::GroundEnd : Mark::Pass1End);
++    // PERF AUDIT SCRATCH (measure2): PA_PIPESTATS=1 counts the pass-1 span's
++    // pipeline statistics (GL_ARB_pipeline_statistics_query) into the pa
++    // counters, read 3 frames later without waiting.
++    static const bool s_pipe = Poseidon::perf::PaEnv("PA_PIPESTATS") != 0.0f;
++    if (!s_pipe || !GLAD_GL_ARB_pipeline_statistics_query)
++        return;
++    constexpr int kSlots = 4;
++    constexpr int kQ = 5;
++    static GLuint s_q[kSlots][kQ] = {};
++    static bool s_issued[kSlots] = {};
++    static bool s_open = false;
++    static int s_slot = 0;
++    static const GLenum kTargets[kQ] = {GL_PRIMITIVES_SUBMITTED_ARB, GL_CLIPPING_OUTPUT_PRIMITIVES_ARB,
++                                        GL_VERTEX_SHADER_INVOCATIONS_ARB, GL_FRAGMENT_SHADER_INVOCATIONS_ARB,
++                                        GL_SAMPLES_PASSED};
++    if (phase == WorldPhase::GroundDrawn)
++    {
++        if (s_open)
++            return;
++        if (!s_q[0][0])
++            glGenQueries(kSlots * kQ, &s_q[0][0]);
++        s_slot = (s_slot + 1) % kSlots;
++        if (s_issued[s_slot])
++        {
++            GLint avail = 0;
++            glGetQueryObjectiv(s_q[s_slot][kQ - 1], GL_QUERY_RESULT_AVAILABLE, &avail);
++            if (avail)
++            {
++                GLuint64 v[kQ] = {};
++                for (int k = 0; k < kQ; ++k)
++                    glGetQueryObjectui64v(s_q[s_slot][k], GL_QUERY_RESULT, &v[k]);
++                using namespace Poseidon::perf;
++                PaFrame(PaPipePrims) += static_cast<float>(v[0]);
++                PaFrame(PaPipeClip) += static_cast<float>(v[1]);
++                PaFrame(PaPipeVs) += static_cast<float>(v[2]);
++                PaFrame(PaPipeFs) += static_cast<float>(v[3]);
++                PaFrame(PaPipeSamples) += static_cast<float>(v[4]);
++                PaFrame(PaPipeFrames) += 1.0f;
++            }
++            else
++            {
++                return; // still in flight: skip this frame rather than wait
++            }
++            s_issued[s_slot] = false;
++        }
++        for (int k = 0; k < kQ; ++k)
++            glBeginQuery(kTargets[k], s_q[s_slot][k]);
++        s_open = true;
++    }
++    else if (s_open)
++    {
++        for (int k = 0; k < kQ; ++k)
++            glEndQuery(kTargets[k]);
++        s_issued[s_slot] = true;
++        s_open = false;
++    }
+ }
+ 
+ void EngineGL33::DestroyGpuQueries()
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index 2843c8f4..d5f87a7c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -107,7 +107,8 @@ void EngineGL33::FlushLitConstants()
+         return;
+     // drawGrouping: send only the slots that changed since the last upload
+     // (a draw's material and lights, mostly); off, the whole block as before.
+-    const bool dedupe = _featureGates[rm::Feature::DrawGrouping].on;
++    static const bool s_paDedupe = getenv("PA_DEDUPE_ALWAYS") != nullptr; // PERF AUDIT SCRATCH
++    const bool dedupe = s_paDedupe || _featureGates[rm::Feature::DrawGrouping].on;
+     int first = 0, count = 0;
+     if (!s_litMirror.Plan(s_lit, dedupe, first, count))
+     {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index 6cf0107f..8de46a40 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -325,7 +325,9 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     const int hw = (w + 1) / 2;
+     const int hh = (h + 1) / 2;
+     GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
+-    p.colorTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true);
++    p.colorTex = getenv("PA_FLOAT_TARGET")
++                     ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true)
++                     : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true); // PERF AUDIT SCRATCH
+     p.depthTex = MakeTexture(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, false);
+     p.aoTex[0] = MakeTexture(GL_RG16F, GL_RG, GL_HALF_FLOAT, hw, hh, true);
+     p.aoTex[1] = MakeTexture(GL_RG16F, GL_RG, GL_HALF_FLOAT, hw, hh, true);
+@@ -333,10 +335,14 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     p.linDepthTex = MakeTexture(GL_R32F, GL_RED, GL_FLOAT, hw, hh, false);
+     // TAA: the composite's output and the opaque world copy are read texel by
+     // texel; the history is read through bilinear taps (Catmull-Rom).
+-    p.taaInTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
++    p.taaInTex = getenv("PA_FLOAT_TARGET")
++                     ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, false)
++                     : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false); // PERF AUDIT SCRATCH
+     p.histTex[0] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true);
+     p.histTex[1] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true);
+-    p.opaqueTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
++    p.opaqueTex = getenv("PA_FLOAT_TARGET")
++                      ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, false)
++                      : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false); // PERF AUDIT SCRATCH
+     // The air pass: the march's two targets and the blur's ping-pong (filtered:
+     // the blur and the mean tap between texels, the second target holds the
+     // view depth they match), the mean, and the frame with the air applied
+@@ -345,7 +351,9 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     p.airTex[1] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, true);
+     p.airMistTex = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, true);
+     p.airMeanTex = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, false);
+-    p.airOutTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true);
++    p.airOutTex = getenv("PA_FLOAT_TARGET")
++                      ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true)
++                      : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true); // PERF AUDIT SCRATCH
+     // The surfaces switch's target, resolved (read texel by texel).
+     p.surfTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
+     // Its occlusion accumulated over frames (ping-pong, half res: r the
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+index 51091cdc..9ae596b2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+@@ -87,6 +87,22 @@ void EngineGL33::SetTaaJitterState(rm::TaaOffset ndc, float bias)
+         _taa.ndcApplied = ndc;
+         UploadVSJitter(ndc.x, ndc.y);
+     }
++    static const bool s_paSet = getenv("PA_TAA_SAMPLERSET") != nullptr; // PERF AUDIT SCRATCH
++    if (s_paSet && bias != _taa.mipBiasApplied && _samplerObjects[0])
++    {
++        if (bias != 0.0f && bias != _samplerBiasedValue)
++        {
++            for (unsigned int s : _samplerBiased)
++                glSamplerParameterf(s, GL_TEXTURE_LOD_BIAS, bias);
++            _samplerBiasedValue = bias;
++        }
++        _useBiasedSet = bias != 0.0f;
++        const int bits = (_pointSampling ? 4 : 0) | (_lastClampU ? 1 : 0) | (_lastClampV ? 2 : 0);
++        glBindSampler(0, CurSampler(bits));
++        glBindSampler(1, CurSampler(0));
++        _taa.mipBiasApplied = bias;
++        return;
++    }
+     if (bias != _taa.mipBiasApplied && _samplerObjects[0])
+     {
+         // The material samplers (units 0 and 1), shared with the HUD: the
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+index 39dccc3b..192af02c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+@@ -110,7 +110,19 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         if (n + queue._indexBufferUsed <= IndexBufferLength && !queue._firstIndex)
+         {
+             indexOffset = queue._indexBufferUsed;
+-            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize, triq._triangleQueue.Data());
++            static const bool s_paUnsyncIb = getenv("PA_TL_UNSYNC") != nullptr; // PERF AUDIT SCRATCH
++            void* m = s_paUnsyncIb
++                          ? glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize,
++                                             GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT)
++                          : nullptr;
++            if (m)
++            {
++                memcpy(m, triq._triangleQueue.Data(), ibSize);
++                glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
++            }
++            else
++                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize,
++                                triq._triangleQueue.Data());
+         }
+         else
+         {
+@@ -500,6 +512,21 @@ void EngineGL33::UploadPendingVertices()
+         return;
+     const int first = _vboUploadedVerts;
+     glBindBuffer(GL_ARRAY_BUFFER, _vbo);
++    // PERF AUDIT SCRATCH (measure2): PA_TL_UNSYNC=1 writes the append-only
++    // range through an unsynchronised map instead of glBufferSubData.
++    static const bool s_paUnsync = getenv("PA_TL_UNSYNC") != nullptr;
++    if (s_paUnsync)
++    {
++        void* m = glMapBufferRange(GL_ARRAY_BUFFER, first * sizeof(TLVertex), (used - first) * sizeof(TLVertex),
++                                   GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
++        if (m)
++        {
++            memcpy(m, &_vboMirror[first], (used - first) * sizeof(TLVertex));
++            glUnmapBuffer(GL_ARRAY_BUFFER);
++            _vboUploadedVerts = used;
++            return;
++        }
++    }
+     glBufferSubData(GL_ARRAY_BUFFER, first * sizeof(TLVertex), (used - first) * sizeof(TLVertex), &_vboMirror[first]);
+     _vboUploadedVerts = used;
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index 6f96ec4d..36c53b01 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -55,7 +55,7 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     GL33Bind::Tex2D(kSeaNextFrameUnit, handle ? handle : _post.whiteTex);
+     // The faces' frame samples through unit 0's sampler object (linear, wrap,
+     // anisotropic, the TAA texture LOD bias): the other frame gets the same.
+-    glBindSampler(kSeaNextFrameUnit, _samplerObjects[0]);
++    glBindSampler(kSeaNextFrameUnit, CurSampler(0));
+     GL33Bind::ActiveUnit(0);
+ 
+     LightSun* sun = GScene->MainLight();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+index 3d01bd38..9dc2d0ac 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+@@ -1,4 +1,5 @@
+ #include <Poseidon/Core/Application.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp> // EXP-A scratch
+ #include <PoseidonGL33/EngineGL33.hpp>
+ #include <PoseidonGL33/EngineGL33_Lighting.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+@@ -823,7 +824,8 @@ void EngineGL33::FlushVSConstants()
+     // With the WorldInstances buffer the VSConstants world slots are std140
+     // padding no shader reads (every VS takes the world matrix from
+     // WorldInstances), so they never count as a change.
+-    const bool dedupe = _featureGates[Poseidon::remaster::Feature::DrawGrouping].on;
++    static const bool s_paDedupe = getenv("PA_DEDUPE_ALWAYS") != nullptr; // PERF AUDIT SCRATCH
++    const bool dedupe = s_paDedupe || _featureGates[Poseidon::remaster::Feature::DrawGrouping].on;
+     int first = 0, count = 0;
+     if (!s_vsMirror.Plan(s_vsShadow, dedupe, first, count, s_worldUBO ? VSConst::SlotWorld : 0, s_worldUBO ? 4 : 0))
+     {
+@@ -2015,6 +2017,7 @@ void EngineGL33::DeinitPixelShaders()
+ void EngineGL33::DoSelectPixelShader(PixelShaderID ps, PixelShaderMode mode, PixelShaderSpecular spec)
+ {
+     int vs = _vertexShaderSel < NVertexShaders ? _vertexShaderSel : VSTransform;
++    Poseidon::perf::PaFrame(Poseidon::perf::PaProgBinds) += 1.0f; // EXP-A scratch (EXP-L9): world program binds
+     if (ps < PSNone && SelectProgram(vs, spec, mode, ps))
+     {
+         glUseProgram(SelectProgram(vs, spec, mode, ps));
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+index a6bd886f..c76b8860 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <PoseidonGL33/EngineGL33.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+@@ -12,9 +13,23 @@
+ 
+ #include <glad/gl.h>
+ 
++// PERF AUDIT SCRATCH (measure2): zero the temporal sequences and drop the
++// TAA and fog histories, so the next frames repeat across boots.
++void EngineGL33::PaResetTemporalState()
++{
++    _taa.sequence = 0;
++    _taa.history.exists = false;
++    _fog.sequence = 0;
++    _fog.historyValid = false;
++    LOG_INFO(Graphics, "GL33: PA reset temporal state");
++}
++
+ void EngineGL33::CreateSamplerStates()
+ {
+     glGenSamplers(8, _samplerObjects);
++    glGenSamplers(8, _samplerBiased);
++    _samplerBiasedValue = 0.0f;
++    _useBiasedSet = false;
+     // Sampler objects override the per-texture filter state, so they must match
+     // the trilinear + anisotropic setup from TextureGL33_Init — mip-nearest with
+     // no anisotropy here made distant oblique textures (chain-link fences, fence
+@@ -39,6 +54,12 @@ void EngineGL33::CreateSamplerStates()
+         {
+             glSamplerParameterf(_samplerObjects[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+         }
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_MIN_FILTER, minFilter);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_MAG_FILTER, magFilter);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++        if (!point && aniso > 1.0f)
++            glSamplerParameterf(_samplerBiased[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+     }
+     // Bind default sampler (linear, wrap) to both texture units
+     glBindSampler(0, _samplerObjects[0]);
+@@ -50,6 +71,9 @@ void EngineGL33::DestroySamplerStates()
+ {
+     glDeleteSamplers(8, _samplerObjects);
+     memset(_samplerObjects, 0, sizeof(_samplerObjects));
++    glDeleteSamplers(8, _samplerBiased);
++    memset(_samplerBiased, 0, sizeof(_samplerBiased));
++    _useBiasedSet = false;
+ }
+ 
+ void EngineGL33::ApplySamplerState()
+@@ -60,7 +84,7 @@ void EngineGL33::ApplySamplerState()
+     // the default linear-wrap sampler set during
+     // CreateSamplerStates().  B-022's "leftover slot-1 sampler"
+     // class is unrepresentable here: there is no `BindSlot1` helper.
+-    Poseidon::render::sampler::BindSlot0(_samplerObjects[bits]);
++    Poseidon::render::sampler::BindSlot0(CurSampler(bits));
+ }
+ 
+ void EngineGL33::ApplyBlendMode(BlendMode mode)
+@@ -560,6 +584,8 @@ void EngineGL33::Init3DState()
+     // set.  Iteration: edit GLSL on disk, relaunch.  No-op otherwise.
+     if (const char* envDir = std::getenv("CWR_SHADER_OVERRIDE_DIR"))
+         SetShaderOverrideDir(envDir);
++    Poseidon::perf::PaSetResetTemporal([](void* self) { static_cast<EngineGL33*>(self)->PaResetTemporalState(); },
++                                       this); // PERF AUDIT SCRATCH
+ 
+     InitVertexShaders();
+     InitPixelShaders();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
+index ce3d1ca5..33fbe7cb 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
+@@ -27,6 +27,7 @@
+ #include <Poseidon/Core/Global.hpp>
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <cctype>
+ #include <string>
+ #include <vector>
+@@ -134,8 +135,12 @@ void EngineGL33::UpdateSurfaceMask(bool force)
+ {
+     if (!_surfTargetOn)
+         return;
+-    const bool want =
+-        _surfProgram && (_currentBlendMode == BlendMode::Opaque || _currentBlendMode == BlendMode::AlphaBlend);
++    // EXP-A scratch (perf squad EXP-L15, never committed): PA_SURF_MASK0=1 masks
++    // the surface MRT (attachment 1) for the whole world pass: post AO then
++    // reads zeros (diagnostic only; prices the second colour export).
++    static const bool s_paMask0 = getenv("PA_SURF_MASK0") != nullptr;
++    const bool want = !s_paMask0 && _surfProgram &&
++                      (_currentBlendMode == BlendMode::Opaque || _currentBlendMode == BlendMode::AlphaBlend);
+     if (!force && want == _surfMaskOn)
+         return;
+     _surfMaskOn = want;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index e8e5dbba..4767b157 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -1,4 +1,5 @@
+ #include <PoseidonGL33/EngineGL33.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp> // EXP-A scratch
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+ #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
+@@ -12,6 +13,11 @@
+ #include <Poseidon/Graphics/Rendering/Frame/Frame.hpp>
+ #include <Poseidon/Graphics/Shared/ScreenshotWriter.hpp>
+ #include <Poseidon/Dev/Debug/DebugOverlay.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
++
++#include <algorithm>
++#include <cstring>
++#include <vector>
+ 
+ using namespace Poseidon::Dev;
+ 
+@@ -38,6 +44,12 @@ class VertexBufferGL33 : public VertexBuffer
+     int _vertexCount = 0;
+     int _indexCount = 0;
+     AutoArray<VBSectionInfo> _sections;
++    // W1-9: a dynamic buffer keeps a CPU copy of what it last uploaded and
++    // uploads again only when the shape's vertices differ from it. The first
++    // Update always uploads (`_uploaded`): skipping it drew empty buffers in
++    // the measure2 stand-in (p1-dynonly-invalid).
++    bool _uploaded = false;
++    std::vector<SVertex> _shadow;
+ 
+   public:
+     VertexBufferGL33() = default;
+@@ -48,6 +60,9 @@ class VertexBufferGL33 : public VertexBuffer
+ 
+   private:
+     void CopyVertices(const Shape& src);
++    bool UploadIfChanged(const Shape& src);
++    int UploadCount(const Shape& src) const { return std::min(src.NVertex(), _vertexCount); }
++    static void FillVertices(const Shape& src, SVertex* dst, int count);
+     void SetupVertexAttribs();
+ };
+ 
+@@ -70,6 +85,64 @@ void VertexBufferGL33::SetupVertexAttribs()
+     Poseidon::render::vao::SetupSVertexLayout();
+ }
+ 
++// The vertex stream of a shape as the buffer holds it.
++void VertexBufferGL33::FillVertices(const Shape& src, SVertex* sData, int count)
++{
++    const UVPair* uv = &src.UV(0);
++    const Vector3* pos = &src.Pos(0);
++    const Vector3* norm = &src.Norm(0);
++    for (int i = count; --i >= 0;)
++    {
++        sData->pos = Vector3P(pos->X(), pos->Y(), pos->Z());
++        // Normals are negated (matches D3D11 convention)
++        sData->norm = Vector3P(-norm->X(), -norm->Y(), -norm->Z());
++        pos++;
++        norm++;
++        sData->t0 = *uv;
++        uv++;
++        sData++;
++    }
++}
++
++// W1-9: a dynamic buffer (a shape that may animate) used to upload on every
++// draw, whether or not its vertices had changed: 3,100 uploads a frame at the
++// valley, each serialising the GPU behind it (measurements-2 1b). Its vertices
++// are compared with the copy last uploaded instead, and uploaded only when
++// they differ. Byte-equal vertices draw the same pixels, so this needs no
++// dirty mark to be right: shapes that move their vertices without one
++// (ForestPlain::Animate, flag cloth, AnimationUV) still upload when they change.
++bool VertexBufferGL33::UploadIfChanged(const Shape& src)
++{
++    const int count = UploadCount(src);
++    if (count <= 0)
++        return false;
++    static std::vector<SVertex> s_scratch;
++    s_scratch.resize(static_cast<size_t>(count));
++    FillVertices(src, s_scratch.data(), count);
++    const size_t bytes = static_cast<size_t>(count) * sizeof(SVertex);
++    if (_uploaded && _shadow.size() == static_cast<size_t>(count) &&
++        std::memcmp(_shadow.data(), s_scratch.data(), bytes) == 0)
++    {
++        Poseidon::LandFit::Stats().dynSkipped++;
++        return false;
++    }
++    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
++    void* mapped = Poseidon::render::buf::MapDynamicWriteInvalidate(GL_ARRAY_BUFFER, 0, _vertexCount * sizeof(SVertex));
++    if (!mapped)
++    {
++        LOG_ERROR(Graphics, "GL33: VBO map failed");
++        return false;
++    }
++    std::memcpy(mapped, s_scratch.data(), bytes);
++    glUnmapBuffer(GL_ARRAY_BUFFER);
++    _shadow.swap(s_scratch);
++    _uploaded = true;
++    Poseidon::LandFit::FrameStats& stats = Poseidon::LandFit::Stats();
++    stats.dynUploads++;
++    stats.dynUploadKB += static_cast<int>(bytes / 1024);
++    return true;
++}
++
+ void VertexBufferGL33::CopyVertices(const Shape& src)
+ {
+     if (_vertexCount <= 0)
+@@ -91,20 +164,8 @@ void VertexBufferGL33::CopyVertices(const Shape& src)
+         return;
+     }
+ 
+-    const UVPair* uv = &src.UV(0);
+-    const Vector3* pos = &src.Pos(0);
+-    const Vector3* norm = &src.Norm(0);
+-    for (int i = src.NVertex(); --i >= 0;)
+-    {
+-        sData->pos = Vector3P(pos->X(), pos->Y(), pos->Z());
+-        // Normals are negated (matches D3D11 convention)
+-        sData->norm = Vector3P(-norm->X(), -norm->Y(), -norm->Z());
+-        pos++;
+-        norm++;
+-        sData->t0 = *uv;
+-        uv++;
+-        sData++;
+-    }
++    // Never past the mapped range, should a level's vertex count change.
++    FillVertices(src, sData, UploadCount(src));
+ 
+     glUnmapBuffer(GL_ARRAY_BUFFER);
+ }
+@@ -209,10 +270,19 @@ bool VertexBufferGL33::Init(const Shape& src, VBType type)
+ 
+ void VertexBufferGL33::Update(const Shape& src, bool dynamic)
+ {
+-    if (_dynamic || dynamic || bufferDirty)
++    if (_dynamic)
++    {
++        // Compared, not trusted: a dirty mark or an animating material
++        // (`dynamic`) uploads only if the vertices really changed.
++        UploadIfChanged(src);
++        bufferDirty = false;
++        return;
++    }
++    if (dynamic || bufferDirty)
+     {
+         CopyVertices(src);
+         bufferDirty = false;
++        Poseidon::LandFit::Stats().staticUploads++;
+     }
+ }
+ 
+@@ -327,7 +397,25 @@ void EngineGL33::EmitDraw(const Poseidon::render::frame::Draw& d)
+     // FlushPSConstants is explicit because PS-side state (material,
+     // sampler, texture-color routing) is bound by the descriptor /
+     // `ApplyPipeline` path.
+-    UploadVSWorldMatrix(reinterpret_cast<const float*>(&d.world));
++    // EXP-A scratch (perf squad EXP-L9, never committed): PA_NO_SLOT0=1 skips
++    // the slot-0 world write inside an instanced run (the WorldInstances UBO
++    // already holds matrices[0]: S1-9 step 1, pixel-identical); PA_WORLD_X2=1
++    // uploads the world matrix twice (S3 E5: does the inline UBO update cost
++    // the GPU front end?).
++    static const bool s_paNoSlot0 = getenv("PA_NO_SLOT0") != nullptr;
++    static const bool s_paWorldX2 = getenv("PA_WORLD_X2") != nullptr;
++    if (!(s_paNoSlot0 && _instCount > 1))
++    {
++        UploadVSWorldMatrix(reinterpret_cast<const float*>(&d.world));
++        Poseidon::perf::PaFrame(Poseidon::perf::PaWorldUploads) += 1.0f;
++        if (s_paWorldX2)
++        {
++            UploadVSWorldMatrix(reinterpret_cast<const float*>(&d.world));
++            Poseidon::perf::PaFrame(Poseidon::perf::PaWorldUploads) += 1.0f;
++        }
++    }
++    if (_instCount > 1)
++        Poseidon::perf::PaFrame(Poseidon::perf::PaInstDraws) += 1.0f;
+     FlushPSConstants();
+ 
+     const std::intptr_t offsetBytes = Poseidon::render::frame::ComputeIndexByteOffset(d.indexBegin, sizeof(VertexIndex));
+@@ -479,7 +567,9 @@ void EngineGL33::ApplyPendingRenderScale()
+ 
+     glGenRenderbuffers(1, &_ssaaColorRb);
+     glBindRenderbuffer(GL_RENDERBUFFER, _ssaaColorRb);
+-    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, sw, sh);
++    // PERF AUDIT SCRATCH (measure2): PA_FLOAT_TARGET=1 makes the world target RGBA16F (S7 Q1)
++    static const bool s_paFloat = getenv("PA_FLOAT_TARGET") != nullptr;
++    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, s_paFloat ? GL_RGBA16F : GL_RGBA8, sw, sh);
+     glGenRenderbuffers(1, &_ssaaDepthRb);
+     glBindRenderbuffer(GL_RENDERBUFFER, _ssaaDepthRb);
+     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, sw, sh);
+diff --git a/arma_CWR/engine/PoseidonGL33/GL33BindCache.cpp b/arma_CWR/engine/PoseidonGL33/GL33BindCache.cpp
+index c495f881..fdb871e9 100644
+--- a/arma_CWR/engine/PoseidonGL33/GL33BindCache.cpp
++++ b/arma_CWR/engine/PoseidonGL33/GL33BindCache.cpp
+@@ -1,4 +1,5 @@
+ #include <PoseidonGL33/GL33BindCache.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp> // EXP-A scratch
+ #include <glad/gl.h>
+ #include <Poseidon/Foundation/Framework/Log.hpp>
+ #include <Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp>
+@@ -31,6 +32,7 @@ void Vao(unsigned int vao)
+     glBindVertexArray(vao);
+     g_vao = vao;
+     ++g_vaoBind;
++    Poseidon::perf::PaFrame(Poseidon::perf::PaVaoBinds) += 1.0f; // EXP-A scratch (EXP-L9)
+ }
+ 
+ void ActiveUnit(int unit)
+@@ -69,6 +71,7 @@ void Tex2D(int unit, unsigned int tex)
+     if (unit >= 0 && unit < kUnits)
+         g_tex[unit] = tex;
+     ++g_texBind;
++    Poseidon::perf::PaFrame(Poseidon::perf::PaTexBinds) += 1.0f; // EXP-A scratch (EXP-L9)
+ }
+ 
+ void OnVaoDeleted(unsigned int vao)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 573aad94..520d24b3 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -495,6 +495,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     World/Scene/test_surface_draw_order.cpp
+     World/Scene/test_alpha_sort_order.cpp
+     World/Scene/test_instanced_run_rules.cpp
++    World/Scene/test_land_fit_cache.cpp
+     World/Scene/test_terrain_occlusion.cpp
+     World/Scene/test_streetlamp_casting.cpp
+ 
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_land_fit_cache.cpp b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_land_fit_cache.cpp
+new file mode 100644
+index 00000000..8d9a2c1a
+--- /dev/null
++++ b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_land_fit_cache.cpp
+@@ -0,0 +1,164 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <Poseidon/World/Scene/LandFitCache.hpp>
++
++#include <string>
++
++// A land-following bush (ClipLandKeep vertices) is fitted to the terrain under
++// it. Perf plan W1-9 fits each plain object once per LOD level and draws that
++// fitted copy until something the fit reads changes. These tests pin when a
++// kept fit may be reused: only for the same level, the same world matrix, the
++// same terrain heights and the same damage. A stale reuse would draw a bush
++// floating over or sunk into a crater, a moved bush at its old slope, or a
++// LOD switch with the other level's vertices.
++
++using Poseidon::LandFit::FitKey;
++using Poseidon::LandFit::FitTable;
++using Poseidon::LandFit::MakeFitKey;
++
++namespace
++{
++int levelA = 0;
++int levelB = 0;
++int ownerX = 0;
++int ownerY = 0;
++const void* kLevel0 = &levelA;
++const void* kLevel1 = &levelB;
++const void* kBushX = &ownerX;
++const void* kBushY = &ownerY;
++
++// Aside, up, direction, position: an unrotated object at (1000, 50, 2000).
++const float kAtRest[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 1000, 50, 2000};
++
++FitKey Key(const void* level = kLevel0, int levelIndex = 0, const float* matrix = kAtRest, std::uint64_t terrain = 7,
++           float damage = 0.0f)
++{
++    return MakeFitKey(level, levelIndex, 40, matrix, terrain, damage);
++}
++
++using Table = FitTable<std::string>;
++} // namespace
++
++TEST_CASE("land fit: a kept fit is found for the same key", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("fit0"), 1);
++    auto* e = table.Find(kBushX, Key(), 2);
++    REQUIRE(e != nullptr);
++    CHECK(e->payload == "fit0");
++    CHECK(e->lastUsed == 2);
++    CHECK(table.Size() == 1);
++}
++
++TEST_CASE("land fit: moving the object invalidates its fit", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("fit0"), 1);
++
++    float moved[12];
++    std::memcpy(moved, kAtRest, sizeof(moved));
++    moved[9] += 0.001f; // a millimetre east
++    CHECK(table.Find(kBushX, Key(kLevel0, 0, moved), 2) == nullptr);
++
++    float turned[12];
++    std::memcpy(turned, kAtRest, sizeof(turned));
++    turned[0] = 0.0f; // rotated a quarter turn: aside and direction swap
++    turned[2] = -1.0f;
++    turned[6] = 1.0f;
++    turned[8] = 0.0f;
++    CHECK(table.Find(kBushX, Key(kLevel0, 0, turned), 2) == nullptr);
++
++    // A fallen tree tilts the up vector.
++    float fallen[12];
++    std::memcpy(fallen, kAtRest, sizeof(fallen));
++    fallen[4] = 0.0f;
++    fallen[5] = 1.0f;
++    CHECK(table.Find(kBushX, Key(kLevel0, 0, fallen), 2) == nullptr);
++
++    // Rebuilding at the new place replaces the entry for that level.
++    table.Store(kBushX, Key(kLevel0, 0, moved), std::string("fit-moved"), 2);
++    CHECK(table.Size() == 1);
++    CHECK(table.Find(kBushX, Key(), 3) == nullptr);
++    REQUIRE(table.Find(kBushX, Key(kLevel0, 0, moved), 3) != nullptr);
++}
++
++TEST_CASE("land fit: damage invalidates the fit", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("fit0"), 1);
++    CHECK(table.Find(kBushX, Key(kLevel0, 0, kAtRest, 7, 0.25f), 2) == nullptr);
++    table.Store(kBushX, Key(kLevel0, 0, kAtRest, 7, 0.25f), std::string("fit-hit"), 2);
++    REQUIRE(table.Find(kBushX, Key(kLevel0, 0, kAtRest, 7, 0.25f), 3) != nullptr);
++}
++
++TEST_CASE("land fit: a terrain height change invalidates every fit", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("x"), 1);
++    table.Store(kBushY, Key(), std::string("y"), 1);
++    CHECK(table.Find(kBushX, Key(kLevel0, 0, kAtRest, 8), 2) == nullptr);
++    CHECK(table.Find(kBushY, Key(kLevel0, 0, kAtRest, 8), 2) == nullptr);
++    // the old version is no longer asked for; the stale entries age out
++    CHECK(table.Sweep(1000, 600) == 2);
++    CHECK(table.Size() == 0);
++}
++
++TEST_CASE("land fit: each LOD level keeps its own entry", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(kLevel0, 0), std::string("lod0"), 1);
++    table.Store(kBushX, Key(kLevel1, 1), std::string("lod1"), 1);
++    CHECK(table.Size() == 2);
++
++    auto* near = table.Find(kBushX, Key(kLevel0, 0), 2);
++    auto* far = table.Find(kBushX, Key(kLevel1, 1), 2);
++    REQUIRE(near != nullptr);
++    REQUIRE(far != nullptr);
++    CHECK(near->payload == "lod0");
++    CHECK(far->payload == "lod1");
++
++    // A key naming level 1's index with level 0's shape is not level 1's fit.
++    CHECK(table.Find(kBushX, Key(kLevel0, 1), 2) == nullptr);
++    // A level index never stored is a miss, not another level's entry.
++    CHECK(table.Find(kBushX, Key(kLevel0, 2), 2) == nullptr);
++}
++
++TEST_CASE("land fit: owners never share entries", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("x"), 1);
++    CHECK(table.Find(kBushY, Key(), 2) == nullptr);
++    table.Forget(kBushX);
++    CHECK(table.Find(kBushX, Key(), 2) == nullptr);
++    CHECK(table.Size() == 0);
++}
++
++TEST_CASE("land fit: a reloaded level with another vertex count is a miss", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(), std::string("x"), 1);
++    const FitKey other = MakeFitKey(kLevel0, 0, 41, kAtRest, 7, 0.0f);
++    CHECK(table.Find(kBushX, other, 2) == nullptr);
++}
++
++TEST_CASE("land fit: unused entries age out, used ones stay", "[landfit]")
++{
++    Table table;
++    table.Store(kBushX, Key(kLevel0, 0), std::string("x0"), 1);
++    table.Store(kBushX, Key(kLevel1, 1), std::string("x1"), 1);
++    table.Store(kBushY, Key(), std::string("y"), 1);
++    REQUIRE(table.Find(kBushX, Key(kLevel0, 0), 500) != nullptr);
++    CHECK(table.Sweep(700, 600) == 2);
++    CHECK(table.Size() == 1);
++    CHECK(table.Find(kBushX, Key(kLevel0, 0), 701) != nullptr);
++    CHECK(table.Find(kBushX, Key(kLevel1, 1), 701) == nullptr);
++    CHECK(table.Find(kBushY, Key(), 701) == nullptr);
++}
++
++TEST_CASE("land fit: the terrain version mixes every input", "[landfit]")
++{
++    using Poseidon::LandFit::MixVersion;
++    const std::uint64_t seed = 1469598103934665603ull;
++    CHECK(MixVersion(seed, 1) != MixVersion(seed, 2));
++    CHECK(MixVersion(MixVersion(seed, 1), 2) != MixVersion(MixVersion(seed, 1), 3));
++}

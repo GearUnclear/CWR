@@ -1,0 +1,772 @@
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+index 598ac042..2084a89e 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+@@ -187,6 +187,10 @@ GameValue TriSetVsync(const GameState*, GameValuePar);
+ GameValue TriTextInputActive(const GameState*);
+ GameValue TriPerfDumpShapes(const GameState*, GameValuePar);
+ GameValue TriPerfReset(const GameState*, GameValuePar);
++GameValue TriPerfRing(const GameState*, GameValuePar);
++GameValue TriResetTemporal(const GameState*, GameValuePar);
++GameValue TriPaSampleStart(const GameState*, GameValuePar);
++GameValue TriPaSampleStop(const GameState*, GameValuePar);
+ GameValue TriPinObjectDetail(const GameState*, GameValuePar);
+ GameValue TriSceneStats(const GameState*);
+ GameValue TriSettleScene(const GameState*, GameValuePar);
+@@ -3273,6 +3277,10 @@ INIT_MODULE(GameStateExtTest, 3)
+     GGameState.NewFunction(GameFunction(GameString, "triSetVsync", TriSetVsync, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfDumpShapes", TriPerfDumpShapes, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPerfReset", TriPerfReset, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPerfRing", TriPerfRing, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triResetTemporal", TriResetTemporal, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPaSampleStart", TriPaSampleStart, GameScalar));
++    GGameState.NewFunction(GameFunction(GameString, "triPaSampleStop", TriPaSampleStop, GameScalar));
+     GGameState.NewFunction(GameFunction(GameString, "triPinObjectDetail", TriPinObjectDetail, GameScalar));
+     GGameState.NewNularOp(GameNular(GameString, "triSceneStats", TriSceneStats));
+     GGameState.NewFunction(GameFunction(GameString, "triSettleScene", TriSettleScene, GameArray));
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+index e98582c4..f0a7440b 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+@@ -488,6 +488,57 @@ GameValue TriPerfStats(const GameState* /*state*/, GameValuePar /*arg*/)
+     return GameValue(buf);
+ }
+ 
++/// triPerfRing <n>: PERF AUDIT SCRATCH. Logs the last n frames of the profiler
++/// ring, oldest first, as "total,drw:obj,swap,land:obj,drw:land;..." and returns
++/// "OK:<n>".
++GameValue TriPerfRing(const GameState* /*state*/, GameValuePar arg)
++{
++    Dev::FrameProfiler& perf = Dev::GFrameProfiler();
++    int n = toInt(static_cast<float>(arg));
++    if (n <= 0 || n > perf.FrameCount())
++        n = perf.FrameCount();
++    std::string s;
++    s.reserve(static_cast<size_t>(n) * 36);
++    char b[96];
++    for (int i = n - 1; i >= 0; --i)
++    {
++        const auto& r = perf.Frame(i);
++        snprintf(b, sizeof(b), "%.2f,%.2f,%.2f,%.2f,%.2f;", r.totalMs, r.ms[Dev::FrameProfiler::PhaseDrawObjects],
++                 r.ms[Dev::FrameProfiler::PhaseSwap], r.ms[Dev::FrameProfiler::PhaseDrawLandObjects],
++                 r.ms[Dev::FrameProfiler::PhaseDrawLandscape]);
++        s += b;
++    }
++    LOG_INFO(Core, "[tri] triPerfRing {}", s);
++    snprintf(b, sizeof(b), "OK:%d", n);
++    return GameValue(b);
++}
++
++/// triResetTemporal <seed>: PERF AUDIT SCRATCH (measure2). Zeroes the TAA and
++/// fog sequences, drops their histories and seeds GRandGen. Returns "OK".
++GameValue TriResetTemporal(const GameState* /*state*/, GameValuePar arg)
++{
++    const bool ok = Poseidon::perf::PaResetTemporal();
++    GRandGen.SetSeed(toInt(static_cast<float>(arg)));
++    LOG_INFO(Core, "[tri] triResetTemporal {}", ok ? 1 : 0);
++    return GameValue(ok ? "OK" : "FAIL:no_backend");
++}
++
++/// triPaSampleStart <hz> / triPaSampleStop 0: PERF AUDIT SCRATCH (measure2)
++/// main-thread sampling profiler (PaSampler.cpp).
++GameValue TriPaSampleStart(const GameState* /*state*/, GameValuePar arg)
++{
++    const bool ok = Poseidon::perf::PaSamplerStart(toInt(static_cast<float>(arg)));
++    LOG_INFO(Core, "[tri] triPaSampleStart {}", ok ? 1 : 0);
++    return GameValue(ok ? "OK" : "FAIL");
++}
++
++GameValue TriPaSampleStop(const GameState* /*state*/, GameValuePar /*arg*/)
++{
++    const std::string r = Poseidon::perf::PaSamplerStop();
++    LOG_INFO(Core, "[tri] triPaSampleStop {}", r);
++    return GameValue(r.c_str());
++}
++
+ /// triPerfReset: clear the frame-profiler ring (start a fresh measurement
+ /// window) and the frame-cost counters' window with it.
+ GameValue TriPerfReset(const GameState* /*state*/, GameValuePar /*arg*/)
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+index d2655b2f..c916d0a5 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+@@ -1,6 +1,7 @@
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ 
+ #include <cstdio>
++#include <cstdlib>
+ 
+ namespace Poseidon::perf
+ {
+@@ -34,6 +35,45 @@ double Value(const FrameCounters& c, const Field& f)
+ }
+ } // namespace
+ 
++namespace
++{
++float s_paFrame[PaCount] = {};
++double s_paSum[PaCount] = {};
++} // namespace
++
++float& PaFrame(int i)
++{
++    return s_paFrame[i];
++}
++
++namespace
++{
++PaHook s_resetHook = nullptr;
++void* s_resetSelf = nullptr;
++} // namespace
++
++void PaSetResetTemporal(PaHook hook, void* self)
++{
++    s_resetHook = hook;
++    s_resetSelf = self;
++}
++
++bool PaResetTemporal()
++{
++    if (!s_resetHook)
++        return false;
++    s_resetHook(s_resetSelf);
++    return true;
++}
++
++float PaEnv(const char* name, float def)
++{
++    const char* v = std::getenv(name);
++    if (!v || !*v)
++        return def;
++    return static_cast<float>(std::atof(v));
++}
++
+ Counters& GPerfCounters()
+ {
+     static Counters s_counters;
+@@ -45,6 +85,11 @@ void Counters::EndFrame()
+     for (int i = 0; i < kListed; ++i)
+         _sum[i] += Value(_frame, kFieldList[i]);
+     ++_frames;
++    for (int i = 0; i < PaCount; ++i)
++    {
++        s_paSum[i] += s_paFrame[i];
++        s_paFrame[i] = 0.0f;
++    }
+     _last = _frame;
+     _frame = FrameCounters();
+ }
+@@ -53,6 +98,8 @@ void Counters::ResetWindow()
+ {
+     for (double& s : _sum)
+         s = 0.0;
++    for (double& s : s_paSum)
++        s = 0.0;
+     _frames = 0;
+ }
+ 
+@@ -84,7 +131,20 @@ std::string Counters::Summary() const
+                   avgf(&FC::hillMs), avgf(&FC::lodMs), avgf(&FC::occlusionMs), avg(&FC::litUploads), avg(&FC::litSkips),
+                   avg(&FC::litBytes) / 1024.0, avg(&FC::vsUploads), avg(&FC::vsSkips), avg(&FC::vsBytes) / 1024.0,
+                   avg(&FC::tileLights), avg(&FC::tileRefs), avgf(&FC::tileMs));
+-    return buf;
++    // PERF AUDIT SCRATCH: the pipeline statistics are sampled on some frames
++    // only (PaPipeFrames counts them), so they are averaged over those frames.
++    const double pf = s_paSum[PaPipeFrames] > 0.0 ? s_paSum[PaPipeFrames] : 1.0;
++    char pa[512];
++    std::snprintf(pa, sizeof(pa),
++                  " | pa landfit=%.0f landskip=%.0f vbrw=%.0f vbKB=%.1f occT=%.0f occC=%.0f farskip=%.0f cloudskip=%.0f"
++                  " vbdyn=%.0f vbdynKB=%.1f pipeN=%.0f prims=%.0f clip=%.0f vsinv=%.0f fsinv=%.0f samples=%.0f",
++                  s_paSum[PaLandFit] / n, s_paSum[PaLandSkipped] / n, s_paSum[PaVbRewrite] / n,
++                  s_paSum[PaVbRewriteKB] / n, s_paSum[PaOccTested] / n, s_paSum[PaOccCulled] / n,
++                  s_paSum[PaFarSkipped] / n, s_paSum[PaCloudSkipped] / n, s_paSum[PaVbDynRewrite] / n,
++                  s_paSum[PaVbDynKB] / n, s_paSum[PaPipeFrames],
++                  s_paSum[PaPipePrims] / pf, s_paSum[PaPipeClip] / pf, s_paSum[PaPipeVs] / pf, s_paSum[PaPipeFs] / pf,
++                  s_paSum[PaPipeSamples] / pf);
++    return std::string(buf) + pa;
+ }
+ 
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+index 3ed86a26..6082ac52 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+@@ -78,4 +78,37 @@ class Counters
+ 
+ Counters& GPerfCounters();
+ 
++// PERF AUDIT SCRATCH (measure2): extra per-frame counters, averaged over the
++// same window and appended to Summary() as " | pa ...". Never committed.
++enum PaCounter : int
++{
++    PaLandFit,
++    PaVbRewrite,
++    PaVbRewriteKB,
++    PaOccTested,
++    PaOccCulled,
++    PaFarSkipped,
++    PaCloudSkipped,
++    PaPipePrims,
++    PaPipeClip,
++    PaPipeVs,
++    PaPipeFs,
++    PaPipeSamples,
++    PaPipeFrames,
++    PaLandSkipped,
++    PaVbDynRewrite,
++    PaVbDynKB,
++    PaCount
++};
++float& PaFrame(int i);
++// getenv as a float (def when unset or empty).
++float PaEnv(const char* name, float def = 0.0f);
++// triResetTemporal's backend hook (EngineGL33 sets it).
++using PaHook = void (*)(void* self);
++void PaSetResetTemporal(PaHook hook, void* self);
++bool PaResetTemporal();
++// In-process main-thread sampler (PaSampler.cpp).
++bool PaSamplerStart(int hz);
++std::string PaSamplerStop();
++
+ } // namespace Poseidon::perf
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+index c35eeef0..3f57050b 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+@@ -154,7 +154,8 @@ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+     // "3D content was meant to be drawn" signal; HUD-only frames
+     // (menus, options screen) are intentionally exempt.
+     const bool had3DContent = !si.worldOpaqueDraws.empty() || !si.worldTransparentDraws.empty();
+-    if (had3DContent)
++    static const bool s_paNoProbe = getenv("PA_NO_PROBE") != nullptr; // PERF AUDIT SCRATCH
++    if (had3DContent && !s_paNoProbe)
+     {
+         const int cx = f.camera.viewport.x + f.camera.viewport.width / 2;
+         const int cy = f.camera.viewport.y + f.camera.viewport.height / 2;
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+index b4c5519b..6d302ff0 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+@@ -9,6 +9,7 @@
+ #include <Poseidon/Graphics/Textures/TexturePreload.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
+ #include <Poseidon/Graphics/Rendering/Effects/Smokes.hpp>
+@@ -319,6 +320,19 @@ float Object::CloudletClippingCoef() const
+     return 1;
+ }
+ 
++// PERF AUDIT SCRATCH (measure2): PA_LANDFIT_SKIP=<m> skips the land fit of
++// objects farther than m from the camera (0 or unset: off; a negative value
++// skips every object). Measurement only: those objects draw unfitted.
++static bool PaSkipLandFit(const Object* obj)
++{
++    static const float s_skip = Poseidon::perf::PaEnv("PA_LANDFIT_SKIP");
++    if (s_skip == 0.0f || !GScene || !GScene->GetCamera())
++        return false;
++    if (s_skip < 0.0f)
++        return true;
++    return GScene->GetCamera()->Position().Distance2(obj->Position()) > s_skip * s_skip;
++}
++
+ void Object::Animate(int level)
+ {
+     Shape* shape = _shape->Level(level);
+@@ -380,8 +394,13 @@ void Object::Animate(int level)
+     {
+         // no animation required: will be done during SurfaceSplit
+     }
++    else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND && PaSkipLandFit(this))
++    {
++        Poseidon::perf::PaFrame(Poseidon::perf::PaLandSkipped) += 1.0f;
++    }
+     else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND)
+     {
++        Poseidon::perf::PaFrame(Poseidon::perf::PaLandFit) += 1.0f;
+         // save original position
+         shape->SaveOriginalPos();
+         Matrix4Val toWorld = Transform();
+@@ -493,6 +512,9 @@ void Object::Deanimate(int level)
+     {
+         // no animation required: will be done during SurfaceSplit
+     }
++    else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND && PaSkipLandFit(this))
++    {
++    }
+     else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND)
+     {
+         // restore saved position
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index f0fc3356..42caeccb 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -1538,7 +1538,11 @@ void Scene::DrawObjectsAndShadowsPass1()
+ #endif
+ 
+     const Clock::time_point occT0 = Clock::now();
+-    if (EnableObjOcc)
++    // PERF AUDIT SCRATCH (measure2): PA_NO_OCC=1 skips the object occlusion
++    // pass; PA_OCC_RANGE=<m> tests and renders only objects within m.
++    static const bool s_paNoOcc = Poseidon::perf::PaEnv("PA_NO_OCC") != 0.0f;
++    static const float s_paOccRange = Poseidon::perf::PaEnv("PA_OCC_RANGE");
++    if (EnableObjOcc && !s_paNoOcc)
+     {
+         // sort only what needs to checked/drawn for occlusion
+         // this will remove especially cloudlets from occlusion testing
+@@ -1619,6 +1623,10 @@ void Scene::DrawObjectsAndShadowsPass1()
+             {
+                 continue;
+             }
++            if (s_paOccRange > 0.0f && oi->distance2 > s_paOccRange * s_paOccRange)
++            {
++                continue;
++            }
+             // if object is small and simple if should not be tested nor rendered
+             bool occluded = false;
+             // check object distance
+@@ -1633,9 +1641,11 @@ void Scene::DrawObjectsAndShadowsPass1()
+                     Vector3 minMax[2];
+                     obj->AnimatedMinMax(oi->drawLOD, minMax);
+                     // check if object is occluded by objects
++                    Poseidon::perf::PaFrame(Poseidon::perf::PaOccTested) += 1.0f;
+                     if (!GetOcclusions()->TestBBox(*oi->object, minMax, oi->orClip))
+                     {
+                         occluded = true;
++                        Poseidon::perf::PaFrame(Poseidon::perf::PaOccCulled) += 1.0f;
+                     }
+                 }
+             }
+@@ -1774,6 +1784,15 @@ void Scene::DrawObjectsAndShadowsPass1()
+                 i++;
+                 continue;
+             }
++            // PERF AUDIT SCRATCH (measure2): PA_FAR_SKIP=<m> skips the opaque
++            // draw of objects farther than m (measurement only).
++            static const float s_paFarSkip = Poseidon::perf::PaEnv("PA_FAR_SKIP");
++            if (s_paFarSkip > 0.0f && oi->distance2 > s_paFarSkip * s_paFarSkip)
++            {
++                Poseidon::perf::PaFrame(Poseidon::perf::PaFarSkipped) += 1.0f;
++                i++;
++                continue;
++            }
+             PoseidonAssert(oi->drawLOD >= 0);
+             Shape* sShape = shape->LevelOpaque(oi->drawLOD);
+             if (!sShape)
+@@ -2034,7 +2053,12 @@ void Scene::DrawObjectsAndShadowsPass2()
+         {
+             continue;
+         }
+-        if (oi->passNum == 2)
++        static const bool s_paSkipCloudlets = Poseidon::perf::PaEnv("PA_SKIP_CLOUDLETS") != 0.0f; // PERF AUDIT SCRATCH
++        if (oi->passNum == 2 && s_paSkipCloudlets)
++        {
++            Poseidon::perf::PaFrame(Poseidon::perf::PaCloudSkipped) += 1.0f;
++        }
++        else if (oi->passNum == 2)
+         {
+             // whole-alpha object (cloudlets, <0xd0 objects): draw all of it here
+             DrawSortObject(oi);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+index a7e46cb6..0b6c0bf2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+@@ -284,7 +284,9 @@ EngineGL33::EngineGL33(int width, int height, bool windowed, int bpp)
+     // on in all builds because the day-to-day RelWithDebInfo build is
+     // what we develop against, and gating on _DEBUG would leave us without
+     // the per-error GL log there.
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG | SDL_GL_CONTEXT_DEBUG_FLAG);
++    // PERF AUDIT SCRATCH: PA_NO_GLDEBUG=1 requests a non-debug context.
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG |
++                                                  (getenv("PA_NO_GLDEBUG") ? 0 : SDL_GL_CONTEXT_DEBUG_FLAG));
+ 
+     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 12b609db..79e160d5 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -414,6 +414,14 @@ class EngineGL33 : public Engine
+ 
+     // GL sampler objects: 8 combos of point(4) | clampU(1) | clampV(2)
+     unsigned int _samplerObjects[8] = {};
++    // PERF AUDIT SCRATCH (PA_TAA_SAMPLERSET=1): a second sampler set that carries
++    // the TAA LOD bias, bound instead of mutating _samplerObjects.
++    unsigned int _samplerBiased[8] = {};
++    float _samplerBiasedValue = 0.0f;
++    bool _useBiasedSet = false;
++    unsigned int CurSampler(int i) const { return _useBiasedSet ? _samplerBiased[i] : _samplerObjects[i]; }
++    // PERF AUDIT SCRATCH (measure2): triResetTemporal
++    void PaResetTemporalState();
+     void CreateSamplerStates();
+     void DestroySamplerStates();
+     void ApplySamplerState();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+index 1368c509..c876fd4d 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_GpuTimer.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include <cstring>
+ 
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
++
+ using Poseidon::gpu::kMarkCount;
+ using Poseidon::gpu::Mark;
+ 
+@@ -47,6 +49,62 @@ void EngineGL33::GpuMarkWorldPhase(WorldPhase phase)
+     if (!_worldPassOpen)
+         return;
+     GpuMark(phase == WorldPhase::GroundDrawn ? Mark::GroundEnd : Mark::Pass1End);
++    // PERF AUDIT SCRATCH (measure2): PA_PIPESTATS=1 counts the pass-1 span's
++    // pipeline statistics (GL_ARB_pipeline_statistics_query) into the pa
++    // counters, read 3 frames later without waiting.
++    static const bool s_pipe = Poseidon::perf::PaEnv("PA_PIPESTATS") != 0.0f;
++    if (!s_pipe || !GLAD_GL_ARB_pipeline_statistics_query)
++        return;
++    constexpr int kSlots = 4;
++    constexpr int kQ = 5;
++    static GLuint s_q[kSlots][kQ] = {};
++    static bool s_issued[kSlots] = {};
++    static bool s_open = false;
++    static int s_slot = 0;
++    static const GLenum kTargets[kQ] = {GL_PRIMITIVES_SUBMITTED_ARB, GL_CLIPPING_OUTPUT_PRIMITIVES_ARB,
++                                        GL_VERTEX_SHADER_INVOCATIONS_ARB, GL_FRAGMENT_SHADER_INVOCATIONS_ARB,
++                                        GL_SAMPLES_PASSED};
++    if (phase == WorldPhase::GroundDrawn)
++    {
++        if (s_open)
++            return;
++        if (!s_q[0][0])
++            glGenQueries(kSlots * kQ, &s_q[0][0]);
++        s_slot = (s_slot + 1) % kSlots;
++        if (s_issued[s_slot])
++        {
++            GLint avail = 0;
++            glGetQueryObjectiv(s_q[s_slot][kQ - 1], GL_QUERY_RESULT_AVAILABLE, &avail);
++            if (avail)
++            {
++                GLuint64 v[kQ] = {};
++                for (int k = 0; k < kQ; ++k)
++                    glGetQueryObjectui64v(s_q[s_slot][k], GL_QUERY_RESULT, &v[k]);
++                using namespace Poseidon::perf;
++                PaFrame(PaPipePrims) += static_cast<float>(v[0]);
++                PaFrame(PaPipeClip) += static_cast<float>(v[1]);
++                PaFrame(PaPipeVs) += static_cast<float>(v[2]);
++                PaFrame(PaPipeFs) += static_cast<float>(v[3]);
++                PaFrame(PaPipeSamples) += static_cast<float>(v[4]);
++                PaFrame(PaPipeFrames) += 1.0f;
++            }
++            else
++            {
++                return; // still in flight: skip this frame rather than wait
++            }
++            s_issued[s_slot] = false;
++        }
++        for (int k = 0; k < kQ; ++k)
++            glBeginQuery(kTargets[k], s_q[s_slot][k]);
++        s_open = true;
++    }
++    else if (s_open)
++    {
++        for (int k = 0; k < kQ; ++k)
++            glEndQuery(kTargets[k]);
++        s_issued[s_slot] = true;
++        s_open = false;
++    }
+ }
+ 
+ void EngineGL33::DestroyGpuQueries()
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index 2843c8f4..d5f87a7c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -107,7 +107,8 @@ void EngineGL33::FlushLitConstants()
+         return;
+     // drawGrouping: send only the slots that changed since the last upload
+     // (a draw's material and lights, mostly); off, the whole block as before.
+-    const bool dedupe = _featureGates[rm::Feature::DrawGrouping].on;
++    static const bool s_paDedupe = getenv("PA_DEDUPE_ALWAYS") != nullptr; // PERF AUDIT SCRATCH
++    const bool dedupe = s_paDedupe || _featureGates[rm::Feature::DrawGrouping].on;
+     int first = 0, count = 0;
+     if (!s_litMirror.Plan(s_lit, dedupe, first, count))
+     {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index 6cf0107f..5b894abe 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -325,7 +325,7 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     const int hw = (w + 1) / 2;
+     const int hh = (h + 1) / 2;
+     GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
+-    p.colorTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true);
++    p.colorTex = getenv("PA_FLOAT_TARGET") ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true) : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true); // PERF AUDIT SCRATCH
+     p.depthTex = MakeTexture(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, false);
+     p.aoTex[0] = MakeTexture(GL_RG16F, GL_RG, GL_HALF_FLOAT, hw, hh, true);
+     p.aoTex[1] = MakeTexture(GL_RG16F, GL_RG, GL_HALF_FLOAT, hw, hh, true);
+@@ -333,10 +333,10 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     p.linDepthTex = MakeTexture(GL_R32F, GL_RED, GL_FLOAT, hw, hh, false);
+     // TAA: the composite's output and the opaque world copy are read texel by
+     // texel; the history is read through bilinear taps (Catmull-Rom).
+-    p.taaInTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
++    p.taaInTex = getenv("PA_FLOAT_TARGET") ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, false) : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false); // PERF AUDIT SCRATCH
+     p.histTex[0] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true);
+     p.histTex[1] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true);
+-    p.opaqueTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
++    p.opaqueTex = getenv("PA_FLOAT_TARGET") ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, false) : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false); // PERF AUDIT SCRATCH
+     // The air pass: the march's two targets and the blur's ping-pong (filtered:
+     // the blur and the mean tap between texels, the second target holds the
+     // view depth they match), the mean, and the frame with the air applied
+@@ -345,7 +345,7 @@ bool EngineGL33::EnsurePostResources(int w, int h)
+     p.airTex[1] = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, true);
+     p.airMistTex = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, true);
+     p.airMeanTex = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, hw, hh, false);
+-    p.airOutTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true);
++    p.airOutTex = getenv("PA_FLOAT_TARGET") ? MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, w, h, true) : MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, true); // PERF AUDIT SCRATCH
+     // The surfaces switch's target, resolved (read texel by texel).
+     p.surfTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, false);
+     // Its occlusion accumulated over frames (ping-pong, half res: r the
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+index 51091cdc..9ae596b2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+@@ -87,6 +87,22 @@ void EngineGL33::SetTaaJitterState(rm::TaaOffset ndc, float bias)
+         _taa.ndcApplied = ndc;
+         UploadVSJitter(ndc.x, ndc.y);
+     }
++    static const bool s_paSet = getenv("PA_TAA_SAMPLERSET") != nullptr; // PERF AUDIT SCRATCH
++    if (s_paSet && bias != _taa.mipBiasApplied && _samplerObjects[0])
++    {
++        if (bias != 0.0f && bias != _samplerBiasedValue)
++        {
++            for (unsigned int s : _samplerBiased)
++                glSamplerParameterf(s, GL_TEXTURE_LOD_BIAS, bias);
++            _samplerBiasedValue = bias;
++        }
++        _useBiasedSet = bias != 0.0f;
++        const int bits = (_pointSampling ? 4 : 0) | (_lastClampU ? 1 : 0) | (_lastClampV ? 2 : 0);
++        glBindSampler(0, CurSampler(bits));
++        glBindSampler(1, CurSampler(0));
++        _taa.mipBiasApplied = bias;
++        return;
++    }
+     if (bias != _taa.mipBiasApplied && _samplerObjects[0])
+     {
+         // The material samplers (units 0 and 1), shared with the HUD: the
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+index 39dccc3b..13c997c8 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+@@ -110,7 +110,18 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         if (n + queue._indexBufferUsed <= IndexBufferLength && !queue._firstIndex)
+         {
+             indexOffset = queue._indexBufferUsed;
+-            glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize, triq._triangleQueue.Data());
++            static const bool s_paUnsyncIb = getenv("PA_TL_UNSYNC") != nullptr; // PERF AUDIT SCRATCH
++            void* m = s_paUnsyncIb ? glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize,
++                                                      GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT |
++                                                          GL_MAP_INVALIDATE_RANGE_BIT)
++                                   : nullptr;
++            if (m)
++            {
++                memcpy(m, triq._triangleQueue.Data(), ibSize);
++                glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
++            }
++            else
++                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(WORD), ibSize, triq._triangleQueue.Data());
+         }
+         else
+         {
+@@ -500,6 +511,21 @@ void EngineGL33::UploadPendingVertices()
+         return;
+     const int first = _vboUploadedVerts;
+     glBindBuffer(GL_ARRAY_BUFFER, _vbo);
++    // PERF AUDIT SCRATCH (measure2): PA_TL_UNSYNC=1 writes the append-only
++    // range through an unsynchronised map instead of glBufferSubData.
++    static const bool s_paUnsync = getenv("PA_TL_UNSYNC") != nullptr;
++    if (s_paUnsync)
++    {
++        void* m = glMapBufferRange(GL_ARRAY_BUFFER, first * sizeof(TLVertex), (used - first) * sizeof(TLVertex),
++                                   GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
++        if (m)
++        {
++            memcpy(m, &_vboMirror[first], (used - first) * sizeof(TLVertex));
++            glUnmapBuffer(GL_ARRAY_BUFFER);
++            _vboUploadedVerts = used;
++            return;
++        }
++    }
+     glBufferSubData(GL_ARRAY_BUFFER, first * sizeof(TLVertex), (used - first) * sizeof(TLVertex), &_vboMirror[first]);
+     _vboUploadedVerts = used;
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index 6f96ec4d..36c53b01 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -55,7 +55,7 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     GL33Bind::Tex2D(kSeaNextFrameUnit, handle ? handle : _post.whiteTex);
+     // The faces' frame samples through unit 0's sampler object (linear, wrap,
+     // anisotropic, the TAA texture LOD bias): the other frame gets the same.
+-    glBindSampler(kSeaNextFrameUnit, _samplerObjects[0]);
++    glBindSampler(kSeaNextFrameUnit, CurSampler(0));
+     GL33Bind::ActiveUnit(0);
+ 
+     LightSun* sun = GScene->MainLight();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+index 3d01bd38..b7cdfe6a 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+@@ -823,7 +823,8 @@ void EngineGL33::FlushVSConstants()
+     // With the WorldInstances buffer the VSConstants world slots are std140
+     // padding no shader reads (every VS takes the world matrix from
+     // WorldInstances), so they never count as a change.
+-    const bool dedupe = _featureGates[Poseidon::remaster::Feature::DrawGrouping].on;
++    static const bool s_paDedupe = getenv("PA_DEDUPE_ALWAYS") != nullptr; // PERF AUDIT SCRATCH
++    const bool dedupe = s_paDedupe || _featureGates[Poseidon::remaster::Feature::DrawGrouping].on;
+     int first = 0, count = 0;
+     if (!s_vsMirror.Plan(s_vsShadow, dedupe, first, count, s_worldUBO ? VSConst::SlotWorld : 0, s_worldUBO ? 4 : 0))
+     {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+index a6bd886f..c76b8860 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <PoseidonGL33/EngineGL33.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+@@ -12,9 +13,23 @@
+ 
+ #include <glad/gl.h>
+ 
++// PERF AUDIT SCRATCH (measure2): zero the temporal sequences and drop the
++// TAA and fog histories, so the next frames repeat across boots.
++void EngineGL33::PaResetTemporalState()
++{
++    _taa.sequence = 0;
++    _taa.history.exists = false;
++    _fog.sequence = 0;
++    _fog.historyValid = false;
++    LOG_INFO(Graphics, "GL33: PA reset temporal state");
++}
++
+ void EngineGL33::CreateSamplerStates()
+ {
+     glGenSamplers(8, _samplerObjects);
++    glGenSamplers(8, _samplerBiased);
++    _samplerBiasedValue = 0.0f;
++    _useBiasedSet = false;
+     // Sampler objects override the per-texture filter state, so they must match
+     // the trilinear + anisotropic setup from TextureGL33_Init — mip-nearest with
+     // no anisotropy here made distant oblique textures (chain-link fences, fence
+@@ -39,6 +54,12 @@ void EngineGL33::CreateSamplerStates()
+         {
+             glSamplerParameterf(_samplerObjects[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+         }
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_MIN_FILTER, minFilter);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_MAG_FILTER, magFilter);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++        glSamplerParameteri(_samplerBiased[i], GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++        if (!point && aniso > 1.0f)
++            glSamplerParameterf(_samplerBiased[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+     }
+     // Bind default sampler (linear, wrap) to both texture units
+     glBindSampler(0, _samplerObjects[0]);
+@@ -50,6 +71,9 @@ void EngineGL33::DestroySamplerStates()
+ {
+     glDeleteSamplers(8, _samplerObjects);
+     memset(_samplerObjects, 0, sizeof(_samplerObjects));
++    glDeleteSamplers(8, _samplerBiased);
++    memset(_samplerBiased, 0, sizeof(_samplerBiased));
++    _useBiasedSet = false;
+ }
+ 
+ void EngineGL33::ApplySamplerState()
+@@ -60,7 +84,7 @@ void EngineGL33::ApplySamplerState()
+     // the default linear-wrap sampler set during
+     // CreateSamplerStates().  B-022's "leftover slot-1 sampler"
+     // class is unrepresentable here: there is no `BindSlot1` helper.
+-    Poseidon::render::sampler::BindSlot0(_samplerObjects[bits]);
++    Poseidon::render::sampler::BindSlot0(CurSampler(bits));
+ }
+ 
+ void EngineGL33::ApplyBlendMode(BlendMode mode)
+@@ -560,6 +584,8 @@ void EngineGL33::Init3DState()
+     // set.  Iteration: edit GLSL on disk, relaunch.  No-op otherwise.
+     if (const char* envDir = std::getenv("CWR_SHADER_OVERRIDE_DIR"))
+         SetShaderOverrideDir(envDir);
++    Poseidon::perf::PaSetResetTemporal([](void* self) { static_cast<EngineGL33*>(self)->PaResetTemporalState(); },
++                                       this); // PERF AUDIT SCRATCH
+ 
+     InitVertexShaders();
+     InitPixelShaders();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index e8e5dbba..507d3d43 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <PoseidonGL33/EngineGL33.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+@@ -35,6 +36,7 @@ class VertexBufferGL33 : public VertexBuffer
+     GLuint _vbo = 0;
+     GLuint _ibo = 0;
+     bool _dynamic = false;
++    bool _paUploaded = false; // PERF AUDIT SCRATCH
+     int _vertexCount = 0;
+     int _indexCount = 0;
+     AutoArray<VBSectionInfo> _sections;
+@@ -82,8 +84,22 @@ void VertexBufferGL33::CopyVertices(const Shape& src)
+     // wrong helper is the only way to land in the bug class, and the
+     // helper name makes the mistake glaring.  See
+     // `engine/Poseidon/Graphics/Core/GLBufferMap.hpp`.
+-    void* mapped = _dynamic ? Poseidon::render::buf::MapDynamicWriteInvalidate(GL_ARRAY_BUFFER, 0, _vertexCount * sizeof(SVertex))
+-                            : Poseidon::render::buf::MapStaticWriteOnce(GL_ARRAY_BUFFER);
++    // PERF AUDIT SCRATCH (measure2): count static rewrites; PA_LANDFIT_ORPHAN=1
++    // maps static buffers with invalidation (orphaning) instead.
++    static const bool s_paOrphan = Poseidon::perf::PaEnv("PA_LANDFIT_ORPHAN") != 0.0f;
++    if (!_dynamic)
++    {
++        Poseidon::perf::PaFrame(Poseidon::perf::PaVbRewrite) += 1.0f;
++        Poseidon::perf::PaFrame(Poseidon::perf::PaVbRewriteKB) += _vertexCount * sizeof(SVertex) / 1024.0f;
++    }
++    else
++    {
++        Poseidon::perf::PaFrame(Poseidon::perf::PaVbDynRewrite) += 1.0f;
++        Poseidon::perf::PaFrame(Poseidon::perf::PaVbDynKB) += _vertexCount * sizeof(SVertex) / 1024.0f;
++    }
++    void* mapped = (_dynamic || s_paOrphan)
++                       ? Poseidon::render::buf::MapDynamicWriteInvalidate(GL_ARRAY_BUFFER, 0, _vertexCount * sizeof(SVertex))
++                       : Poseidon::render::buf::MapStaticWriteOnce(GL_ARRAY_BUFFER);
+     SVertex* sData = static_cast<SVertex*>(mapped);
+     if (!sData)
+     {
+@@ -209,9 +225,13 @@ bool VertexBufferGL33::Init(const Shape& src, VBType type)
+ 
+ void VertexBufferGL33::Update(const Shape& src, bool dynamic)
+ {
+-    if (_dynamic || dynamic || bufferDirty)
++    // PERF AUDIT SCRATCH (measure2): PA_DYN_ONLY_DIRTY=1 re-uploads a dynamic
++    // buffer only when its shape changed (dirty) or the material animates.
++    static const bool s_paOnlyDirty = Poseidon::perf::PaEnv("PA_DYN_ONLY_DIRTY") != 0.0f;
++    if (((_dynamic && (!s_paOnlyDirty || !_paUploaded)) || dynamic || bufferDirty))
+     {
+         CopyVertices(src);
++        _paUploaded = true;
+         bufferDirty = false;
+     }
+ }
+@@ -479,7 +499,9 @@ void EngineGL33::ApplyPendingRenderScale()
+ 
+     glGenRenderbuffers(1, &_ssaaColorRb);
+     glBindRenderbuffer(GL_RENDERBUFFER, _ssaaColorRb);
+-    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, sw, sh);
++    // PERF AUDIT SCRATCH (measure2): PA_FLOAT_TARGET=1 makes the world target RGBA16F (S7 Q1)
++    static const bool s_paFloat = getenv("PA_FLOAT_TARGET") != nullptr;
++    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, s_paFloat ? GL_RGBA16F : GL_RGBA8, sw, sh);
+     glGenRenderbuffers(1, &_ssaaDepthRb);
+     glBindRenderbuffer(GL_RENDERBUFFER, _ssaaDepthRb);
+     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, sw, sh);

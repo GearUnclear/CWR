@@ -1,0 +1,6 @@
+ddac93675ebe97fbbcb4d15b3a7e07f46e4bc734
+docs: wave 1 batch 2 (occlusion range, exact shader gates) and the new budget
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-w2-2
+archived: 2026-11-30
+files in lane.patch: 7; untracked copied: 4/4

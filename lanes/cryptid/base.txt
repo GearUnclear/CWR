@@ -1,0 +1,6 @@
+5696d7d28d02a33911c8685116d36a34a0322dcc
+docs: drop the four retired per-agent build dirs from the build notes
+contained in: origin/monsters&creatures origin/occupier-forces origin/occupier-graphics origin/remaster-only-runtime origin/video-production
+source: D:/Arma_CWA_worktrees/cryptid
+archived: 2026-11-30
+files in lane.patch: 6; untracked copied: 64/67

@@ -1,0 +1,936 @@
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index 293a9957..22d7d4b2 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -39,6 +39,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/World/Scene/Object.hpp>
+ #include <Poseidon/World/Scene/SurfaceDrawOrder.hpp>
+ #include <Poseidon/World/Scene/AlphaSortOrder.hpp>
++#include <Poseidon/World/Scene/ShapeDrawOrder.hpp>
+ #include <Poseidon/World/Scene/InstancedRunRules.hpp>
+ #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+@@ -58,6 +59,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/AI/AI.hpp> // remove dependency
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Foundation/Algorithms/Qsort.hpp>
++#include <Poseidon/World/Scene/DrawListSort.hpp>
+ #include <Poseidon/UI/Locale/StringtableExt.hpp>
+ #include <time.h>
+ #include <Poseidon/Dev/Diag/DiagModes.hpp>
+@@ -76,78 +78,55 @@ SRef<Occlusion>& GetOcclusions();
+ 
+ typedef Ref<SortObject> SortObjectItem;
+ 
+-static int CmpRevDistObj(const SortObjectItem* p1, const SortObjectItem* p0)
++// W3-11: the draw-list sorts read each entry's key once into a contiguous array
++// and sort that (DrawListSort.hpp), into exactly the order QSort with the old
++// per-entry comparators gave, ties included. The keys are the old comparators'
++// inputs; the key comparisons are the old comparisons.
++
++// The occluder list: the first object is the nearest one (was CmpRevDistObj).
++static void SortNearestFirst(SortObjectItem* items, int n)
+ {
+-    // the first object is the nearest one
+-    const SortObject* o0 = *p0;
+-    const SortObject* o1 = *p1;
+-    Coord dif = o0->distance2 - o1->distance2;
+-    if (dif < 0)
+-    {
+-        return -1;
+-    }
+-    if (dif > 0)
+-    {
+-        return +1;
+-    }
+-    return 0;
++    static DrawListSort::Scratch<float, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return o->distance2; },
++        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch);
+ }
+ 
+-// far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp)
+-static int CmpRevAlphaSortObj(const SortObjectItem* p1, const SortObjectItem* p0)
++// Far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp;
++// was CmpRevAlphaSortObj).
++static void SortAlphaFarToNear(SortObjectItem* items, int n)
+ {
+-    return AlphaSort::CompareAlphaDepth((*p1)->zCoord, (*p0)->zCoord);
++    static DrawListSort::Scratch<float, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return o->zCoord; },
++        [](float a, float b) { return DrawListSort::CompareAlphaKeys(a, b); }, scratch);
+ }
+ 
+-static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
++// Pass ascending; between shapes, simple shapes first then shape identity; within a
++// shape, coarse LODs (large LOD numbers) first, then back to front (helps alpha
++// transparency). Shape identity compares addresses, never a truncated pointer
++// difference (W1-7): see Scene/ShapeDrawOrder.hpp. Simple = the LOD-0 face count,
++// read once per entry (a null LOD 0 counts 0; the old comparator dereferenced it).
++static DrawListSort::ShapeKey MakeShapeKey(const SortObject* o)
+ {
+-    const SortObject* o1 = *p1;
+-    const SortObject* o2 = *p2;
+-
+-    // first sort by pass
+-    int sDif = o1->passNum - o2->passNum;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
++    const LODShape* shape = o->object->GetShape();
++    const Shape* level0 = shape->Level(0);
++    return DrawListSort::ShapeKey{{o->passNum, shape, o->drawLOD, o->distance2}, level0 ? level0->NFaces() : 0};
++}
+ 
+-    LODShape* s1 = o1->object->GetShape();
+-    LODShape* s2 = o2->object->GetShape();
+-    sDif = (intptr_t)s2 - (intptr_t)s1;
++static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
++{
+     // no invisible LODs here
+-    if (sDif)
+-    {
+-        Shape* ss1 = s1->Level(0);
+-        Shape* ss2 = s2->Level(0);
+-        int complex1 = ss1->NFaces();
+-        int complex2 = ss2->NFaces();
+-        int cDiff = complex1 - complex2;
+-        // sort by shape complexity
+-        // first draw simple shapes
+-        if (cDiff)
+-        {
+-            return cDiff;
+-        }
+-        return sDif;
+-    }
+-    // sort by LOD - fine LODs (small LOD numbers) last
+-    sDif = o2->drawLOD - o1->drawLOD;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
+-    // first draw
+-    // same shape sort by distance, back first (helps to alpha transparency)
+-    Coord fDif = o2->distance2 - o1->distance2;
+-    if (fDif < 0)
+-    {
+-        return -1;
+-    }
+-    if (fDif > 0)
+-    {
+-        return +1;
+-    }
+-    return 0;
++    return DrawListSort::CompareShapeKeys(MakeShapeKey(*p1), MakeShapeKey(*p2));
++}
++
++static void SortByShape(SortObjectItem* items, int n)
++{
++    static DrawListSort::Scratch<DrawListSort::ShapeKey, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return MakeShapeKey(o); },
++        [](const DrawListSort::ShapeKey& a, const DrawListSort::ShapeKey& b)
++        { return DrawListSort::CompareShapeKeys(a, b); }, scratch);
+ }
+ 
+ void Scene::EndObjects()
+@@ -1631,7 +1610,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+                 occSort.Add(_drawMergers[i]);
+             }
+         }
+-        QSort(occSort.Data(), occSort.Size(), CmpRevDistObj);
++        SortNearestFirst(occSort.Data(), occSort.Size());
+ // before drawing anything draw cockpit occlusion
+ // check if we are in internal view
+ #if 1
+@@ -1820,7 +1799,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+         }
+     }
+ 
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpShapeObj);
++    SortByShape(_drawMergers.Data(), _drawMergers.Size());
+     // first of all draw non-alpha objects
+ 
+ #if DRAW_OBJS
+@@ -1988,18 +1967,21 @@ static bool IsSurfaceBlendDraw(const SortObject* oi)
+ }
+ 
+ // On-surface ordering: PassOrder (roads before decals), then shape, then
+-// back-to-front within a shape — see Scene/SurfaceDrawOrder.hpp.
+-static int CmpSurfaceObj(const SortObjectItem* p1, const SortObjectItem* p2)
++// back-to-front within a shape — see Scene/SurfaceDrawOrder.hpp. The key, with
++// its virtual PassOrder call, is read once per entry (W3-11; was CmpSurfaceObj).
++static void SortBySurfaceOrder(SortObjectItem* items, int n)
+ {
+-    const SortObject* o1 = *p1;
+-    const SortObject* o2 = *p2;
+-    const Poseidon::SurfaceDraw::SurfaceDrawKey k1{
+-        o1->object ? o1->object->PassOrder(o1->drawLOD) : 0,
+-        o1->object ? static_cast<const void*>(o1->object->GetShape()) : nullptr, o1->distance2};
+-    const Poseidon::SurfaceDraw::SurfaceDrawKey k2{
+-        o2->object ? o2->object->PassOrder(o2->drawLOD) : 0,
+-        o2->object ? static_cast<const void*>(o2->object->GetShape()) : nullptr, o2->distance2};
+-    return Poseidon::SurfaceDraw::CompareSurfaceDraw(k1, k2);
++    static DrawListSort::Scratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n,
++        [](const SortObject* o)
++        {
++            return Poseidon::SurfaceDraw::SurfaceDrawKey{
++                o->object ? o->object->PassOrder(o->drawLOD) : 0,
++                o->object ? static_cast<const void*>(o->object->GetShape()) : nullptr, o->distance2};
++        },
++        [](const Poseidon::SurfaceDraw::SurfaceDrawKey& a, const Poseidon::SurfaceDraw::SurfaceDrawKey& b)
++        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch);
+ }
+ 
+ void Scene::DrawObjectsAndShadowsPass2()
+@@ -2025,7 +2007,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+         // PassOrder, not distance: a fresh decal carries distance2~=0
+         // (SetAutoCenter(false)) and would tie the road tile under the vehicle,
+         // letting the road repaint over it.  Re-sorted by distance below.
+-        QSort(_drawMergers.Data(), nDraw, CmpSurfaceObj);
++        SortBySurfaceOrder(_drawMergers.Data(), nDraw);
+         for (int i = 0; i < nDraw; i++)
+         {
+             SortObject* oi = _drawMergers[i];
+@@ -2099,7 +2081,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+     // particle mask before the translucent objects go on top.
+     GEngine->BeginTranslucentObjects();
+     GEngine->EnableReorderQueues(false);
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);
++    SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());
+     // last draw alpha objects (not roads - they are already drawn)
+     for (int i = 0; i < nDraw; i++)
+     {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 028a70a7..222b3225 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -23,6 +23,7 @@ class TextBankGL33;
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
+ #include <Poseidon/Graphics/Rendering/RenderPassDescriptor.hpp>
++#include <Poseidon/Graphics/Rendering/DecalBatchRules.hpp>
+ #include <PoseidonGL33/SDLEventWindow.hpp>
+ 
+ enum PixelShaderSpecular
+@@ -418,6 +419,25 @@ class EngineGL33 : public Engine
+     void CreateSamplerStates();
+     void DestroySamplerStates();
+     void ApplySamplerState();
++    // W1-1 TAA pre-biased twin sampler set: _samplerBiased mirrors
++    // _samplerObjects (filter, wrap, anisotropy; ConfigureSampler for both) and
++    // carries the TAA texture LOD bias, so a TAA frame's world passes swap sets
++    // instead of re-biasing samplers the GPU may still be reading
++    // (EngineGL33_State.cpp, EngineGL33_PostTemporal.cpp).
++    unsigned int _samplerBiased[8] = {};
++    float _samplerBiasedValue = 0.0f; // the LOD bias the twin set holds
++    float _samplerAniso = 1.0f;       // both sets' anisotropy (16x at most)
++    bool _samplerBiasOn = false;      // material sampler binds take the twin set
++    int _samplerSlot0 = 0;            // material sampler index on unit 0
++    // Every material sampler bind goes through this: the set of the moment.
++    unsigned int MaterialSampler(int i) const { return _samplerBiasOn ? _samplerBiased[i] : _samplerObjects[i]; }
++    void ConfigureSampler(unsigned int sampler, int bits, float aniso, float bias);
++    // Unit 0 to material sampler i (the restores after passes that unbind it).
++    void BindMaterialSampler0(int i);
++    // Swaps the material binds between the sets; rebinds units 0, 1 and the sea's.
++    void SetMaterialSamplerBias(bool on);
++    // InitDraw: the taaMipBias knob into the twin set, only when it changes.
++    void UpdateTaaBiasedSamplers();
+ 
+     TexLoc _texLoc;
+ 
+@@ -1196,8 +1216,8 @@ class EngineGL33 : public Engine
+     // pass, then hands the jitter to the vertex shaders and the texture LOD
+     // bias to the material samplers (zero and none outside a TAA frame).
+     void ApplyTaaJitter();
+-    // Writes `ndc` into vpScale.zw (and flushes) and `bias` into the material
+-    // samplers, each only when it changes.
++    // Writes `ndc` into vpScale.zw (and flushes) when it changes, and binds the
++    // material samplers of `bias`: the twin set when non-zero, else the plain set.
+     void SetTaaJitterState(Poseidon::remaster::TaaOffset ndc, float bias);
+     void BeginTranslucentObjects() override;
+     // The photoreal camera (feature switch photoLight;
+@@ -1710,6 +1730,43 @@ class EngineGL33 : public Engine
+     GfxMatrix _instArray[256];
+     void QueuePrepareTriangle(const Poseidon::MipInfo& absMip, int specFlags);
+ 
++    // W4-1 batched decals (EngineGL33_DecalBatch.cpp): consecutive decals of
++    // one spec draw as one draw, each reading its own texture from its layer
++    // of a texture array (the layer rides in the quad's second texture
++    // coordinate). POSEIDON_DECAL_BATCH=0 at start keeps one draw per texture.
++    struct DecalLayerSlot
++    {
++        int array = -1;
++        int layer = -1;
++        bool Valid() const { return array >= 0 && layer >= 0; }
++    };
++    struct DecalBatchState
++    {
++        bool active = false; // the alpha queue holds a batch
++        Poseidon::render::decalbatch::BatchKey key;
++        Poseidon::render::decalbatch::RunList runs;
++    };
++    DecalBatchState _decalBatch;
++    Poseidon::render::decalbatch::LayerTable _decalLayers;
++    std::vector<unsigned int> _decalArrayTex; // GL name per array of _decalLayers
++    std::vector<int> _decalArrayCap;          // its storage, in layers
++    std::vector<int> _decalModeLoc;           // per program GL name: decalLayerMode (-2 not looked up)
++    int _decalBatchGate = -1;                 // -1 not decided yet, 0 off, 1 on
++    bool DecalBatchOn();
++    DecalLayerSlot PrepareDecalLayer(TextureGL33* tex);
++    void QueuePrepareDecalBatch(const Poseidon::MipInfo& mip, int specFlags, const DecalLayerSlot& slot);
++    bool IsDecalBatchQueue(const QueueGL33& queue, int index) const
++    {
++        return _decalBatch.active && &queue == &_queueNo && index == MaxTriQueues - 1;
++    }
++    void DrawDecalBatch(const TriQueue& triq, int n, int indexOffset);
++    int DecalStateClass(TextureGL33* tex, int specFlags);
++    bool CopyDecalLayer(int array, int layer, const TextureGL33* tex);
++    bool EnsureDecalArray(int array, int capacity, int growFrom);
++    void DestroyDecalArrays();
++    void ResetDecalBatchPrograms() { _decalModeLoc.clear(); }
++    int LitSkyMode() const; // litSkyFwd.w: the RemasterSky of the draws that follow, 0 = the world's
++
+     void PrepareTriangle(const Poseidon::MipInfo& absMip, int specFlags) override;
+     void PrepareTriangleTL(const Poseidon::MipInfo& mip, const Poseidon::render::LegacySpec& spec) override;
+ 
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_2DRendering.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_2DRendering.cpp
+index 13741215..1bb4d8d8 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_2DRendering.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_2DRendering.cpp
+@@ -78,6 +78,8 @@ void EngineGL33::DestroyVB()
+         _vaoMesh = 0;
+     }
+     _lastQueueSource = nullptr;
++    // The decal texture arrays (W4-1) go with the buffers they draw from.
++    DestroyDecalArrays();
+ }
+ 
+ void EngineGL33::CreateVBTL() {}
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+index d8eecedc..57bb9579 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+@@ -142,9 +142,22 @@ void EngineGL33::DrawDecal(Vector3Par screen, float rhw, float sizeX, float size
+     SwitchRenderMode(RMTris);
+     BeginScreenPass();
+ 
++    // W4-1: the decal's layer in its texture array (EngineGL33_DecalBatch.cpp)
++    // rides in the second texture coordinate, which nothing else reads here;
++    // a decal without one keeps its own draw.
++    const DecalLayerSlot slot = PrepareDecalLayer(reinterpret_cast<TextureGL33*>(mip._texture));
++    for (i = 0; i < 4; i++)
++    {
++        v[i].t1.u = slot.Valid() ? static_cast<float>(slot.layer) : 0.0f;
++        v[i].t1.v = 0.0f;
++    }
++
+     AddVertices(v, 4);
+ 
+-    QueuePrepareTriangle(mip, specFlags);
++    if (slot.Valid())
++        QueuePrepareDecalBatch(mip, specFlags, slot);
++    else
++        QueuePrepareTriangle(mip, specFlags);
+     static const VertexIndex indices[4] = {0, 1, 2, 3};
+     QueueFan(indices, 4);
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+index 0a6d170d..7605332f 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+@@ -199,6 +199,7 @@ void EngineGL33::InitDraw(bool clear, PackedColor color)
+     // not hand them to the next frame's menus).
+     _taa.frameOn = false;
+     SetTaaJitterState({}, 0.0f);
++    UpdateTaaBiasedSamplers();
+ 
+     TLMaterial invalidMat;
+     invalidMat.diffuse = Color(-1, -1, -1, -1);
+@@ -1125,9 +1126,12 @@ void EngineGL33::ShutdownGL()
+ }
+ 
+ // TextureDestroyed is mandated by the Engine interface (callers in the
+-// texture-destruction path notify the engine).  GL33 has no per-texture
+-// teardown work to do — the GL handle is released by TextureGL33 itself.
+-void EngineGL33::TextureDestroyed(Texture*) {}
++// texture-destruction path notify the engine).  The GL handle is released by
++// TextureGL33 itself; the decal batch (W4-1) forgets the texture's layer.
++void EngineGL33::TextureDestroyed(Texture* tex)
++{
++    _decalLayers.Forget(reinterpret_cast<std::uintptr_t>(static_cast<TextureGL33*>(tex)));
++}
+ 
+ namespace Poseidon
+ {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index c00eab30..ae4a502e 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -167,6 +167,11 @@ void EngineGL33::InitLightingResources()
+     // as raw depth (the soft shadows' blocker search).
+     GL33Bind::ActiveUnit(kShadowRawUnit);
+     glBindTexture(GL_TEXTURE_2D_ARRAY, _dummyDepthArray);
++    // And for the decal batch's unit 16 (W4-1), which the object program
++    // declares but reads only in a batched decal draw (that draw binds its
++    // array there and leaves it, complete, for the next).
++    GL33Bind::ActiveUnit(kDecalLayerUnit);
++    glBindTexture(GL_TEXTURE_2D_ARRAY, _dummyHorizonTex);
+     GL33Bind::ActiveUnit(0);
+     // The sky table's unit 8, the clouds' unit 9 and the canopy's units 10 and
+     // 15 get their stand-ins the same way.
+@@ -1220,6 +1225,11 @@ void EngineGL33::SetLitSkyMode(int mode)
+     FlushLitConstants();
+ }
+ 
++int EngineGL33::LitSkyMode() const
++{
++    return static_cast<int>(s_lit[LitConst::SkyFwd * 4 + 3]);
++}
++
+ void EngineGL33::SetLitTerrainDraw(bool land)
+ {
+     // Per draw, but it changes only between the land and the sea (both drawn
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+index 9bd80f5a..ed10e166 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+@@ -219,6 +219,13 @@ constexpr int kCombatMaskUnit = 14;
+ // data was allocated (the list keeps its lights in a uniform block,
+ // kLightListBinding, which the fragments of a tile read faster).
+ constexpr int kGroundFieldUnit = 12;
++// The decal batch's texture array (W4-1, EngineGL33_DecalBatch.cpp): every
++// decal texture of one surface shape, a layer each, read by the object
++// program while a batched decal draw sets decalLayerMode. Units 0 to 15 are
++// all taken; GL 3.3 guarantees 48 combined units, so 16 is a valid unit
++// everywhere, and the program's sampler count stays within the 16 a fragment
++// stage is guaranteed. Bound only around a batched draw.
++constexpr int kDecalLayerUnit = 16;
+ // The volumetric fog's floor map (the lowest ground nearby) shares
+ // the ground field's unit: only the fog's injection pass samples it, binds it
+ // itself (no world program declares it) and unbinds it at its end; the world
+@@ -312,6 +319,7 @@ constexpr LitSampler kLitSamplers[] = {
+     {"combatMask", kCombatMaskUnit},         // the combat shadow mask (combat light)
+     {"canopyHeight", kCanopyUnit},           // the canopy heightfield (the sky it hides: surfaces)
+     {"groundField", kGroundFieldUnit},       // the land's own colour (the wet weather's land classes)
++    {"decalLayers", kDecalLayerUnit},        // the decal batch's texture array (W4-1)
+ };
+ 
+ // LitConstants vec4 slots; must match LitConstantsBlock() (the layout test
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+index 18c41ee5..b6287886 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+@@ -439,6 +439,11 @@ uniform sampler2D skyDensity;              // unit 9: cloud density of the weath
+ uniform sampler2D canopySun;               // unit 15: the canopy's sun-visibility map (long tree shadows; Canopy.hpp)
+ uniform sampler2D canopyHeight;            // unit 10: the canopy heightfield, r top, g density (Canopy.hpp)
+ uniform sampler2D groundField;             // unit 12: the land's own colour per terrain vertex, a = built (wet weather)
++// The decal batch (W4-1, EngineGL33_DecalBatch.cpp): one draw of consecutive
++// decals reads each decal's own texture from its layer of this array (layer
++// in vUV1.x) while decalLayerMode is 1; every other draw leaves it 0.
++uniform sampler2DArray decalLayers;        // unit 16
++uniform float decalLayerMode;
+ // The surfaces' per-draw class (SurfaceLight.hpp; EngineGL33::ApplySurfaceClass
+ // sets it on the bound program): x SurfaceClass, y DrawKind, z 1 = a blending
+ // texture (glass, a canvas window, a sign).
+@@ -1277,7 +1282,7 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
+ 
+ static const char s_psNormalRemasterMain[] = R"(
+ void main() {
+-    vec4 t0 = texture(tex0, vUV0);
++    vec4 t0 = decalLayerMode > 0.5 ? texture(decalLayers, vec3(vUV0, vUV1.x)) : texture(tex0, vUV0);
+     vec4 r0;
+     float ambientShare = 0.0;
+     if (vLitMode > 1.5) {
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
+index 19aabc69..7f0b8e94 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
+@@ -574,6 +574,7 @@ void EngineGL33::UpdateCombatMask()
+     // sampler belongs to the pipeline, restored below) and the mask's unit.
+     glBindSampler(0, 0);
+     glBindSampler(kCombatMaskUnit, 0);
++    _samplerSlot0 = -1;
+ 
+     const fl::CombatMaskCamera& dc = c.depthCamera;
+     // The trace into maskTex[0], from the linear depth on unit 0.
+@@ -607,7 +608,7 @@ void EngineGL33::UpdateCombatMask()
+     DrawTo(c.maskFbo[0], hw, hh);
+ 
+     GL33Bind::Tex2D(0, 0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glUseProgram(0);
+     BindFrameRenderTarget();
+     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index a9704335..d8864415 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -735,6 +735,7 @@ void EngineGL33::BeginPostFullscreen()
+     glBindVertexArray(_post.vao);
+     for (int unit : Poseidon::gl33lighting::kPostUnits)
+         glBindSampler(static_cast<GLuint>(unit), 0);
++    _samplerSlot0 = -1; // no material sampler on unit 0 until EndPostFullscreen
+ }
+ 
+ void EngineGL33::PostLinearDepth(const PostFrame& f)
+@@ -1069,7 +1070,7 @@ void EngineGL33::EndPostFullscreen()
+         glBindTexture(GL_TEXTURE_2D, 0);
+     }
+     glActiveTexture(GL_TEXTURE0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glBindVertexArray(0);
+     glUseProgram(0);
+     BindFrameRenderTarget();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+index f3b0b9be..5d006d88 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+@@ -9,8 +9,9 @@
+ //     first world pass and hands the offset to the remastered vertex shaders
+ //     through vpScale.zw (UploadVSScreenConstants keeps it for the world's
+ //     screen-space draws), with a negative texture LOD bias on the material
+-//     samplers; EndWorldScene takes both away before the HUD, and so does the
+-//     next frame's InitDraw;
++//     samplers (the twin sampler set, which InitDraw biases only when the
++//     taaMipBias knob changes); EndWorldScene takes both away before the HUD,
++//     and so does the next frame's InitDraw;
+ //   - BeginTranslucentObjects, called by the scene between the opaque world
+ //     and the translucent objects, copies the frame target for the particle
+ //     mask;
+@@ -88,14 +89,12 @@ void EngineGL33::SetTaaJitterState(rm::TaaOffset ndc, float bias)
+         _taa.ndcApplied = ndc;
+         UploadVSJitter(ndc.x, ndc.y);
+     }
+-    if (bias != _taa.mipBiasApplied && _samplerObjects[0])
+-    {
+-        // The material samplers (units 0 and 1), shared with the HUD: the
+-        // bias is set for the world's passes and taken off after them.
+-        for (unsigned int s : _samplerObjects)
+-            glSamplerParameterf(s, GL_TEXTURE_LOD_BIAS, bias);
+-        _taa.mipBiasApplied = bias;
+-    }
++    // The material samplers (units 0 and 1), shared with the HUD: the world's
++    // passes take the twin set, which holds the bias (UpdateTaaBiasedSamplers,
++    // between frames), and hand the plain set back after them. No sampler is
++    // written here.
++    SetMaterialSamplerBias(bias != 0.0f);
++    _taa.mipBiasApplied = bias;
+ }
+ 
+ void EngineGL33::BeginTranslucentObjects()
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+index cc0ef69a..07490b75 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+@@ -85,6 +85,8 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         if (!_vaoScreen || !_vbo || !_ibo)
+         {
+             triq._triangleQueue.Clear();
++            if (IsDecalBatchQueue(queue, index))
++                _decalBatch.runs.Clear();
+             return;
+         }
+ 
+@@ -129,8 +131,18 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         FlushVSConstants();
+         FlushPSConstants();
+ 
+-        glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, (void*)(intptr_t)(indexOffset * sizeof(WORD)));
+-        ++Poseidon::gPerfDrawCalls;
++        // A batch of decals (W4-1) is one draw over its texture array, or its
++        // runs of one texture where the program cannot read the array.
++        const bool decalBatch = IsDecalBatchQueue(queue, index);
++        if (decalBatch)
++        {
++            DrawDecalBatch(triq, n, indexOffset);
++        }
++        else
++        {
++            glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, (void*)(intptr_t)(indexOffset * sizeof(WORD)));
++            ++Poseidon::gPerfDrawCalls;
++        }
+ 
+         // Record DrawItem, only on frames the frame validator observes (S3-28)
+         if (Poseidon::render::frame::ObserverRecordsThisFrame())
+@@ -143,6 +155,8 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         }
+ 
+         triq._triangleQueue.Clear();
++        if (decalBatch)
++            _decalBatch.runs.Clear();
+     }
+ }
+ 
+@@ -162,6 +176,9 @@ int EngineGL33::AllocateQueue(QueueGL33& queue, TextureGL33* tex, int level, int
+         minI = MaxTriQueues - 1;
+         maxI = MaxTriQueues;
+         FlushAllQueues(queue, MaxTriQueues - 1);
++        // An open decal batch (W4-1) takes only batched decals.
++        if (IsDecalBatchQueue(queue, MaxTriQueues - 1))
++            FlushAndFreeQueue(queue, MaxTriQueues - 1);
+     }
+ 
+     int index = queue.Allocate(tex, level, spec, minI, maxI, queue._actTri);
+@@ -193,6 +210,11 @@ int EngineGL33::AllocateQueue(QueueGL33& queue, TextureGL33* tex, int level, int
+ void EngineGL33::FreeQueue(QueueGL33& queue, int index)
+ {
+     PoseidonAssert(!queue._tri[index]._triangleQueue.Size());
++    if (IsDecalBatchQueue(queue, index))
++    {
++        _decalBatch.active = false;
++        _decalBatch.runs.Clear();
++    }
+     queue.Free(index);
+ }
+ 
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index 6f96ec4d..4c51bb03 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -55,7 +55,7 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     GL33Bind::Tex2D(kSeaNextFrameUnit, handle ? handle : _post.whiteTex);
+     // The faces' frame samples through unit 0's sampler object (linear, wrap,
+     // anisotropic, the TAA texture LOD bias): the other frame gets the same.
+-    glBindSampler(kSeaNextFrameUnit, _samplerObjects[0]);
++    glBindSampler(kSeaNextFrameUnit, MaterialSampler(0));
+     GL33Bind::ActiveUnit(0);
+ 
+     LightSun* sun = GScene->MainLight();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+index 50bd95a8..caa3c143 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+@@ -2030,7 +2030,7 @@ void EngineGL33::ApplyGammaPass()
+ 
+     glBindVertexArray(0);
+     glBindTexture(GL_TEXTURE_2D, 0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glUseProgram(0);
+     // The shader selector short-circuits on its cached selection, so it must be
+     // told the bound program is gone or the next frame's sky draws through it.
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+index 72ea3534..d8261b35 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+@@ -1,4 +1,5 @@
+ #include <PoseidonGL33/EngineGL33.hpp>
++#include <PoseidonGL33/EngineGL33_Lighting.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+ #include <Poseidon/Graphics/Core/GLBlendState.hpp>
+@@ -12,37 +13,52 @@
+ 
+ #include <glad/gl.h>
+ 
+-void EngineGL33::CreateSamplerStates()
++void EngineGL33::ConfigureSampler(unsigned int sampler, int bits, float aniso, float bias)
+ {
+-    glGenSamplers(8, _samplerObjects);
+     // Sampler objects override the per-texture filter state, so they must match
+     // the trilinear + anisotropic setup from TextureGL33_Init — mip-nearest with
+     // no anisotropy here made distant oblique textures (chain-link fences, fence
+     // tops) shimmer with bright pixel highlights as mip selection flipped.
++    const bool point = (bits & 4) != 0;
++    const bool clampU = (bits & 1) != 0;
++    const bool clampV = (bits & 2) != 0;
++
++    GLenum minFilter = point ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
++    GLenum magFilter = point ? GL_NEAREST : GL_LINEAR;
++
++    glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, minFilter);
++    glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, magFilter);
++    glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++    glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++    if (!point && aniso > 1.0f)
++    {
++        glSamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
++    }
++    // The TAA texture LOD bias, only ever on the twin set (a new sampler's
++    // bias is 0): UpdateTaaBiasedSamplers between frames.
++    if (bias != 0.0f)
++        glSamplerParameterf(sampler, GL_TEXTURE_LOD_BIAS, bias);
++}
++
++void EngineGL33::CreateSamplerStates()
++{
++    glGenSamplers(8, _samplerObjects);
++    glGenSamplers(8, _samplerBiased);
+     float maxAniso = 1.0f;
+     glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAniso);
+-    const float aniso = maxAniso < 16.0f ? maxAniso : 16.0f;
++    _samplerAniso = maxAniso < 16.0f ? maxAniso : 16.0f;
++    // The twin set starts unbiased; the next InitDraw gives it the knob's bias.
+     for (int i = 0; i < 8; i++)
+     {
+-        bool point = (i & 4) != 0;
+-        bool clampU = (i & 1) != 0;
+-        bool clampV = (i & 2) != 0;
+-
+-        GLenum minFilter = point ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
+-        GLenum magFilter = point ? GL_NEAREST : GL_LINEAR;
+-
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_MIN_FILTER, minFilter);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_MAG_FILTER, magFilter);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+-        if (!point && aniso > 1.0f)
+-        {
+-            glSamplerParameterf(_samplerObjects[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+-        }
++        ConfigureSampler(_samplerObjects[i], i, _samplerAniso, 0.0f);
++        ConfigureSampler(_samplerBiased[i], i, _samplerAniso, 0.0f);
+     }
++    _samplerBiasedValue = 0.0f;
++    _samplerBiasOn = false;
+     // Bind default sampler (linear, wrap) to both texture units
+     glBindSampler(0, _samplerObjects[0]);
+     glBindSampler(1, _samplerObjects[0]);
++    _samplerSlot0 = 0;
+     _taa.mipBiasApplied = 0.0f; // new samplers carry no TAA texture LOD bias
+ }
+ 
+@@ -50,6 +66,45 @@ void EngineGL33::DestroySamplerStates()
+ {
+     glDeleteSamplers(8, _samplerObjects);
+     memset(_samplerObjects, 0, sizeof(_samplerObjects));
++    glDeleteSamplers(8, _samplerBiased);
++    memset(_samplerBiased, 0, sizeof(_samplerBiased));
++    _samplerBiasedValue = 0.0f;
++    _samplerBiasOn = false;
++}
++
++void EngineGL33::UpdateTaaBiasedSamplers()
++{
++    // Between frames only (InitDraw, after the bias is off): a sampler the GPU
++    // may still read is written only when the knob moves to a new non-zero
++    // value, never per frame or mid-frame. A knob of 0 binds the plain set.
++    const float bias = _lighting.taaMipBias;
++    if (!_samplerBiased[0] || bias == 0.0f || bias == _samplerBiasedValue)
++        return;
++    for (int i = 0; i < 8; i++)
++        ConfigureSampler(_samplerBiased[i], i, _samplerAniso, bias);
++    _samplerBiasedValue = bias;
++}
++
++void EngineGL33::SetMaterialSamplerBias(bool on)
++{
++    // The world's passes of a TAA frame draw through the twin set, everything
++    // else through the plain one. Swapping sets rebinds what holds a material
++    // sampler now: unit 0 (its sampler index kept), unit 1 (the default
++    // sampler) and the sea's next-frame unit while the sea is open.
++    if (on == _samplerBiasOn || !_samplerObjects[0])
++        return;
++    _samplerBiasOn = on;
++    if (_samplerSlot0 >= 0)
++        Poseidon::render::sampler::BindSlot0(MaterialSampler(_samplerSlot0));
++    glBindSampler(1, MaterialSampler(0));
++    if (_seaOpen)
++        glBindSampler(Poseidon::gl33lighting::kSeaNextFrameUnit, MaterialSampler(0));
++}
++
++void EngineGL33::BindMaterialSampler0(int i)
++{
++    _samplerSlot0 = i;
++    Poseidon::render::sampler::BindSlot0(MaterialSampler(i));
+ }
+ 
+ void EngineGL33::ApplySamplerState()
+@@ -60,7 +115,8 @@ void EngineGL33::ApplySamplerState()
+     // the default linear-wrap sampler set during
+     // CreateSamplerStates().  B-022's "leftover slot-1 sampler"
+     // class is unrepresentable here: there is no `BindSlot1` helper.
+-    Poseidon::render::sampler::BindSlot0(_samplerObjects[bits]);
++    _samplerSlot0 = bits;
++    Poseidon::render::sampler::BindSlot0(MaterialSampler(bits));
+ }
+ 
+ void EngineGL33::ApplyBlendMode(BlendMode mode)
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
+index ce3d1ca5..e90ffbd7 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Surface.cpp
+@@ -180,6 +180,7 @@ void EngineGL33::ResetSurfaceClassPrograms()
+ {
+     s_surfClassPrograms.clear();
+     _surfBoundProgram = 0;
++    ResetDecalBatchPrograms(); // the decal batch's uniform cache (W4-1), keyed the same way
+ }
+ 
+ void EngineGL33::ApplySurfaceClass(TextureGL33* tex, const Poseidon::render::RenderPassDescriptor& d)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index ea1f32f7..fce62738 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -289,6 +289,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     Graphics/Rendering/test_render_frame_perf_budget.cpp
+     Graphics/Rendering/test_render_frame_runtime_checks.cpp
+     Graphics/Rendering/test_cloudlet_depth_contract.cpp
++    Graphics/Rendering/test_decal_batch_rules.cpp
+ 
+     # Rendering tests (batch-07)
+     Graphics/Rendering/test_colors_materials.cpp
+@@ -404,6 +405,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+ 
+     # Scene/Camera tests (batch-17)
+     World/Scene/test_camera_enums.cpp
++    World/Scene/test_draw_list_sort.cpp
+ 
+     # Game tests
+     Game/test_game_state_ext.cpp
+@@ -496,6 +498,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     World/Scene/test_object.cpp
+     World/Scene/test_scene.cpp
+     World/Scene/test_scene_preloader.cpp
++    World/Scene/test_shape_draw_order.cpp
+     World/Scene/test_surface_draw_order.cpp
+     World/Scene/test_alpha_sort_order.cpp
+     World/Scene/test_instanced_run_rules.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+index ef698ca8..4bff0424 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+@@ -65,7 +65,10 @@ constexpr AllowedCallsite kGlClearAllowed[] = {
+ };
+ 
+ constexpr AllowedCallsite kGlBindSamplerSlot1Allowed[] = {
+-    {"EngineGL33_State.cpp", "CreateSamplerStates init binding (slot 1 = default)", 1},
++    // CreateSamplerStates' init binding (slot 1 = default) and the TAA twin
++    // set swap (SetMaterialSamplerBias: the default sampler of the set of the
++    // moment, W1-1).
++    {"EngineGL33_State.cpp", "CreateSamplerStates init binding (slot 1 = default) + SetMaterialSamplerBias", 2},
+ };
+ 
+ int CountOccurrences(const std::string& haystack, const std::string& needle)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+index 12775701..3a57f957 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+@@ -1673,15 +1673,18 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
+ TEST_CASE("Remaster texture units come from one table that binds every sampler", "[Graphics][Shaders][remaster]")
+ {
+     // The table's units are distinct, clear of the material units 0 and 1 and
+-    // the upload unit 7, and within the 16 units GL 3.3 guarantees.
++    // the upload unit 7, and within the 16 units GL 3.3 guarantees, except the
++    // decal batch's array (W4-1) on unit 16: 0 to 15 are all taken, and GL 3.3
++    // guarantees 48 combined units (the sampler count per program stays 16).
+     std::set<int> units;
+     std::set<std::string> names;
++    CHECK(gl::kDecalLayerUnit == 16);
+     for (const auto& s : gl::kLitSamplers)
+     {
+         CAPTURE(s.name, s.unit);
+         CHECK(s.unit >= 2);
+         CHECK(s.unit != 7);
+-        CHECK(s.unit <= 15);
++        CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers")));
+         CHECK(units.insert(s.unit).second);
+         CHECK(names.insert(s.name).second);
+     }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+index 449f9984..d4dd7128 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+@@ -418,14 +418,80 @@ TEST_CASE("TAA backend: the jitter and the texture LOD bias never reach the HUD"
+     REQUIRE(jitter != std::string::npos);
+     CHECK(gates < jitter);
+ 
+-    // The LOD bias has one writer, which also takes it off.
++    // W1-1: the LOD bias lives on a twin sampler set. One writer,
++    // ConfigureSampler, which makes both sets alike (filter, wrap, anisotropy)
++    // and biases only when asked; nothing re-biases a sampler per pass.
+     int biasWriters = 0;
+     for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
+         if (entry.path().extension() == ".cpp")
+             biasWriters += CountOf(ReadTextFile(entry.path()), "GL_TEXTURE_LOD_BIAS");
+     CHECK(biasWriters == 1);
+-    CHECK(FunctionBody(temporal, "void EngineGL33::SetTaaJitterState(").find("GL_TEXTURE_LOD_BIAS") !=
+-          std::string::npos);
++    const std::string state = ReadTextFile(Gl33Dir() / "EngineGL33_State.cpp");
++    REQUIRE_FALSE(state.empty());
++    const std::string configure = FunctionBody(state, "void EngineGL33::ConfigureSampler(");
++    REQUIRE_FALSE(configure.empty());
++    CHECK(configure.find("GL_TEXTURE_LOD_BIAS") != std::string::npos);
++    CHECK(configure.find("if (bias != 0.0f)") != std::string::npos);
++    const std::string setJitter = FunctionBody(temporal, "void EngineGL33::SetTaaJitterState(");
++    REQUIRE_FALSE(setJitter.empty());
++    CHECK(setJitter.find("glSamplerParameter") == std::string::npos);
++    CHECK(setJitter.find("SetMaterialSamplerBias(bias != 0.0f);") != std::string::npos);
++
++    // Both sets come from the same ConfigureSampler calls with the same
++    // anisotropy, unbiased at creation, and the Reset path binds the plain set.
++    const std::string create = FunctionBody(state, "void EngineGL33::CreateSamplerStates()");
++    REQUIRE_FALSE(create.empty());
++    CHECK(create.find("ConfigureSampler(_samplerObjects[i], i, _samplerAniso, 0.0f);") != std::string::npos);
++    CHECK(create.find("ConfigureSampler(_samplerBiased[i], i, _samplerAniso, 0.0f);") != std::string::npos);
++    CHECK(create.find("_samplerBiasOn = false;") != std::string::npos);
++    CHECK(create.find("glBindSampler(0, _samplerObjects[0]);") != std::string::npos);
++    CHECK(create.find("glBindSampler(1, _samplerObjects[0]);") != std::string::npos);
++
++    // The twin set takes the knob between frames only: in InitDraw, after the
++    // bias is off, and only when the knob moves to a new non-zero value.
++    const std::string init = FunctionBody(life, "void EngineGL33::InitDraw(");
++    const size_t off = init.find("SetTaaJitterState({}, 0.0f);");
++    const size_t update = init.find("UpdateTaaBiasedSamplers();");
++    REQUIRE(off != std::string::npos);
++    REQUIRE(update != std::string::npos);
++    CHECK(off < update);
++    int updateCallers = 0;
++    for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
++        if (entry.path().extension() == ".cpp")
++            updateCallers += CountOf(ReadTextFile(entry.path()), "UpdateTaaBiasedSamplers();");
++    CHECK(updateCallers == 1);
++    const std::string biased = FunctionBody(state, "void EngineGL33::UpdateTaaBiasedSamplers()");
++    REQUIRE_FALSE(biased.empty());
++    CHECK(biased.find("bias == 0.0f || bias == _samplerBiasedValue") != std::string::npos);
++    CHECK(biased.find("ConfigureSampler(_samplerBiased[i], i, _samplerAniso, bias);") != std::string::npos);
++    CHECK(biased.find("_samplerObjects") == std::string::npos);
++
++    // Every material sampler bind goes through MaterialSampler: no file but
++    // EngineGL33_State.cpp names either set's samplers, and the restores after
++    // passes that unbind unit 0 (combat mask, post pass, gamma) and the sea's
++    // next-frame unit take the set of the moment.
++    for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
++    {
++        if (entry.path().extension() != ".cpp" || entry.path().filename() == "EngineGL33_State.cpp")
++            continue;
++        const std::string text = ReadTextFile(entry.path());
++        CAPTURE(entry.path().filename().string());
++        CHECK(text.find("_samplerObjects[") == std::string::npos);
++        CHECK(text.find("_samplerBiased[") == std::string::npos);
++    }
++    CHECK(CountOf(ReadTextFile(Gl33Dir() / "EngineGL33_Sea.cpp"), "MaterialSampler(0)") == 1);
++    CHECK(CountOf(ReadTextFile(Gl33Dir() / "EngineGL33_PostCombat.cpp"), "BindMaterialSampler0(0);") == 1);
++    CHECK(CountOf(post, "BindMaterialSampler0(0);") == 1);
++    CHECK(CountOf(shaders, "BindMaterialSampler0(0);") == 1);
++    const std::string apply = FunctionBody(state, "void EngineGL33::ApplySamplerState()");
++    CHECK(apply.find("Poseidon::render::sampler::BindSlot0(MaterialSampler(bits));") != std::string::npos);
++    // A set swap rebinds what holds a material sampler: unit 0 (its index),
++    // unit 1 and the open sea's unit.
++    const std::string swap = FunctionBody(state, "void EngineGL33::SetMaterialSamplerBias(bool on)");
++    REQUIRE_FALSE(swap.empty());
++    CHECK(swap.find("BindSlot0(MaterialSampler(_samplerSlot0));") != std::string::npos);
++    CHECK(swap.find("glBindSampler(1, MaterialSampler(0));") != std::string::npos);
++    CHECK(swap.find("if (_seaOpen)") != std::string::npos);
+ }
+ 
+ TEST_CASE("TAA backend: the opaque world is copied between the opaque and the translucent objects",
+@@ -442,7 +508,9 @@ TEST_CASE("TAA backend: the opaque world is copied between the opaque and the tr
+     const size_t hook = pass2.find("GEngine->BeginTranslucentObjects();");
+     REQUIRE(hook != std::string::npos);
+     CHECK(hook > pass2.find("RenderShadowMapDepthPass(nDraw);"));
+-    CHECK(hook < pass2.find("QSort(_drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);"));
++    const size_t alphaSort = pass2.find("SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());");
++    REQUIRE(alphaSort != std::string::npos);
++    CHECK(hook < alphaSort);
+     // The copy needs no new target mid-frame (that would reset a cropped
+     // world's viewport) and keeps the world's viewport.
+     const std::string temporal = ReadTextFile(Gl33Dir() / "EngineGL33_PostTemporal.cpp");

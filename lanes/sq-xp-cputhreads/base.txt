@@ -1,0 +1,6 @@
+243ef1e02ee07d3420fb13b336ae813f2bd2914c
+gl33: batch decals and cloudlets through per-shape texture arrays (W4-1)
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-xp-cputhreads
+archived: 2026-11-30
+files in lane.patch: 11; untracked copied: 3/3

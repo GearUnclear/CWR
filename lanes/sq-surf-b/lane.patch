@@ -1,0 +1,740 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
+index fb85923f..632af422 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <Poseidon/Graphics/Remaster/ShoreField.hpp>
++
+ #include <atomic>
+ #include <cstdint>
+ #include <vector>
+@@ -61,6 +63,10 @@ struct TerrainHorizonMap
+     // puddles).
+     // Empty when no ground colours were given.
+     std::vector<float> groundColor;
++    // The shore distance field of these heights (the shore water's surf,
++    // ShoreField.hpp), built after the map by the same worker; invalid until
++    // then or when the build was cancelled.
++    ShoreField shore;
+ 
+     bool Valid() const { return size > 1 && cellSize > 0.0f; }
+     // Decoded horizon angle (degrees) of direction `dir` at texel (x, z).
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp b/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
+index 0c44d338..ff2bdbcc 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
+@@ -39,6 +39,7 @@ struct BuildResult
+     std::shared_ptr<remaster::CanopyRaster> canopy;
+     long long ms = 0;
+     long long canopyMs = 0;
++    long long shoreMs = 0; // the shore distance field (map->shore), timed apart
+ };
+ 
+ // One build in flight: its cancel flag lives with it, so a retired build can
+@@ -357,6 +358,9 @@ void UpdateTerrainLighting(Landscape* land)
+         {
+             LOG_INFO(Graphics, "Terrain horizon map {}x{} (from {}x{} at {} m) built in {} ms", r.map->size,
+                      r.map->size, s_state.range, s_state.range, s_state.grid, r.ms);
++            const remaster::ShoreField& sf = r.map->shore;
++            LOG_INFO(Graphics, "Shore distance field {}x{} at {} m ({} levels, {} KB) built in {} ms", sf.size, sf.size,
++                     sf.texel, remaster::ShoreField::kLevels, sf.Bytes() / 1024, r.shoreMs);
+             GEngine->SetTerrainHorizonMap(std::move(r.map));
+         }
+         if (r.canopy && r.canopy->Field())
+@@ -427,11 +431,21 @@ void UpdateTerrainLighting(Landscape* land)
+                                   remaster::TerrainHorizonOptions options;
+                                   options.cancel = cancel.get();
+                                   BuildResult r;
+-                                  if (remaster::BuildTerrainHorizonMap(heights.data(), range, grid, options, *map,
+-                                                                       ground.empty() ? nullptr : ground.data()))
++                                  const bool built =
++                                      remaster::BuildTerrainHorizonMap(heights.data(), range, grid, options, *map,
++                                                                       ground.empty() ? nullptr : ground.data());
++                                  const auto tm = std::chrono::steady_clock::now();
++                                  r.ms = std::chrono::duration_cast<std::chrono::milliseconds>(tm - t0).count();
++                                  // The shore distance field of the map's own heights (the grid the
++                                  // sea program reads its floor from); the surf runs without it.
++                                  if (built)
++                                  {
++                                      remaster::BuildShoreField(map->height.data(), map->size, map->cellSize,
++                                                                map->shore, 1024, cancel.get());
+                                       r.map = std::move(map);
++                                  }
+                                   const auto t1 = std::chrono::steady_clock::now();
+-                                  r.ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
++                                  r.shoreMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - tm).count();
+                                   if (r.map)
+                                   {
+                                       r.canopy =
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..7cebc1fa 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -873,6 +873,9 @@ class EngineGL33 : public Engine
+     unsigned int _terrainHorizonTex = 0; // GL_TEXTURE_2D_ARRAY RGBA16, 4 layers
+     unsigned int _terrainHeightTex = 0;  // GL_RG32F: height, sky visibility
+     unsigned int _groundFieldTex = 0;    // GL_RGBA16: the land's own colour per vertex, a = 1 (unit 12)
++    unsigned int _shoreFieldTex = 0;     // GL_TEXTURE_2D_ARRAY R16 snorm: the shore distance field (unit 17)
++    float _shoreFieldTexel = 0.0f;       // its texel (m)
++    int _shoreFieldSize = 0;             // its texels a side
+     unsigned int _cloudNoiseTex = 0;     // GL_R8, tileable
+     unsigned int _dummyDepthArray = 0;   // 1x1x1 depth array: units 2 and 6 when no shadow map
+     unsigned int _dummyHorizonTex = 0;   // 1x1x1 RGBA16 array: unit 3 when no map
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index bee25cf1..5a9a50a6 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -481,6 +481,7 @@ void EngineGL33::DeinitLightingResources()
+     delTex(_terrainHorizonTex);
+     delTex(_terrainHeightTex);
+     delTex(_groundFieldTex);
++    delTex(_shoreFieldTex);
+     delTex(_cloudNoiseTex);
+     delTex(_dummyDepthArray);
+     delTex(_dummyHorizonTex);
+@@ -582,6 +583,9 @@ void EngineGL33::UploadTerrainHorizonMap()
+     delTex(_terrainHorizonTex);
+     delTex(_terrainHeightTex);
+     delTex(_groundFieldTex);
++    delTex(_shoreFieldTex);
++    _shoreFieldTexel = 0.0f;
++    _shoreFieldSize = 0;
+     if (!_terrainMap || !_terrainMap->Valid())
+         return;
+     const rm::TerrainHorizonMap& m = *_terrainMap;
+@@ -643,9 +647,28 @@ void EngineGL33::UploadTerrainHorizonMap()
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+         glBindTexture(GL_TEXTURE_2D, 0);
+     }
++
++    // The shore distance field (SURF-B): one R16 snorm layer per sea level,
++    // uploaded 1:1 (ShoreField.hpp); none when its build was cancelled.
++    const rm::ShoreField& sf = m.shore;
++    if (sf.Valid())
++    {
++        glGenTextures(1, &_shoreFieldTex);
++        glBindTexture(GL_TEXTURE_2D_ARRAY, _shoreFieldTex);
++        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_R16_SNORM, sf.size, sf.size, rm::ShoreField::kLevels, 0, GL_RED,
++                     GL_SHORT, sf.distance.data());
++        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
++        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
++        _shoreFieldTexel = sf.texel;
++        _shoreFieldSize = sf.size;
++    }
+     GL33Bind::Invalidate();
+-    LOG_INFO(Graphics, "GL33: terrain horizon map {}x{} at {} m uploaded{}", n, n, m.cellSize,
+-             _groundFieldTex ? " with its ground field" : "");
++    LOG_INFO(Graphics, "GL33: terrain horizon map {}x{} at {} m uploaded{}{}", n, n, m.cellSize,
++             _groundFieldTex ? " with its ground field" : "", _shoreFieldTex ? " and its shore field" : "");
+ }
+ 
+ unsigned int EngineGL33::GroundFieldTexture() const
+@@ -669,6 +692,10 @@ void EngineGL33::BindLightingTextures()
+     GL33Bind::ActiveUnit(kTerrainHorizonUnit);
+     glBindTexture(GL_TEXTURE_2D_ARRAY, map ? _terrainHorizonTex : _dummyHorizonTex);
+     GL33Bind::Tex2D(kTerrainHeightUnit, map ? _terrainHeightTex : _dummyHeightTex);
++    // The shore distance field, or the dummy horizon array (an array of the
++    // same sampler type; read only while litWater3.x is set).
++    GL33Bind::ActiveUnit(kShoreFieldUnit);
++    glBindTexture(GL_TEXTURE_2D_ARRAY, map && _shoreFieldTex ? _shoreFieldTex : _dummyHorizonTex);
+     GL33Bind::Tex2D(kCloudNoiseUnit, _cloudNoiseTex);
+     // The ground field (the wet weather's land classes), or its stand-in (the
+     // fog's injection takes this unit for its floor in the post pass).
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+index 00a7ef43..3943d31f 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+@@ -226,6 +226,12 @@ constexpr int kGroundFieldUnit = 12;
+ // everywhere, and the program's sampler count stays within the 16 a fragment
+ // stage is guaranteed. Bound only around a batched draw.
+ constexpr int kDecalLayerUnit = 16;
++// The shore distance field (SURF-B, Graphics/Remaster/ShoreField.hpp): R16
++// snorm, one layer per sea level, read by the sea and land programs while the
++// shore water's litWater3.x is set; past the 16 units like the decal array, and
++// bound with the terrain maps at each frame's lighting upload (the dummy
++// horizon array until a field is uploaded).
++constexpr int kShoreFieldUnit = 17;
+ // The volumetric fog's floor map (the lowest ground nearby) shares
+ // the ground field's unit: only the fog's injection pass samples it, binds it
+ // itself (no world program declares it) and unbinds it at its end; the world
+@@ -320,6 +326,7 @@ constexpr LitSampler kLitSamplers[] = {
+     {"canopyHeight", kCanopyUnit},           // the canopy heightfield (the sky it hides: surfaces)
+     {"groundField", kGroundFieldUnit},       // the land's own colour (the wet weather's land classes)
+     {"decalLayers", kDecalLayerUnit},        // the decal batch's texture array (W4-1)
++    {"shoreField", kShoreFieldUnit},         // the shore distance field (SURF-B)
+ };
+ 
+ // LitConstants vec4 slots; must match LitConstantsBlock() (the layout test
+@@ -444,7 +451,12 @@ enum : int
+     // before): x 0 (the lane's window glow, not brought over), y the light
+     // bounce's gain, z 1 while the combat shadow mask traces street lamps, w 0.
+     XpNight = 92,
+-    Count = 93,
++    // The shore distance field (SURF-B, EngineGL33_Sea.cpp UploadLitSeaShore;
++    // zero while the shore water's surf is off or no field is uploaded): x 1
++    // with a field, y 1 / its texel (1/m), z 1 / its texels a side, w the
++    // tide's sea level without the wave (m).
++    Water3 = 93,
++    Count = 94,
+ };
+ constexpr int MaxLights = 8;
+ constexpr int PlannedCount = Weather - Planned;
+@@ -472,7 +484,8 @@ static_assert(Camera == Surface3 + 1, "the camera slot follows the surface slots
+ static_assert(CameraLook == Camera + 1, "the camera's look follows the camera slot");
+ static_assert(Water2 == CameraLook + 1, "the experimental water slot follows the camera's look");
+ static_assert(XpNight == Water2 + 1, "the xp-nightlight slot follows the experimental water slot");
+-static_assert(Count == XpNight + 1, "LitConst size out of sync");
++static_assert(Water3 == XpNight + 1, "the shore field slot follows the xp-nightlight slot");
++static_assert(Count == Water3 + 1, "LitConst size out of sync");
+ } // namespace LitConst
+ 
+ // The slots allocated to features not yet in the block, so no two features
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+index 6869f3e9..9a197904 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+@@ -418,6 +418,7 @@ layout(std140) uniform LitConstants {
+     vec4 litCameraLook;   // 90: photo camera's look: x weather veil, y lamp ambient kept, z lamp gain, w low-sun sky blue
+     vec4 litWater2;       // 91: shore water: x parts mask (1 shallow, 2 foam, 4 wet sand, 8 wave masking; 0 off), y time (s), z sea surface (m), w swash line (m)
+     vec4 litXpNight;      // 92: lamp shadows: x 0, y light bounce gain, z lamps in the combat mask, w 0
++    vec4 litWater3;       // 93: shore distance field: x 1 with a field, y 1/texel (1/m), z 1/size, w tide sea level (m)
+ };
+ )";
+ 
+@@ -1360,6 +1361,170 @@ void main() {
+ // litDetail.xyz is zero while the switch or its gate is off, and litDetail.w
+ // is zero for the sea: then this is the stock terrain main. Nothing is
+ // evaluated beyond kTdMaxDistance (the frame gate's "terrain within 300 m").
++// ---- Shore surf (SURF-B): the shore water's surf by the shore distance field.
++// Joined ahead of the land and sea mains only (RemasterFragmentMain), so no
++// other program declares its sampler.
++//
++// The field (Graphics/Remaster/ShoreField.hpp, unit 17, litWater3) holds per
++// sea level the signed distance (m) to that level's waterline, positive over
++// the sea; the sea level here is the tide's alone (litWater3.w, no sea level
++// wave), so nothing heaves in step along the coast. The surf's clock: one wave
++// every kSurfPeriod (4096 / 480 s, so the shader clock's wrap at 4096 s falls
++// on a whole wave), shifted by surfOffset, two octaves of noise over the coast
++// that drift slowly: stretches of shore take their waves at different times
++// and each stretch's rhythm wanders between about 7 and 11 s. Each wave has
++// its own strength (surfStrength: noise keyed to the wave's number, smooth
++// along the coast, with a set of bigger waves every six or seven).
++//
++// At sea a wave's crest reaches the waterline (distance 0) at its arrival time;
++// farther out it passes that much earlier, by the time a shallow-water wave
++// takes to come in over a gentle beach (surfTravel). Where the water is shallow
++// enough for the wave's height the crest breaks: a white bore with a sharp
++// front and foam behind it that thins to lace. On the beach the wave runs up as
++// a sheet (surfSwash: measured in height above the tide's waterline, so it
++// reaches less far on a steep beach) with a foam lip, stops, slides back and
++// leaves a line of lace at its top and wet sand that dries.
++static const char s_psShoreSurfGLSL[] = R"(
++uniform sampler2DArray shoreField; // unit 17: one R16 snorm layer per sea level
++const float kSfRange = 1024.0;     // m at full scale (ShoreField::kRange)
++const float kSfLevelBase = 0.0;    // m: layer 0's sea level (ShoreField::kLevelBase)
++const float kSfLevelStep = 1.0;    // m between layers (ShoreField::kLevelStep)
++const float kSfLevels = 6.0;       // ShoreField::kLevels
++const float kSurfPeriod = 8.5333333; // s: one wave (4096 / 480)
++const float kSurfTauK = 3.41;      // 2 / sqrt(g * 0.035): a 1:29 beach's shallow-water travel
++const float kSurfTauD = 6.0;       // m: the bore keeps about 1.4 m/s at the waterline
++const float kSurfReach = 260.0;    // m out from the waterline: no surf beyond
++const float kSurfLand = 60.0;      // m inland of it: no swash beyond
++const float kSurfLandFar = 500.0;  // m from the eye: the swash (a band of a pixel or two by then) fades out
++const float kSurfFar = 1000.0;     // m from the eye: farther, the bores show as their mean band
++const float kSurfDeep = 2.4;       // m below the tide's level: deeper, no crest whitens
++const float kSurfTrail = 3.0;      // s: the bore's white trail
++const float kSurfSolid = 1.1;      // s: its solid white front
++const float kSurfFoamMax = 0.95;   // the bores' and the swash's foam cover
++const float kSurfTail = 7.0;       // s: the lace it leaves
++const float kSurfRunup = 0.5;      // m: the strongest wave's run-up above the tide's waterline
++const float kSurfSwashT = 0.8;     // share of the period a swash takes, up and back
++const float kSurfPeakU = 0.32;     // share of the swash spent running up
++const float kSurfShine = 1.5;      // s: the sheet's sand keeps its shine
++const float kSurfDry = 4.5;        // s: and its darkening
++const float kSurfFadeStart = 600.0; // m
++const float kSurfFadeEnd = 2500.0;
++
++// The signed distance (m) to the tide's waterline at world xz, + over the sea.
++float shoreDistance(vec2 xz) {
++    vec2 uv = (xz * litWater3.y + 0.5) * litWater3.z;
++    float u = clamp((litWater3.w - kSfLevelBase) / kSfLevelStep, 0.0, kSfLevels - 1.0);
++    float k = min(floor(u), kSfLevels - 2.0);
++    float a = texture(shoreField, vec3(uv, k)).r;
++    float b = texture(shoreField, vec3(uv, k + 1.0)).r;
++    return mix(a, b, u - k) * kSfRange;
++}
++
++// The wave clock's shift at p (waves): three slow plane waves of different
++// directions, lengths (about 260, 210 and 100 m) and drifts, sines being far
++// cheaper than noise on every shallow pixel; their periods (140 to 230 s) are
++// unrelated, so the pattern does not come round within a session's glance.
++float surfOffset(vec2 p, float t) {
++    return 0.7 * sin(dot(p, vec2(0.0213, 0.0118)) + 0.035 * t) +
++           0.5 * sin(dot(p, vec2(-0.0087, 0.0291)) - 0.027 * t + 1.7) +
++           0.35 * sin(dot(p, vec2(0.051, -0.033)) + 0.045 * t + 4.1);
++}
++
++// Two values in [0, 1) from a wave's number.
++vec2 surfHash(float n) {
++    return fract(sin(vec2(n * 12.9898, n * 78.233)) * 43758.5453);
++}
++
++// Wave n's strength at p, 0.25 to 1: its own plane wave along the coast
++// (about 90 m long, a random direction and phase per wave) and a set of
++// bigger waves every six or seven.
++float surfStrength(vec2 p, float n) {
++    vec2 h = surfHash(n);
++    float ang = 6.2831853 * h.x;
++    float r = 0.5 + 0.5 * sin(dot(p, vec2(cos(ang), sin(ang))) * 0.07 + 6.2831853 * h.y);
++    float set = 0.5 + 0.5 * sin(n * 0.97 + 0.004 * (p.x - 0.7 * p.y));
++    return clamp(0.25 + 0.75 * (0.65 * r + 0.35 * set), 0.0, 1.0);
++}
++
++// Seconds a crest takes from distance d (m) to the waterline.
++float surfTravel(float d) {
++    return kSurfTauK * (sqrt(max(d, 0.0) + kSurfTauD) - sqrt(kSurfTauD));
++}
++
++// Lace: foam broken into patches, wave n's own pattern, the finer octave
++// fading below the pixel's footprint `foot` (m).
++float surfLace(vec2 p, float n, float foot) {
++    // Three octaves, each turned its own way, so the value noise's grid does
++    // not show as square blobs where the lace is thresholded.
++    vec2 q = mat2(0.8, -0.6, 0.6, 0.8) * p;
++    vec2 r = mat2(0.28, 0.96, -0.96, 0.28) * p;
++    float a = puddleNoise(q * 0.5 + vec2(n * 7.13, n * 3.31));
++    float b = puddleNoise(r * 1.2 + vec2(n * 1.7, -n * 2.9) + 11.0);
++    float fc = clamp(0.35 / (3.0 * foot), 0.0, 1.0);
++    float c = fc > 0.0 ? mix(0.5, puddleNoise(q * 2.9 + vec2(-n * 4.1, n * 0.7) + 23.0), fc) : 0.5;
++    return a * 0.5 + b * 0.3 + c * 0.2;
++}
++
++// One wave's swash at height y (m above the tide's waterline; yW its change
++// across the pixel), ta seconds after the wave reached the waterline, strength
++// a: x the sheet's cover, y its foam (before the lace), z the shine of the sand
++// it just left, w that sand's darkening.
++vec4 surfSwashWave(float y, float yW, float ta, float a) {
++    float rh = kSurfRunup * a;
++    float ts = kSurfPeriod * kSurfSwashT * mix(0.8, 1.05, a);
++    float u = ta / ts;
++    float e = 0.0; // the sheet's edge (m above the waterline)
++    float up = u < kSurfPeakU ? 1.0 : 0.0;
++    if (u < kSurfPeakU) {
++        float v = 1.0 - u / kSurfPeakU;
++        e = rh * (1.0 - v * v);
++    } else if (u < 1.0) {
++        float v = (u - kSurfPeakU) / (1.0 - kSurfPeakU);
++        e = rh * (1.0 - v * v);
++    }
++    float w = max(1.5 * yW, 0.006);
++    float cover = 1.0 - smoothstep(e - w, e + w, y);
++    // The lip: thick on the way up, thin on the way back.
++    float lw = 0.04 * mix(0.6, 1.0, a) + 2.0 * yW;
++    float zl = (y - e) / lw;
++    float lip = exp(-zl * zl) * mix(0.35 * max(1.0 - u, 0.0), 1.0, up) * step(0.0, e - 0.002);
++    // The lace line the sheet leaves at its top, fading after the turn.
++    float zh = (y - rh) / (0.6 * lw);
++    float hw = u >= kSurfPeakU ? exp(-zh * zh) * exp(-(u - kSurfPeakU) * ts / 1.6) : 0.0;
++    // Bubbles in the sheet, thickest behind its edge, fewer as it thins.
++    float sheet = cover * max(1.0 - u, 0.0) * step(0.0, y) * mix(0.25, 0.7, smoothstep(e - 0.12, e, y)) *
++                  smoothstep(0.0, 0.1, u); // no pop where the new sheet starts
++    // The sand the sheet uncovered on its way back: seconds since.
++    float shine = 0.0, dark = 0.0;
++    if (y > 0.0 && y < rh) {
++        float uOff = kSurfPeakU + (1.0 - kSurfPeakU) * sqrt(1.0 - y / rh);
++        float since = (u - uOff) * ts;
++        if (since > 0.0) {
++            shine = exp(-since / kSurfShine);
++            dark = exp(-since / kSurfDry);
++        }
++    }
++    return vec4(cover, max(max(lip, hw), sheet), shine, dark);
++}
++
++// The swash at world p and height y (m above the tide's waterline) at time t,
++// this wave and the one before it: x cover, y foam (laced), z shine, w dark.
++vec4 surfSwash(vec2 p, float y, float yW, float t, float foot) {
++    float phi = t / kSurfPeriod + surfOffset(p, t);
++    float n = floor(phi);
++    float ta = (phi - n) * kSurfPeriod;
++    // Each run-up's reach wanders along the beach every 10 m or so (cusps).
++    vec2 h0 = surfHash(n + 0.5), h1 = surfHash(n - 0.5);
++    float c0 = 0.75 + 0.25 * (sin(dot(p, vec2(0.61, 0.23)) + 6.28 * h0.x) * 0.6 + sin(dot(p, vec2(-0.17, 0.83)) + 6.28 * h0.y) * 0.4 + 1.0);
++    float c1 = 0.75 + 0.25 * (sin(dot(p, vec2(0.61, 0.23)) + 6.28 * h1.x) * 0.6 + sin(dot(p, vec2(-0.17, 0.83)) + 6.28 * h1.y) * 0.4 + 1.0);
++    vec4 s0 = surfSwashWave(y, yW, ta, surfStrength(p, n) * c0);
++    vec4 s1 = surfSwashWave(y, yW, ta + kSurfPeriod, surfStrength(p, n - 1.0) * c1);
++    // The wave before has left no foam by now (its lace line fades in 1.6 s).
++    float foam = s0.y > 0.002 ? s0.y * mix(smoothstep(0.3, 0.55, surfLace(p, n, foot)), 1.0, 0.12) : 0.0;
++    return vec4(max(s0.x, s1.x), min(foam, 1.0), max(s0.z, s1.z), max(s0.w, s1.w));
++}
++)";
++
+ static const char s_psDetailRemasterMain[] = R"(
+ // Terrain detail constants (Graphics/Remaster/TerrainDetail.hpp holds the same).
+ const float kTdZoom = 6.0;
+@@ -1514,13 +1679,42 @@ void main() {
+         }
+         // Shore water's wet sand (litWater2): the land darkens below
+         // the swash line, with a ragged edge.
++        float sfSheen = 0.0;
+         if (litWater2.x > 0.5 && litDetail.w > 0.5 && (int(litWater2.x + 0.5) & 4) != 0) {
+             vec3 posW = vWorldRel + litCamPos.xyz;
+             float ragged = 0.35 * (puddleNoise(posW.xz * 0.35) - 0.5);
+             float wet = 1.0 - smoothstep(0.0, 0.45, posW.y - litWater2.w + ragged);
+             albedo *= mix(1.0, 0.7, wet);
++            // SURF-B: each wave's swash runs up the sand and slides back
++            // (surfSwash); the sheet and the sand it just left are darker,
++            // its lip and the lace it leaves white, the sheet glossy.
++            if (litWater3.x > 0.5) {
++                float y = posW.y - litWater3.w;
++                float yW = fwidth(posW.y);
++                float footS = max(length(fwidth(posW.xz)), 1e-3);
++                float distS = length(vWorldRel);
++                // Low ground far inland (a dip behind the dunes) is no beach:
++                // only the strip within kSurfLand of the waterline takes waves.
++                float dS = y < 1.3 * kSurfRunup + 0.06 && distS < kSurfLandFar ? shoreDistance(posW.xz) : -1.0e4;
++                if (dS > -kSurfLand) {
++                    vec4 sw = surfSwash(posW.xz, y, yW, litWater2.y, footS);
++                    float fadeS = (1.0 - smoothstep(0.5 * kSurfLandFar, kSurfLandFar, distS)) *
++                                  (1.0 - smoothstep(0.6 * kSurfLand, kSurfLand, -dS));
++                    albedo *= mix(1.0, 0.74, max(sw.x, 0.8 * sw.w) * fadeS);
++                    if ((int(litWater2.x + 0.5) & 2) != 0) albedo = mix(albedo, vec3(0.92), sw.y * 0.9 * fadeS);
++                    sfSheen = max(0.45 * sw.x, 0.3 * sw.z) * fadeS * (1.0 - sw.y);
++                }
++            }
+         }
+         r0.rgb = shadeRemastered(albedo, true, ambientShare);
++        if (sfSheen > 0.0) {
++            // The sheet mirrors the sky by Fresnel on a level surface.
++            vec3 vS = -vWorldRel * inversesqrt(max(dot(vWorldRel, vWorldRel), 1e-12));
++            float fS = 0.02 + 0.98 * pow(1.0 - clamp(vS.y, 0.0, 1.0), 5.0);
++            vec3 rS = vec3(-vS.x, max(vS.y, 0.01), -vS.z);
++            vec3 skyS = toLinear(skyReflection(normalize(rS))) * 0.82;
++            r0.rgb = mix(r0.rgb, litDisplay(skyS), clamp(fS * sfSheen, 0.0, 0.6));
++        }
+         r0.a = vColor.a * t0.a * constColor.a;
+     } else {
+         r0 = vColor * t0;
+@@ -1678,8 +1872,23 @@ const float kXpFoamMax = 0.85;
+ const float kXpSwashK = 1.8;         // foam lines per metre of depth
+ const float kXpSwashSpeed = 0.045;   // m of depth per second the lines move inshore
+ const float kXpBandDepth = 0.9;      // m: no foam lines deeper
+-const float kXpFoamFadeStart = 250.0; // m
+-const float kXpFoamFadeEnd = 1100.0;
++// The surf at a low sun and from afar (SHORE-FOAM, 2026-11-13). The first cut
++// lost its surf at sunset and dawn: a low sun means a low tide (up to 5 m,
++// Landscape::Simulate), so the waterline sits lower on the beach, where it is
++// steeper, and a surf measured in depth alone shrank to a thread; the foam
++// was lit like the flat sea (the sun's cosine on a level surface), so it took
++// less light than the sloping sand beside it; and it faded out from 250 m.
++// Now the waterline's fringe is measured in a depth that never grows faster
++// than a beach of kXpSurfSlope would make it (beaches gentler than that are
++// as before; the foam lines keep the true depth), foam is a heap of bubbles
++// that takes the low sun by a cosine wrapped past the level surface's, and the
++// surf stays to 2.5 km as a line at least kXpFringePx wide. A high sun on a
++// gentle beach is as before.
++const float kXpSurfSlope = 0.04;     // the fringe's depth grows at most this many metres per metre inshore of it
++const float kXpFoamWrap = 1.0;       // the foam's sun: (cos + wrap) / (1 + wrap) instead of cos
++const float kXpFringePx = 1.5;       // pixels: the waterline fringe's least width, in the depth it spans
++const float kXpFoamFadeStart = 600.0; // m
++const float kXpFoamFadeEnd = 2500.0;
+ const float kXpMaskFloor = 0.6;      // sky weight kept by a facet whose mirror ray is well below the horizon
+ const float kXpMaskSpan = 0.08;      // the ray's height below the horizon over which the sky goes
+ 
+@@ -1699,6 +1908,30 @@ float xpFloorHeight(vec2 xz) {
+     return h11 + (1.0 - f.x) * (h01 - h11) + (1.0 - f.y) * (h10 - h11);
+ }
+ 
++// The ground's slope (metres per metre) under world xz, smooth across the
++// triangles: the central-difference slopes of the cell's four corners, mixed
++// bilinearly (a surf measured by the triangles' own slopes would step at
++// their edges).
++float xpFloorSlope(vec2 xz) {
++    vec2 g = xz * litTerrain.y;
++    int last = int(1.0 / litTerrain.z + 0.5) - 1;
++    vec2 i = floor(g);
++    vec2 f = g - i;
++    ivec2 p = ivec2(i);
++    float s[4];
++    for (int k = 0; k < 4; ++k) {
++        ivec2 c = p + ivec2(k & 1, k >> 1);
++        ivec2 xm = clamp(c - ivec2(1, 0), ivec2(0), ivec2(last));
++        ivec2 xp = clamp(c + ivec2(1, 0), ivec2(0), ivec2(last));
++        ivec2 zm = clamp(c - ivec2(0, 1), ivec2(0), ivec2(last));
++        ivec2 zp = clamp(c + ivec2(0, 1), ivec2(0), ivec2(last));
++        vec2 d = vec2(texelFetch(terrainHeight, xp, 0).r - texelFetch(terrainHeight, xm, 0).r,
++                      texelFetch(terrainHeight, zp, 0).r - texelFetch(terrainHeight, zm, 0).r);
++        s[k] = length(d) * 0.5 * litTerrain.y;
++    }
++    return mix(mix(s[0], s[1], f.x), mix(s[2], s[3], f.x), f.y);
++}
++
+ // The cosine of a ray at cosine c above the water after refraction into it.
+ float xpRefractCos(float c) {
+     return sqrt(max(1.0 - (1.0 - c * c) / 1.769, 0.0));
+@@ -1711,14 +1944,27 @@ void main() {
+     // Derivatives first, in uniform control flow.
+     vec2 gU, gV;
+     seaUvGradients(vUV0, gU, gV);
+-    // XP shore: the water's depth and its change across the pixel.
++    // XP shore: the water's depth and its change across the pixel, and the
++    // fringe's depth (on a beach steeper than kXpSurfSlope, the depth that
++    // beach would have at this distance from the waterline) and its change.
+     int xpParts = int(litWater2.x + 0.5);
+     float xpDep = 1.0e4;
+     float xpDepW = 0.0;
++    float xpSurf = 1.0e4;
++    float xpSurfW = 0.0;
++    float xpFloor = -1.0e4;
+     if (xpParts != 0 && litTerrain.x > 0.5) {
+         vec3 posW = vWorldRel + litCamPos.xyz;
+-        xpDep = max(posW.y - xpFloorHeight(posW.xz), 0.0);
++        xpFloor = xpFloorHeight(posW.xz);
++        xpDep = max(posW.y - xpFloor, 0.0);
+         xpDepW = fwidth(xpDep);
++        xpSurf = xpDep;
++        xpSurfW = xpDepW;
++        if (xpDep < 4.0) {
++            float k = min(kXpSurfSlope / max(xpFloorSlope(posW.xz), 1e-4), 1.0);
++            xpSurf *= k;
++            xpSurfW *= k;
++        }
+     }
+     float e0 = seaUvStep(vUV0, 1.0 / 512.0);
+     float e1 = seaUvStep(vUV1, 1.0 / 256.0);
+@@ -1820,21 +2066,89 @@ void main() {
+         // level's wave) and foam lines rolling in over the shallows. The lines
+         // fade where a pixel spans much of their spacing, the whole surf with
+         // distance, and the finer breakup below the pixel's footprint.
+-        if ((xpParts & 2) != 0 && xpDep < 1.5) {
++        // SURF-B (litWater3.x): the foam lines are the waves of the shore
++        // distance field instead, breaking where the water is as shallow as
++        // the wave is high, and the swash over ground the sea level's wave
++        // floods.
++        bool xpField = litWater3.x > 0.5 && litWater3.w - xpFloor < kSurfDeep && dist < kSurfFadeEnd;
++        if ((xpParts & 2) != 0 && (xpSurf < 1.5 || xpField)) {
+             float t = litWater2.y;
+             vec2 p = vWorldRel.xz + litCamPos.xz;
+-            float nA = puddleNoise(p * 0.42 + vec2(0.0, t * 0.05));
+-            float nB = mix(0.5, puddleNoise(p * 1.6 - vec2(t * 0.09, 0.0) + 31.0), clamp(0.6 / (3.0 * foot), 0.0, 1.0));
+-            float brk = nA * 0.6 + nB * 0.4;
+-            float edgeW = max(0.06 + 0.16 * brk, xpDepW);
+-            float fringe = (1.0 - smoothstep(0.0, edgeW, xpDep)) * smoothstep(0.2, 0.75, brk);
+-            float s = fract((xpDep + t * kXpSwashSpeed) * kXpSwashK + 0.45 * nA);
+-            float band = smoothstep(0.0, 0.07, s) * (1.0 - smoothstep(0.07, 0.42, s));
+-            band *= (1.0 - smoothstep(0.35, kXpBandDepth, xpDep)) * smoothstep(0.35, 0.62, brk);
+-            band *= 1.0 - smoothstep(0.15, 0.45, xpDepW * kXpSwashK);
+-            float foam = clamp(fringe + 0.75 * band, 0.0, 1.0) * kXpFoamMax *
++            // The fringe's breakup only where the fringe can be (the field's
++            // waves reach deeper water than it).
++            float nA = 0.5, brk = 0.5, fringe = 0.0;
++            if (xpSurf < 1.5) {
++                nA = puddleNoise(p * 0.42 + vec2(0.0, t * 0.05));
++                float nB = mix(0.5, puddleNoise(p * 1.6 - vec2(t * 0.09, 0.0) + 31.0), clamp(0.6 / (3.0 * foot), 0.0, 1.0));
++                brk = nA * 0.6 + nB * 0.4;
++                float edgeW = max(0.06 + 0.16 * brk, kXpFringePx * xpSurfW);
++                fringe = (1.0 - smoothstep(0.0, edgeW, xpSurf)) * smoothstep(0.2, 0.75, brk);
++            }
++            float band = 0.0;
++            if (xpField) {
++                float d = shoreDistance(p);
++                if (d < kSurfReach) {
++                    // The crest's phase here: it passes this point surfTravel(d)
++                    // before it reaches the waterline. The pixel's change of
++                    // phase from the field's (a distance changes 1 m per metre).
++                    float dd = max(d, 0.0);
++                    float phiW = 0.5 * kSurfTauK / sqrt(dd + kSurfTauD) * foot / kSurfPeriod;
++                    // Where a pixel spans many crests only their mean shows:
++                    // no clock and no strength are needed (a middling wave).
++                    bool far = phiW >= 0.35 || dist > kSurfFar;
++                    float phi = far ? 0.0 : (t + surfTravel(dd)) / kSurfPeriod + surfOffset(p, t);
++                    float n = floor(phi);
++                    float q = phi - n;
++                    float a = far ? 0.6 : surfStrength(p, n);
++                    // Breaks where the water (to the tide's level) is about as
++                    // shallow as the wave is high; a crest about to break whitens
++                    // at its top first. Inshore of the tide's waterline (ground
++                    // the sea level's wave floods) the swash takes over: there
++                    // every crest would arrive at once.
++                    float dep0 = litWater3.w - xpFloor;
++                    float hb = mix(0.45, 1.5, a);
++                    float broken = smoothstep(1.15 * hb, 0.85 * hb, dep0);
++                    float near = smoothstep(min(2.0 * hb, kSurfDeep), 1.15 * hb, dep0) * smoothstep(-0.5, 2.0, d);
++                    float merge = smoothstep(0.12, 0.35, phiW);
++                    if (near > 0.0 && far) {
++                        band = broken * 0.5 * kSurfTrail / kSurfPeriod * near * (1.0 - smoothstep(0.6 * kSurfReach, kSurfReach, d));
++                    } else if (near > 0.0) {
++                        float front = smoothstep(0.0, max(1.5 * phiW, 0.01), q);
++                        float age = q * kSurfPeriod;
++                        float trail = exp(-age / kSurfTrail);
++                        float tail = 0.5 * exp(-age / kSurfTail);
++                        // The lace only where it shows (the solid front needs none).
++                        float flash = exp(-age / 0.3);
++                        bool laced = merge < 1.0 && front > 0.0 && (broken > 0.0 ? max(trail, tail) > 0.01 : flash > 0.03);
++                        float lace = laced ? surfLace(p, n, foot) : 0.5;
++                        float keep = smoothstep(0.2 + 0.5 * (1.0 - trail), 0.4 + 0.5 * (1.0 - trail), lace);
++                        float bore = broken * front * mix(0.7, 1.0, a) *
++                                     (trail * mix(keep, 1.0, 1.0 - smoothstep(0.4 * kSurfSolid, kSurfSolid, age)) +
++                                      tail * smoothstep(0.5, 0.7, lace));
++                        float crest = (1.0 - broken) * front * flash * 0.4 * smoothstep(0.4, 0.7, lace);
++                        // Far off, a pixel spans many crests: their mean.
++                        band = mix(max(bore, crest), broken * 0.5 * kSurfTrail / kSurfPeriod, merge) * near;
++                        band *= 1.0 - smoothstep(0.6 * kSurfReach, kSurfReach, d);
++                    }
++                }
++                // Ground the sea level's wave floods: the swash's foam over it.
++                float yF = xpFloor - litWater3.w;
++                if (yF > -0.08 && yF < 1.3 * kSurfRunup + 0.06) band = max(band, surfSwash(p, yF, xpDepW, t, foot).y);
++            } else {
++                float s = fract((xpDep + t * kXpSwashSpeed) * kXpSwashK + 0.45 * nA);
++                band = smoothstep(0.0, 0.07, s) * (1.0 - smoothstep(0.07, 0.42, s));
++                band *= (1.0 - smoothstep(0.35, kXpBandDepth, xpDep)) * smoothstep(0.35, 0.62, brk);
++                band *= 1.0 - smoothstep(0.15, 0.45, xpDepW * kXpSwashK);
++                band *= 0.75;
++            }
++            float foam = (xpField ? clamp(fringe * kXpFoamMax + band * kSurfFoamMax, 0.0, kSurfFoamMax)
++                                  : clamp(fringe + band, 0.0, 1.0) * kXpFoamMax) *
+                          (1.0 - smoothstep(kXpFoamFadeStart, kXpFoamFadeEnd, dist));
+-            radiance = mix(radiance, xpLight * kXpFoamAlbedo, foam);
++            // The foam's light: the flat sea's, plus the sun the wrap adds.
++            float ly = max(l.y, 0.0);
++            float wrap = (ly + kXpFoamWrap) / (1.0 + kXpFoamWrap) * smoothstep(0.0, 0.04, l.y);
++            vec3 foamLight = xpLight + litSun.rgb * litMatDiffuse.rgb * (max(wrap - ly, 0.0) * sunVis * sunOn * exposure);
++            radiance = mix(radiance, foamLight * kXpFoamAlbedo, foam);
+         }
+         // The surface target: the body's sky light, as the stock share has it.
+         g_surfShare = ambientShare * (1.0 - wSky);
+@@ -1948,11 +2262,19 @@ const char* RemasterFragmentMain(int ps)
+         case PSNormal:
+             return s_psNormalRemasterMain;
+         case PSDetail:
+-            return s_psDetailRemasterMain;
++        {
++            // The land and the sea take the shore surf's piece ahead of their
++            // main (joined once, on first use).
++            static const std::string detail = std::string(s_psShoreSurfGLSL) + s_psDetailRemasterMain;
++            return detail.c_str();
++        }
+         case PSGrass:
+             return s_psGrassRemasterMain;
+         case PSWater:
+-            return s_psWaterRemasterMain;
++        {
++            static const std::string water = std::string(s_psShoreSurfGLSL) + s_psWaterRemasterMain;
++            return water.c_str();
++        }
+         default:
+             return nullptr; // PSFlat / PSShadow reuse the classic sources
+     }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index df608649..3fc2046c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -27,6 +27,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ 
+ using namespace Poseidon::gl33lighting;
+ namespace rm = Poseidon::remaster;
+@@ -115,6 +116,7 @@ void EngineGL33::UploadLitSeaShore()
+     if (!on)
+     {
+         SetLitSlot(LitConst::Water2, 0.0f, 0.0f, 0.0f, 0.0f);
++        SetLitSlot(LitConst::Water3, 0.0f, 0.0f, 0.0f, 0.0f);
+         return;
+     }
+     // The swash line: the tide's level plus the highest the sea level's wave
+@@ -122,4 +124,22 @@ void EngineGL33::UploadLitSeaShore()
+     const float swash = land->GetSeaLevelNoWave() + maxWave + 0.15f;
+     SetLitSlot(LitConst::Water2, static_cast<float>(parts), std::fmod(Glob.time.toFloat(), 4096.0f),
+                land->GetSeaLevel(), swash);
++    // The shore distance field (SURF-B): the surf's waves travel in by it and
++    // run up the beach from the tide's own waterline (the level without the
++    // sea level's wave, so they never heave in step with it). Zero without a
++    // field: the surf keeps its first cut's foam lines.
++    // POSEIDON_XP_SURF_FIELD=0 keeps the first cut's surf with the field built
++    // (an A/B switch for the squad's comparisons, read once).
++    static const bool fieldOff = []
++    {
++        const char* e = std::getenv("POSEIDON_XP_SURF_FIELD");
++        return e && e[0] == '0';
++    }();
++    const bool field =
++        !fieldOff && _shoreFieldTex && _shoreFieldSize > 1 && _shoreFieldTexel > 0.0f && _terrainHeightTex;
++    if (field)
++        SetLitSlot(LitConst::Water3, 1.0f, 1.0f / _shoreFieldTexel, 1.0f / static_cast<float>(_shoreFieldSize),
++                   land->GetSeaLevelNoWave());
++    else
++        SetLitSlot(LitConst::Water3, 0.0f, 0.0f, 0.0f, 0.0f);
+ }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 04d09d7d..65404c33 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -178,6 +178,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_frame_lights.cpp
+     Graphics/test_world_program_dedupe.cpp
+     Graphics/test_sea_waves.cpp
++    Graphics/test_shore_field.cpp
+     Graphics/test_sky_density.cpp
+     Graphics/test_canopy.cpp
+     Graphics/test_volumetric_fog.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+index 4bff0424..bacff50b 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+@@ -372,10 +372,11 @@ TEST_CASE("The texture-array target is unbound only on the upload unit",
+           "[Graphics][GL33][StateCacheAudit][ShadowSampler]")
+ {
+     // An explicit unbind of GL_TEXTURE_2D_ARRAY elsewhere would put texture 0 on
+-    // unit 2 if that unit were active. Today the only one follows the terrain
+-    // horizon upload on the upload unit (unit 7).
++    // unit 2 if that unit were active. Today the only ones follow the terrain
++    // horizon upload and the shore distance field's (SURF-B), both on the
++    // upload unit (unit 7).
+     constexpr AllowedCallsite kAllowed[] = {
+-        {"EngineGL33_Lighting.cpp", "UploadTerrainHorizonMap, on the upload unit", 1},
++        {"EngineGL33_Lighting.cpp", "UploadTerrainHorizonMap, on the upload unit", 2},
+     };
+     const std::string needle = "glBindTexture(GL_TEXTURE_2D_ARRAY, 0)";
+     auto corpus = ReadGL33Corpus();
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+index 0bbaaffc..e9f7f80b 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+@@ -1568,6 +1568,7 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
+         {"litCameraLook", LC::CameraLook, 1},
+         {"litWater2", LC::Water2, 1},
+         {"litXpNight", LC::XpNight, 1},
++        {"litWater3", LC::Water3, 1},
+     };
+     // Walks the members of one declaration, slot by slot.
+     auto checkBlock = [](const std::string& block)
+@@ -1665,7 +1666,8 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
+     CHECK(static_cast<int>(LC::Water2) == static_cast<int>(LC::CameraLook) + 1);
+     // The experiment xp-nightlight's slot follows the experimental water slot.
+     CHECK(static_cast<int>(LC::XpNight) == static_cast<int>(LC::Water2) + 1);
+-    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::XpNight) + 1);
++    CHECK(static_cast<int>(LC::Water3) == static_cast<int>(LC::XpNight) + 1);
++    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::Water3) + 1);
+ 
+     // The decoded horizon range in the shader is the encoder's.
+     std::ostringstream range;
+@@ -1689,7 +1691,8 @@ TEST_CASE("Remaster texture units come from one table that binds every sampler",
+         CAPTURE(s.name, s.unit);
+         CHECK(s.unit >= 2);
+         CHECK(s.unit != 7);
+-        CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers")));
++        CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers") ||
++               (s.unit == gl::kShoreFieldUnit && std::string(s.name) == "shoreField")));
+         CHECK(units.insert(s.unit).second);
+         CHECK(names.insert(s.name).second);
+     }

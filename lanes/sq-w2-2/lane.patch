@@ -1,0 +1,1428 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+index d209ad6e..316a2363 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+@@ -71,6 +71,9 @@ constexpr Field kFieldList[] = {
+     {&FC::refusePass, nullptr},
+     {&FC::refuseSpecial, nullptr},
+     {&FC::refuseFogBand, nullptr},
++    {&FC::refuseFog, nullptr},
++    {&FC::refuseState, nullptr},
++    {&FC::refuseCap, nullptr},
+     // P0-15 (c)
+     {&FC::tris, nullptr},
+     {&FC::lodSwitches, nullptr},
+@@ -176,6 +179,15 @@ void CountRunRefusal(FrameCounters& c, RunRefusal r)
+         case RunRefusal::FogBand:
+             ++c.refuseFogBand;
+             break;
++        case RunRefusal::Fog:
++            ++c.refuseFog;
++            break;
++        case RunRefusal::State:
++            ++c.refuseState;
++            break;
++        case RunRefusal::Cap:
++            ++c.refuseCap;
++            break;
+         case RunRefusal::Count:
+             break;
+     }
+@@ -266,13 +278,13 @@ std::string Counters::Summary() const
+     std::snprintf(buf, sizeof(buf),
+                   " | geo landfit=%.0f vbrw=%.0f vbKB=%.1f vbdyn=%.0f vbdynKB=%.1f occT=%.0f occC=%.0f cloudlets=%.0f"
+                   " | binds prog=%.0f tex=%.0f smp=%.0f uboB=%.0f"
+-                  " | refuse=%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f",
++                  " | refuse=%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f",
+                   avg(&FC::landFitDraws), avg(&FC::vbRewrites), avgf(&FC::vbRewriteKB), avg(&FC::vbDynUploads),
+                   avgf(&FC::vbDynKB), avg(&FC::occTested), avg(&FC::occCulled), avg(&FC::cloudlets),
+                   avg(&FC::programBinds), avg(&FC::textureBinds), avg(&FC::samplerBinds), avg(&FC::uboRangeBinds),
+                   avg(&FC::refuseScene), avg(&FC::refuseStatic), avg(&FC::refuseOwnVertices), avg(&FC::refuseLit),
+                   avg(&FC::refuseShape), avg(&FC::refuseLod), avg(&FC::refusePass), avg(&FC::refuseSpecial),
+-                  avg(&FC::refuseFogBand));
++                  avg(&FC::refuseFogBand), avg(&FC::refuseFog), avg(&FC::refuseState), avg(&FC::refuseCap));
+     out += buf;
+     std::snprintf(buf, sizeof(buf), " | tris=%.0f lodsw=%.0f lodhist=%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f/%.0f",
+                   avg(&FC::tris), avg(&FC::lodSwitches), avg(&FC::lodHist0), avg(&FC::lodHist1), avg(&FC::lodHist2),
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+index 4f708286..86ebd407 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+@@ -75,7 +75,11 @@ struct FrameCounters
+     int refuseLod = 0;         // another draw level
+     int refusePass = 0;        // another pass
+     int refuseSpecial = 0;     // other render flags
+-    int refuseFogBand = 0;     // outside the head's fog band
++    int refuseFogBand = 0;     // outside the head's fog band (alpha-fogged shapes keep their band runs since W2-2)
++    // W2-2 (wide runs): the reasons the band never gave
++    int refuseFog = 0;   // drawn with fog switched the other way (NoFogNeeded differs)
++    int refuseState = 0; // drawn with another clip path, material colour or object kind
++    int refuseCap = 0;   // the run was full (256 instances)
+     // --- P0-15 (c): geometry ---
+     int tris = 0;        // triangles submitted by the world's draws
+     int lodSwitches = 0; // objects whose draw level differs from their last frame's
+@@ -132,6 +136,9 @@ enum class RunRefusal : int
+     Pass,
+     Special,
+     FogBand,
++    Fog,   // W2-2
++    State, // W2-2
++    Cap,   // W2-2
+     Count
+ };
+ // Adds one refusal to the frame's counter of rule r.
+@@ -174,10 +181,10 @@ class Counters
+     //  ubo lit=<uploads>/<skips> litKB=<kB> vs=<uploads>/<skips> vsKB=<kB> | tiles lights=<n> refs=<n>
+     //  tilecpu=<ms> | geo landfit=<n> vbrw=<n> vbKB=<kB> vbdyn=<n> vbdynKB=<kB> occT=<n> occC=<n> cloudlets=<n>
+     //  | binds prog=<n> tex=<n> smp=<n> uboB=<n> | refuse=<scene>/<static>/<own>/<lit>/<shape>/<lod>/<pass>/
+-    //  <special>/<fog> | tris=<n> lodsw=<n> lodhist=<l0>/.../<l7+> | pipe=<ground frames>/<pass1 frames>
+-    //  gprims=<n> gclipin=<n> gclipout=<n> gvs=<n> gfs=<n> p1prims=<n> p1clipin=<n> p1clipout=<n> p1vs=<n>
+-    //  p1fs=<n>" (the pipeline fields average over the frames that read a result back, the rest over every
+-    //  frame of the window).
++    //  <special>/<fogband>/<fog>/<state>/<cap> | tris=<n> lodsw=<n> lodhist=<l0>/.../<l7+> | pipe=<ground
++    //  frames>/<pass1 frames> gprims=<n> gclipin=<n> gclipout=<n> gvs=<n> gfs=<n> p1prims=<n> p1clipin=<n>
++    //  p1clipout=<n> p1vs=<n> p1fs=<n>" (the pipeline fields average over the frames that read a result back, the rest
++    //  over every frame of the window).
+     std::string Summary() const;
+     // Per-frame averages of the simulation counters, for triSimStats:
+     // "fogsight target=<n> script=<n> other=<n> marches=<n> landvis0=<n> outcone=<n> | combat records=<n>
+@@ -187,7 +194,7 @@ class Counters
+ 
+     // One per FrameCounters member (PerfCounters.cpp lists them; a static_assert
+     // there keeps the count).
+-    static constexpr int kFields = 81;
++    static constexpr int kFields = 84;
+ 
+   private:
+     // Sums over the window, in double so a long window does not round.
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/InstancedRunRules.hpp b/arma_CWR/engine/Poseidon/World/Scene/InstancedRunRules.hpp
+index 88b7b08c..6d19c86e 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/InstancedRunRules.hpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/InstancedRunRules.hpp
+@@ -1,13 +1,15 @@
+ #pragma once
+ 
++#include <cstdint>
++
+ namespace Poseidon::InstancedRun
+ {
+ 
+ // The opaque pass (Scene::DrawObjectsAndShadowsPass1) draws a run of identical
+ // static shapes as one instanced draw: the run's first object (the head) is
+ // drawn once and every TL section repeats it with each member's world matrix.
+-// Everything else in that draw (vertex buffer, textures, constant fog, light
+-// list) is the head's, so an object may join only where the head's draw is
++// Everything else in that draw (vertex buffer, textures, fog switch, material,
++// light list) is the head's, so an object may join only where the head's draw is
+ // also right for it. These are the per-object rules; the caller adds the scene
+ // and routing gates (local lights, proxies, OnSurface, IsColored, the camera
+ // object).
+@@ -22,6 +24,34 @@ namespace Poseidon::InstancedRun
+ // Engine::LocalLightsFromTiles), no draw's own list is read and the caller
+ // leaves localLit false for every object.
+ 
++// W2-2: the per-object facts of an object's own draw that the GPU gets from
++// the head alone when the object is drawn in a run. Fog is not one of them
++// beyond the on/off switch: the vertex programs fog every vertex from its own
++// instance's position (worldArr[gl_InstanceID]); Object::Draw's constant fog
++// value only feeds the software T&L path, which a run never instances.
++struct DrawState
++{
++    // Object::Draw adds FogDisabled (the level or object routes fog off, or
++    // NoFogNeeded): the vertex program then skips fog for the whole draw.
++    bool fogOff = false;
++    // orClip has ClipUser0: the draw takes the software path (Shape::Draw).
++    bool userClip = false;
++    // Object::GetConstantColor: the material colour Entity and ObjectColored
++    // GetMaterial build every section's material from.
++    std::uint32_t color = 0xffffffffu;
++    // Object::GetDrawObjectKind: the remastered material kind of the draw.
++    int kind = 0;
++};
++
++constexpr bool operator==(const DrawState& a, const DrawState& b)
++{
++    return a.fogOff == b.fogOff && a.userClip == b.userClip && a.color == b.color && a.kind == b.kind;
++}
++constexpr bool operator!=(const DrawState& a, const DrawState& b)
++{
++    return !(a == b);
++}
++
+ // What the grouping reads from one queued object.  POD; no engine dependencies.
+ struct RunEntry
+ {
+@@ -41,13 +71,28 @@ struct RunEntry
+     // the scene has no light slot, by day (SelectLights selects none then) and
+     // while the tiled light list lights every draw.
+     bool localLit = false;
++    // W2-2: the level is alpha-fogged (Backend::IsAlphaFog, fog not routed
++    // off): Object::Draw skips the whole draw once the constant fog reaches
++    // 0.99, so the head's skip decides for every member. Such shapes keep
++    // their band runs (WideRefusal).
++    bool alphaFog = false;
++    // W2-2: the state of the object's own draw (DrawState).
++    DrawState state;
+ };
+ 
+ // Members stay within this factor of the head's squared distance (about 5% in
+-// distance), so the head's per-object constant fog stands for all of them.
++// distance). Before W2-2 every run kept this band so that the head's
++// per-object constant fog stood for all of them. Since W2-2 the band only
++// replays the runs the scene drew before (PlanBaseRuns), which still decide
++// each object's draw state and texture request, and it still bounds the runs
++// of alpha-fogged shapes.
+ constexpr float kFogBandLo = 0.90f;
+ constexpr float kFogBandHi = 1.10f;
+ 
++// Instances one run can hold (EngineGL33::InstancedRunAdd, the WorldInstances
++// array); the head takes the first.
++constexpr int kMaxInstances = 256;
++
+ // May this object head a run?  Not when its draw rewrites its own vertices:
+ // the instanced draw would repeat that object's fit at every member.  Not
+ // when a local light lights it: the run draws with the head's light list, and
+@@ -57,16 +102,225 @@ constexpr bool CanHead(const RunEntry& head)
+     return head.isStatic && !head.ownVertices && !head.localLit;
+ }
+ 
+-// May `member` join the run `head` leads?  Same shape, level, pass and render
+-// flags, inside the fog band, drawn from the shape's own vertices and lit by
+-// no local light.  A member whose draw rewrites them (a bush fitted to the
+-// slope it stands on) would otherwise be drawn with the head's fit instead of
+-// its own; a lit member would lose its light (the head's list is empty).
++// Why `member` may not join the run `head` leads (the first rule that fails).
++enum class Refusal : int
++{
++    None,
++    Shape,       // another shape
++    Lod,         // another draw level
++    Pass,        // another pass
++    Static,      // not Static()
++    Special,     // other render flags
++    FogBand,     // outside the head's fog band (band runs only)
++    OwnVertices, // its draw rewrites its own vertices
++    Lit,         // a local light lights it
++    Fog,         // it was drawn with fog switched the other way (W2-2)
++    State,       // it was drawn with another clip path, material colour or object kind (W2-2)
++    Cap,         // the run is full (kMaxInstances)
++};
++
++// The rules every run keeps: same shape, level, pass and render flags,
++// static, drawn from the shape's own vertices and lit by no local light.  A
++// member whose draw rewrites them (a bush fitted to the slope it stands on)
++// would otherwise be drawn with the head's fit instead of its own; a lit
++// member would lose its light (the head's list is empty).
++constexpr Refusal CommonRefusal(const RunEntry& head, const RunEntry& member)
++{
++    if (member.shape != head.shape)
++        return Refusal::Shape;
++    if (member.drawLOD != head.drawLOD)
++        return Refusal::Lod;
++    if (member.passNum != head.passNum)
++        return Refusal::Pass;
++    if (!member.isStatic)
++        return Refusal::Static;
++    if (member.special != head.special)
++        return Refusal::Special;
++    if (member.ownVertices)
++        return Refusal::OwnVertices;
++    if (member.localLit)
++        return Refusal::Lit;
++    return Refusal::None;
++}
++
++constexpr bool InFogBand(const RunEntry& head, const RunEntry& member)
++{
++    return member.distance2 >= head.distance2 * kFogBandLo && member.distance2 <= head.distance2 * kFogBandHi;
++}
++
++// The band rule (the only join rule before W2-2): the common rules plus the
++// fog band.
++constexpr Refusal BandRefusal(const RunEntry& head, const RunEntry& member)
++{
++    const Refusal common = CommonRefusal(head, member);
++    if (common != Refusal::None && common != Refusal::OwnVertices && common != Refusal::Lit)
++        return common;
++    if (!InFogBand(head, member))
++        return Refusal::FogBand;
++    return common;
++}
++
++// May `member` join the run `head` leads under the band rule?
+ constexpr bool CanJoin(const RunEntry& head, const RunEntry& member)
+ {
+-    return member.shape == head.shape && member.drawLOD == head.drawLOD && member.passNum == head.passNum &&
+-           member.isStatic && member.special == head.special && member.distance2 >= head.distance2 * kFogBandLo &&
+-           member.distance2 <= head.distance2 * kFogBandHi && !member.ownVertices && !member.localLit;
++    return BandRefusal(head, member) == Refusal::None;
++}
++
++// --- W2-2: wide runs that draw exactly what the band runs drew -------------
++//
++// A wide run has no distance band, so it can hold several band runs and the
++// objects drawn alone between them. Every object is still drawn with the
++// state it was drawn with before: its band run's head's state if that run was
++// instanced (four objects or more), else its own. The caller makes every
++// texture request the band runs' draws made (Shape::PrepareTextures keeps the
++// frame's finest request per texture, so the same requests load the same
++// mipmaps). PlanBaseRuns replays the band partition; PlanWideRunEnd groups.
++
++// One queued object, as Scene::DrawObjectsAndShadowsPass1 sees it.
++struct PlanEntry
++{
++    RunEntry run;
++    // The loop considers it at all: a visible draw level with an opaque
++    // level and passNum <= 1.
++    bool candidate = false;
++    // Hill-hidden: never drawn; inside a run's span it is passed over.
++    bool hidden = false;
++    // The scene and routing gates let it head a run (runs allowed, no
++    // proxies, not OnSurface or IsColored, not the camera object).
++    bool headGate = false;
++};
++
++// What the band partition decided for one entry.
++struct PlanSlot
++{
++    int baseStart = -1;         // first index of its band run (-1: never in one, passed over)
++    int baseEnd = -1;           // one past the band run's span (hidden entries inside it included)
++    bool baseInstanced = false; // that run was drawn instanced
++    DrawState drawn;            // the state it was drawn with: the band head's when instanced
++    // Its own draw made its texture request (it was drawn alone, or it headed
++    // an instanced band run); a member of an instanced band run made none.
++    bool request = false;
++};
++
++constexpr bool CanHeadPlan(const PlanEntry& e)
++{
++    return e.candidate && !e.hidden && e.headGate && CanHead(e.run);
++}
++
++// The pre-W2-2 grouping loop, without drawing: the band runs and how each
++// entry was drawn. `slots` has `n` entries.
++inline void PlanBaseRuns(const PlanEntry* entries, int n, PlanSlot* slots)
++{
++    for (int k = 0; k < n; ++k)
++        slots[k] = PlanSlot{};
++    for (int i = 0; i < n;)
++    {
++        const PlanEntry& h = entries[i];
++        if (!h.candidate || h.hidden)
++        {
++            ++i;
++            continue;
++        }
++        int end = i + 1;
++        const bool batchable = CanHeadPlan(h);
++        if (batchable)
++        {
++            int instances = 1;
++            while (end < n)
++            {
++                if (entries[end].hidden)
++                {
++                    ++end; // in the run's span, never drawn
++                    continue;
++                }
++                if (!CanJoin(h.run, entries[end].run) || instances >= kMaxInstances)
++                    break;
++                ++instances;
++                ++end;
++            }
++        }
++        int drawn = 0;
++        for (int k = i; k < end; ++k)
++            drawn += entries[k].hidden ? 0 : 1;
++        const bool instanced = batchable && drawn >= 4;
++        for (int k = i; k < end; ++k)
++        {
++            PlanSlot& s = slots[k];
++            s.baseStart = i;
++            s.baseEnd = end;
++            s.baseInstanced = instanced;
++            s.drawn = instanced ? h.run.state : entries[k].run.state;
++            s.request = !entries[k].hidden && (!instanced || k == i);
++        }
++        i = end;
++    }
++}
++
++// Why entry `m` may not join the wide run headed by entry `h` (which
++// CanHeadPlan accepts and which is drawn with its own state): the common
++// rules, then for alpha-fogged shapes the head's band run, then the state `m`
++// was drawn with before W2-2 against the head's.
++inline Refusal WideRefusal(const PlanEntry* entries, const PlanSlot* slots, int h, int m)
++{
++    const RunEntry& head = entries[h].run;
++    const Refusal common = CommonRefusal(head, entries[m].run);
++    if (common != Refusal::None)
++        return common;
++    if (head.alphaFog)
++    {
++        // The head's skip decides for the whole run: keep its band run.
++        return slots[m].baseStart == slots[h].baseStart ? Refusal::None : Refusal::FogBand;
++    }
++    const DrawState& was = slots[m].drawn;
++    if (was.fogOff != head.state.fogOff)
++        return Refusal::Fog;
++    if (was != head.state)
++        return Refusal::State;
++    return Refusal::None;
++}
++
++// One past the last entry of the wide run that entry `h` heads (h + 1 when it
++// cannot head one), and why it ended (Refusal::None at the end of the list).
++// A full run ends before the band run that would overflow it, so every wide
++// run is made of whole instanced band runs and of entries drawn alone, and
++// every head is drawn with its own state, as before.
++inline int PlanWideRunEnd(const PlanEntry* entries, const PlanSlot* slots, int n, int h, Refusal* why = nullptr)
++{
++    Refusal reason = Refusal::None;
++    int end = h + 1;
++    if (CanHeadPlan(entries[h]))
++    {
++        int instances = 1;
++        while (end < n)
++        {
++            if (entries[end].hidden)
++            {
++                ++end;
++                continue;
++            }
++            const Refusal r = WideRefusal(entries, slots, h, end);
++            if (r != Refusal::None)
++            {
++                reason = r;
++                break;
++            }
++            if (instances >= kMaxInstances)
++            {
++                reason = Refusal::Cap;
++                const PlanSlot& s = slots[end];
++                if (s.baseInstanced && s.baseStart > h && s.baseStart < end)
++                {
++                    end = s.baseStart; // give the partial band run back whole
++                }
++                break;
++            }
++            ++instances;
++            ++end;
++        }
++    }
++    if (why)
++        *why = reason;
++    return end;
+ }
+ 
+ } // namespace Poseidon::InstancedRun
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index 293a9957..37421378 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -39,6 +39,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/World/Scene/Object.hpp>
+ #include <Poseidon/World/Scene/SurfaceDrawOrder.hpp>
+ #include <Poseidon/World/Scene/AlphaSortOrder.hpp>
++#include <Poseidon/World/Scene/ShapeDrawOrder.hpp>
+ #include <Poseidon/World/Scene/InstancedRunRules.hpp>
+ #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+@@ -58,6 +59,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/AI/AI.hpp> // remove dependency
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Foundation/Algorithms/Qsort.hpp>
++#include <Poseidon/World/Scene/DrawListSort.hpp>
+ #include <Poseidon/UI/Locale/StringtableExt.hpp>
+ #include <time.h>
+ #include <Poseidon/Dev/Diag/DiagModes.hpp>
+@@ -76,78 +78,55 @@ SRef<Occlusion>& GetOcclusions();
+ 
+ typedef Ref<SortObject> SortObjectItem;
+ 
+-static int CmpRevDistObj(const SortObjectItem* p1, const SortObjectItem* p0)
++// W3-11: the draw-list sorts read each entry's key once into a contiguous array
++// and sort that (DrawListSort.hpp), into exactly the order QSort with the old
++// per-entry comparators gave, ties included. The keys are the old comparators'
++// inputs; the key comparisons are the old comparisons.
++
++// The occluder list: the first object is the nearest one (was CmpRevDistObj).
++static void SortNearestFirst(SortObjectItem* items, int n)
+ {
+-    // the first object is the nearest one
+-    const SortObject* o0 = *p0;
+-    const SortObject* o1 = *p1;
+-    Coord dif = o0->distance2 - o1->distance2;
+-    if (dif < 0)
+-    {
+-        return -1;
+-    }
+-    if (dif > 0)
+-    {
+-        return +1;
+-    }
+-    return 0;
++    static DrawListSort::Scratch<float, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return o->distance2; },
++        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch);
+ }
+ 
+-// far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp)
+-static int CmpRevAlphaSortObj(const SortObjectItem* p1, const SortObjectItem* p0)
++// Far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp;
++// was CmpRevAlphaSortObj).
++static void SortAlphaFarToNear(SortObjectItem* items, int n)
+ {
+-    return AlphaSort::CompareAlphaDepth((*p1)->zCoord, (*p0)->zCoord);
++    static DrawListSort::Scratch<float, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return o->zCoord; },
++        [](float a, float b) { return DrawListSort::CompareAlphaKeys(a, b); }, scratch);
+ }
+ 
+-static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
++// Pass ascending; between shapes, simple shapes first then shape identity; within a
++// shape, coarse LODs (large LOD numbers) first, then back to front (helps alpha
++// transparency). Shape identity compares addresses, never a truncated pointer
++// difference (W1-7): see Scene/ShapeDrawOrder.hpp. Simple = the LOD-0 face count,
++// read once per entry (a null LOD 0 counts 0; the old comparator dereferenced it).
++static DrawListSort::ShapeKey MakeShapeKey(const SortObject* o)
+ {
+-    const SortObject* o1 = *p1;
+-    const SortObject* o2 = *p2;
+-
+-    // first sort by pass
+-    int sDif = o1->passNum - o2->passNum;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
++    const LODShape* shape = o->object->GetShape();
++    const Shape* level0 = shape->Level(0);
++    return DrawListSort::ShapeKey{{o->passNum, shape, o->drawLOD, o->distance2}, level0 ? level0->NFaces() : 0};
++}
+ 
+-    LODShape* s1 = o1->object->GetShape();
+-    LODShape* s2 = o2->object->GetShape();
+-    sDif = (intptr_t)s2 - (intptr_t)s1;
++static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
++{
+     // no invisible LODs here
+-    if (sDif)
+-    {
+-        Shape* ss1 = s1->Level(0);
+-        Shape* ss2 = s2->Level(0);
+-        int complex1 = ss1->NFaces();
+-        int complex2 = ss2->NFaces();
+-        int cDiff = complex1 - complex2;
+-        // sort by shape complexity
+-        // first draw simple shapes
+-        if (cDiff)
+-        {
+-            return cDiff;
+-        }
+-        return sDif;
+-    }
+-    // sort by LOD - fine LODs (small LOD numbers) last
+-    sDif = o2->drawLOD - o1->drawLOD;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
+-    // first draw
+-    // same shape sort by distance, back first (helps to alpha transparency)
+-    Coord fDif = o2->distance2 - o1->distance2;
+-    if (fDif < 0)
+-    {
+-        return -1;
+-    }
+-    if (fDif > 0)
+-    {
+-        return +1;
+-    }
+-    return 0;
++    return DrawListSort::CompareShapeKeys(MakeShapeKey(*p1), MakeShapeKey(*p2));
++}
++
++static void SortByShape(SortObjectItem* items, int n)
++{
++    static DrawListSort::Scratch<DrawListSort::ShapeKey, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n, [](const SortObject* o) { return MakeShapeKey(o); },
++        [](const DrawListSort::ShapeKey& a, const DrawListSort::ShapeKey& b)
++        { return DrawListSort::CompareShapeKeys(a, b); }, scratch);
+ }
+ 
+ void Scene::EndObjects()
+@@ -1449,33 +1428,132 @@ static void DrawSortObject(SortObject* oi)
+     GEngine->SetPassKindHint(savedHint);
+ }
+ 
+-// The instanced-run facts of one queued object (InstancedRunRules.hpp).
+-// `headLevel` is the head's draw level: an object joins a run only with the
+-// head's shape and LOD, so that level is its own whenever the answer matters.
+-// IsAnimated and SelectLights index the object's shape by its draw LOD, which
+-// for a later object may be LOD_INVISIBLE, so they are asked only for the
+-// head's shape and LOD. `scene` is set when drawGrouping decides per object
+-// (some light slot exists): the object's own light list, as its draw would
+-// select it (Object::Draw), then sets localLit.
+-static InstancedRun::RunEntry InstancedRunEntry(const SortObject* so, const LODShape* headShape, int headLOD,
+-                                                const Shape* headLevel, Scene* scene)
++bool NoFogNeeded(float dist2, const Shape* shape, float bRadius); // Object.cpp
++
++// The instanced-run facts of one queued object (InstancedRunRules.hpp), each
++// asked of the object's own shape at its own draw level, as its draw would
++// see them. Hill-hidden objects, objects without a visible opaque level and
++// later passes are never drawn in a run, so only their shape, level and pass
++// are filled in (enough to end a run). `scene` is set when drawGrouping
++// decides per object (some light slot exists): the object's own light list, as
++// its draw would select it (Object::Draw), then sets localLit.
++//
++// W2-2: the draw state is what Object::Draw would give the object's own draw:
++// the fog switch (FogDisabled routing, or NoFogNeeded from the same distance
++// and radius Object::Draw uses), the software-path clip flag, the constant
++// colour its material is built from, and its object kind.
++static InstancedRun::PlanEntry InstancedPlanEntry(const SortObject* so, bool runsAllowed, Scene* scene)
+ {
+     const Object* obj = so->object;
+-    InstancedRun::RunEntry entry;
+-    entry.shape = obj->GetShape();
+-    entry.drawLOD = so->drawLOD;
+-    entry.passNum = so->passNum;
+-    entry.special = headLevel->Special() | obj->GetObjSpecial();
+-    entry.distance2 = so->distance2;
+-    entry.isStatic = obj->Static();
+-    const bool headLevelToo = obj->GetShape() == headShape && so->drawLOD == headLOD;
+-    entry.ownVertices = headLevelToo && obj->IsAnimated(so->drawLOD);
+-    if (scene && headLevelToo)
++    LODShape* shape = obj->GetShape();
++    InstancedRun::PlanEntry e;
++    e.run.shape = shape;
++    e.run.drawLOD = so->drawLOD;
++    e.run.passNum = so->passNum;
++    e.run.special = 0;
++    e.run.distance2 = so->distance2;
++    e.run.isStatic = obj->Static();
++    e.run.ownVertices = false;
++    e.hidden = so->hillHidden;
++    if (e.hidden || so->drawLOD == LOD_INVISIBLE)
++    {
++        return e;
++    }
++    const Shape* level = shape->LevelOpaque(so->drawLOD);
++    if (!level || so->passNum > 1)
++    {
++        return e;
++    }
++    e.candidate = true;
++    e.run.special = level->Special() | obj->GetObjSpecial();
++    e.run.ownVertices = obj->IsAnimated(so->drawLOD);
++    if (scene)
+     {
+         LightList work;
+-        entry.localLit = scene->SelectLights(obj->Transform(), obj, so->drawLOD, work).Size() > 0;
++        e.run.localLit = scene->SelectLights(obj->Transform(), obj, so->drawLOD, work).Size() > 0;
++    }
++    const render::LegacySpec spec = render::SplitLegacy(e.run.special);
++    const bool fogRoutedOff = render::Has(spec.routing, render::Routing::FogDisabled);
++    e.run.alphaFog = !fogRoutedOff && render::Has(spec.backend, render::Backend::IsAlphaFog);
++    bool fogOff = fogRoutedOff;
++    if (!fogOff)
++    {
++        const float dist2 = GScene->GetCamera()->Position().Distance2(obj->Position());
++        const float radius = obj->Scale() * shape->BoundingSphere();
++        fogOff = NoFogNeeded(dist2, level, radius);
++    }
++    e.run.state.fogOff = fogOff;
++    e.run.state.userClip = (so->orClip & ClipUser0) != 0;
++    e.run.state.color = static_cast<std::uint32_t>(static_cast<DWORD>(obj->GetConstantColor()));
++    e.run.state.kind = static_cast<int>(obj->GetDrawObjectKind());
++    e.headGate = runsAllowed && level->NProxies() == 0 && !render::Has(spec.routing, render::Routing::OnSurface) &&
++                 !render::Has(spec.routing, render::Routing::IsColored) && obj != GWorld->CameraOn();
++    return e;
++}
++
++// W2-2: the texture request an object's own draw makes (Object::Draw:
++// Shape::PrepareTextures at its camera distance, with its render flags), for an
++// object the band runs drew on its own or as a run's head and a wide run now
++// draws as a member. Requests keep the frame's finest mipmap per texture, so
++// making the same requests loads the same mipmaps.
++static void PrepareRunMemberTextures(const SortObject* so, const InstancedRun::PlanEntry& e)
++{
++    const Object* obj = so->object;
++    const Shape* level = obj->GetShape()->LevelOpaque(so->drawLOD);
++    if (!level || level->NFaces() <= 0)
++    {
++        return; // Object::Draw returns before its request
++    }
++    const int special = e.run.special | (e.run.state.fogOff ? FogDisabled : 0);
++    const float dist2 = GScene->GetCamera()->Position().Distance2(obj->Position());
++    const float z2 = render::Has(render::SplitLegacy(special).routing, render::Routing::NoDropdown) ? 0 : dist2;
++    level->PrepareTextures(z2, special);
++}
++
++// The first rule a head or the object that ended its run failed, for the
++// refusal counters.
++static perf::RunRefusal HeadRefusal(const InstancedRun::PlanEntry& e)
++{
++    if (!e.headGate)
++        return perf::RunRefusal::Scene;
++    if (!e.run.isStatic)
++        return perf::RunRefusal::Static;
++    if (e.run.ownVertices)
++        return perf::RunRefusal::OwnVertices;
++    return perf::RunRefusal::Lit;
++}
++
++static perf::RunRefusal CounterRefusal(InstancedRun::Refusal r)
++{
++    using R = InstancedRun::Refusal;
++    switch (r)
++    {
++        case R::Shape:
++            return perf::RunRefusal::Shape;
++        case R::Lod:
++            return perf::RunRefusal::Lod;
++        case R::Pass:
++            return perf::RunRefusal::Pass;
++        case R::Static:
++            return perf::RunRefusal::Static;
++        case R::Special:
++            return perf::RunRefusal::Special;
++        case R::FogBand:
++            return perf::RunRefusal::FogBand;
++        case R::OwnVertices:
++            return perf::RunRefusal::OwnVertices;
++        case R::Lit:
++            return perf::RunRefusal::Lit;
++        case R::Fog:
++            return perf::RunRefusal::Fog;
++        case R::State:
++            return perf::RunRefusal::State;
++        case R::Cap:
++            return perf::RunRefusal::Cap;
++        case R::None:
++            break;
+     }
+-    return entry;
++    return perf::RunRefusal::Count;
+ }
+ 
+ void Scene::DrawObjectsAndShadowsPass1()
+@@ -1631,7 +1709,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+                 occSort.Add(_drawMergers[i]);
+             }
+         }
+-        QSort(occSort.Data(), occSort.Size(), CmpRevDistObj);
++        SortNearestFirst(occSort.Data(), occSort.Size());
+ // before drawing anything draw cockpit occlusion
+ // check if we are in internal view
+ #if 1
+@@ -1820,7 +1898,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+         }
+     }
+ 
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpShapeObj);
++    SortByShape(_drawMergers.Data(), _drawMergers.Size());
+     // first of all draw non-alpha objects
+ 
+ #if DRAW_OBJS
+@@ -1829,81 +1907,67 @@ void Scene::DrawObjectsAndShadowsPass1()
+         // identical static shapes arrive contiguously. A batchable run draws
+         // the head once inside Begin/EndInstancedRun, and every TL section then
+         // renders all K instances from the WorldInstances matrix array. The
+-        // predicate keeps per-object state out of batches: static, proxy-free,
+-        // not OnSurface/IsColored, equal obj-special, no local light, a tight
+-        // distance band so the head's constant-fog value is representative for
+-        // the whole batch, and no object whose draw rewrites its own vertices
+-        // (a land-following bush fitted to its own patch of slope, a damaged
+-        // house): the run draws every member from the head's vertex buffer
+-        // (InstancedRunRules.hpp). Local lights: with drawGrouping off, any
+-        // light slot in the scene turns runs off for every object (Abel's
+-        // street lamps hold slots by day too); with it on, an object is kept
+-        // out only when its own light list is not empty, unless the frame's
+-        // tiled light list lights every draw (lightTiles): then no draw's own
+-        // list matters and lit objects join runs too.
++        // rules keep per-object state out of batches: static, proxy-free, not
++        // OnSurface/IsColored, equal obj-special, no local light, and no object
++        // whose draw rewrites its own vertices (a land-following bush fitted to
++        // its own patch of slope, a damaged house): the run draws every member
++        // from the head's vertex buffer (InstancedRunRules.hpp). Local lights:
++        // with drawGrouping off, any light slot in the scene turns runs off for
++        // every object (Abel's street lamps hold slots by day too); with it on,
++        // an object is kept out only when its own light list is not empty,
++        // unless the frame's tiled light list lights every draw (lightTiles):
++        // then no draw's own list matters and lit objects join runs too.
++        //
++        // W2-2 (wide runs): runs no longer stop at the +-5% distance band.
++        // The vertex programs fog every vertex from its own instance, so the
++        // band only ever stood for the head's per-draw state. PlanBaseRuns
++        // replays the band runs and records what each object was drawn with
++        // (its band head's state when that run was instanced, else its own);
++        // a wide run takes every object drawn with the head's state and makes
++        // every texture request the band runs made, so it draws exactly what
++        // they drew, in fewer draws.
+         const bool noLocalLights = NLights() == 0;
+         const bool runsAllowed = noLocalLights || drawGrouping;
+         Scene* lightsPerObject = drawGrouping && !noLocalLights && !GEngine->LocalLightsFromTiles() ? this : nullptr;
+         counters.lightSlots = NLights();
+         counters.activeLights = _aLights.Size();
+-        for (int i = 0; i < _drawMergers.Size();)
++        const int nMergers = _drawMergers.Size();
++        static std::vector<InstancedRun::PlanEntry> s_plan;
++        static std::vector<InstancedRun::PlanSlot> s_slots;
++        s_plan.resize(nMergers);
++        s_slots.resize(nMergers);
++        for (int k = 0; k < nMergers; k++)
++        {
++            s_plan[k] = InstancedPlanEntry(_drawMergers[k], runsAllowed, lightsPerObject);
++        }
++        InstancedRun::PlanBaseRuns(s_plan.data(), nMergers, s_slots.data());
++        for (int i = 0; i < nMergers;)
+         {
+             SortObject* oi = _drawMergers[i];
+-            LODShape* shape = oi->object->GetShape();
+-            if (oi->drawLOD == LOD_INVISIBLE || oi->hillHidden)
++            const InstancedRun::PlanEntry& head = s_plan[i];
++            if (!head.candidate || head.hidden)
+             {
+                 i++;
+                 continue;
+             }
+             PoseidonAssert(oi->drawLOD >= 0);
+-            Shape* sShape = shape->LevelOpaque(oi->drawLOD);
+-            if (!sShape)
+-            {
+-                i++;
+-                continue;
+-            }
+-            if (oi->passNum > 1)
++#if DO_STAT
++            LODShape* shape = oi->object->GetShape();
++#endif
++            if (head.run.localLit)
+             {
+-                i++;
+-                continue;
++                ++counters.litObjects;
+             }
+-
+-            int runEnd = i + 1;
+-            const InstancedRun::RunEntry head = InstancedRunEntry(oi, shape, oi->drawLOD, sShape, lightsPerObject);
+-            const render::LegacySpec headSpec = render::SplitLegacy(head.special);
+-            const bool headBatchable = runsAllowed && InstancedRun::CanHead(head) && sShape->NProxies() == 0 &&
+-                                       !render::Has(headSpec.routing, render::Routing::OnSurface) &&
+-                                       !render::Has(headSpec.routing, render::Routing::IsColored) &&
+-                                       oi->object != GWorld->CameraOn();
+-            if (head.localLit)
++            InstancedRun::Refusal ended = InstancedRun::Refusal::None;
++            const int runEnd = InstancedRun::PlanWideRunEnd(s_plan.data(), s_slots.data(), nMergers, i, &ended);
++            const bool headBatchable = InstancedRun::CanHeadPlan(head);
++            if (!headBatchable)
+             {
+-                ++counters.litObjects;
++                perf::CountRunRefusal(counters, HeadRefusal(head));
+             }
+-            if (headBatchable)
++            else if (ended != InstancedRun::Refusal::None)
+             {
+-                GEngine->InstancedRunReset();
+-                if (GEngine->InstancedRunAdd(oi->object->Transform()))
+-                {
+-                    while (runEnd < _drawMergers.Size())
+-                    {
+-                        SortObject* oj = _drawMergers[runEnd];
+-                        if (oj->hillHidden)
+-                        {
+-                            runEnd++; // in the run's span, never drawn
+-                            continue;
+-                        }
+-                        if (!InstancedRun::CanJoin(head,
+-                                                   InstancedRunEntry(oj, shape, oi->drawLOD, sShape, lightsPerObject)))
+-                        {
+-                            break;
+-                        }
+-                        if (!GEngine->InstancedRunAdd(oj->object->Transform()))
+-                        {
+-                            break;
+-                        }
+-                        runEnd++;
+-                    }
+-                }
++                perf::CountRunRefusal(counters, CounterRefusal(ended));
+             }
+ 
+             // The run's span may hold hidden objects (hillHidden): they joined no
+@@ -1915,10 +1979,32 @@ void Scene::DrawObjectsAndShadowsPass1()
+             }
+             GSectionFilter = SectionClassFilter::OpaqueAndCutout;
+             counters.opaqueObjects += runLen;
++            bool instanced = false;
+             if (headBatchable && runLen >= 4)
++            {
++                GEngine->InstancedRunReset();
++                instanced = true;
++                for (int k = i; k < runEnd && instanced; k++)
++                {
++                    if (!_drawMergers[k]->hillHidden)
++                    {
++                        instanced = GEngine->InstancedRunAdd(_drawMergers[k]->object->Transform());
++                    }
++                }
++            }
++            if (instanced)
+             {
+                 ++counters.runs;
+                 counters.runObjects += runLen;
++                // The texture requests of the band runs' draws this run replaces
++                // (the head's own draw makes its own below).
++                for (int k = i + 1; k < runEnd; k++)
++                {
++                    if (!_drawMergers[k]->hillHidden && s_slots[k].request)
++                    {
++                        PrepareRunMemberTextures(_drawMergers[k], s_plan[k]);
++                    }
++                }
+                 GEngine->BeginInstancedRunUpload();
+                 DrawSortObject(oi);
+                 if (!GEngine->EndInstancedRun())
+@@ -1988,18 +2074,21 @@ static bool IsSurfaceBlendDraw(const SortObject* oi)
+ }
+ 
+ // On-surface ordering: PassOrder (roads before decals), then shape, then
+-// back-to-front within a shape — see Scene/SurfaceDrawOrder.hpp.
+-static int CmpSurfaceObj(const SortObjectItem* p1, const SortObjectItem* p2)
++// back-to-front within a shape — see Scene/SurfaceDrawOrder.hpp. The key, with
++// its virtual PassOrder call, is read once per entry (W3-11; was CmpSurfaceObj).
++static void SortBySurfaceOrder(SortObjectItem* items, int n)
+ {
+-    const SortObject* o1 = *p1;
+-    const SortObject* o2 = *p2;
+-    const Poseidon::SurfaceDraw::SurfaceDrawKey k1{
+-        o1->object ? o1->object->PassOrder(o1->drawLOD) : 0,
+-        o1->object ? static_cast<const void*>(o1->object->GetShape()) : nullptr, o1->distance2};
+-    const Poseidon::SurfaceDraw::SurfaceDrawKey k2{
+-        o2->object ? o2->object->PassOrder(o2->drawLOD) : 0,
+-        o2->object ? static_cast<const void*>(o2->object->GetShape()) : nullptr, o2->distance2};
+-    return Poseidon::SurfaceDraw::CompareSurfaceDraw(k1, k2);
++    static DrawListSort::Scratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> scratch;
++    DrawListSort::SortByKeys(
++        items, n,
++        [](const SortObject* o)
++        {
++            return Poseidon::SurfaceDraw::SurfaceDrawKey{
++                o->object ? o->object->PassOrder(o->drawLOD) : 0,
++                o->object ? static_cast<const void*>(o->object->GetShape()) : nullptr, o->distance2};
++        },
++        [](const Poseidon::SurfaceDraw::SurfaceDrawKey& a, const Poseidon::SurfaceDraw::SurfaceDrawKey& b)
++        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch);
+ }
+ 
+ void Scene::DrawObjectsAndShadowsPass2()
+@@ -2025,7 +2114,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+         // PassOrder, not distance: a fresh decal carries distance2~=0
+         // (SetAutoCenter(false)) and would tie the road tile under the vehicle,
+         // letting the road repaint over it.  Re-sorted by distance below.
+-        QSort(_drawMergers.Data(), nDraw, CmpSurfaceObj);
++        SortBySurfaceOrder(_drawMergers.Data(), nDraw);
+         for (int i = 0; i < nDraw; i++)
+         {
+             SortObject* oi = _drawMergers[i];
+@@ -2099,7 +2188,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+     // particle mask before the translucent objects go on top.
+     GEngine->BeginTranslucentObjects();
+     GEngine->EnableReorderQueues(false);
+-    QSort(_drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);
++    SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());
+     // last draw alpha objects (not roads - they are already drawn)
+     for (int i = 0; i < nDraw; i++)
+     {
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index ea1f32f7..b5ac5382 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -404,6 +404,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+ 
+     # Scene/Camera tests (batch-17)
+     World/Scene/test_camera_enums.cpp
++    World/Scene/test_draw_list_sort.cpp
+ 
+     # Game tests
+     Game/test_game_state_ext.cpp
+@@ -496,6 +497,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     World/Scene/test_object.cpp
+     World/Scene/test_scene.cpp
+     World/Scene/test_scene_preloader.cpp
++    World/Scene/test_shape_draw_order.cpp
+     World/Scene/test_surface_draw_order.cpp
+     World/Scene/test_alpha_sort_order.cpp
+     World/Scene/test_instanced_run_rules.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+index 449f9984..c5344b71 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+@@ -442,7 +442,9 @@ TEST_CASE("TAA backend: the opaque world is copied between the opaque and the tr
+     const size_t hook = pass2.find("GEngine->BeginTranslucentObjects();");
+     REQUIRE(hook != std::string::npos);
+     CHECK(hook > pass2.find("RenderShadowMapDepthPass(nDraw);"));
+-    CHECK(hook < pass2.find("QSort(_drawMergers.Data(), _drawMergers.Size(), CmpRevAlphaSortObj);"));
++    const size_t alphaSort = pass2.find("SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());");
++    REQUIRE(alphaSort != std::string::npos);
++    CHECK(hook < alphaSort);
+     // The copy needs no new target mid-frame (that would reset a cropped
+     // world's viewport) and keeps the world's viewport.
+     const std::string temporal = ReadTextFile(Gl33Dir() / "EngineGL33_PostTemporal.cpp");
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_instanced_run_rules.cpp b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_instanced_run_rules.cpp
+index fa3490d2..9c45b397 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_instanced_run_rules.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_instanced_run_rules.cpp
+@@ -2,6 +2,10 @@
+ 
+ #include <Poseidon/World/Scene/InstancedRunRules.hpp>
+ 
++#include <algorithm>
++#include <cstdint>
++#include <random>
++#include <set>
+ #include <vector>
+ 
+ // The opaque pass draws a run of identical static shapes as one instanced draw:
+@@ -13,9 +17,20 @@
+ // pin the grouping rules so an object that rewrites its own vertices never
+ // shares the head's buffer, and keep the older rules from drifting.
+ 
++using Poseidon::InstancedRun::BandRefusal;
+ using Poseidon::InstancedRun::CanHead;
++using Poseidon::InstancedRun::CanHeadPlan;
+ using Poseidon::InstancedRun::CanJoin;
++using Poseidon::InstancedRun::CommonRefusal;
++using Poseidon::InstancedRun::DrawState;
++using Poseidon::InstancedRun::kMaxInstances;
++using Poseidon::InstancedRun::PlanBaseRuns;
++using Poseidon::InstancedRun::PlanEntry;
++using Poseidon::InstancedRun::PlanSlot;
++using Poseidon::InstancedRun::PlanWideRunEnd;
++using Poseidon::InstancedRun::Refusal;
+ using Poseidon::InstancedRun::RunEntry;
++using Poseidon::InstancedRun::WideRefusal;
+ 
+ namespace
+ {
+@@ -153,3 +168,416 @@ TEST_CASE("InstancedRun: an object lit by a local light neither heads nor joins
+                                      Plain(10040.0f)};
+     CHECK(RunLengths(wood) == std::vector<int>{5});
+ }
++
++// --- W2-2: wide runs ---------------------------------------------------------
++//
++// A wide run has no distance band. It must draw exactly what the band runs drew:
++// every object with the state it was drawn with before (its band head's when the
++// band run was instanced, else its own), and the same texture requests.
++
++namespace
++{
++// A queued object for the planner: a candidate that may head a run.
++PlanEntry Queued(float distance2, DrawState state = DrawState{}, const void* shape = kShapeA)
++{
++    PlanEntry e;
++    e.run = Plain(distance2);
++    e.run.shape = shape;
++    e.run.state = state;
++    e.candidate = true;
++    e.headGate = true;
++    return e;
++}
++
++PlanEntry Hidden(float distance2)
++{
++    PlanEntry e = Queued(distance2);
++    e.hidden = true;
++    return e;
++}
++
++DrawState FogOff()
++{
++    DrawState s;
++    s.fogOff = true;
++    return s;
++}
++
++// The pre-W2-2 loop of Scene::DrawObjectsAndShadowsPass1, written out as it
++// was: per entry, whether it was drawn, the entry whose draw state it was drawn
++// with (its run's head when the run was instanced) and whether its own draw ran
++// (and so made its texture request).
++struct OldDraw
++{
++    bool drawn = false;
++    bool instanced = false;
++    int head = -1;
++    bool ownDraw = false;
++};
++
++std::vector<OldDraw> OldLoop(const std::vector<PlanEntry>& q)
++{
++    std::vector<OldDraw> out(q.size());
++    const int n = static_cast<int>(q.size());
++    for (int i = 0; i < n;)
++    {
++        if (!q[i].candidate || q[i].hidden)
++        {
++            i++;
++            continue;
++        }
++        int runEnd = i + 1;
++        const bool headBatchable = q[i].headGate && CanHead(q[i].run);
++        int pending = 0;
++        if (headBatchable)
++        {
++            pending = 1;
++            while (runEnd < n)
++            {
++                if (q[runEnd].hidden)
++                {
++                    runEnd++;
++                    continue;
++                }
++                if (!CanJoin(q[i].run, q[runEnd].run))
++                    break;
++                if (pending >= kMaxInstances)
++                    break;
++                pending++;
++                runEnd++;
++            }
++        }
++        int runLen = 0;
++        for (int k = i; k < runEnd; k++)
++            runLen += q[k].hidden ? 0 : 1;
++        const bool instanced = headBatchable && runLen >= 4;
++        for (int k = i; k < runEnd; k++)
++        {
++            if (q[k].hidden)
++                continue;
++            out[k].drawn = true;
++            out[k].instanced = instanced;
++            out[k].head = instanced ? i : k;
++            out[k].ownDraw = !instanced || k == i;
++        }
++        i = runEnd;
++    }
++    return out;
++}
++
++// What a W2-2 frame draws: per entry the entry whose state it is drawn with,
++// the texture requests made (own draws plus the replayed ones), the instanced
++// runs and every run's head.
++struct WideFrame
++{
++    std::vector<int> stateOf;              // -1: not drawn
++    std::multiset<int> requests;           // entries whose request is made
++    std::vector<std::pair<int, int>> runs; // instanced wide runs [begin, end)
++    std::vector<int> heads;                // every wide run's first entry
++    int draws = 0;                         // DrawSortObject calls
++};
++
++WideFrame WidePlan(const std::vector<PlanEntry>& q)
++{
++    const int n = static_cast<int>(q.size());
++    std::vector<PlanSlot> slots(q.size());
++    PlanBaseRuns(q.data(), n, slots.data());
++    WideFrame f;
++    f.stateOf.assign(q.size(), -1);
++    for (int i = 0; i < n;)
++    {
++        if (!q[i].candidate || q[i].hidden)
++        {
++            i++;
++            continue;
++        }
++        const int end = PlanWideRunEnd(q.data(), slots.data(), n, i);
++        REQUIRE(end > i);
++        f.heads.push_back(i);
++        int len = 0;
++        for (int k = i; k < end; k++)
++            len += q[k].hidden ? 0 : 1;
++        const bool instanced = CanHeadPlan(q[i]) && len >= 4;
++        if (instanced)
++        {
++            REQUIRE(len <= kMaxInstances);
++            f.runs.emplace_back(i, end);
++            f.draws++;
++        }
++        else
++        {
++            f.draws += len;
++        }
++        for (int k = i; k < end; k++)
++        {
++            if (q[k].hidden)
++                continue;
++            f.stateOf[k] = instanced ? i : k;
++            if (!instanced || k == i || slots[k].request)
++                f.requests.insert(k);
++        }
++        i = end;
++    }
++    return f;
++}
++
++std::vector<int> WideRunLengths(const std::vector<PlanEntry>& q)
++{
++    std::vector<int> out;
++    for (const auto& r : WidePlan(q).runs)
++        out.push_back(r.second - r.first);
++    return out;
++}
++
++// The exactness check: the wide frame draws every entry the old loop drew,
++// with a state equal to the one the old loop used, and makes the same texture
++// requests; every wide head was drawn with its own state before.
++void CheckSameAsBandRuns(const std::vector<PlanEntry>& q)
++{
++    const std::vector<OldDraw> old = OldLoop(q);
++    const WideFrame wide = WidePlan(q);
++    std::multiset<int> oldRequests;
++    for (size_t k = 0; k < q.size(); k++)
++    {
++        INFO("entry " << k);
++        REQUIRE(old[k].drawn == (wide.stateOf[k] >= 0));
++        if (!old[k].drawn)
++            continue;
++        CHECK(q[static_cast<size_t>(wide.stateOf[k])].run.state == q[static_cast<size_t>(old[k].head)].run.state);
++        if (old[k].ownDraw)
++            oldRequests.insert(static_cast<int>(k));
++    }
++    CHECK(wide.requests == oldRequests);
++    for (int h : wide.heads)
++    {
++        INFO("head " << h);
++        CHECK(old[static_cast<size_t>(h)].head == h);
++    }
++}
++} // namespace
++
++TEST_CASE("InstancedRun W2-2: refusal reasons", "[scene][instancing]")
++{
++    const RunEntry head = Plain();
++    RunEntry m = Plain();
++    CHECK(CommonRefusal(head, m) == Refusal::None);
++    m.shape = kShapeB;
++    CHECK(CommonRefusal(head, m) == Refusal::Shape);
++    m = Plain();
++    m.drawLOD = 2;
++    CHECK(CommonRefusal(head, m) == Refusal::Lod);
++    m = Plain();
++    m.passNum = 1;
++    CHECK(CommonRefusal(head, m) == Refusal::Pass);
++    m = Plain();
++    m.isStatic = false;
++    CHECK(CommonRefusal(head, m) == Refusal::Static);
++    m = Plain();
++    m.special = 0x100;
++    CHECK(CommonRefusal(head, m) == Refusal::Special);
++    m = Plain();
++    m.ownVertices = true;
++    CHECK(CommonRefusal(head, m) == Refusal::OwnVertices);
++    m = Plain();
++    m.localLit = true;
++    CHECK(CommonRefusal(head, m) == Refusal::Lit);
++
++    // The band rule: the band comes after the shape rules and before own
++    // vertices and lights; CanJoin is exactly "no refusal".
++    CHECK(BandRefusal(head, Plain(5000.0f)) == Refusal::FogBand);
++    m = Plain(5000.0f);
++    m.ownVertices = true;
++    CHECK(BandRefusal(head, m) == Refusal::FogBand);
++    m.shape = kShapeB;
++    CHECK(BandRefusal(head, m) == Refusal::Shape);
++    m = Plain(10010.0f);
++    m.localLit = true;
++    CHECK(BandRefusal(head, m) == Refusal::Lit);
++    CHECK_FALSE(CanJoin(head, m));
++
++    // Wide rules: the distance does not matter, the state an object was drawn
++    // with does.
++    DrawState colored;
++    colored.color = 0xff808080u;
++    DrawState clip;
++    clip.userClip = true;
++    DrawState kind;
++    kind.kind = 3;
++    const std::vector<PlanEntry> q{Queued(10000.0f),       Queued(100.0f),      Queued(100.0f, FogOff()),
++                                   Queued(90.0f, colored), Queued(80.0f, clip), Queued(70.0f, kind)};
++    std::vector<PlanSlot> slots(q.size());
++    PlanBaseRuns(q.data(), static_cast<int>(q.size()), slots.data());
++    CHECK(WideRefusal(q.data(), slots.data(), 0, 1) == Refusal::None);
++    CHECK(WideRefusal(q.data(), slots.data(), 0, 2) == Refusal::Fog);
++    CHECK(WideRefusal(q.data(), slots.data(), 0, 3) == Refusal::State);
++    CHECK(WideRefusal(q.data(), slots.data(), 0, 4) == Refusal::State);
++    CHECK(WideRefusal(q.data(), slots.data(), 0, 5) == Refusal::State);
++
++    // An alpha-fogged shape keeps its band runs: its head's skip decides for
++    // every member.
++    std::vector<PlanEntry> a{Queued(10000.0f), Queued(9900.0f), Queued(5000.0f)};
++    for (auto& e : a)
++        e.run.alphaFog = true;
++    std::vector<PlanSlot> aslots(a.size());
++    PlanBaseRuns(a.data(), static_cast<int>(a.size()), aslots.data());
++    CHECK(WideRefusal(a.data(), aslots.data(), 0, 1) == Refusal::None);
++    CHECK(WideRefusal(a.data(), aslots.data(), 0, 2) == Refusal::FogBand);
++}
++
++TEST_CASE("InstancedRun W2-2: one wide run where the band made several", "[scene][instancing]")
++{
++    // Twenty trees of one kind from 300 m to 110 m, far to near (the sort's
++    // order): the band cut them into short runs, some drawn one by one.
++    std::vector<PlanEntry> wood;
++    for (int k = 0; k < 20; k++)
++    {
++        const float d = 300.0f - 10.0f * static_cast<float>(k);
++        wood.push_back(Queued(d * d));
++    }
++    int alone = 0;
++    for (const OldDraw& o : OldLoop(wood))
++        alone += o.instanced ? 0 : 1;
++    CHECK(alone > 0);
++    CHECK(WideRunLengths(wood) == std::vector<int>{20});
++    CheckSameAsBandRuns(wood);
++
++    // A twin of another shape in the middle still ends it; hidden objects in
++    // the span are passed over.
++    std::vector<PlanEntry> mixed = wood;
++    mixed[10] = Queued(200.0f * 200.0f, DrawState{}, kShapeB);
++    mixed[5] = Hidden(250.0f * 250.0f);
++    CHECK(WideRunLengths(mixed) == std::vector<int>{10, 9});
++    CheckSameAsBandRuns(mixed);
++}
++
++TEST_CASE("InstancedRun W2-2: the fog switch each object was drawn with", "[scene][instancing]")
++{
++    // Far trees are fogged, near ones need no fog: the wide run stops where
++    // the switch changes, so each tree keeps its own.
++    std::vector<PlanEntry> q;
++    for (int k = 0; k < 12; k++)
++    {
++        const float d = 600.0f - 40.0f * static_cast<float>(k);
++        q.push_back(Queued(d * d, d < 400.0f ? FogOff() : DrawState{}));
++    }
++    CHECK(WideRunLengths(q) == std::vector<int>{6, 6});
++    CheckSameAsBandRuns(q);
++
++    // Inside one instanced band run the head's switch stood for every member
++    // (here a larger member whose own draw would need fog): that member stays
++    // drawn with the head's switch, as before.
++    const std::vector<PlanEntry> band{Queued(10000.0f, FogOff()), Queued(9900.0f, FogOff()), Queued(9800.0f),
++                                      Queued(9700.0f, FogOff()), Queued(9600.0f, FogOff())};
++    std::vector<PlanSlot> slots(band.size());
++    PlanBaseRuns(band.data(), static_cast<int>(band.size()), slots.data());
++    REQUIRE(slots[2].baseInstanced);
++    CHECK(slots[2].drawn.fogOff);
++    CHECK(WideRunLengths(band) == std::vector<int>{5});
++    CheckSameAsBandRuns(band);
++}
++
++TEST_CASE("InstancedRun W2-2: a full run gives a partial band run back", "[scene][instancing]")
++{
++    // 300 objects in band runs of 100 (three distance steps far apart): the
++    // wide run is full after 256, so it ends before the third band run, which
++    // heads the next one whole.
++    std::vector<PlanEntry> q;
++    for (int step = 0; step < 3; step++)
++        for (int k = 0; k < 100; k++)
++            q.push_back(Queued(1.0e6f / static_cast<float>((step + 1) * (step + 1)) - static_cast<float>(k)));
++    CHECK(WideRunLengths(q) == std::vector<int>{200, 100});
++    CheckSameAsBandRuns(q);
++
++    std::vector<PlanSlot> slots(q.size());
++    PlanBaseRuns(q.data(), static_cast<int>(q.size()), slots.data());
++    Refusal why = Refusal::None;
++    CHECK(PlanWideRunEnd(q.data(), slots.data(), static_cast<int>(q.size()), 0, &why) == 200);
++    CHECK(why == Refusal::Cap);
++
++    // 600 at one distance: band runs of 256, 256 and 88, unchanged.
++    const std::vector<PlanEntry> same(600, Queued(10000.0f));
++    CHECK(WideRunLengths(same) == std::vector<int>{256, 256, 88});
++    CheckSameAsBandRuns(same);
++}
++
++TEST_CASE("InstancedRun W2-2: wide runs draw what the band runs drew", "[scene][instancing]")
++{
++    // Random shape-sorted queues: a few shapes, far to near inside each, with
++    // hidden, lit, animated, non-candidate and gated objects, fog switches
++    // that follow the distance with exceptions, odd colours, kinds and clip
++    // flags. Every frame must draw every object with the state it was drawn
++    // with before and make the same texture requests.
++    std::mt19937 rng(20261101u);
++    auto chance = [&](int percent) { return static_cast<int>(rng() % 100u) < percent; };
++    int shapes[4] = {};
++    for (int trial = 0; trial < 400; trial++)
++    {
++        std::vector<PlanEntry> q;
++        const int groups = 1 + static_cast<int>(rng() % 4u);
++        for (int g = 0; g < groups; g++)
++        {
++            const int count = 1 + static_cast<int>(rng() % (trial % 7 == 0 ? 700u : 60u));
++            float d = 50.0f + static_cast<float>(rng() % 3000u);
++            const float fogStart = static_cast<float>(rng() % 2000u);
++            for (int k = 0; k < count; k++)
++            {
++                d = std::max(1.0f, d - static_cast<float>(rng() % (chance(10) ? 200u : 8u)));
++                DrawState st;
++                st.fogOff = (d < fogStart) != chance(5);
++                if (chance(3))
++                    st.color = 0xff7f7f7fu;
++                if (chance(2))
++                    st.kind = 2;
++                if (chance(1))
++                    st.userClip = true;
++                PlanEntry e = Queued(chance(5) ? d * d : d * d * 0.97f, st, &shapes[g]);
++                e.run.drawLOD = chance(4) ? 2 : 1;
++                e.hidden = chance(8);
++                e.run.ownVertices = chance(3);
++                e.run.localLit = chance(3);
++                e.run.isStatic = !chance(2);
++                e.run.alphaFog = g == 3;
++                e.candidate = !chance(3);
++                if (!e.candidate)
++                    e.run.passNum = 2;
++                e.headGate = !chance(3);
++                q.push_back(e);
++            }
++        }
++        // The shape sort keeps one shape and level together, far to near.
++        std::stable_sort(q.begin(), q.end(),
++                         [](const PlanEntry& a, const PlanEntry& b)
++                         {
++                             if (a.run.shape != b.run.shape)
++                                 return reinterpret_cast<std::uintptr_t>(a.run.shape) >
++                                        reinterpret_cast<std::uintptr_t>(b.run.shape);
++                             if (a.run.drawLOD != b.run.drawLOD)
++                                 return a.run.drawLOD > b.run.drawLOD;
++                             return a.run.distance2 > b.run.distance2;
++                         });
++        INFO("trial " << trial << " size " << q.size());
++        CheckSameAsBandRuns(q);
++    }
++}
++
++TEST_CASE("InstancedRun W2-2: fewer draws, never over one instance array", "[scene][instancing]")
++{
++    std::vector<PlanEntry> q;
++    for (int k = 0; k < 1000; k++)
++    {
++        const float d = 2000.0f - 1.9f * static_cast<float>(k);
++        q.push_back(Queued(d * d));
++    }
++    const std::vector<OldDraw> old = OldLoop(q);
++    int oldDraws = 0;
++    for (size_t k = 0; k < q.size(); k++)
++    {
++        if (old[k].drawn && old[k].ownDraw)
++            oldDraws++;
++    }
++    const WideFrame wide = WidePlan(q);
++    CHECK(wide.draws < oldDraws);
++    for (const auto& r : wide.runs)
++        CHECK(r.second - r.first <= kMaxInstances);
++    CheckSameAsBandRuns(q);
++}

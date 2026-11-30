@@ -163,3 +163,45 @@ Also checked and found to hold nothing to archive: the worktrees under `D:/Arma_
 ## Addendum: lanes/look-surface/external-E-look-surface/
 
 Text from `E:/look-lanes/look-surface`, the look-surface lane's external work folder (notes, round patches, tool and timing scripts, capture summaries), collected just before that folder was deleted. Build and dist output, images and logs were left out.
+
+
+## lanes/ additions of 2026-11-30 (perf squad, explore, surf and cryptid lanes)
+
+On 2026-11-30 the remaining scratch worktrees of the graphics-remaster perf squad (sq-*), the perf audit scratch, the trailer's video-work and the cryptid experiment were removed. Before that, Opus agents checked every lane against its branch: what was missing and worth keeping was pushed (graphics-remaster 356c259c, abf30eea; graphics-experimental eb5279e3, 503b9d4d), the rest was already on its branch or was scratch. These folders keep `lane.patch`, `base.txt` and `untracked/` (text only) for each one, in the same layout as above. Ignored folders were not archived here because the cryptid lane's `tmp/` held a copy of the Remaster shadow (game data); a full non-build copy of every removed folder sits on the owner's local offload drive. The per-item `patch.diff` files and job logs of the squad stay in graphics-remaster `tmp/perf-squad/items/`.
+
+| Lane | Source path | Base commit | Contents |
+|---|---|---|---|
+| cryptid | `D:/Arma_CWA_worktrees/cryptid` | `5696d7d28d` docs: drop the four retired per-agent build dirs from the bu | 6 files in lane.patch, 64 untracked |
+| perf-audit-scratch | `D:/Arma_CWA_worktrees/perf-audit-scratch` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 18 files in lane.patch, 1 untracked |
+| video-work | `D:/Arma_CWA_worktrees/video-work` | `27ed7814c4` docs: handoff carries the owner's three corrections of 2026- | 2 files in lane.patch, 12 untracked |
+| sq-batch2 | `D:/Arma_CWA_worktrees/sq-batch2` | `76debc360d` docs: wave 1 batch 1 and the determinism work, with the batc | 3 files in lane.patch, 6 untracked |
+| sq-det1 | `D:/Arma_CWA_worktrees/sq-det1` | `02b67fb1f0` docs: perf tooling batch 1, the corrected #216 picture, GL d | 3 files in lane.patch, 0 untracked |
+| sq-det2 | `D:/Arma_CWA_worktrees/sq-det2` | `02b67fb1f0` docs: perf tooling batch 1, the corrected #216 picture, GL d | 14 files in lane.patch, 0 untracked |
+| sq-ex1-fire | `D:/Arma_CWA_worktrees/sq-ex1-fire` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 16 files in lane.patch, 1 untracked |
+| sq-ex2-pop | `D:/Arma_CWA_worktrees/sq-ex2-pop` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 18 files in lane.patch, 1 untracked |
+| sq-ex4-rain | `D:/Arma_CWA_worktrees/sq-ex4-rain` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 9 files in lane.patch, 4 untracked |
+| sq-ex5-sea | `D:/Arma_CWA_worktrees/sq-ex5-sea` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 15 files in lane.patch, 2 untracked |
+| sq-ex6-canopy | `D:/Arma_CWA_worktrees/sq-ex6-canopy` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 23 files in lane.patch, 2 untracked |
+| sq-ex7-grass | `D:/Arma_CWA_worktrees/sq-ex7-grass` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 23 files in lane.patch, 2 untracked |
+| sq-ex8-clouds | `D:/Arma_CWA_worktrees/sq-ex8-clouds` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 11 files in lane.patch, 2 untracked |
+| sq-ex9-weak | `D:/Arma_CWA_worktrees/sq-ex9-weak` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 13 files in lane.patch, 1 untracked |
+| sq-exp-long | `D:/Arma_CWA_worktrees/sq-exp-long` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 27 files in lane.patch, 0 untracked |
+| sq-h-2 | `D:/Arma_CWA_worktrees/sq-h-2` | `ddac93675e` docs: wave 1 batch 2 (occlusion range, exact shader gates) a | 3 files in lane.patch, 3 untracked |
+| sq-p0-10 | `D:/Arma_CWA_worktrees/sq-p0-10` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 12 files in lane.patch, 19 untracked |
+| sq-p0-6 | `D:/Arma_CWA_worktrees/sq-p0-6` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 17 files in lane.patch, 9 untracked |
+| sq-p0-6t | `D:/Arma_CWA_worktrees/sq-p0-6t` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 10 files in lane.patch, 9 untracked |
+| sq-p0-verbs | `D:/Arma_CWA_worktrees/sq-p0-verbs` | `afdb4d60c9` Merge branch 'main' into graphics-remaster | 24 files in lane.patch, 0 untracked |
+| sq-shore | `D:/Arma_CWA_worktrees/sq-shore` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 2 files in lane.patch, 146 untracked |
+| sq-surf-b | `D:/Arma_CWA_worktrees/sq-surf-b` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 10 files in lane.patch, 5 untracked |
+| sq-surf-c | `D:/Arma_CWA_worktrees/sq-surf-c` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 2 files in lane.patch, 146 untracked |
+| sq-surf-d | `D:/Arma_CWA_worktrees/sq-surf-d` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 9 files in lane.patch, 2 untracked |
+| sq-surf-e | `D:/Arma_CWA_worktrees/sq-surf-e` | `1b007a91e8` graphics: sun glare as a Graphics option (off by default) | 7 files in lane.patch, 7 untracked |
+| sq-w1-2 | `D:/Arma_CWA_worktrees/sq-w1-2` | `7fcec91cb0` remaster: capture hold, forward-looking soldiers and fixed s | 10 files in lane.patch, 0 untracked |
+| sq-w1-4 | `D:/Arma_CWA_worktrees/sq-w1-4` | `7fcec91cb0` remaster: capture hold, forward-looking soldiers and fixed s | 2 files in lane.patch, 2 untracked |
+| sq-w1-7 | `D:/Arma_CWA_worktrees/sq-w1-7` | `d26c3cee49` gate: smoke and rain motion clips for particle changes | 12 files in lane.patch, 2 untracked |
+| sq-w1-9 | `D:/Arma_CWA_worktrees/sq-w1-9` | `7fcec91cb0` remaster: capture hold, forward-looking soldiers and fixed s | 6 files in lane.patch, 2 untracked |
+| sq-w2-2 | `D:/Arma_CWA_worktrees/sq-w2-2` | `ddac93675e` docs: wave 1 batch 2 (occlusion range, exact shader gates) a | 7 files in lane.patch, 4 untracked |
+| sq-w3-11 | `D:/Arma_CWA_worktrees/sq-w3-11` | `d26c3cee49` gate: smoke and rain motion clips for particle changes | 12 files in lane.patch, 4 untracked |
+| sq-w3-1b | `D:/Arma_CWA_worktrees/sq-w3-1b` | `76debc360d` docs: wave 1 batch 1 and the determinism work, with the batc | 2 files in lane.patch, 2 untracked |
+| sq-w4-1 | `D:/Arma_CWA_worktrees/sq-w4-1` | `d26c3cee49` gate: smoke and rain motion clips for particle changes | 20 files in lane.patch, 7 untracked |
+| sq-xp-cputhreads | `D:/Arma_CWA_worktrees/sq-xp-cputhreads` | `243ef1e02e` gl33: batch decals and cloudlets through per-shape texture a | 11 files in lane.patch, 3 untracked |

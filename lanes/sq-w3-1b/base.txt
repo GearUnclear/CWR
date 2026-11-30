@@ -1,0 +1,6 @@
+76debc360d90cdb12d93490c14364005076db1d9
+docs: wave 1 batch 1 and the determinism work, with the batch timing
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-w3-1b
+archived: 2026-11-30
+files in lane.patch: 2; untracked copied: 2/2

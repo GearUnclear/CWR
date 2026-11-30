@@ -1,0 +1,838 @@
+diff --git a/arma_CWR/apps/cwr/Game/GameApplication.cpp b/arma_CWR/apps/cwr/Game/GameApplication.cpp
+index 706f7894..d343885e 100644
+--- a/arma_CWR/apps/cwr/Game/GameApplication.cpp
++++ b/arma_CWR/apps/cwr/Game/GameApplication.cpp
+@@ -107,6 +107,7 @@ __attribute__((used)) static void (*_forceLinkGameStateExtTest)() = &InitModuleG
+ #include <Poseidon/Core/resincl.hpp>
+ #include <Poseidon/Dev/Harness/HarnessServer.hpp>
+ #include <Poseidon/Dev/Harness/HarnessBuiltins.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Dev/Debug/DebugOverlay.hpp>
+ #include <Poseidon/Dev/Harness/HarnessPlayerTracker.hpp>
+ #include <Poseidon/Dev/Harness/HarnessMissionStateTracker.hpp>
+@@ -482,6 +483,31 @@ static TimedTrigger ParseTriggerTime(const std::string& spec, size_t colonPos)
+     return {std::stoi(timeStr), -1, false};
+ }
+ 
++// The capture hold (deterministic captures, Graphics/Remaster/
++// TemporalDeterminism.hpp): true when this main-loop pass must not run a frame
++// of its own, so only the tri verbs' frames advance the world between a pin and
++// its shot. It still pumps window events and tri commands. A hold that sees no
++// tri command for kCaptureHoldIdleLimitMs is released with a warning, so a test
++// that never shoots cannot hang the game. Play never arms one.
++static bool CaptureHoldSkipsFrame(DWORD& lastCommandTick)
++{
++    namespace rm = Poseidon::remaster;
++    const DWORD now = Poseidon::Foundation::GlobalTickCount();
++    if (!rm::CaptureHoldActive())
++    {
++        lastCommandTick = now;
++        return false;
++    }
++    if (now - lastCommandTick > static_cast<DWORD>(rm::kCaptureHoldIdleLimitMs))
++    {
++        rm::ReleaseCaptureHold();
++        LOG_WARN(Core, "capture hold released: no tri command for {} ms", rm::kCaptureHoldIdleLimitMs);
++        return false;
++    }
++    SDL_Delay(1);
++    return true;
++}
++
+ // Returns true once per trigger, when either frame or elapsed time matches.
+ static bool TriggerReady(TimedTrigger& t, int frame, uint32_t elapsedMs)
+ {
+@@ -1050,11 +1076,13 @@ void GameApplication::RunMainLoop()
+     std::unique_ptr<HarnessServer> harnessServer = CreateGameHarness();
+     HarnessPlayerTracker harnessPlayerTracker;
+     HarnessMissionStateTracker harnessMissionStateTracker;
++    DWORD holdCommandTick = Poseidon::Foundation::GlobalTickCount();
+ 
+     while (!m_closeRequest)
+     {
+         GDebugger.ProcessAlive(); // keep watchdog thread happy
+-        Poseidon::AppIdle();      // simulate + render one frame
++        if (!CaptureHoldSkipsFrame(holdCommandTick))
++            Poseidon::AppIdle(); // simulate + render one frame
+ 
+         PollStrictAbort(); // --strict: stop on any ERROR logged this frame
+ 
+@@ -1199,7 +1227,10 @@ void GameApplication::RunMainLoop()
+ 
+             HarnessCommand cmd;
+             if (harnessServer->PopCommand(cmd))
++            {
+                 harnessServer->ProcessCommand(cmd);
++                holdCommandTick = Poseidon::Foundation::GlobalTickCount();
++            }
+         }
+ 
+         mainFrameCounter++;
+@@ -1245,6 +1276,7 @@ void GameApplication::RunMainLoop()
+     std::unique_ptr<HarnessServer> harnessServer = CreateGameHarness();
+     HarnessPlayerTracker harnessPlayerTracker;
+     HarnessMissionStateTracker harnessMissionStateTracker;
++    DWORD holdCommandTick = Poseidon::Foundation::GlobalTickCount();
+ 
+     while (!m_closeRequest)
+     {
+@@ -1290,7 +1322,8 @@ void GameApplication::RunMainLoop()
+         }
+ 
+         auto frameT0 = TerrainProfile::Now();
+-        Poseidon::AppIdle();
++        if (!CaptureHoldSkipsFrame(holdCommandTick))
++            Poseidon::AppIdle();
+         auto frameT1 = TerrainProfile::Now();
+ 
+         // Benchmark FPS tracking (only in arcade/gameplay mode)
+@@ -1396,7 +1429,10 @@ void GameApplication::RunMainLoop()
+ 
+             HarnessCommand cmd;
+             if (harnessServer->PopCommand(cmd))
++            {
+                 harnessServer->ProcessCommand(cmd);
++                holdCommandTick = Poseidon::Foundation::GlobalTickCount();
++            }
+         }
+ 
+         mainFrameCounter++;
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTest.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTest.cpp
+index ea0b13a1..08bf06f2 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTest.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTest.cpp
+@@ -39,6 +39,7 @@ using namespace Poseidon;
+ #include <Poseidon/Graphics/Rendering/Draw/FontMapping.hpp>
+ #include <Poseidon/Dev/Debug/DebugOverlay.hpp>
+ #include <Poseidon/Dev/Diag/FrameProfiler.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ namespace Poseidon
+ {
+ extern bool gPerfDumpShapesOnce;
+@@ -2215,12 +2216,16 @@ GameValue TriSimFrames(const GameState* /*state*/, GameValuePar arg)
+ /// triSetSimTime <seconds> — set Glob.time to an exact value (in seconds).
+ /// Makes time-dependent visuals (water waves, sky dome) deterministic
+ /// across runs. Use after setAccTime 0 to normalize simulation state.
++/// In deterministic mode (triDeterministic) it also arms the capture hold
++/// (Graphics/Remaster/TemporalDeterminism.hpp), so the main loop's own frames
++/// do not move the clock again before the next triScreenshot or triRecord.
+ /// Returns "OK:<ms>" with the millisecond value set.
+ GameValue TriSetSimTime(const GameState* /*state*/, GameValuePar arg)
+ {
+     float seconds = static_cast<float>(static_cast<GameScalarType>(arg));
+     int ms = static_cast<int>(seconds * 1000.0f);
+     Glob.time = Time(ms);
++    Poseidon::remaster::ArmCaptureHold(); // deterministic mode only
+     char buf[64];
+     snprintf(buf, sizeof(buf), "OK:%d", ms);
+     LOG_INFO(Core, "[tri] triSetSimTime: Glob.time set to {} ms ({:.3f} s)", ms, seconds);
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestDeterminism.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestDeterminism.cpp
+index 26ec6286..ffe70b7f 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestDeterminism.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestDeterminism.cpp
+@@ -9,7 +9,12 @@
+ //   triResetTemporal n            M2's scratch form (gen_golden.py calls it):
+ //                                 [0, 0], then triSeedRandom n
+ //   triSeedRandom n               seed GRandGen and the C rand() stream
+-//   triTemporalState              "det=..;reset=..;applied=..@..;mist=..;seed=.."
++//   triTemporalState              "det=..;reset=..;applied=..@..;mist=..;seed=..;hold=.."
++//
++// Deterministic mode also holds the main loop's own frames from a reset (or a
++// triSetSimTime) to the next triScreenshot or triRecord (the capture hold,
++// Graphics/Remaster/TemporalDeterminism.hpp), so the frames between them are
++// exactly the ones the test's verbs run.
+ //
+ // The capture recipe (plan 3.3): pin the view and the sim clock, settle,
+ // triSetFixedStep (1/60), triDeterministic true, triResetTemporal [x, z],
+@@ -45,7 +50,7 @@ void SeedRandomStreams(int seed)
+ GameValue TriDeterministic(const GameState* /*state*/, GameValuePar arg)
+ {
+     const bool on = static_cast<bool>(arg);
+-    rm::SetTemporalDeterministic(on);
++    rm::SetTemporalDeterministic(on); // off also releases a capture hold
+     LOG_INFO(Core, "[tri] triDeterministic {}", on ? 1 : 0);
+     return GameValue(on ? "OK:1" : "OK:0");
+ }
+@@ -65,6 +70,7 @@ GameValue TriResetTemporal(const GameState* /*state*/, GameValuePar arg)
+     {
+         const int seed = toInt(static_cast<float>(arg));
+         rm::RequestTemporalReset(true, 0.0f, 0.0f);
++        rm::ArmCaptureHold(); // deterministic mode only
+         SeedRandomStreams(seed);
+         char buf[96];
+         snprintf(buf, sizeof(buf), "OK:reset %u mist held 0.00 0.00 seed %d", rm::TemporalControl().resetSerial, seed);
+@@ -86,6 +92,7 @@ GameValue TriResetTemporal(const GameState* /*state*/, GameValuePar arg)
+         z = static_cast<float>(static_cast<GameScalarType>(a[1]));
+     }
+     rm::RequestTemporalReset(hold, x, z);
++    rm::ArmCaptureHold(); // deterministic mode only
+     char buf[96];
+     if (hold)
+         snprintf(buf, sizeof(buf), "OK:reset %u mist held %.2f %.2f", rm::TemporalControl().resetSerial, x, z);
+@@ -109,8 +116,9 @@ GameValue TriSeedRandom(const GameState* /*state*/, GameValuePar arg)
+ }
+ 
+ /// triTemporalState: "det=<0|1>;reset=<serial>;applied=<serial>@<frame>;
+-/// mist=held <x> <z>|free;seed=<n>|none" (applied: the last reset the
+-/// backend has applied and the engine frame it applied at).
++/// mist=held <x> <z>|free;seed=<n>|none;hold=<0|1>" (applied: the last reset
++/// the backend has applied and the engine frame it applied at; hold: the
++/// capture hold).
+ GameValue TriTemporalState(const GameState* /*state*/)
+ {
+     const rm::TemporalControlState& s = rm::TemporalControl();
+@@ -125,8 +133,8 @@ GameValue TriTemporalState(const GameState* /*state*/)
+     else
+         snprintf(seed, sizeof(seed), "none");
+     char buf[192];
+-    snprintf(buf, sizeof(buf), "det=%d;reset=%u;applied=%u@%u;mist=%s;seed=%s", s.deterministic ? 1 : 0, s.resetSerial,
+-             s.appliedSerial, s.appliedFrame, mist, seed);
++    snprintf(buf, sizeof(buf), "det=%d;reset=%u;applied=%u@%u;mist=%s;seed=%s;hold=%d", s.deterministic ? 1 : 0,
++             s.resetSerial, s.appliedSerial, s.appliedFrame, mist, seed, rm::CaptureHoldActive() ? 1 : 0);
+     return GameValue(buf);
+ }
+ 
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRecord.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRecord.cpp
+index aae5cbc3..3b8d59b7 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRecord.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRecord.cpp
+@@ -29,6 +29,7 @@ using namespace Poseidon;
+ #include <Poseidon/Foundation/Logging/Logging.hpp>
+ #include <Poseidon/Foundation/Modules/Modules.hpp>
+ #include <Poseidon/Graphics/Shared/FrameRecorder.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/World/TriCamPath.hpp>
+ 
+ #include <cstdio>
+@@ -49,9 +50,12 @@ namespace
+ /// relative path is taken under the tri output dir (TRI_OUTPUT_DIR), where
+ /// the screenshots go; its folder is created. [path, 0, mode] while a
+ /// recording runs asks it to write what it has. Returns "OK:armed <serial>
+-/// <path>", "OK:stopping" or "FAIL:<why>".
++/// <path>", "OK:stopping" or "FAIL:<why>". It ends a capture hold
++/// (Graphics/Remaster/TemporalDeterminism.hpp): a clip records the main loop's
++/// own frames.
+ GameValue TriRecord(const GameState* /*state*/, GameValuePar arg)
+ {
++    Poseidon::remaster::ReleaseCaptureHold();
+     if (arg.GetType() != GameArray)
+         return GameValue("FAIL:expected [path, nFrames, mode]");
+     const GameArrayType& a = arg;
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+index 14be8645..6a811a72 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestRender.cpp
+@@ -40,6 +40,7 @@ using namespace Poseidon;
+ #include <Poseidon/World/Terrain/TerrainLighting.hpp>
+ #include <Poseidon/Graphics/Remaster/FeatureGates.hpp>
+ #include <Poseidon/Graphics/Remaster/FeatureSwitches.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+ #include <Poseidon/AI/EntityAI.hpp>
+ namespace Poseidon
+@@ -274,6 +275,10 @@ GameValue TriCaptureAtPresent(const GameState* /*state*/, GameValuePar arg)
+ 
+ /// triScreenshot "label" — capture screenshot to output dir (PNG + BMP). Returns "OK".
+ /// Uses no-extension path so ScreenshotWriter produces both formats.
++/// Under the capture hold (deterministic mode, Graphics/Remaster/
++/// TemporalDeterminism.hpp) the main loop runs no frame of its own, so a
++/// capture at present renders its one frame here, the frame right after the
++/// test's last triSimFrames frame; the hold ends with the shot.
+ GameValue TriScreenshot(const GameState* state, GameValuePar arg)
+ {
+     GameStringType label = static_cast<GameStringType>(arg);
+@@ -298,7 +303,10 @@ GameValue TriScreenshot(const GameState* state, GameValuePar arg)
+         // captures cannot race for the single pending path.
+         if (!atPresent)
+             GEngine->FlushPendingScreenshot();
++        else if (Poseidon::remaster::CaptureHoldActive())
++            Poseidon::AppIdle(); // the capture frame (see above)
+     }
++    Poseidon::remaster::ReleaseCaptureHold();
+ 
+     return GameValue("OK");
+ }
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.cpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.cpp
+index b40df4b5..7ef046c6 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.cpp
+@@ -24,7 +24,10 @@ void RequestTemporalReset(bool holdMist, float mistX, float mistZ)
+ 
+ void SetTemporalDeterministic(bool on)
+ {
+-    TemporalControl().deterministic = on;
++    TemporalControlState& s = TemporalControl();
++    s.deterministic = on;
++    if (!on)
++        s.frameHold = false;
+ }
+ 
+ bool TemporalDeterministic()
+@@ -56,6 +59,24 @@ void NoteTemporalResetApplied(std::uint32_t serial, std::uint32_t frame)
+     s.appliedFrame = frame;
+ }
+ 
++void ArmCaptureHold()
++{
++    TemporalControlState& s = TemporalControl();
++    if (s.deterministic)
++        s.frameHold = true;
++}
++
++void ReleaseCaptureHold()
++{
++    TemporalControl().frameHold = false;
++}
++
++bool CaptureHoldActive()
++{
++    const TemporalControlState& s = TemporalControl();
++    return s.frameHold && s.deterministic;
++}
++
+ float DeterministicAdaptStep(float fixedStep)
+ {
+     return fixedStep > 0.0f ? fixedStep : kDeterministicDefaultStep;
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.hpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.hpp
+index e09d92e7..69b98a2c 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/TemporalDeterminism.hpp
+@@ -27,6 +27,18 @@
+ //   snap meters was stored at the same pre-exposure in every run; the
+ //   reflections' probe frames count from the last reset; the rain streak
+ //   overlay follows the simulation clock instead of a per-frame float sum.
++// - The capture hold (DET-2): the game's main loop runs one frame of its own
++//   between any two tri statements, and as many as pass while the runner sends
++//   the next one (1 to 8 measured, different every run), so the frames between a
++//   reset and its shot were not the 32 the test asked for: the fixed-step clock,
++//   the TAA jitter and history, the sea and the AI all moved by a varying number
++//   of frames. In deterministic mode triSetSimTime and triResetTemporal arm a
++//   hold; while it holds the main loop runs no frame of its own (it still pumps
++//   window events and tri commands), so only the verbs' own frames
++//   (triSimFrames, triSettleScene, the capture frame of triScreenshot) advance
++//   the world. triScreenshot (after its frame), triRecord and triDeterministic
++//   false release it, and the main loop does after kCaptureHoldIdleLimitMs
++//   without a tri command. Play never arms it.
+ 
+ namespace Poseidon::remaster
+ {
+@@ -50,8 +62,14 @@ struct TemporalControlState
+     // The last reset the backend applied and the engine frame it applied at.
+     std::uint32_t appliedSerial = 0;
+     std::uint32_t appliedFrame = 0;
++    // The capture hold (see above); only ever true in deterministic mode.
++    bool frameHold = false;
+ };
+ 
++// The main loop releases a hold nobody released after this long without a tri
++// command (a test that never shoots after its pin must not hang the game).
++constexpr int kCaptureHoldIdleLimitMs = 15000;
++
+ // Process-wide, main thread only.
+ TemporalControlState& TemporalControl();
+ // A reset at the next frame; holdMist keeps the mist drift at (mistX, mistZ)
+@@ -62,6 +80,11 @@ bool TemporalDeterministic();
+ bool TemporalMistHeld(float& x, float& z);
+ void NoteRandomSeed(int seed);
+ void NoteTemporalResetApplied(std::uint32_t serial, std::uint32_t frame);
++// The capture hold: Arm does nothing unless deterministic mode is on; Active is
++// true only while armed and deterministic.
++void ArmCaptureHold();
++void ReleaseCaptureHold();
++bool CaptureHoldActive();
+ 
+ // The backend's side of a reset request: true once for each new serial.
+ struct TemporalResetLatch
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp b/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
+index 86d70628..fe8d343a 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
+@@ -2,6 +2,7 @@
+ #include <Poseidon/Foundation/Strings/RString.hpp>
+ 
+ #include <Poseidon/World/Entities/Infantry/Head.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Core/Global.hpp>
+ #include <Random/randomGen.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+@@ -513,8 +514,19 @@ const float MimicPeriod = 5;
+ 
+ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance prec, bool dead)
+ {
++    // Capture determinism (triDeterministic): the face's random life (blinks, the
++    // random mimic, lip and brow and mouth twitches) draws from GRandGen over the whole
++    // session, so after triSeedRandom it still carries state drawn before the seed, and
++    // posed figures differed between boots at the face. Deterministic mode holds the face
++    // still and neutral instead; play (flag off) is unchanged.
++    const bool still = remaster::TemporalDeterministic();
+     const float winkSpeed = 8.0;
+-    if (Glob.time >= _nextWink)
++    if (still)
++    {
++        _winkPhase = 0;
++        _nextWink = Glob.time + 1.0f;
++    }
++    else if (Glob.time >= _nextWink)
+     {
+         _winkPhase += winkSpeed * deltaT;
+         if (_winkPhase >= 1)
+@@ -534,7 +546,7 @@ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance pre
+         if (_forceMimic.GetLength() > 0)
+         {
+         }
+-        else if (_mimicMode)
++        else if (_mimicMode && !still)
+         {
+             _nextMimicTime -= deltaT;
+             if (_nextMimicTime < 0)
+@@ -558,17 +570,26 @@ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance pre
+         }
+     }
+ 
+-    float diff = _wantedRandomLip - _actualRandomLip;
+-    saturate(diff, -_speedRandomLip * deltaT, _speedRandomLip * deltaT);
+-    _actualRandomLip += diff;
+-    if (Glob.time >= _nextChangeRandomLip)
++    if (still)
+     {
+-        NextRandomLip();
++        _wantedRandomLip = 0;
++        _actualRandomLip = 0;
++        _nextChangeRandomLip = Glob.time + 1.0f;
++    }
++    else
++    {
++        float diff = _wantedRandomLip - _actualRandomLip;
++        saturate(diff, -_speedRandomLip * deltaT, _speedRandomLip * deltaT);
++        _actualRandomLip += diff;
++        if (Glob.time >= _nextChangeRandomLip)
++        {
++            NextRandomLip();
++        }
+     }
+ 
+     if (prec <= SimulateVisibleNear)
+     {
+-        if (!dead)
++        if (!dead && !still)
+         {
+             _lBrowRandom.SimulateAndSetRandomTgt(deltaT, type._lBrowRandom);
+             _mBrowRandom.SimulateAndSetRandomTgt(deltaT, type._mBrowRandom);
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
+index f06d69a1..d136256b 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
+@@ -17,6 +17,7 @@
+ #include <Poseidon/Foundation/Types/Pointers.hpp>
+ #include <Poseidon/Foundation/Types/RemoveLinks.hpp>
+ #include <Random/randomGen.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ 
+ namespace Poseidon
+ {
+@@ -1456,7 +1457,16 @@ void Soldier::AIFire(float deltaT)
+         return;
+     }
+ 
+-    if (_lookTargetTimeLeft > 0)
++    // Capture determinism (triDeterministic): the look-around timers were drawn
++    // from GRandGen before the capture's seed, so a posed soldier turned his head
++    // differently in every run. Deterministic mode keeps him looking forward
++    // (AimHeadAI then aims the head straight); play (flag off) is unchanged.
++    if (remaster::TemporalDeterministic())
++    {
++        _lookTargetTimeLeft = 0;
++        _lookForwardTimeLeft = 1.0f;
++    }
++    else if (_lookTargetTimeLeft > 0)
+     {
+         _lookTargetTimeLeft -= deltaT;
+     }
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp b/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
+index e4d346f8..b4adde0c 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
+@@ -10,6 +10,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <memory>
++#include <optional>
+ #include <Poseidon/Foundation/Common/FltOpts.hpp>
+ #include <Poseidon/Foundation/Containers/Array.hpp>
+ #include <Poseidon/Foundation/Containers/Array2D.hpp>
+@@ -689,9 +693,59 @@ inline int AvoidSteepChange(int val, int x, bool& someChange)
+     return x + dif;
+ }
+ 
++// The seed of a world's ground randomization: FNV-1a over the terrain file's base name
++// (no folder, no extension, lower case), so it does not depend on where the file lives.
++static std::uint32_t WorldRandomizationSeed(const char* terrainFile)
++{
++    const char* base = terrainFile ? terrainFile : "";
++    for (const char* c = base; *c; ++c)
++    {
++        if (*c == '\\' || *c == '/' || *c == ':')
++        {
++            base = c + 1;
++        }
++    }
++    std::uint32_t h = 2166136261u;
++    for (const char* c = base; *c && *c != '.'; ++c)
++    {
++        unsigned char ch = static_cast<unsigned char>(*c);
++        if (ch >= 'A' && ch <= 'Z')
++        {
++            ch = static_cast<unsigned char>(ch - 'A' + 'a');
++        }
++        h = (h ^ ch) * 16777619u;
++    }
++    return h;
++}
++
++// POSEIDON_DETERMINISTIC_WORLD set (and not "0") at world load: capture sessions ask for the
++// same ground randomization every session. Unset in play.
++static bool DeterministicWorldRequested()
++{
++    const char* v = std::getenv("POSEIDON_DETERMINISTIC_WORLD");
++    return v && *v && !(v[0] == '0' && v[1] == 0);
++}
++
+ void Landscape::InitRandomization()
+ {
+     I_AM_ALIVE();
++    // The per-cell ground colour and texture offsets of a world without stored randomization
++    // (4WVR files: every LoBo island) come from GRandGen, which WorldInit seeds from the tick
++    // count, so the same island shows a different ground pattern in every session and no
++    // capture of it can repeat (sinai_desert_noon differed by about 800,000 pixels between two
++    // boots of one build). With POSEIDON_DETERMINISTIC_WORLD set, a generator seeded by the
++    // world's name draws them instead: the same kind of randomization, the same every
++    // session. Unset (play) keeps the GRandGen path. OPRW worlds load theirs from the file
++    // and never get here.
++    std::unique_ptr<RandomGenerator> worldRandom;
++    std::optional<ScopedRandomGenerator> useWorldRandom;
++    if (DeterministicWorldRequested())
++    {
++        const std::uint32_t worldSeed = WorldRandomizationSeed(_name);
++        worldRandom = std::make_unique<RandomGenerator>(static_cast<int>(worldSeed & 0x7fffffffu),
++                                                        static_cast<int>((worldSeed >> 8) & 0x7fffffu));
++        useWorldRandom.emplace(*worldRandom);
++    }
+     int i, x, z;
+     _colorizePalette[0] = PackedColor(0x80, 0x80, 0x80, 0x80);
+     for (i = 1; i < 256; i++)
+diff --git a/arma_CWR/engine/Poseidon/World/WorldInit.cpp b/arma_CWR/engine/Poseidon/World/WorldInit.cpp
+index 7d6428b7..705b6b6a 100644
+--- a/arma_CWR/engine/Poseidon/World/WorldInit.cpp
++++ b/arma_CWR/engine/Poseidon/World/WorldInit.cpp
+@@ -148,6 +148,8 @@ World::World(Engine* engine, bool editor)
+ #else
+     GRandGen.SetSeed(Poseidon::Foundation::GlobalTickCount() + (unsigned)time(nullptr));
+ #endif
++    if (RandomDeterministicWorld())
++        GRandGen.SetSeed(1); // capture sessions (POSEIDON_DETERMINISTIC_WORLD): the same stream every run
+     Glob.clock.SetTimeInYear(8 * OneHour + 130 * OneDay);
+     mainLight->Recalculate(this);
+     _timeToSkip = 0;
+diff --git a/arma_CWR/engine/Random/randomGen.cpp b/arma_CWR/engine/Random/randomGen.cpp
+index c4b4a39d..c14f2b09 100644
+--- a/arma_CWR/engine/Random/randomGen.cpp
++++ b/arma_CWR/engine/Random/randomGen.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include <Random/isaac.hpp>
+ 
++#include <cstdlib>
++
+ // `DWORD` for the `GlobalTickCount` extern below: on Linux it's
+ // typedef'd in `platform.hpp`'s Linux branch; on Windows it comes
+ // from `<windows.h>` via `win.h` (which also undefs GDI macros
+@@ -151,7 +153,23 @@ RandomTable::RandomTable(int seed)
+ // Seeded construction yields a reproducible generator, e.g. for landscape bumps.
+ RandomGenerator::RandomGenerator(int seed1, int seed2) : _seed(seed2), _seedTable(seed1), _valueTable(120) {}
+ 
+-RandomGenerator::RandomGenerator() : _seed(Poseidon::Foundation::GlobalTickCount() + 3256), _seedTable(Poseidon::Foundation::GlobalTickCount()), _valueTable(120) {}
++bool RandomDeterministicWorld()
++{
++    const char* v = std::getenv("POSEIDON_DETERMINISTIC_WORLD");
++    return v && *v && !(v[0] == '0' && v[1] == 0);
++}
++
++// The tick count seeds the default (GRandGen) generator, or fixed seeds when a
++// capture session asks for a deterministic world (RandomDeterministicWorld).
++static int DefaultRandomSeed()
++{
++    return RandomDeterministicWorld() ? 1 : static_cast<int>(Poseidon::Foundation::GlobalTickCount());
++}
++
++RandomGenerator::RandomGenerator()
++    : _seed(DefaultRandomSeed() + 3256), _seedTable(DefaultRandomSeed()), _valueTable(120)
++{
++}
+ 
+ float RandomGenerator::Gauss(float min, float mid, float max) const
+ {
+diff --git a/arma_CWR/engine/Random/randomGen.hpp b/arma_CWR/engine/Random/randomGen.hpp
+index 738f5f3c..087e1214 100644
+--- a/arma_CWR/engine/Random/randomGen.hpp
++++ b/arma_CWR/engine/Random/randomGen.hpp
+@@ -47,6 +47,12 @@ class RandomGenerator
+     __forceinline int GetSeed(int x, int z, int y) const { return _seedTable.Seed(x, z, y); }
+ };
+ 
++// POSEIDON_DETERMINISTIC_WORLD set (and not "0") in the environment: capture
++// sessions ask for the same world every run. GRandGen then starts from fixed
++// seeds instead of the tick count (its positional seed table is never reseeded
++// later, and RandomShape, ObjTrash and AI ids read it). Unset in play.
++bool RandomDeterministicWorld();
++
+ // Asset-only rendering can construct visual proxies (e.g. flag cloth) through
+ // normal model loading without drawing from the campaign's random stream.
+ inline RandomGenerator*& RandomGeneratorOverride()
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
+index aa1969f3..2a15448e 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
+@@ -2,9 +2,11 @@
+ #include <catch2/catch_test_macros.hpp>
+ 
+ #include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
++#include <Random/randomGen.hpp>
+ 
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <filesystem>
+ #include <fstream>
+ #include <limits>
+@@ -448,3 +450,228 @@ TEST_CASE("Temporal determinism audit: only the tri verbs set the controls",
+         CHECK(FindSq(rain, "float yOffset = -fastFmod(rainOffset, 1);") < guard);
+     }
+ }
++
++TEST_CASE("Temporal determinism: ground randomization and faces repeat across sessions",
++          "[remaster][TemporalDeterminism]")
++{
++    // A seeded generator repeats its stream, and a scoped override
++    // redirects GRandGen to it (Landscape::InitRandomization relies on both).
++    RandomGenerator a(12345, 678), b(12345, 678);
++    bool same = true;
++    for (int i = 0; i < 1000; ++i)
++        same = same && a.RandomValue() == b.RandomValue();
++    CHECK(same);
++    RandomGenerator ref(777, 4242), local(777, 4242);
++    {
++        ScopedRandomGenerator scope(local);
++        bool redirected = true;
++        for (int i = 0; i < 100; ++i)
++            redirected = redirected && GRandGen.RandomValue() == ref.RandomValue();
++        CHECK(redirected);
++    }
++    CHECK(RandomGeneratorOverride() == nullptr);
++
++    // A world without stored randomization (4WVR) draws its ground colours
++    // and texture offsets from a generator seeded by the world's name only
++    // when POSEIDON_DETERMINISTIC_WORLD asks for it (capture sessions). Unset,
++    // nothing is installed and every draw stays on GRandGen as before (play).
++    const std::string geo = ReadTextFile(EngineDir() / "Poseidon" / "World" / "Terrain" / "Geography.cpp");
++    REQUIRE_FALSE(geo.empty());
++    CHECK(FindSq(geo, "std::getenv(\"POSEIDON_DETERMINISTIC_WORLD\")") != std::string::npos);
++    const std::string init = FunctionBody(geo, "void Landscape::InitRandomization()");
++    REQUIRE_FALSE(init.empty());
++    const size_t gate = FindSq(init, "if (DeterministicWorldRequested()) {");
++    const size_t seed = FindSq(init, "const std::uint32_t worldSeed = WorldRandomizationSeed(_name);");
++    const size_t scope = FindSq(init, "useWorldRandom.emplace(*worldRandom);");
++    const size_t firstDraw = FindSq(init, "GRandGen.RandomValue()");
++    REQUIRE(gate != std::string::npos);
++    REQUIRE(seed != std::string::npos);
++    REQUIRE(scope != std::string::npos);
++    REQUIRE(firstDraw != std::string::npos);
++    CHECK(gate < seed);
++    CHECK(seed < scope);
++    CHECK(scope < firstDraw);
++    // The override exists only inside the gate: the one emplace, no other
++    // ScopedRandomGenerator in the function.
++    CHECK(CountOf(init, "ScopedRandomGenerator") == 1); // the std::optional declaration
++    CHECK(CountOf(init, ".emplace(") == 1);
++
++    // In deterministic mode a face draws nothing and stays neutral; with the
++    // flag off it keeps its blinks, mimics and twitches.
++    const std::string head = ReadTextFile(EngineDir() / "Poseidon" / "World" / "Entities" / "Infantry" / "Head.cpp");
++    REQUIRE_FALSE(head.empty());
++    const std::string sim = FunctionBody(head, "void Head::Simulate(");
++    REQUIRE_FALSE(sim.empty());
++    const size_t still = FindSq(sim, "const bool still = remaster::TemporalDeterministic();");
++    REQUIRE(still != std::string::npos);
++    CHECK(FindSq(sim, "if (still) { _winkPhase = 0;") > still);
++    CHECK(FindSq(sim, "else if (Glob.time >= _nextWink)") > still);
++    CHECK(FindSq(sim, "else if (_mimicMode && !still)") != std::string::npos);
++    CHECK(FindSq(sim, "if (!dead && !still)") != std::string::npos);
++    const size_t lipHold = FindSq(sim, "if (still) { _wantedRandomLip = 0; _actualRandomLip = 0;");
++    REQUIRE(lipHold != std::string::npos);
++    CHECK(FindSq(sim, "NextRandomLip();") > lipHold);
++}
++
++TEST_CASE("Temporal determinism: the capture hold", "[remaster][TemporalDeterminism]")
++{
++    // DET-2: armed only in deterministic mode, released by the verbs, by
++    // turning the flag off, never re-armed by turning it on again.
++    FreshControl fresh;
++    CHECK_FALSE(CaptureHoldActive());
++    ArmCaptureHold(); // play: the flag is off
++    CHECK_FALSE(CaptureHoldActive());
++    CHECK_FALSE(TemporalControl().frameHold);
++    SetTemporalDeterministic(true);
++    CHECK_FALSE(CaptureHoldActive());
++    ArmCaptureHold();
++    CHECK(CaptureHoldActive());
++    ReleaseCaptureHold();
++    CHECK_FALSE(CaptureHoldActive());
++    ArmCaptureHold();
++    SetTemporalDeterministic(false);
++    CHECK_FALSE(CaptureHoldActive());
++    CHECK_FALSE(TemporalControl().frameHold);
++    SetTemporalDeterministic(true);
++    CHECK_FALSE(CaptureHoldActive());
++    CHECK(kCaptureHoldIdleLimitMs >= 5000);
++}
++
++TEST_CASE("Temporal determinism audit: the capture hold, the posed soldier's look and the seeds",
++          "[remaster][TemporalDeterminism][StateCacheAudit]")
++{
++    const std::filesystem::path commands = EngineDir() / "Poseidon" / "Game" / "Commands";
++
++    // A reset (both forms) and a sim-time pin arm the hold.
++    const std::string verbs = ReadTextFile(commands / "GameStateExtTestDeterminism.cpp");
++    REQUIRE_FALSE(verbs.empty());
++    const std::string reset = FunctionBody(verbs, "GameValue TriResetTemporal(");
++    REQUIRE_FALSE(reset.empty());
++    CHECK(CountOf(reset, "rm::ArmCaptureHold();") == 2);
++    CHECK(FindSq(verbs, "det=%d;reset=%u;applied=%u@%u;mist=%s;seed=%s;hold=%d") != std::string::npos);
++
++    const std::string test = ReadTextFile(commands / "GameStateExtTest.cpp");
++    const std::string simTime =
++        FunctionBody(test, "GameValue TriSetSimTime(const GameState* /*state*/, GameValuePar arg)\n{");
++    REQUIRE_FALSE(simTime.empty());
++    const size_t pin = FindSq(simTime, "Glob.time = Time(ms);");
++    const size_t arm = FindSq(simTime, "Poseidon::remaster::ArmCaptureHold();");
++    REQUIRE(pin != std::string::npos);
++    REQUIRE(arm != std::string::npos);
++    CHECK(pin < arm);
++
++    // The shot renders its own frame under a hold and ends it; a clip ends it.
++    const std::string render = ReadTextFile(commands / "GameStateExtTestRender.cpp");
++    const std::string shot =
++        FunctionBody(render, "GameValue TriScreenshot(const GameState* state, GameValuePar arg)\n{");
++    REQUIRE_FALSE(shot.empty());
++    const size_t frame = FindSq(shot, "else if (Poseidon::remaster::CaptureHoldActive()) Poseidon::AppIdle();");
++    const size_t release = FindSq(shot, "Poseidon::remaster::ReleaseCaptureHold();");
++    REQUIRE(frame != std::string::npos);
++    REQUIRE(release != std::string::npos);
++    CHECK(FindSq(shot, "if (!atPresent) GEngine->FlushPendingScreenshot();") < frame);
++    CHECK(frame < release);
++    const std::string record = ReadTextFile(commands / "GameStateExtTestRecord.cpp");
++    const std::string rec =
++        FunctionBody(record, "GameValue TriRecord(const GameState* /*state*/, GameValuePar arg)\n{");
++    REQUIRE_FALSE(rec.empty());
++    const std::string recSq = Squash(rec);
++    const size_t recOpen = recSq.find('{');
++    REQUIRE(recOpen != std::string::npos);
++    CHECK(recSq.compare(recOpen + 1, 41, "Poseidon::remaster::ReleaseCaptureHold();") == 0);
++
++    // Both main loops skip their own frame only while a hold is active, and
++    // every tri command restarts the idle limit.
++    const std::string app = ReadTextFile(EngineDir().parent_path() / "apps" / "cwr" / "Game" / "GameApplication.cpp");
++    REQUIRE_FALSE(app.empty());
++    CHECK(CountOf(app, "if (!CaptureHoldSkipsFrame(holdCommandTick))") == 2);
++    CHECK(CountOf(Squash(app), Squash("harnessServer->ProcessCommand(cmd); holdCommandTick = "
++                                      "Poseidon::Foundation::GlobalTickCount();")) == 2);
++    const std::string skip = FunctionBody(app, "static bool CaptureHoldSkipsFrame(DWORD& lastCommandTick)");
++    REQUIRE_FALSE(skip.empty());
++    const size_t inactive = FindSq(skip, "if (!rm::CaptureHoldActive()) { lastCommandTick = now; return false; }");
++    const size_t idle = FindSq(skip, "rm::ReleaseCaptureHold();");
++    REQUIRE(inactive != std::string::npos);
++    REQUIRE(idle != std::string::npos);
++    CHECK(inactive < idle);
++
++    // Only those verbs arm it: play never does.
++    int arms = 0;
++    for (const auto& root :
++         {EngineDir() / "Poseidon", EngineDir() / "PoseidonGL33", EngineDir().parent_path() / "apps"})
++    {
++        for (const auto& entry : std::filesystem::recursive_directory_iterator(root))
++        {
++            const auto ext = entry.path().extension();
++            if (!entry.is_regular_file() || (ext != ".cpp" && ext != ".hpp"))
++                continue;
++            const std::string name = entry.path().filename().string();
++            if (name == "TemporalDeterminism.cpp" || name == "TemporalDeterminism.hpp")
++                continue;
++            const int n = CountOf(ReadTextFile(entry.path()), "ArmCaptureHold(");
++            if (n != 0 && name != "GameStateExtTestDeterminism.cpp" && name != "GameStateExtTest.cpp")
++            {
++                INFO(entry.path().string());
++                CHECK(n == 0);
++            }
++            arms += n;
++        }
++    }
++    CHECK(arms == 3);
++
++    // A posed soldier looks forward in deterministic mode; play keeps the
++    // look-around timers.
++    const std::string ai =
++        ReadTextFile(EngineDir() / "Poseidon" / "World" / "Entities" / "Infantry" / "SoldierOldAI.cpp");
++    const std::string fire = FunctionBody(ai, "void Soldier::AIFire(float deltaT)");
++    REQUIRE_FALSE(fire.empty());
++    const size_t look = FindSq(fire, "if (remaster::TemporalDeterministic()) { _lookTargetTimeLeft = 0; "
++                                     "_lookForwardTimeLeft = 1.0f; } else if (_lookTargetTimeLeft > 0)");
++    REQUIRE(look != std::string::npos);
++    CHECK(FindSq(fire, "_lookTargetTimeLeft = 4 + GRandGen.RandomValue() * 8;") > look);
++
++    // GRandGen's seeds: the tick count in play, fixed seeds in a capture
++    // session that asks for a deterministic world.
++    const std::string gen = ReadTextFile(EngineDir() / "Random" / "randomGen.cpp");
++    REQUIRE_FALSE(gen.empty());
++    CHECK(FindSq(gen, "std::getenv(\"POSEIDON_DETERMINISTIC_WORLD\")") != std::string::npos);
++    CHECK(FindSq(gen, "return RandomDeterministicWorld() ? 1 : static_cast<int>(Poseidon::Foundation::"
++                      "GlobalTickCount());") != std::string::npos);
++    CHECK(FindSq(gen, "RandomGenerator::RandomGenerator() : _seed(DefaultRandomSeed() + 3256), "
++                      "_seedTable(DefaultRandomSeed()), _valueTable(120) {}") != std::string::npos);
++    const std::string init = ReadTextFile(EngineDir() / "Poseidon" / "World" / "WorldInit.cpp");
++    const size_t tickSeed = FindSq(init, "GRandGen.SetSeed(Poseidon::Foundation::GlobalTickCount() + time.wSecond);");
++    const size_t fixedSeed = FindSq(init, "if (RandomDeterministicWorld()) GRandGen.SetSeed(1);");
++    REQUIRE(tickSeed != std::string::npos);
++    REQUIRE(fixedSeed != std::string::npos);
++    CHECK(tickSeed < fixedSeed);
++}
++
++namespace
++{
++void SetDetWorldEnv(const char* value)
++{
++#ifdef _WIN32
++    _putenv_s("POSEIDON_DETERMINISTIC_WORLD", value ? value : "");
++#else
++    if (value)
++        setenv("POSEIDON_DETERMINISTIC_WORLD", value, 1);
++    else
++        unsetenv("POSEIDON_DETERMINISTIC_WORLD");
++#endif
++}
++} // namespace
++
++TEST_CASE("Temporal determinism: the deterministic-world switch", "[remaster][TemporalDeterminism]")
++{
++    const char* before = std::getenv("POSEIDON_DETERMINISTIC_WORLD");
++    const std::string saved = before ? before : "";
++    const bool hadValue = before != nullptr;
++    SetDetWorldEnv(nullptr);
++    CHECK_FALSE(RandomDeterministicWorld());
++    SetDetWorldEnv("0");
++    CHECK_FALSE(RandomDeterministicWorld());
++    SetDetWorldEnv("1");
++    CHECK(RandomDeterministicWorld());
++    SetDetWorldEnv(hadValue ? saved.c_str() : nullptr);
++}

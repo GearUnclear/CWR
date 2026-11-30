@@ -1,0 +1,313 @@
+diff --git a/agent_guidelines/README.md b/agent_guidelines/README.md
+index 9e8cd932..b12ba78f 100644
+--- a/agent_guidelines/README.md
++++ b/agent_guidelines/README.md
+@@ -8,6 +8,7 @@ main guide.
+ | File | Topic |
+ | --- | --- |
+ | [flashing-main-menu.md](flashing-main-menu.md) | The main menu flickers during a `tri` mission run: the test mission never booted. How to find the reason and avoid it. |
++| [p3d-texturing-reminders.md](p3d-texturing-reminders.md) | A model that looks right in Blender shows hollow heads and missing eyes in game: it was exported inside out. Turn on backface culling, compare winding with a stock model and photograph it in game. |
+ | [scoped-game-cleanup.md](scoped-game-cleanup.md) | A `tri` run dies with exit -1 and an empty stderr: another session killed every `PoseidonGame`. Stop only your own games with `tools/stop-owned-games.ps1`. |
+ | [seated-man-deletion.md](seated-man-deletion.md) | `::DeleteVehicle` on a man in a vehicle seat leaves him in `World::_outVehicles` forever (invisible, saved). Move him out of the seat first. |
+ | [tri-splits-lines-on-semicolons.md](tri-splits-lines-on-semicolons.md) | A one-line set/measure/clear sequence in a `.test.sqf` is several harness commands, one per frame, because `tri` splits the line on every top-level `;`. Wrap it in a block. |
+diff --git a/arma_CWR/apps/tools/BlenderAddon/README.md b/arma_CWR/apps/tools/BlenderAddon/README.md
+index dcb6f373..547cd81e 100644
+--- a/arma_CWR/apps/tools/BlenderAddon/README.md
++++ b/arma_CWR/apps/tools/BlenderAddon/README.md
+@@ -59,6 +59,7 @@ copy dist\x64-win-rwdi\PoseidonFormats.dll apps\tools\BlenderAddon\io_import_p3d
+ | Proxies | On | Import as empty objects |
+ | Properties | On | Import as custom object properties |
+ | Texture Directory | (empty) | Extra folder to search for PAA/PAC textures |
++| Model Space | Off | Keep the model's own coordinates (ODOL: plus its bounding center) instead of re-centring each LOD; use this for a reference you model new units over |
+ 
+ ## What Gets Imported
+ 
+@@ -69,6 +70,53 @@ copy dist\x64-win-rwdi\PoseidonFormats.dll apps\tools\BlenderAddon\io_import_p3d
+ - **Custom Properties**: `ofp_lod_index`, `ofp_lod_resolution`, `ofp_format`, model properties
+ - **Collections**: Each LOD in its own sub-collection (when importing multiple LODs)
+ 
++## Export (MLOD)
++
++**File > Export > Poseidon MLOD P3D (.p3d)** writes the OFP-era MLOD format
++(`MLOD` header, `SP3X` LODs, version 1.01) that the engine loads at runtime. The
++headless entry point is `io_import_p3d.export_p3d.export_p3d(filepath, collection)`;
++the byte layout is in `mlod_writer.py`, which needs no Blender
++(tests: `tests/ci/test_p3d_mlod_writer.py`).
++
++- One collection per LOD. Resolution from the collection property
++  `p3d_resolution`, the importer's `cwr_lod_resolution`, or the collection name
++  (`0.15`, `1.0`, `Geometry`, `Memory`, `LandContact`, `HitPoints`,
++  `FireGeometry`, `ViewGeometry`, `ViewPilot`, ...). There is no shadow-volume LOD
++  in this engine.
++- Vertex groups become named selections; material `p3d_texture` (or the
++  importer's `cwr_texture`, or the image file name plus the Texture Prefix) is the
++  face texture, 31 characters at most.
++- `p3d_prop_<name>` custom properties on a LOD collection or object become
++  `#Property#` tags; `p3d_mass` (collection, object, or a float point attribute)
++  becomes `#Mass#` on the Geometry LOD.
++- Proxies: objects with `p3d_proxy` (or the importer's `cwr_proxy_path`), or
++  named `proxy:...`.
++- An imported model exports back to its source coordinates: the importer's
++  re-centring (`cwr_center_offset`) and an ODOL's bounding center
++  (`cwr_bounding_center`) are added back.
++
++## RTM animation
++
++**File > Import / Export > Poseidon RTM Animation (.rtm)** and the sidebar panel
++**Poseidon > RTM Animation** (Build Stock Man Rig, Bind Selected Meshes to Rig,
++Import RTM, Export RTM). Headless entry points live in `rtm_blender.py`:
++`build_rig(rest_json)`, `bind_mesh(rig, meshes)`, `import_rtm(rig, path)`,
++`export_rtm(path, rig, action=None, step=None)`.
++
++- `rtm_io.py` reads and writes RTM exactly as `Asset/Formats/RTM/RTMReader.hpp`
++  and `AnimationRT::Load` do (no bpy); `read_rtm(..., strict=True)` also
++  rejects what the engine would misplay (no phases, duplicate bones, unsorted
++  times, mirrored matrices).
++- `rtm_engine.py` reimplements the engine's playback (`Find`,
++  `PrepareMatrices`, `RemoveLoopFrame`, weight quantization, skinning, the
++  `reversed` load) for checks; `rtm_rig.py` holds the stock man hierarchy and
++  derives the joint pivots from stock RTMs (`derive_rest_joints_from_dir`,
++  written to a local JSON because it is Bohemia-derived data).
++- Matrices are absolute and act on the model's file space; Blender (x, y, z)
++  is game (x, z, y), so every matrix is conjugated by that swap, never copied.
++- Tests: `python -m unittest discover -s arma_CWR/tests/ci -p "test_rtm_*.py"`
++  (synthetic data; set `UD_RTM_STOCK_DIR` to also round-trip local stock RTMs).
++
+ ## Texture Resolution
+ 
+ The addon searches for PAA/PAC textures in this order:
+@@ -96,6 +144,12 @@ PoseidonFormats.dll    C++ engine (P3D/PAA/PBO readers)
+    p3d_lib.py          Python wrapper (P3DModel, PAAImage classes)
+        |
+    import_p3d.py       Blender import operator
++   export_p3d.py       Blender MLOD export operator
++   mlod_writer.py      MLOD (SP3X) writer and strict reader, no bpy
++   rtm_blender.py      RTM rig, import/export operators and panel
++   rtm_io.py           RTM reader/writer and strict checks, no bpy
++   rtm_engine.py       engine RTM playback math for checks, no bpy
++   rtm_rig.py          stock man hierarchy and pivot derivation, no bpy
+        |
+    __init__.py          Addon registration
+ ```
+diff --git a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/__init__.py b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/__init__.py
+index 49818192..0da0c948 100644
+--- a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/__init__.py
++++ b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/__init__.py
+@@ -1,17 +1,18 @@
+ bl_info = {
+-    "name": "Poseidon P3D Model Importer",
++    "name": "Poseidon P3D Model Importer and Exporter",
+     "author": "CWR Project",
+     "version": (1, 0, 0),
+     "blender": (3, 6, 0),
+-    "location": "File > Import > Poseidon P3D (.p3d)",
+-    "description": "Import Poseidon engine P3D models (MLOD & ODOL)",
++    "location": "File > Import/Export > Poseidon P3D / Poseidon RTM Animation; View3D > Sidebar > Poseidon",
++    "description": "Import Poseidon engine P3D models (MLOD & ODOL); export OFP-era MLOD (SP3X); RTM animation import/export",
+     "category": "Import-Export",
+ }
+ 
+ import bpy
+ from bpy.props import CollectionProperty, IntProperty, PointerProperty, StringProperty
+ 
+-from . import p3d_lib
++from . import p3d_lib, rtm_blender
++from .export_p3d import ExportP3D
+ from .import_p3d import ImportP3D
+ from .operators import (
+     POSEIDON_OT_activate_material,
+@@ -85,6 +86,10 @@ def menu_func_import(self, context):
+     self.layout.operator(ImportP3D.bl_idname, text="Poseidon P3D (.p3d)")
+ 
+ 
++def menu_func_export(self, context):
++    self.layout.operator(ExportP3D.bl_idname, text="Poseidon MLOD P3D (.p3d)")
++
++
+ _classes = (
+     POSEIDON_VfsP3DItem,
+     POSEIDON_VfsRTMItem,
+@@ -113,7 +118,8 @@ _classes = (
+     POSEIDON_PT_textures,
+     POSEIDON_PT_animations,
+     ImportP3D,
+-)
++    ExportP3D,
++) + rtm_blender.rtm_classes
+ 
+ 
+ def register():
+@@ -121,9 +127,15 @@ def register():
+         bpy.utils.register_class(cls)
+     bpy.types.Scene.poseidon = PointerProperty(type=PoseidonSceneProperties)
+     bpy.types.TOPBAR_MT_file_import.append(menu_func_import)
++    bpy.types.TOPBAR_MT_file_export.append(menu_func_export)
++    bpy.types.TOPBAR_MT_file_import.append(rtm_blender.menu_func_import)
++    bpy.types.TOPBAR_MT_file_export.append(rtm_blender.menu_func_export)
+ 
+ 
+ def unregister():
++    bpy.types.TOPBAR_MT_file_export.remove(rtm_blender.menu_func_export)
++    bpy.types.TOPBAR_MT_file_import.remove(rtm_blender.menu_func_import)
++    bpy.types.TOPBAR_MT_file_export.remove(menu_func_export)
+     bpy.types.TOPBAR_MT_file_import.remove(menu_func_import)
+     for cls in reversed(_classes):
+         bpy.utils.unregister_class(cls)
+diff --git a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/blender_manifest.toml b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/blender_manifest.toml
+index 8dd92f64..22dc3d32 100644
+--- a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/blender_manifest.toml
++++ b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/blender_manifest.toml
+@@ -1,8 +1,8 @@
+ schema_version = "1.0.0"
+ id = "io_import_p3d"
+ version = "1.0.0"
+-name = "Poseidon P3D Model Importer"
+-tagline = "Import Poseidon engine P3D models"
++name = "Poseidon P3D Model Importer and Exporter"
++tagline = "Import Poseidon P3D models, export OFP-era MLOD"
+ maintainer = "CWR Project"
+ type = "add-on"
+ blender_version_min = "4.2.0"
+diff --git a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/import_p3d.py b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/import_p3d.py
+index 4ad058ff..6e514bf2 100644
+--- a/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/import_p3d.py
++++ b/arma_CWR/apps/tools/BlenderAddon/io_import_p3d/import_p3d.py
+@@ -188,8 +188,10 @@ def import_lod(context, model, lod_idx, collection, options):
+     uvs_raw = model.get_uvs(lod_idx) if nf > 0 else []
+     normals_raw = model.get_normals(lod_idx) if nf > 0 else []
+ 
+-    # RTM bone matrices expect vertices centered at the non-proxy mesh
+-    # bounding box midpoint, matching the engine's CalculateBoundingSphere path.
++    # By default each LOD is re-centred on its non-proxy bounding box midpoint
++    # (stored as cwr_center_offset so the exporter can undo it). Skinning the stock
++    # civilian with a stock RTM tears joints least in model space instead (ODOL
++    # vertex + bounding center), see the keep_model_space option below.
+     face_flags_raw = model.get_face_flags(lod_idx) if nf > 0 else None
+     center_offset_cwr = (0.0, 0.0, 0.0)
+     if face_flags_raw and verts_raw:
+@@ -198,6 +200,12 @@ def import_lod(context, model, lod_idx, collection, options):
+         for fi, face in enumerate(faces_raw):
+             if fi < len(face_flags_raw) and not (face_flags_raw[fi] & FF_PROXY_MASK):
+                 nonproxy_verts.update(face)
++        # MLOD face flags carry no proxy bits (the engine sets them after load),
++        # so also leave out the points of proxy:* selections. This keeps ODOL and
++        # MLOD imports of the same model in the same Blender space.
++        for si in range(model.selection_count(lod_idx)):
++            if model.selection_name(lod_idx, si).startswith("proxy:"):
++                nonproxy_verts.difference_update(model.get_selection_vertices(lod_idx, si)[0])
+         if nonproxy_verts:
+             valid = [i for i in nonproxy_verts if 0 <= i < len(verts_raw)]
+             if valid:
+@@ -210,12 +218,27 @@ def import_lod(context, model, lod_idx, collection, options):
+                     (min(zs) + max(zs)) / 2.0,
+                 )
+ 
++    model_space_shift = None
++    if options.get("keep_model_space"):
++        # Model space: what the engine uses for a unit with autocenter = 0, and the
++        # space the stock RTMs expect. ODOL vertices are stored re-centred on the
++        # bounding center, so add it back; MLOD coordinates are used as they are.
++        center_offset_cwr = (0.0, 0.0, 0.0)
++        bc = model.bounding_center()
++        if any(abs(c) > 1e-9 for c in bc):
++            model_space_shift = bc
++            verts_raw = [(x + bc[0], y + bc[1], z + bc[2]) for x, y, z in verts_raw]
+     if center_offset_cwr != (0.0, 0.0, 0.0):
+         verts_raw = [
+             (x - center_offset_cwr[0], y - center_offset_cwr[1], z - center_offset_cwr[2]) for x, y, z in verts_raw
+         ]
+     verts = [_convert_coord(*v) for v in verts_raw]
+     faces, face_map = _clean_faces(faces_raw)
++    # _convert_coord swaps two axes, a mirror, so the corner order has to be
++    # reversed as well or every face lands inside out in Blender (the stock
++    # civilian imported 248 of 261 head faces pointing inward). UVs and normals
++    # are per vertex, so they follow the vertices unchanged.
++    faces = [tuple(reversed(f)) for f in faces]
+     mesh = bpy.data.meshes.new(lod_name)
+     mesh.from_pydata(verts, [], faces)
+     mesh.update()
+@@ -308,6 +331,7 @@ def import_lod(context, model, lod_idx, collection, options):
+ 
+     # Named selections → vertex groups (also collect proxy selection geometry)
+     proxy_sel_data = []  # (sel_name, vertex_indices) for proxy:* selections
++    vert_sels = {}  # vertex index -> [(selection name, weight)] for non-proxy selections
+     if options.get("import_selections", True):
+         sel_count = model.selection_count(lod_idx)
+         for si in range(sel_count):
+@@ -322,6 +346,8 @@ def import_lod(context, model, lod_idx, collection, options):
+                         vg.add([idx], wgt, "REPLACE")
+                 # Store centroid before proxy stripping removes vertices
+                 if not sel_name.startswith("proxy:"):
++                    for idx, wgt in zip(indices, weights):
++                        vert_sels.setdefault(idx, []).append((sel_name, wgt))
+                     valid = [i for i in indices if 0 <= i < nv]
+                     if valid:
+                         cx = sum(verts[i][0] for i in valid) / len(valid)
+@@ -363,6 +389,13 @@ def import_lod(context, model, lod_idx, collection, options):
+                             prx_uv.data[li].uv = (u, v)
+                     prx_mesh.update()
+                     prx_obj = bpy.data.objects.new(prx_name, prx_mesh)
++                    # Keep the proxy's own selection name and the bone selections its
++                    # points belong to, so an export puts it back unchanged.
++                    prx_obj["cwr_proxy_selection"] = proxy_sel_data[pi][0]
++                    for li, vi in enumerate(v_indices):
++                        for sname, wgt in vert_sels.get(vi, ()):
++                            vg = prx_obj.vertex_groups.get(sname) or prx_obj.vertex_groups.new(name=sname)
++                            vg.add([li], wgt, "REPLACE")
+                 else:
+                     # Fallback: empty object if no matching selection
+                     prx_obj = bpy.data.objects.new(prx_name, None)
+@@ -403,6 +436,11 @@ def import_lod(context, model, lod_idx, collection, options):
+     obj["cwr_lod_index"] = lod_idx
+     obj["cwr_lod_resolution"] = res
+     obj["cwr_format"] = model.format
++    # ODOL stores vertices re-centred on the bounding center; the source (MLOD)
++    # coordinates are vertex + bounding center. The exporter adds it back.
++    bc = model.bounding_center()
++    if model_space_shift is None and any(abs(c) > 1e-9 for c in bc):
++        obj["cwr_bounding_center"] = bc
+ 
+     return obj
+ 
+@@ -586,6 +624,13 @@ class ImportP3D(bpy.types.Operator, ImportHelper):
+     import_selections: BoolProperty(name="Named Selections", default=True, description="Import as vertex groups")
+     import_proxies: BoolProperty(name="Proxies", default=True, description="Import as empty objects")
+     import_properties: BoolProperty(name="Properties", default=True, description="Import as custom properties")
++    keep_model_space: BoolProperty(
++        name="Model Space",
++        description="Keep the model's own coordinates (ODOL: plus its bounding center) instead of re-centring each "
++        "LOD. All LODs line up, and this is the space stock RTMs and a Man unit (autocenter = 0) use, so model "
++        "new units over a reference imported this way",
++        default=False,
++    )
+     game_data_dir: StringProperty(
+         name="Game Data Directory",
+         description="CWR game data root (overrides scene setting for this import)",
+@@ -605,6 +650,7 @@ class ImportP3D(bpy.types.Operator, ImportHelper):
+             "import_selections": self.import_selections,
+             "import_proxies": self.import_proxies,
+             "import_properties": self.import_properties,
++            "keep_model_space": self.keep_model_space,
+             "game_data_dir": game_dir,
+         }
+         return do_import(context, self.filepath, options)
+@@ -622,5 +668,6 @@ class ImportP3D(bpy.types.Operator, ImportHelper):
+         col.prop(self, "import_selections")
+         col.prop(self, "import_proxies")
+         col.prop(self, "import_properties")
++        layout.prop(self, "keep_model_space")
+         layout.separator()
+         layout.prop(self, "game_data_dir")
+diff --git a/arma_CWR/apps/tools/BlenderAddon/package.ps1 b/arma_CWR/apps/tools/BlenderAddon/package.ps1
+index e28243fe..73087ca8 100644
+--- a/arma_CWR/apps/tools/BlenderAddon/package.ps1
++++ b/arma_CWR/apps/tools/BlenderAddon/package.ps1
+@@ -68,7 +68,7 @@ $staging = Join-Path $tempRoot "blender_addon_$(Get-Random)"
+ $addonDir = Join-Path $staging "io_import_p3d"
+ New-Item -ItemType Directory -Path $addonDir -Force | Out-Null
+ 
+-$pyFiles = @("__init__.py", "p3d_lib.py", "import_p3d.py", "helpers.py", "operators.py", "panels.py", "blender_manifest.toml")
++$pyFiles = @("__init__.py", "p3d_lib.py", "import_p3d.py", "helpers.py", "operators.py", "panels.py", "export_p3d.py", "mlod_writer.py", "rtm_io.py", "rtm_engine.py", "rtm_rig.py", "rtm_blender.py", "blender_manifest.toml")
+ foreach ($f in $pyFiles) {
+     Copy-Item "apps\tools\BlenderAddon\io_import_p3d\$f" $addonDir
+     Write-Host "  + $f"

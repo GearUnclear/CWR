@@ -1,0 +1,1073 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/LookOptions.hpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/LookOptions.hpp
+index d3da3c5e..0e346d33 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/LookOptions.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/LookOptions.hpp
+@@ -4,7 +4,7 @@
+ #include <cstring>
+ 
+ // The look options of the Graphics page (GraphicsConfig shoreWater,
+-// lampShadows, shadowDetail and sunGlare, persisted in graphics.cfg; GraphicsApply hands
++// lampShadows, shadowDetail, sunGlare and groundCover, persisted in graphics.cfg; GraphicsApply hands
+ // them to Engine::SetLookOptions) and the environment's overrides over them.
+ // Pure: no engine state, no GL.
+ //
+@@ -25,9 +25,10 @@
+ //                             single shadow knobs on top of the tier)
+ //   POSEIDON_XP_SUNGLARE      the low sun's glare: 0 off, a number above 0
+ //                             its strength (at most 8), other text 1
++//   POSEIDON_XP_GRASS         the near ground cover: 0 off, anything else on
+ //
+ // So POSEIDON_XP_WATER=0 POSEIDON_XP_NIGHTLIGHT=0 POSEIDON_XP_SHADOW_TIER=2
+-// POSEIDON_XP_SUNGLARE=0 draws the frame of the build before these options,
++// POSEIDON_XP_SUNGLARE=0 POSEIDON_XP_GRASS=0 draws the frame of the build before these options,
+ // whatever graphics.cfg says.
+ 
+ namespace Poseidon::remaster
+@@ -49,6 +50,10 @@ struct LookOptions
+     // Off by default: the glare is temporal (it follows what covers the sun)
+     // and has only been judged in stills.
+     bool sunGlare = false;
++    // Off by default: short grass blades on the grassy ground near the camera.
++    // Drawn only: nothing in the simulation, AI sight, saves or the network
++    // reads it.
++    bool groundCover = false;
+ };
+ 
+ // The environment's look switches as read once (null = unset or empty).
+@@ -60,6 +65,7 @@ struct LookEnv
+     const char* lampShadows = nullptr;
+     const char* lightBounce = nullptr;
+     const char* sunGlare = nullptr;
++    const char* groundCover = nullptr;
+ };
+ 
+ inline const char* LookEnvValue(const char* name)
+@@ -77,6 +83,7 @@ inline LookEnv ReadLookEnv()
+     e.lampShadows = LookEnvValue("POSEIDON_XP_LAMPSHADOWS");
+     e.lightBounce = LookEnvValue("POSEIDON_XP_LIGHTBOUNCE");
+     e.sunGlare = LookEnvValue("POSEIDON_XP_SUNGLARE");
++    e.groundCover = LookEnvValue("POSEIDON_XP_GRASS");
+     return e;
+ }
+ 
+@@ -142,4 +149,11 @@ inline float SunGlareGain(bool option, const LookEnv& env)
+     return LookGain(env.sunGlare, option);
+ }
+ 
++// The near ground cover (Landscape::DrawRect, the remastered grass program):
++// the Ground Cover option, or POSEIDON_XP_GRASS when it is set.
++inline bool GroundCoverOn(bool option, const LookEnv& env)
++{
++    return LookSwitch(env.groundCover, option);
++}
++
+ } // namespace Poseidon::remaster
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.cpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.cpp
+index e03001ea..d5dbf52b 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.cpp
+@@ -205,6 +205,39 @@ void DownsampleTerrainGrid(const float* src, int size, float cellSize, int maxSi
+     Downsample(src, size, cellSize, std::max(2, maxSize), dst, dstSize, dstCell);
+ }
+ 
++void MarkBuiltGround(TerrainHorizonMap& map, const float* spots, int count)
++{
++    if (!map.Valid())
++        return;
++    const int n = map.size;
++    const float cell = map.cellSize;
++    map.groundBuilt.assign(static_cast<size_t>(n) * n, 0.0f);
++    if (!spots)
++        return;
++    for (int i = 0; i < count; ++i)
++    {
++        const float sx = spots[i * 3 + 0];
++        const float sz = spots[i * 3 + 1];
++        const float reach = std::max(spots[i * 3 + 2], 0.0f) + kBuiltClear + kBuiltFade;
++        const int x0 = std::max(static_cast<int>(std::floor((sx - reach) / cell)), 0);
++        const int x1 = std::min(static_cast<int>(std::ceil((sx + reach) / cell)), n - 1);
++        const int z0 = std::max(static_cast<int>(std::floor((sz - reach) / cell)), 0);
++        const int z1 = std::min(static_cast<int>(std::ceil((sz + reach) / cell)), n - 1);
++        for (int z = z0; z <= z1; ++z)
++        {
++            for (int x = x0; x <= x1; ++x)
++            {
++                const float dx = static_cast<float>(x) * cell - sx;
++                const float dz = static_cast<float>(z) * cell - sz;
++                const float built = std::min((reach - std::sqrt(dx * dx + dz * dz)) / kBuiltFade, 1.0f);
++                float& o = map.groundBuilt[static_cast<size_t>(z) * n + x];
++                if (built > o)
++                    o = built;
++            }
++        }
++    }
++}
++
+ bool BuildTerrainHorizonMap(const float* heights, int size, float cellSize, const TerrainHorizonOptions& options,
+                             TerrainHorizonMap& out, const float* groundRgb)
+ {
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
+index fb85923f..7e3280e3 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/TerrainHorizon.hpp
+@@ -61,6 +61,11 @@ struct TerrainHorizonMap
+     // puddles).
+     // Empty when no ground colours were given.
+     std::vector<float> groundColor;
++    // How built-up the ground is (size * size, 0 open land .. 1 among
++    // buildings; MarkBuiltGround). The ground cover (the Graphics page's
++    // Ground Cover option) grows no blades there: a town square's ground can
++    // have the same colour class as a meadow. Drawn only; empty = all open.
++    std::vector<float> groundBuilt;
+ 
+     bool Valid() const { return size > 1 && cellSize > 0.0f; }
+     // Decoded horizon angle (degrees) of direction `dir` at texel (x, z).
+@@ -100,6 +105,15 @@ float DecodeHorizonDeg(std::uint16_t value);
+ bool BuildTerrainHorizonMap(const float* heights, int size, float cellSize, const TerrainHorizonOptions& options,
+                             TerrainHorizonMap& out, const float* groundRgb = nullptr);
+ 
++// Built-up ground: every texel within kBuiltClear metres of a building's
++// footprint circle is fully built (1), fading to open land (0) over the next
++// kBuiltFade metres. `spots` holds `count` buildings as (x, z, radius) triples
++// in world metres (x east, z north). Fills map.groundBuilt (all 0 for no
++// buildings); leaves an invalid map alone.
++constexpr float kBuiltClear = 25.0f;
++constexpr float kBuiltFade = 20.0f;
++void MarkBuiltGround(TerrainHorizonMap& map, const float* spots, int count);
++
+ // The luminance-neutral bounce tint (r, b) for a display-space ground colour:
+ // the colour's linear chroma at unit luminance, softened toward white by
+ // `strength` (0 = white, 1 = the full chroma) and kept within [0.5, 1.6] per
+diff --git a/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.cpp b/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.cpp
+index c44ac2c4..cdb5038f 100644
+--- a/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.cpp
++++ b/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.cpp
+@@ -70,6 +70,9 @@ const GraphicsRowText kRows[] = {
+     {"STR_DISP_MAIN_OPT_GRAPHICS_SUN_GLARE", "STR_DISP_MAIN_OPT_GRAPHICS_SUN_GLARE_DESC", "Sun Glare",
+      "A soft glare round a low sun, as a camera sees it. It fades when trees, hills or clouds cover the sun. "
+      "Remastered lighting only."},
++    {"STR_DISP_MAIN_OPT_GRAPHICS_GROUND_COVER", "STR_DISP_MAIN_OPT_GRAPHICS_GROUND_COVER_DESC", "Ground Cover",
++     "Short grass blades on grassy ground close to you. Visual only: it hides nobody and the AI does not see it. "
++     "Costs some GPU time in woods and meadows. Remastered lighting only."},
+ };
+ constexpr int kFpsCapValues[] = {0, 30, 60, 90, 120, 144, 240};
+ constexpr int kMsaaValues[] = {0, 2, 4, 8};
+@@ -250,6 +253,8 @@ OptionsScrollList::RowDef GraphicsPage::GraphicsProvider::RowFor(int row) const
+             return {662, m_page->m_offOnCStrs.data(), 2};
+         case kRowSunGlare:
+             return {672, m_page->m_offOnCStrs.data(), 2};
++        case kRowGroundCover:
++            return {682, m_page->m_offOnCStrs.data(), 2};
+     }
+     return {-1, nullptr, 0};
+ }
+@@ -258,7 +263,8 @@ OptionsScrollList::Kind GraphicsPage::GraphicsProvider::RowKind(int row) const
+ {
+     if (row == kRowAdvanced)
+         return OptionsScrollList::KindHeader;
+-    if (row == kRowMultitexturing || row == kRowShoreWater || row == kRowLampShadows || row == kRowSunGlare)
++    if (row == kRowMultitexturing || row == kRowShoreWater || row == kRowLampShadows || row == kRowSunGlare ||
++        row == kRowGroundCover)
+         return OptionsScrollList::KindBoolean;
+     return OptionsScrollList::Provider::RowKind(row);
+ }
+@@ -313,6 +319,8 @@ int GraphicsPage::GraphicsProvider::RowValue(int row) const
+             return c.lampShadows ? 1 : 0;
+         case kRowSunGlare:
+             return c.sunGlare ? 1 : 0;
++        case kRowGroundCover:
++            return c.groundCover ? 1 : 0;
+         case kRowVsync:
+             return (int)c.vsync;
+         case kRowFpsCap:
+@@ -421,6 +429,9 @@ void GraphicsPage::GraphicsProvider::SetRowValue(int row, int v)
+         case kRowSunGlare:
+             c.sunGlare = v != 0;
+             break;
++        case kRowGroundCover:
++            c.groundCover = v != 0;
++            break;
+         case kRowVsync:
+             if (v >= 0 && v <= 2)
+                 c.vsync = static_cast<GraphicsConfig::VsyncMode>(v);
+diff --git a/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.hpp b/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.hpp
+index aa5e2d0e..db319c8f 100644
+--- a/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.hpp
++++ b/arma_CWR/engine/Poseidon/UI/Options/GraphicsPage.hpp
+@@ -77,7 +77,8 @@ private:
+ 			kRowShoreWater     = 15,
+ 			kRowLampShadows    = 16,
+ 			kRowSunGlare       = 17,
+-			kRowCount          = 18,
++			kRowGroundCover    = 18,
++			kRowCount          = 19,
+ 		};
+ 
+ 		void SetPage(class GraphicsPage* page) { m_page = page; }
+diff --git a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsApply.cpp b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsApply.cpp
+index d5e79a80..0b1c7adc 100644
+--- a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsApply.cpp
++++ b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsApply.cpp
+@@ -133,6 +133,7 @@ void ApplyGraphicsConfigToEngine(const GraphicsConfig& cfg)
+         look.lampShadows = cfg.lampShadows;
+         look.shadowTier = static_cast<int>(cfg.shadowDetail);
+         look.sunGlare = cfg.sunGlare;
++        look.groundCover = cfg.groundCover;
+         GEngine->SetLookOptions(look);
+     }
+     gUserFpsCap = cfg.fpsCap;
+diff --git a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
+index 26c61525..48d73a84 100644
+--- a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
++++ b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
+@@ -283,6 +283,8 @@ bool GraphicsConfig::Load(const std::string& path)
+         shadowDetail = static_cast<ShadowDetail>((int)*e);
+     if (auto* e = cfg.FindEntry("sunGlare"))
+         sunGlare = (int)*e != 0;
++    if (auto* e = cfg.FindEntry("groundCover"))
++        groundCover = (int)*e != 0;
+     if (auto* e = cfg.FindEntry("brightness"))
+         brightness = (float)*e;
+     if (auto* e = cfg.FindEntry("gamma"))
+@@ -310,6 +312,7 @@ bool GraphicsConfig::Save(const std::string& path) const
+     cfg.Add("lampShadows", lampShadows ? 1 : 0);
+     cfg.Add("shadowDetail", static_cast<int>(shadowDetail));
+     cfg.Add("sunGlare", sunGlare ? 1 : 0);
++    cfg.Add("groundCover", groundCover ? 1 : 0);
+     cfg.Add("brightness", brightness);
+     cfg.Add("gamma", gamma);
+     cfg.Add("version", version);
+diff --git a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
+index 06a61640..0ed34080 100644
+--- a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
++++ b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
+@@ -22,7 +22,7 @@
+ //                           msaaSamples, renderScale, alphaToCoverage,
+ //                           multitexturing, lighting, vsync, fpsCap,
+ //                           brightness, gamma, shoreWater, lampShadows,
+-//                           shadowDetail, sunGlare
++//                           shadowDetail, sunGlare, groundCover
+ //
+ // Autodetect on first boot: GraphicsConfig::PickPresetFromRam()
+ // returns a tier from SDL_GetSystemRAM(); ApplyPresetToTiers fills the
+@@ -111,6 +111,7 @@ public:
+     bool lampShadows = true;                        // street lamps cast shadows, their light bounces off the ground
+     ShadowDetail shadowDetail = ShadowDetailNormal; // the sun shadows' reach and sharpness
+     bool sunGlare = false;                          // a soft glare round a low sun (off until judged in motion)
++    bool groundCover = false;                       // short grass blades near the camera (drawn only, off by default)
+ 	float     brightness       = 1.6f;          // 0.4..1.8
+ 	float     gamma            = 1.2f;          // 0.5..2.3
+ 
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+index 9b4769e3..09e1b45e 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <Poseidon/World/Terrain/LandscapeShared.hpp>
+ 
++#include <algorithm>
+ #include <mutex>
+ #include <float.h>
+ #include <cmath>
+@@ -1265,8 +1266,12 @@ struct GroundLayerInfo
+     Vector3 offset;
+     float alpha1, alpha2, bright;
+     bool isAlpha;
++    // The ground cover's layer (coverFar above 0): the blades' height (m) and
++    // the distance (m) where they end; segments wholly beyond coverFar are not
++    // drawn.
++    float coverHeight = 0, coverFar = 0;
+ 
+-    GroundLayerInfo() : offset(VZero), alpha1(0), alpha2(1), isAlpha(false) {}
++    GroundLayerInfo() : offset(VZero), alpha1(0), alpha2(1), bright(1), isAlpha(false) {}
+     GroundLayerInfo(float y, float a1, float b = 1, float a2 = 1)
+         : offset(0, y, 0), bright(b), alpha1(a1 * 0.5 + 0.5), alpha2(a2 * 0.5), isAlpha(true)
+     {
+@@ -1309,6 +1314,13 @@ GrassMode GrassModes[] = {
+ 
+ const int NGrassModes = sizeof(GrassModes) / sizeof(*GrassModes);
+ 
++// The ground cover (the Graphics page's Ground Cover option): blades this
++// tall at most, gone by this distance. Fixed, not tunable: the cover is drawn
++// only (AI sight and the simulation never see it), so it must stay too short
++// and too near to hide a man from the player that the AI can see.
++constexpr float kGroundCoverHeight = 0.12f; // metres
++constexpr float kGroundCoverFar = 25.0f;    // metres
++
+ void Landscape::DrawGround(const LandBegEnd& bigRect, Scene& scene, const GroundLayerInfo& layer)
+ {
+     auto t0 = TerrainProfile::Now();
+@@ -1354,7 +1366,9 @@ void Landscape::DrawGround(const LandBegEnd& bigRect, Scene& scene, const Ground
+                     Vector3Val bCenter = shape->BSphereCenter() + seg->Offset();
+                     float bRadius = shape->BSphereRadius();
+ 
+-                    if (!scene.GetCamera()->IsClipped(bCenter, bRadius, 1))
++                    const bool beyondCover = layer.coverFar > 0 &&
++                                             scene.GetCamera()->Position().Distance(bCenter) - bRadius > layer.coverFar;
++                    if (!beyondCover && !scene.GetCamera()->IsClipped(bCenter, bRadius, 1))
+                     {
+                         // select only most important light
+                         LightList work(true);
+@@ -1373,7 +1387,14 @@ void Landscape::DrawGround(const LandBegEnd& bigRect, Scene& scene, const Ground
+                         const int alphaSpec = ::IsAlpha | ::NoZWrite | ::GrassTexture;
+                         IAnimator* anim = &GAnimatorDefault;
+                         AnimatorBrightness animLand;
+-                        if (layer.isAlpha)
++                        if (layer.isAlpha && layer.coverFar > 0)
++                        {
++                            GEngine->SetGrassParams(1.0f, layer.coverHeight, layer.coverFar, 1.0f);
++                            shape->OrSpecial(alphaSpec);
++                            anim = &animLand;
++                            animLand.SetBrigth(layer.bright);
++                        }
++                        else if (layer.isAlpha)
+                         {
+                             GEngine->SetGrassParams(layer.alpha1, layer.alpha2,
+                                                     scene.GetCamera()->GetAdditionalClippingFar());
+@@ -1585,6 +1606,43 @@ void Landscape::DrawRect(Scene& scene, const LandBegEnd& bigRect)
+     scene.DrawObjectsAndShadowsPass1();
+     Dev::GFrameProfiler().Mark(Dev::FrameProfiler::PhaseDrawLandObjects);
+ 
++#if LANDDRAW
++    // Near ground cover (the Graphics page's Ground Cover option, off by
++    // default; first the experiment POSEIDON_XP_GRASS, PERF-PLAN R-22). No CWA
++    // data set ships the classic shell grass's texture (CfgDetailTextures >>
++    // grass, data\grass_dx.paa), so the remastered grass program draws
++    // procedural blades instead (s_psGrassRemasterMain): the land within the
++    // blades' reach is drawn once more, raised by their height, and each of
++    // its fragments marches its view ray down through the blades. It runs
++    // after the opaque objects (their bases stand in the grass) and before the
++    // alpha pass, which takes the roads while the cover is on
++    // (Object::PassNum), so roads cover it. Drawn only: nothing here feeds the
++    // simulation.
++    if (GEngine->CanGrass())
++    {
++        const float invGrid = GetInvLandGrid();
++        const float cx = camera.Position().X() * invGrid;
++        const float cz = camera.Position().Z() * invGrid;
++        const float reach = kGroundCoverFar * invGrid + 1;
++        // Segments keep bigRect's alignment (the segment cache's keys).
++        LandBegEnd nearRect;
++        nearRect.xBeg =
++            bigRect.xBeg + std::max(0, toIntFloor((cx - reach - bigRect.xBeg) * InvLandSegmentSize)) * LandSegmentSize;
++        nearRect.zBeg =
++            bigRect.zBeg + std::max(0, toIntFloor((cz - reach - bigRect.zBeg) * InvLandSegmentSize)) * LandSegmentSize;
++        nearRect.xEnd = std::min(bigRect.xEnd, toIntCeil(cx + reach));
++        nearRect.zEnd = std::min(bigRect.zEnd, toIntCeil(cz + reach));
++        GEngine->FlushQueues();
++        GEngine->EnableReorderQueues(false);
++        GroundLayerInfo cover(kGroundCoverHeight, 0.0f);
++        cover.coverHeight = kGroundCoverHeight;
++        cover.coverFar = kGroundCoverFar;
++        DrawGround(nearRect, scene, cover);
++        GEngine->FlushQueues();
++        GEngine->EnableReorderQueues(true);
++    }
++#endif
++
+ #if LANDDRAW
+ #if _ENABLE_CHEATS
+     static int grassMode = 2;
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp b/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
+index 0c44d338..d0b63aea 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/TerrainLighting.cpp
+@@ -11,6 +11,7 @@
+ #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
+ #include <Poseidon/Graphics/Textures/TextureBank.hpp>
+ #include <Poseidon/World/Scene/Object.hpp>
++#include <Poseidon/World/MapTypes.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/UI/Settings/GraphicsApply.hpp>
+ #include <Poseidon/Foundation/Framework/Log.hpp>
+@@ -215,6 +216,62 @@ std::vector<float> ExpandGroundColors(const GroundCells& cells, int range, float
+     return rgb;
+ }
+ 
++// The buildings of the landscape as (x, z, radius) triples, for the ground
++// field's built-up share (remaster::MarkBuiltGround): houses and the like by
++// their map type, the radius the half diagonal of the model's footprint. Small
++// things (under 2 m) are left out. Ruins count: the yard of a destroyed house
++// is still a yard.
++std::vector<float> GatherBuildings(const Landscape& land)
++{
++    std::vector<float> spots;
++    const int n = land.GetLandRange();
++    for (int z = 0; z < n; ++z)
++    {
++        for (int x = 0; x < n; ++x)
++        {
++            const ObjectList& list = land.GetObjects(z, x);
++            for (int i = 0; i < list.Size(); ++i)
++            {
++                Object* obj = list[i];
++                if (!obj || obj->GetType() != Primary)
++                    continue;
++                LODShapeWithShadow* shape = obj->GetShape();
++                if (!shape)
++                    continue;
++                switch (shape->GetMapType())
++                {
++                    case MapBuilding:
++                    case MapHouse:
++                    case MapChurch:
++                    case MapChapel:
++                    case MapFortress:
++                    case MapFountain:
++                    case MapFuelstation:
++                    case MapHospital:
++                    case MapBusStop:
++                    case MapQuay:
++                    case MapLighthouse:
++                        break;
++                    default:
++                        continue;
++                }
++                const Vector3 mn = shape->Min();
++                const Vector3 mx = shape->Max();
++                const float dx = mx.X() - mn.X();
++                const float dz = mx.Z() - mn.Z();
++                const float radius = 0.5f * std::sqrt(dx * dx + dz * dz);
++                if (radius < 2.0f)
++                    continue;
++                const Vector3 c = obj->PositionModelToWorld((mn + mx) * 0.5f);
++                spots.push_back(c.X());
++                spots.push_back(c.Z());
++                spots.push_back(radius);
++            }
++        }
++    }
++    return spots;
++}
++
+ // The canopy (Graphics/Remaster/Canopy.hpp): one footprint per landscape
+ // object that shades the ground at a distance, gathered on the main thread (the
+ // object lists belong to it) and rasterised by the worker. Destroyed objects
+@@ -412,6 +469,7 @@ void UpdateTerrainLighting(Landscape* land)
+     const auto gather0 = std::chrono::steady_clock::now();
+     int considered = 0;
+     std::vector<remaster::CanopyItem> canopyItems = GatherCanopy(*land, considered);
++    std::vector<float> buildings = GatherBuildings(*land);
+     LOG_INFO(Graphics, "Canopy: {} occluders of {} landscape objects gathered in {} ms", canopyItems.size(), considered,
+              std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - gather0).count());
+ 
+@@ -419,7 +477,8 @@ void UpdateTerrainLighting(Landscape* land)
+     std::shared_ptr<std::atomic<bool>> cancel = build.cancel;
+     build.result = std::async(std::launch::async,
+                               [heights = std::move(heights), cells = std::move(cells),
+-                               canopyItems = std::move(canopyItems), cancel, range, grid]() mutable
++                               canopyItems = std::move(canopyItems), buildings = std::move(buildings), cancel, range,
++                               grid]() mutable
+                               {
+                                   const auto t0 = std::chrono::steady_clock::now();
+                                   const std::vector<float> ground = ExpandGroundColors(cells, range, grid);
+@@ -429,7 +488,11 @@ void UpdateTerrainLighting(Landscape* land)
+                                   BuildResult r;
+                                   if (remaster::BuildTerrainHorizonMap(heights.data(), range, grid, options, *map,
+                                                                        ground.empty() ? nullptr : ground.data()))
++                                  {
++                                      remaster::MarkBuiltGround(*map, buildings.data(),
++                                                                static_cast<int>(buildings.size() / 3));
+                                       r.map = std::move(map);
++                                  }
+                                   const auto t1 = std::chrono::steady_clock::now();
+                                   r.ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+                                   if (r.map)
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+index 79391b66..ea8e4942 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.cpp
+@@ -485,18 +485,22 @@ void EngineGL33::SetLookOptions(const Poseidon::remaster::LookOptions& options)
+     const rm::NightLightLook night = rm::NightLightFor(options.lampShadows, env);
+     const int tier = Poseidon::shadow::xp::ResolveTier(options.shadowTier, Poseidon::shadow::xp::ReadOverrides().tier);
+     const float glare = rm::SunGlareGain(options.sunGlare, env);
++    const bool cover = rm::GroundCoverOn(options.groundCover, env);
+     const bool changed = parts != _shoreWaterParts || night.bounceGain != _xpNight.bounceGain ||
+-                         night.lampShadows != _xpNight.lampShadows || tier != _shadowTier || glare != _sunGlareGain;
++                         night.lampShadows != _xpNight.lampShadows || tier != _shadowTier || glare != _sunGlareGain ||
++                         cover != _groundCover;
+     _shoreWaterParts = parts;
+     _xpNight.bounceGain = night.bounceGain;
+     _xpNight.lampShadows = night.lampShadows;
+     _sunGlareGain = glare;
++    _groundCover = cover;
+     if (tier != _shadowTier)
+         ApplyShadowTier(tier);
+     if (changed)
+         LOG_INFO(Graphics,
+-                 "GL33 look: shore water parts {}, lamp shadows {}, light bounce {}, shadow tier {}, sun glare {}",
+-                 parts, night.lampShadows ? "on" : "off", night.bounceGain, tier, glare);
++                 "GL33 look: shore water parts {}, lamp shadows {}, light bounce {}, shadow tier {}, sun glare {}, "
++                 "ground cover {}",
++                 parts, night.lampShadows ? "on" : "off", night.bounceGain, tier, glare, cover ? "on" : "off");
+ }
+ 
+ void EngineGL33::ApplyShadowTier(int tier)
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..bb907e18 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -1423,6 +1423,10 @@ class EngineGL33 : public Engine
+         float r = 1.0f, g = 1.0f, b = 1.0f; // the sun's colour by its peak
+     };
+     float _sunGlareGain = 0.0f;
++    // Ground cover (the Graphics page's Ground Cover option, first the
++    // experiment POSEIDON_XP_GRASS; CanGrass, Landscape::DrawRect): set by
++    // SetLookOptions, read by the draw only.
++    bool _groundCover = false;
+     XpSunGlareFrame PostXpSunGlare(const PostFrame& f);
+     void DestroyXpSunGlare();
+     void PostTemporal(const PostFrame& f);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Draw.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Draw.cpp
+index da0b25d2..81c523bc 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Draw.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Draw.cpp
+@@ -98,8 +98,11 @@ void EngineGL33::SetGrassParams(float a1, float a2, float a3, float a4)
+ 
+ void EngineGL33::DoSetGrassParamsPS()
+ {
+-    _psConstants.grassCoef1[0] = 0;
+-    _psConstants.grassCoef1[1] = 0;
++    // x, y: the ground cover (the Ground Cover option; a4 above 0.5: the
++    // remastered grass program draws procedural blades, a2 their height in
++    // metres, a3 the distance where they end); 0 for the classic grass layers.
++    _psConstants.grassCoef1[0] = _grassParam[3];
++    _psConstants.grassCoef1[1] = _grassParam[3] > 0.5f ? _grassParam[2] : 0.0f;
+     _psConstants.grassCoef1[2] = 0;
+     _psConstants.grassCoef1[3] = _grassParam[0];
+     _psConstants.grassCoef2[0] = 0;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+index 57bb9579..630bf820 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+@@ -354,5 +354,11 @@ void EngineGL33::DrawPoints(int beg, int end)
+ 
+ bool EngineGL33::CanGrass() const
+ {
+-    return false;
++    // Near ground cover (the Graphics page's Ground Cover option, off by
++    // default; SetLookOptions): the land near the camera drawn once more
++    // (Landscape::DrawRect) with procedural blades in the remastered grass
++    // program. Only that program draws them, so the classic programs (classic
++    // lighting, night vision) keep no grass. Draw order only: the callers are
++    // the landscape's draw and two PassNum pickers.
++    return _groundCover && _remasterPrograms;
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index bee25cf1..b634afb6 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -621,17 +621,21 @@ void EngineGL33::UploadTerrainHorizonMap()
+     glBindTexture(GL_TEXTURE_2D, 0);
+ 
+     // The ground field (the wet weather's land classes): the land's own colour
+-    // per vertex, a = 1; 16 bits a channel, as the wet classes are steep in
+-    // the colour. None without ground colours (the stand-in's a = 0).
++    // per vertex, 16 bits a channel, as the wet classes are steep in the
++    // colour. a = 1 on open land down to 0.75 among buildings (groundBuilt;
++    // only the ground cover's blades read the share, everything else tests
++    // a > 0.5: built). None without ground colours (the stand-in's a = 0).
+     if (m.groundColor.size() == static_cast<size_t>(n) * n * 3)
+     {
+         std::vector<unsigned short> gc(static_cast<size_t>(n) * n * 4);
++        const bool built = m.groundBuilt.size() == static_cast<size_t>(n) * n;
+         for (size_t i = 0; i < static_cast<size_t>(n) * n; ++i)
+         {
+             for (int c = 0; c < 3; ++c)
+                 gc[i * 4 + c] = static_cast<unsigned short>(
+                     std::lround(std::clamp(m.groundColor[i * 3 + c], 0.0f, 1.0f) * 65535.0f));
+-            gc[i * 4 + 3] = 65535;
++            const float share = built ? std::clamp(m.groundBuilt[i], 0.0f, 1.0f) : 0.0f;
++            gc[i * 4 + 3] = static_cast<unsigned short>(std::lround((1.0f - 0.25f * share) * 65535.0f));
+         }
+         glGenTextures(1, &_groundFieldTex);
+         glBindTexture(GL_TEXTURE_2D, _groundFieldTex);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+index 6869f3e9..60323307 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+@@ -1533,9 +1533,155 @@ void main() {
+ )";
+ 
+ static const char s_psGrassRemasterMain[] = R"(
++// Near ground cover (the Graphics page's Ground Cover option;
++// Landscape::DrawRect). No CWA data set ships the grass texture, so the blades
++// are procedural: one candidate blade per cell of 1 / kGrassCells metres, its
++// height, lean and presence hashed from the cell (world-anchored, so the field
++// does not swim with the camera), a tapered disc in any horizontal cut.
++// While psC5.x is set, the land within psC5.y metres is drawn once more,
++// raised by the blades' height (psC6.a metres), and each fragment walks its
++// view ray down through the blade layer to the ground, front to back, so the
++// blades are continuous at any view angle and the land is shaded once per
++// pixel. They fade out from kGrassFadeFrom of that distance.
++// Where they grow: where the ground field reads as vegetation (the wet
++// weather's land class) and no building stands near (the field's alpha:
++// TerrainHorizonMap::groundBuilt), so a town's squares and yards stay bare
++// whatever their ground's colour. Roads are drawn after and cover the blades.
++// Where a cell is smaller than a pixel, the march takes the blades' mean cover
++// instead of the cut (no sparkle), and only kGrassVeil of it: unresolved
++// blades would only hide the land's own grain under a smear. Blades take the
++// land's own colour (its square's texture), darker at the root and lighter at
++// the tip, lit as the land.
++const float kGrassCells = 45.0;     // candidate blades per metre along x and z
++const float kGrassRadius = 0.16;    // blade half width at the root (cells)
++const float kGrassJitter = 0.30;    // root offset from the cell centre (cells)
++const float kGrassLean = 0.90;      // tip offset from the root (cells), growing with the height squared
++const float kGrassMinHeight = 0.30; // shortest blade (share of the full height)
++const float kGrassDensity = 0.90;   // share of cells with a blade on full grass
++const float kGrassRoot = 0.80;      // albedo scale at the root ...
++const float kGrassTip = 1.15;       // ... and at the tip
++const float kGrassFadeFrom = 0.40;  // share of the end distance where the fade starts
++const float kGrassVeil = 0.35;      // cover kept where the blades are under a pixel (the land's grain shows)
++const float kGrassTaper = 0.8;      // blade width falls as (1 - height share)^kGrassTaper
++const int kGrassMaxSteps = 40;      // march: samples per ray at most
++
++vec4 grassHash4(vec2 c) {
++    vec4 p4 = fract(vec4(c.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
++    p4 += dot(p4, p4.wzxy + 33.33);
++    return fract((p4.xxyz + p4.yzzw) * p4.zywx);
++}
++
++// The blades' cut at height share h through point p (cells), edges
++// antialiased over aa cells; `tip` the covering blade's height share of its
++// own length and `shade` its brightness (for the colour).
++float grassCut(vec2 p, float h, float aa, float veg, out float tip, out float shade) {
++    vec2 i0 = floor(p - 0.5);
++    float cover = 0.0;
++    tip = h;
++    shade = 1.0;
++    for (int k = 0; k < 4; ++k) {
++        vec2 cell = i0 + vec2(float(k & 1), float(k >> 1));
++        vec4 r = grassHash4(cell);
++        if (r.w > veg * kGrassDensity) continue;
++        float hb = mix(kGrassMinHeight, 1.0, r.z);
++        if (h >= hb) continue;
++        float s = h / hb;
++        float a = 6.2831853 * r.x;
++        vec2 root = cell + 0.5 + (r.xy - 0.5) * (2.0 * kGrassJitter);
++        vec2 c = root + vec2(cos(a), sin(a)) * (kGrassLean * s * s);
++        float rad = kGrassRadius * pow(1.0 - s, kGrassTaper);
++        float m = 1.0 - smoothstep(rad - aa, rad + aa, length(p - c));
++        if (m > cover) {
++            tip = s;
++            shade = 0.85 + 0.3 * r.y;
++        }
++        cover = 1.0 - (1.0 - cover) * (1.0 - m);
++    }
++    return cover;
++}
++
++// The blades at height share h on average (hb uniform above
++// kGrassMinHeight): x the blades per cell taller than h, y their mean radius
++// (cells), z their mean height share of their own length.
++vec3 grassMean(float h, float veg) {
++    float pTall = clamp((1.0 - h) / (1.0 - kGrassMinHeight), 0.0, 1.0);
++    float hbMean = 0.5 * (max(h, kGrassMinHeight) + 1.0);
++    float s = clamp(h / hbMean, 0.0, 1.0);
++    return vec3(veg * kGrassDensity * pTall, kGrassRadius * pow(1.0 - s, kGrassTaper), s);
++}
++
++float grassColour(float tip, float shade) { return mix(kGrassRoot, kGrassTip, tip) * shade; }
++
++// The march from the raised land's point posW (m) along the view ray
++// rd over the ground's normal n, blades H metres tall: x the albedo scale of
++// what the ray met, y its cover.
++vec2 grassMarch(vec3 posW, vec3 rd, vec3 n, float H, float foot, float veg) {
++    float dn = dot(rd, n);
++    if (dn > -1e-4 || n.y < 0.2) return vec2(1.0, 0.0);
++    // Height above the ground along the ray: H + t * dn / n.y.
++    float tEnd = H * n.y / -dn;
++    vec2 dxz = rd.xz * kGrassCells;
++    float lenCells = length(dxz) * tEnd;
++    float w = smoothstep(0.35, 1.0, foot);
++    int steps = int(clamp(ceil(lenCells / mix(0.35, 1.5, w)), 3.0, float(kGrassMaxSteps)));
++    float dt = tEnd / float(steps);
++    float dCells = lenCells / float(steps);
++    float aa = max(0.75 * foot, 0.02);
++    vec2 p0 = posW.xz * kGrassCells;
++    float T = 1.0;
++    float acc = 0.0;
++    for (int i = 0; i < kGrassMaxSteps; ++i) {
++        if (i >= steps || T < 0.02) break;
++        float t = (float(i) + 0.5) * dt;
++        float h = 1.0 + t * dn / (n.y * H);
++        float tip;
++        float shade;
++        float cut = grassCut(p0 + dxz * t, h, aa, veg, tip, shade);
++        vec3 mean = grassMean(h, veg);
++        // A ray crossing dCells meets mean.x * 2r * dCells blades on average.
++        float meanCover = 1.0 - exp(-mean.x * 2.0 * mean.y * dCells);
++        float m = mix(cut, meanCover, w);
++        acc += T * m * mix(grassColour(tip, shade), grassColour(mean.z, 1.0), w);
++        T *= 1.0 - m;
++    }
++    float cover = 1.0 - T;
++    return vec2(cover > 1e-4 ? acc / cover : 1.0, cover);
++}
++
+ void main() {
+     vec4 t0 = texture(tex0, vUV0);
+     vec4 t1 = texture(tex1, vUV1);
++    if (psC5.x > 0.5) {
++        vec3 posW = vWorldRel + litCamPos.xyz;
++        vec2 p = posW.xz * kGrassCells;
++        // Derivatives before any discard (they need the whole quad).
++        vec2 fw = fwidth(p);
++        float foot = max(fw.x, fw.y);
++        vec3 baseC = textureLod(tex0, vUV0, 3.0).rgb;
++        if (vFogTC < 0.0) discard;
++        float dist = length(vWorldRel);
++        float fade = 1.0 - smoothstep(psC5.y * kGrassFadeFrom, psC5.y, dist);
++        if (fade <= 0.0 || !(vLitMode > 0.5 && vLitMode < 1.5)) discard;
++        vec4 field = groundFieldAt(posW.xz);
++        // The field's alpha: 1 on open land down to 0.75 where buildings
++        // stand near (0 without a field: no class, so no town to keep bare).
++        float open = field.a > 0.5 ? smoothstep(0.75, 1.0, field.a) : 1.0;
++        float veg =
++            (field.a > 0.5 ? wetVegetation(field.rgb) : 1.0) * mix(0.4, 1.0, wetVegetation(baseC)) * open;
++        if (veg <= 0.01) discard;
++        vec3 n = vNormalW * inversesqrt(max(dot(vNormalW, vNormalW), 1e-12));
++        vec2 g = grassMarch(posW, vWorldRel / max(dist, 1e-4), n, psC6.a, foot, veg);
++        float alpha = g.y * fade * mix(1.0, kGrassVeil, smoothstep(0.35, 1.0, foot));
++        if (alpha < 0.004) discard;
++        g_wetDraw = 2; // grass clutter: wet blades, no puddles
++        vec3 albedo = t0.rgb * constColor.rgb * g.x;
++        float ambientShare = 0.0;
++        vec4 r0;
++        r0.rgb = shadeRemastered(clamp(albedo, 0.0, 1.0), true, ambientShare);
++        r0.a = alpha;
++        finishFragment(r0, ambientShare, true);
++        return;
++    }
+     if (vFogTC < 0.0) discard;
+     vec4 r0;
+     float ambientShare = 0.0;
+diff --git a/arma_CWR/tests/integration/ui/options/graphics/new_graphics_look_rows_persist.test.sqf b/arma_CWR/tests/integration/ui/options/graphics/new_graphics_look_rows_persist.test.sqf
+index 89e936e8..215ec19e 100644
+--- a/arma_CWR/tests/integration/ui/options/graphics/new_graphics_look_rows_persist.test.sqf
++++ b/arma_CWR/tests/integration/ui/options/graphics/new_graphics_look_rows_persist.test.sqf
+@@ -1,8 +1,8 @@
+ // Pins that the Remastered lighting's look rows (Shadow Detail, Shore Water,
+-// Lamp Shadows, Sun Glare) exist on the Graphics page, change from the keyboard
+-// and reach graphics.cfg on unmount. The Pester wrapper (tests/smoke/
+-// graphics_apply_persist.tests.ps1) asserts shadowDetail=3, shoreWater=0,
+-// lampShadows=0 and sunGlare=1 in the file.
++// Lamp Shadows, Sun Glare, Ground Cover) exist on the Graphics page, change
++// from the keyboard and reach graphics.cfg on unmount. The Pester wrapper
++// (tests/smoke/graphics_apply_persist.tests.ps1) asserts shadowDetail=3,
++// shoreWater=0, lampShadows=0, sunGlare=1 and groundCover=1 in the file.
+ // Scancodes: 81 Down, 79 Right, 40 Enter, 41 Esc.
+ 
+ triSimFrames 5;
+@@ -48,6 +48,12 @@ triSimFrames 1;
+ triSendKey 79;
+ triSimFrames 2;
+ 
++// Ground Cover: off -> on.
++triSendKey 81;
++triSimFrames 1;
++triSendKey 79;
++triSimFrames 2;
++
+ // Esc closes Graphics: GraphicsPage::Unmount saves graphics.cfg.
+ triSendKey 41;
+ triSimFrames 3;
+diff --git a/arma_CWR/tests/smoke/graphics_apply_persist.tests.ps1 b/arma_CWR/tests/smoke/graphics_apply_persist.tests.ps1
+index 9e2af76a..b4e959e9 100644
+--- a/arma_CWR/tests/smoke/graphics_apply_persist.tests.ps1
++++ b/arma_CWR/tests/smoke/graphics_apply_persist.tests.ps1
+@@ -64,7 +64,7 @@ Describe "graphics.cfg persistence through live UI flow" {
+         }
+     }
+ 
+-    It "Shadow Detail, Shore Water, Lamp Shadows and Sun Glare rows change via UI + Unmount into graphics.cfg" {
++    It "Shadow Detail, Shore Water, Lamp Shadows, Sun Glare and Ground Cover rows change via UI + Unmount into graphics.cfg" {
+         $eph = New-EphemeralGamePaths
+         try {
+             $cfgPath = Join-Path $eph.UserDir "graphics.cfg"
+@@ -78,6 +78,7 @@ Describe "graphics.cfg persistence through live UI flow" {
+             $kv['shoreWater']   | Should -Be '0' -Because "tri turned Shore Water off"
+             $kv['lampShadows']  | Should -Be '0' -Because "tri turned Lamp Shadows off"
+             $kv['sunGlare']     | Should -Be '1' -Because "tri turned Sun Glare on"
++            $kv['groundCover']  | Should -Be '1' -Because "tri turned Ground Cover on"
+             $kv['qualityPreset'] | Should -Not -Be '4' -Because "the look rows are not preset tiers"
+         } finally {
+             Remove-EphemeralGamePaths $eph
+@@ -104,6 +105,7 @@ shoreWater=0;
+ lampShadows=0;
+ shadowDetail=3;
+ sunGlare=1;
++groundCover=1;
+ "@ | Set-Content -Path $cfgPath -Encoding ASCII -NoNewline
+ 
+             $output = Invoke-GuiExe $script:gameExe -C $script:gameDir --window --check --log-format jsonl --render dummy
+@@ -117,6 +119,7 @@ sunGlare=1;
+             $kv['lampShadows']   | Should -Be '0'
+             $kv['shadowDetail']  | Should -Be '3'
+             $kv['sunGlare']      | Should -Be '1'
++            $kv['groundCover']   | Should -Be '1'
+         } finally {
+             Remove-EphemeralGamePaths $eph
+         }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_look_options.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_look_options.cpp
+index 1b76a418..c056f77d 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_look_options.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_look_options.cpp
+@@ -21,6 +21,8 @@ TEST_CASE("LookOptions: the defaults turn the shore water and lamp shadows on at
+     CHECK(o.shadowTier == kShadowTierNormal);
+     // The sun glare is off until the owner has seen it in motion.
+     CHECK_FALSE(o.sunGlare);
++    // The ground cover is off unless the player turns it on.
++    CHECK_FALSE(o.groundCover);
+     CHECK(kShadowTierNormal == 2);
+     CHECK(kShadowTierHigh == 3);
+ }
+@@ -154,6 +156,27 @@ TEST_CASE("LookOptions: the sun glare follows the option at strength 1 without a
+     CHECK(SunGlareGain(true, none) == 1.0f);
+ }
+ 
++TEST_CASE("LookOptions: the ground cover follows the option without an override", "[Graphics][LookOptions]")
++{
++    const LookEnv none;
++    CHECK_FALSE(GroundCoverOn(false, none));
++    CHECK(GroundCoverOn(true, none));
++}
++
++TEST_CASE("LookOptions: POSEIDON_XP_GRASS wins over the ground cover option", "[Graphics][LookOptions]")
++{
++    LookEnv env;
++    env.groundCover = "0";
++    CHECK_FALSE(GroundCoverOn(true, env));
++    CHECK_FALSE(GroundCoverOn(false, env));
++    env.groundCover = "1";
++    CHECK(GroundCoverOn(false, env));
++    CHECK(GroundCoverOn(true, env));
++    // Round 1's "2" (the marched blades, the only kind left) still turns it on.
++    env.groundCover = "2";
++    CHECK(GroundCoverOn(false, env));
++}
++
+ TEST_CASE("LookOptions: POSEIDON_XP_SUNGLARE wins over the sun glare option", "[Graphics][LookOptions]")
+ {
+     LookEnv env;
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+index 0bbaaffc..77554387 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+@@ -787,6 +787,50 @@ TEST_CASE("Remaster ground tint colours the bounce without changing its brightne
+     CHECK(plain.groundTint.empty());
+ }
+ 
++// The ground cover's town mask: built-up ground around buildings, open land
++// elsewhere (TerrainHorizonMap::groundBuilt).
++TEST_CASE("Remaster built ground is full near a building and open far from it", "[Graphics][remaster]")
++{
++    const int n = 32;
++    const float cell = 12.5f;
++    const std::vector<float> h(static_cast<size_t>(n) * n, 10.0f);
++    TerrainHorizonOptions opt;
++    opt.threads = 1;
++    TerrainHorizonMap map;
++    REQUIRE(BuildTerrainHorizonMap(h.data(), n, cell, opt, map));
++    REQUIRE(map.size == n);
++    CHECK(map.groundBuilt.empty());
++
++    // One house of 8 m radius at (200, 100): x east, z north.
++    const float spots[] = {200.0f, 100.0f, 8.0f};
++    MarkBuiltGround(map, spots, 1);
++    REQUIRE(map.groundBuilt.size() == static_cast<size_t>(n) * n);
++    auto at = [&map, n](int x, int z) { return map.groundBuilt[static_cast<size_t>(z) * n + x]; };
++    // The texel on the house, and one 25 m off (inside radius + kBuiltClear).
++    CHECK(at(16, 8) == 1.0f);
++    CHECK(at(18, 8) == 1.0f);
++    // 37.5 m off: 4.5 m into the 20 m fade.
++    CHECK(at(19, 8) == Catch::Approx(1.0f - 4.5f / kBuiltFade));
++    // 62.5 m off: beyond radius + clear + fade (53 m).
++    CHECK(at(21, 8) == 0.0f);
++    CHECK(at(16, 13) == 0.0f);
++    // x and z are not swapped.
++    CHECK(at(8, 16) == 0.0f);
++    for (float v : map.groundBuilt)
++    {
++        CHECK(v >= 0.0f);
++        CHECK(v <= 1.0f);
++    }
++
++    // No buildings: all open. An invalid map is left alone.
++    MarkBuiltGround(map, nullptr, 0);
++    REQUIRE(map.groundBuilt.size() == static_cast<size_t>(n) * n);
++    CHECK(at(16, 8) == 0.0f);
++    TerrainHorizonMap none;
++    MarkBuiltGround(none, spots, 1);
++    CHECK(none.groundBuilt.empty());
++}
++
+ TEST_CASE("Remaster cloud noise is uniform, so a threshold sets the covered fraction exactly", "[Graphics][remaster]")
+ {
+     const int n = 128;
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsApply.cpp b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsApply.cpp
+index 24065b61..de3948f8 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsApply.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsApply.cpp
+@@ -171,16 +171,19 @@ TEST_CASE("GraphicsApply: the look options reach the engine", "[Settings][Graphi
+         CHECK(apply.engine.look.lampShadows);
+         CHECK(apply.engine.look.shadowTier == Poseidon::remaster::kShadowTierNormal);
+         CHECK_FALSE(apply.engine.look.sunGlare);
++        CHECK_FALSE(apply.engine.look.groundCover);
+     }
+     cfg.shoreWater = false;
+     cfg.lampShadows = false;
+     cfg.shadowDetail = GraphicsConfig::ShadowDetailHigh;
+     cfg.sunGlare = true;
++    cfg.groundCover = true;
+     {
+         LookApply apply(cfg);
+         CHECK_FALSE(apply.engine.look.shoreWater);
+         CHECK_FALSE(apply.engine.look.lampShadows);
+         CHECK(apply.engine.look.shadowTier == Poseidon::remaster::kShadowTierHigh);
+         CHECK(apply.engine.look.sunGlare);
++        CHECK(apply.engine.look.groundCover);
+     }
+ }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
+index d880ea17..da24f49f 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
+@@ -529,6 +529,8 @@ TEST_CASE("GraphicsConfig: the look options default to shore water and lamp shad
+     CHECK(c.shadowDetail == GraphicsConfig::ShadowDetailNormal);
+     // The sun glare stays off until the owner has seen it in motion.
+     CHECK_FALSE(c.sunGlare);
++    // The ground cover is the player's choice: off unless turned on.
++    CHECK_FALSE(c.groundCover);
+     // The stored values are the shadow tiers (Graphics/Shadow/ShadowXp.hpp).
+     CHECK(static_cast<int>(GraphicsConfig::ShadowDetailNormal) == 2);
+     CHECK(static_cast<int>(GraphicsConfig::ShadowDetailHigh) == 3);
+@@ -544,6 +546,7 @@ TEST_CASE("GraphicsConfig: the look options round-trip through graphics.cfg", "[
+     src.lampShadows = false;
+     src.shadowDetail = GraphicsConfig::ShadowDetailHigh;
+     src.sunGlare = true;
++    src.groundCover = true;
+     REQUIRE(src.Save(path));
+ 
+     GraphicsConfig dst;
+@@ -552,18 +555,57 @@ TEST_CASE("GraphicsConfig: the look options round-trip through graphics.cfg", "[
+     CHECK_FALSE(dst.lampShadows);
+     CHECK(dst.shadowDetail == GraphicsConfig::ShadowDetailHigh);
+     CHECK(dst.sunGlare);
++    CHECK(dst.groundCover);
+ 
+     // And back.
+     src.shoreWater = true;
+     src.lampShadows = true;
+     src.shadowDetail = GraphicsConfig::ShadowDetailNormal;
+     src.sunGlare = false;
++    src.groundCover = false;
+     REQUIRE(src.Save(path));
+     REQUIRE(dst.Load(path));
+     CHECK(dst.shoreWater);
+     CHECK(dst.lampShadows);
+     CHECK(dst.shadowDetail == GraphicsConfig::ShadowDetailNormal);
+     CHECK_FALSE(dst.sunGlare);
++    CHECK_FALSE(dst.groundCover);
++}
++
++// Ground Cover alone: its own key in graphics.cfg, on and off, without moving
++// any other look option.
++TEST_CASE("GraphicsConfig: ground cover saves and loads by its own key", "[Settings][GraphicsConfig]")
++{
++    const std::string path = TmpPath("groundcover.cfg");
++    std::filesystem::remove(path);
++
++    GraphicsConfig src;
++    src.LoadDefaults();
++    src.groundCover = true;
++    REQUIRE(src.Save(path));
++    {
++        std::ifstream in(path);
++        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++        CHECK(text.find("groundCover=1;") != std::string::npos);
++    }
++    GraphicsConfig dst;
++    dst.LoadDefaults();
++    REQUIRE(dst.Load(path));
++    CHECK(dst.groundCover);
++    CHECK(dst.shoreWater);
++    CHECK(dst.lampShadows);
++    CHECK_FALSE(dst.sunGlare);
++    CHECK(dst.shadowDetail == GraphicsConfig::ShadowDetailNormal);
++
++    src.groundCover = false;
++    REQUIRE(src.Save(path));
++    {
++        std::ifstream in(path);
++        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++        CHECK(text.find("groundCover=0;") != std::string::npos);
++    }
++    REQUIRE(dst.Load(path));
++    CHECK_FALSE(dst.groundCover);
+ }
+ 
+ TEST_CASE("GraphicsConfig: a file written before the look options reads them as their defaults",
+@@ -581,6 +623,7 @@ TEST_CASE("GraphicsConfig: a file written before the look options reads them as
+     CHECK(c.lampShadows);
+     CHECK(c.shadowDetail == GraphicsConfig::ShadowDetailNormal);
+     CHECK_FALSE(c.sunGlare);
++    CHECK_FALSE(c.groundCover);
+     // Nothing to migrate: the defaults are already the options' defaults.
+     CHECK_FALSE(c.Migrate(60));
+ }
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/UI/test_graphics_page.cpp b/arma_CWR/tests/unit/engine/Poseidon/UI/test_graphics_page.cpp
+index ce7a86da..05258134 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/UI/test_graphics_page.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/UI/test_graphics_page.cpp
+@@ -170,19 +170,21 @@ TEST_CASE("GraphicsPage advanced divider is an unfocusable header", "[UI][Graphi
+ }
+ 
+ // The Remastered lighting's look rows: Shadow Detail (Normal / High), Shore
+-// Water, Lamp Shadows and Sun Glare (on / off toggles), after Lighting.
++// Water, Lamp Shadows, Sun Glare and Ground Cover (on / off toggles), after
++// Lighting.
+ TEST_CASE("GraphicsPage look rows follow the lighting row", "[UI][GraphicsPage]")
+ {
+     TestableGraphicsPage page;
+     auto& p = page.Provider();
+ 
+-    // Eighteen rows, then the Close action.
+-    CHECK(p.RowCount() == 19);
++    // Nineteen rows, then the Close action.
++    CHECK(p.RowCount() == 20);
+     CHECK(std::string(p.RowLabel(14)) == "Shadow Detail");
+     CHECK(std::string(p.RowLabel(15)) == "Shore Water");
+     CHECK(std::string(p.RowLabel(16)) == "Lamp Shadows");
+     CHECK(std::string(p.RowLabel(17)) == "Sun Glare");
+-    for (int row = 14; row <= 17; ++row)
++    CHECK(std::string(p.RowLabel(18)) == "Ground Cover");
++    for (int row = 14; row <= 18; ++row)
+     {
+         const std::string description = p.RowDescription(row);
+         CHECK_FALSE(description.empty());
+@@ -240,3 +242,23 @@ TEST_CASE("GraphicsPage sun glare row is a boolean defaulting to off", "[UI][Gra
+     p.SetRowValue(17, 0);
+     CHECK(p.RowValue(17) == 0);
+ }
++
++TEST_CASE("GraphicsPage ground cover row is a boolean defaulting to off", "[UI][GraphicsPage]")
++{
++    TestableGraphicsPage page;
++    auto& p = page.Provider();
++
++    CHECK(p.RowKind(18) == OptionsScrollList::KindBoolean);
++    CHECK(OptionsScrollList::CanRowReceiveFocus(p.RowKind(18)));
++    CHECK(p.RowFor(18).count == 2);
++    CHECK(p.RowValue(18) == 0);
++    p.SetRowValue(18, 1);
++    CHECK(p.RowValue(18) == 1);
++    // A look row is no tier row: the preset stays, and so do the other look rows.
++    CHECK(p.RowValue(0) == GraphicsConfig::PresetUltra);
++    CHECK(p.RowValue(17) == 0);
++    p.SetRowValue(18, 0);
++    CHECK(p.RowValue(18) == 0);
++    // The player is told it is visual only.
++    CHECK(std::string(p.RowDescription(18)).find("Visual only") != std::string::npos);
++}

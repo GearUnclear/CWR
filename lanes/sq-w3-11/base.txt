@@ -1,0 +1,6 @@
+d26c3cee492015ad6a21f5c15c3accd3ccad72a0
+gate: smoke and rain motion clips for particle changes
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-w3-11
+archived: 2026-11-30
+files in lane.patch: 12; untracked copied: 4/4

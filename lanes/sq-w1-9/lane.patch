@@ -1,0 +1,656 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
+index db31bdda..1366e699 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Shape/ShapeDraw.cpp
+@@ -14,6 +14,7 @@
+ #include <Poseidon/Input/InputSubsystem.hpp>
+ #include <Poseidon/World/Simulation/Animation/Animation.hpp>
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ 
+ #include <Poseidon/Graphics/Rendering/Primitives/Edges.hpp>
+ #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
+@@ -75,18 +76,75 @@ bool Shape::HasBlendSections() const
+ 
+ SectionClassFilter GSectionFilter = SectionClassFilter::All;
+ 
++// W1-9: an object's fitted copy of a land-following level (LandFitCache.hpp)
++// that the next Shape::Draw draws from instead of the level's shared buffer.
++static VertexBuffer* GDrawBufferOverride = nullptr;
++
++namespace LandFit
++{
++// The test Shape::Draw uses to pick the hardware T&L path, which draws from
++// the vertex buffer. The software path below transforms the CPU vertices.
++static bool DrawsFromVertexBufferImpl(bool hasBuffer, ClipFlags clip, int spec)
++{
++    // if engine has T&L interface, use it
++    // cannot use T&L on some surface types (OnSurface?)
++    Engine* engine = GEngine;
++    bool tlAble = ((spec & OnSurface) == 0 || engine->GetTLOnSurface()) && (clip & ClipUser0) == 0;
++    return engine->GetTL() && EnableHWTLState && tlAble && hasBuffer;
++}
++
++bool DrawsFromVertexBuffer(const Shape& shape, unsigned int clip, int spec)
++{
++    return DrawsFromVertexBufferImpl(shape.GetVertexBuffer() != nullptr, clip, spec);
++}
++
++ScopedDrawBuffer::ScopedDrawBuffer(VertexBuffer* buffer) : _previous(GDrawBufferOverride)
++{
++    GDrawBufferOverride = buffer;
++}
++
++ScopedDrawBuffer::~ScopedDrawBuffer()
++{
++    GDrawBufferOverride = _previous;
++}
++} // namespace LandFit
++
+ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags clip, int spec,
+                  const Matrix4& transform, const Matrix4& invTransform)
+ {
+ #ifndef ACCESS_ONLY
+-    // if engine has T&L interface, use it
+-    // cannot use T&L on some surface types (OnSurface?)
++    // W1-9: draw from the object's fitted copy for this draw only. Taken here
++    // (not left armed) so nothing this draw calls can pick it up again; the
++    // level's own buffer is back when the draw returns.
++    struct BufferSwap
++    {
++        Shape& shape;
++        Ref<VertexBuffer> saved;
++        bool active = false;
++        explicit BufferSwap(Shape& s) : shape(s)
++        {
++            if (VertexBuffer* fitted = GDrawBufferOverride)
++            {
++                GDrawBufferOverride = nullptr;
++                saved = shape._buffer;
++                shape._buffer = fitted;
++                active = true;
++            }
++        }
++        ~BufferSwap()
++        {
++            if (active)
++            {
++                shape._buffer = saved;
++            }
++        }
++        BufferSwap(const BufferSwap&) = delete;
++        BufferSwap& operator=(const BufferSwap&) = delete;
++    } bufferSwap(*this);
+ 
+     Engine* engine = GEngine;
+ 
+-    bool tlAble = ((spec & OnSurface) == 0 || engine->GetTLOnSurface()) && (clip & ClipUser0) == 0;
+-
+-    if (engine->GetTL() && EnableHWTLState && tlAble && _buffer)
++    if (LandFit::DrawsFromVertexBufferImpl(_buffer.NotNull(), clip, spec))
+     {
+         if (BeginFaces() < EndFaces() && NSections() > 0)
+         {
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+index b4c5519b..096a11b2 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+@@ -1,6 +1,7 @@
+ #include <Poseidon/Core/Application.hpp>
+ 
+ #include <Poseidon/World/Scene/Object.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/World/Scene/ObjectScriptVars.hpp>
+ #include <Poseidon/World/Scene/Object2DMapping.hpp>
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
+@@ -31,6 +32,9 @@
+ #include <stdio.h>
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <typeinfo>
+ #include <Poseidon/Foundation/Containers/StreamArray.hpp>
+ #include <Poseidon/Foundation/Framework/Log.hpp>
+ #include <Poseidon/Foundation/Math/MathDefs.hpp>
+@@ -319,6 +323,236 @@ float Object::CloudletClippingCoef() const
+     return 1;
+ }
+ 
++// W1-9: per-object fitted geometry (LandFitCache.hpp).
++namespace LandFit
++{
++namespace
++{
++// What a fit leaves behind for later draws of the same (object, level).
++struct FitPayload
++{
++    Ref<VertexBuffer> buffer;           // the fitted vertices; null until the object is first drawn
++    Vector3 minMax[2] = {VZero, VZero}; // MinMaxDynamic of the fitted level (AnimatedMinMax)
++    Vector3 bCenter = VZero;            // BSphereDynamic of the fitted level (Draw's clip test)
++    float bRadius = 0.0f;
++};
++using Table = FitTable<FitPayload>;
++using FitEntry = Table::Entry;
++
++// Entries not drawn for this many frames are dropped (swept every 64 frames);
++// past the hard cap everything but the last two frames' entries goes.
++constexpr std::uint32_t kMaxAgeFrames = 600;
++constexpr std::size_t kHardCapEntries = 32768;
++// Fitted buffers built per frame at most; the rest of the frame's
++// land-following objects keep the per-draw fit, so a mission start or a fast
++// camera does not hitch on thousands of buffer creations in one frame.
++constexpr int kMaxBuildsPerFrame = 512;
++constexpr int kStatFields = 9;
++
++struct State
++{
++    Table table;
++    FrameStats frame;
++    double sums[kStatFields] = {};
++    int windowFrames = 0;
++    std::uint32_t frameNo = 1;
++    int bufferBuilds = 0; // fitted buffers made this frame (kMaxBuildsPerFrame)
++    std::uint64_t terrain = 0;
++    std::uint64_t edits = 0;
++};
++
++// Never destroyed: at exit the fitted buffers must not be freed after the GL
++// context has gone (ClearAll frees them with the scene).
++State& GState()
++{
++    static State* s_state = new State;
++    return *s_state;
++}
++
++// The classes whose Animate, Deanimate, AnimatedMinMax and AnimatedBSphere are
++// Object's own; any other class may move vertices its own way (ForestPlain
++// fits forests with its own code, vehicles animate, buildings open doors).
++bool PlainClass(const Object& obj)
++{
++    const std::type_info& t = typeid(obj);
++    return t == typeid(ObjectPlain) || t == typeid(Object);
++}
++
++// True when Object::Animate's land branch is the only change a draw of this
++// level makes to its vertices.
++bool Cacheable(const Object& obj, const Shape* shape)
++{
++    if (!shape || !GLOB_LAND || shape->NPos() <= 0)
++        return false;
++    if (!(shape->GetOrHints() & (ClipLandKeep | ClipLandOn)))
++        return false; // nothing to fit
++    if ((shape->GetAndHints() & ClipLandMask) == ClipLandOn)
++        return false; // every vertex on the surface: drawn through SurfaceSplit
++    if (obj.IsDestroyed() && obj.GetDestroyed() > 0)
++        return false; // destruction blends the vertices
++    return PlainClass(obj);
++}
++
++FitKey MakeKey(const Object& obj, int level, const Shape* shape)
++{
++    const Matrix4& m = obj.Transform();
++    const Vector3 rows[4] = {m.DirectionAside(), m.DirectionUp(), m.Direction(), m.Position()};
++    float matrix[12];
++    for (int r = 0; r < 4; r++)
++    {
++        matrix[r * 3 + 0] = rows[r].X();
++        matrix[r * 3 + 1] = rows[r].Y();
++        matrix[r * 3 + 2] = rows[r].Z();
++    }
++    return MakeFitKey(shape, level, shape->NPos(), matrix, GState().terrain, obj.GetTotalDammage());
++}
++
++// Runs the object's own fit once and keeps what it produced; with `withBuffer`
++// also a static vertex buffer of the fitted vertices. Null when that buffer
++// could not be made (the caller then fits per draw, as before).
++FitEntry* Build(Object& obj, int level, Shape* shape, const FitKey& key, bool withBuffer)
++{
++    State& st = GState();
++    FitPayload payload;
++    obj.Animate(level);
++    shape->MinMaxDynamic(payload.minMax);
++    shape->BSphereDynamic(payload.bCenter, payload.bRadius);
++    if (withBuffer)
++    {
++        payload.buffer = GEngine->CreateVertexBuffer(*shape, VBStatic);
++        st.bufferBuilds++;
++    }
++    obj.Deanimate(level);
++    if (withBuffer && !payload.buffer)
++    {
++        return nullptr;
++    }
++    st.frame.cacheBuilds++;
++    return &st.table.Store(&obj, key, std::move(payload), st.frameNo);
++}
++
++// The fitted entry a draw of (obj, level) can use, building it while the
++// frame's budget allows; null keeps the per-draw fit.
++const FitPayload* ForDraw(Object& obj, int level, Shape* shape)
++{
++    State& st = GState();
++    const FitKey key = MakeKey(obj, level, shape);
++    FitEntry* entry = st.table.Find(&obj, key, st.frameNo);
++    if (!entry || !entry->payload.buffer)
++    {
++        if (st.bufferBuilds >= kMaxBuildsPerFrame)
++            return nullptr;
++        entry = Build(obj, level, shape, key, true);
++        if (!entry)
++            return nullptr;
++    }
++    st.frame.cacheDraws++;
++    return &entry->payload;
++}
++
++// The fitted bounds of (obj, level), fitting once when there is no entry.
++const FitPayload* ForBounds(Object& obj, int level, Shape* shape)
++{
++    State& st = GState();
++    const FitKey key = MakeKey(obj, level, shape);
++    FitEntry* entry = st.table.Find(&obj, key, st.frameNo);
++    if (!entry)
++    {
++        entry = Build(obj, level, shape, key, false);
++    }
++    if (!entry)
++        return nullptr;
++    st.frame.cacheBounds++;
++    return &entry->payload;
++}
++
++// A strided sample of the heights (as the hill cull's SampleTerrain) notices a
++// new island; the edit count catches a single reshaped grid vertex.
++std::uint64_t SampleTerrainVersion(const Landscape* land, std::uint64_t edits)
++{
++    std::uint64_t h = 1469598103934665603ull;
++    h = MixVersion(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(land)));
++    h = MixVersion(h, edits);
++    if (!land)
++        return h;
++    const int range = land->GetTerrainRange();
++    const float grid = land->GetTerrainGrid();
++    std::uint32_t bits = 0;
++    std::memcpy(&bits, &grid, sizeof(bits));
++    h = MixVersion(h, static_cast<std::uint64_t>(range));
++    h = MixVersion(h, bits);
++    const int step = range > 64 ? range / 64 : 1;
++    for (int z = 0; z < range; z += step)
++    {
++        for (int x = (z / step) % step; x < range; x += step)
++        {
++            const float v = land->ClippedData(z, x);
++            std::memcpy(&bits, &v, sizeof(bits));
++            h = MixVersion(h, bits);
++        }
++    }
++    return h;
++}
++} // namespace
++
++FrameStats& Stats()
++{
++    return GState().frame;
++}
++
++std::uint64_t TerrainVersion()
++{
++    return GState().terrain;
++}
++
++void NoteTerrainEdit()
++{
++    GState().edits++;
++}
++
++void ClearAll()
++{
++    GState().table.Clear();
++}
++
++void BeginFrame(const Landscape* land)
++{
++    State& st = GState();
++    // close the frame's counters
++    FrameStats& f = st.frame;
++    f.entries = static_cast<int>(st.table.Size());
++    const int values[kStatFields] = {f.fits,        f.cacheBuilds, f.cacheDraws,    f.cacheBounds, f.dynUploads,
++                                     f.dynUploadKB, f.dynSkipped,  f.staticUploads, f.entries};
++    for (int i = 0; i < kStatFields; i++)
++        st.sums[i] += values[i];
++    st.windowFrames++;
++    static const bool s_log = std::getenv("POSEIDON_LANDFIT_STATS") != nullptr;
++    if (st.windowFrames >= 256)
++    {
++        if (s_log)
++        {
++            const double n = st.windowFrames;
++            LOG_INFO(Graphics,
++                     "event=landfit frames={} fits={:.1f} builds={:.1f} cacheDraws={:.1f} cacheBounds={:.1f} "
++                     "dynUploads={:.1f} dynKB={:.1f} dynSkipped={:.1f} staticUploads={:.1f} entries={:.0f}",
++                     st.windowFrames, st.sums[0] / n, st.sums[1] / n, st.sums[2] / n, st.sums[3] / n, st.sums[4] / n,
++                     st.sums[5] / n, st.sums[6] / n, st.sums[7] / n, st.sums[8] / n);
++        }
++        for (double& v : st.sums)
++            v = 0.0;
++        st.windowFrames = 0;
++    }
++    st.frame = FrameStats{};
++    st.bufferBuilds = 0;
++    st.frameNo++;
++    st.terrain = SampleTerrainVersion(land, st.edits);
++    if (st.table.Size() > kHardCapEntries)
++        st.table.Sweep(st.frameNo, 2);
++    else if ((st.frameNo & 63) == 0)
++        st.table.Sweep(st.frameNo, kMaxAgeFrames);
++}
++} // namespace LandFit
++
+ void Object::Animate(int level)
+ {
+     Shape* shape = _shape->Level(level);
+@@ -382,6 +616,7 @@ void Object::Animate(int level)
+     }
+     else if ((shape->GetOrHints() & (ClipLandKeep | ClipLandOn)) && GLOB_LAND)
+     {
++        LandFit::Stats().fits++;
+         // save original position
+         shape->SaveOriginalPos();
+         Matrix4Val toWorld = Transform();
+@@ -435,6 +670,19 @@ void Object::Animate(int level)
+ 
+ void Object::AnimatedMinMax(int level, Vector3* minMax)
+ {
++    // W1-9: a land-following plain object's fitted bounds are kept with its fit
++    {
++        Shape* shape = GetShape()->Level(level);
++        if (LandFit::Cacheable(*this, shape))
++        {
++            if (const LandFit::FitPayload* fit = LandFit::ForBounds(*this, level, shape))
++            {
++                minMax[0] = fit->minMax[0];
++                minMax[1] = fit->minMax[1];
++                return;
++            }
++        }
++    }
+     // default implementation - slow, but robust
+     Animate(level);
+ 
+@@ -915,16 +1163,37 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+         return;
+     }
+ 
++    // W1-9: a land-following plain object drawn through the vertex buffer
++    // draws its own fitted copy, fitted once (LandFitCache.hpp), instead of
++    // refitting the shared level and re-uploading it on every draw.
++    const LandFit::FitPayload* fit = nullptr;
++    if (LandFit::Cacheable(*this, sShape) &&
++        LandFit::DrawsFromVertexBuffer(*sShape, clipFlags, sShape->Special() | GetObjSpecial()))
++    {
++        fit = LandFit::ForDraw(*this, forceLOD, sShape);
++    }
++
+     // test if reference points to valid object
+     // get object position in clipping coordinates
+-    Animate(forceLOD);
++    if (!fit)
++    {
++        Animate(forceLOD);
++    }
+ 
+     if (clipFlags)
+     {
+         // try to clip bounding sphere
+         Vector3 bCenter;
+         float bRadius;
+-        AnimatedBSphere(forceLOD, bCenter, bRadius, true);
++        if (fit)
++        {
++            bCenter = fit->bCenter;
++            bRadius = fit->bRadius;
++        }
++        else
++        {
++            AnimatedBSphere(forceLOD, bCenter, bRadius, true);
++        }
+ 
+         // note: this we may be inside of proxy object
+         Vector3 bCenterW = pos.PositionModelToWorld(bCenter);
+@@ -998,6 +1267,11 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+             int specAdj = (special & ~OnSurface) | IsOnSurface;
+             split->Draw(this, lights, clipFlags, specAdj, pos.Transform(), invTransform);
+         }
++        else if (fit)
++        {
++            LandFit::ScopedDrawBuffer fitted(fit->buffer);
++            sShape->Draw(this, lights, clipFlags, special, pos.Transform(), invTransform);
++        }
+         else
+         {
+             sShape->Draw(this, lights, clipFlags, special, pos.Transform(), invTransform);
+@@ -1005,7 +1279,10 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+ 
+         GScene->SetConstantFog(-1);
+     }
+-    Deanimate(forceLOD);
++    if (!fit)
++    {
++        Deanimate(forceLOD);
++    }
+ }
+ 
+ int Object::GetProxyComplexity(int level, const FrameBase& pos, float dist2) const
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+index 772688c0..ca03d96b 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+@@ -1,6 +1,7 @@
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/Core/Config/EngineConfig.hpp>
+ #include <Poseidon/Core/Global.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/Input/InputSubsystem.hpp>
+ #include <SDL3/SDL_scancode.h>
+ #include <Random/randomGen.hpp>
+@@ -225,6 +226,9 @@ Scene::~Scene()
+         delete _camera, _camera = nullptr;
+     }
+     _skyTexture = nullptr;
++    // W1-9: the fitted land-following buffers go with the scene, while the
++    // render context is still alive
++    LandFit::ClearAll();
+     _landscape.Free();
+     GLandscape = nullptr;
+ }
+@@ -752,6 +756,8 @@ void Scene::BeginObjects()
+ 
+     _shadowCache.CleanUp(); // remove old shadows
+     GetOcclusions()->Clear();
++    // W1-9: close the fitted-geometry counters, refresh the terrain version
++    LandFit::BeginFrame(_landscape);
+ 
+ #if _ENABLE_CHEATS
+ #if !DENSITY_LOD
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+index 9321f895..1b00d1fa 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+@@ -6,6 +6,7 @@
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+ #include <Poseidon/Core/Global.hpp>
+ #include <Random/randomGen.hpp>
+@@ -945,6 +946,8 @@ void Landscape::HeightChange(int x, int z, float y)
+ {
+     PoseidonAssert(this_TerrainInRange(x, z));
+     SetData(x, z, y);
++    // W1-9: objects fitted to the old ground refit
++    LandFit::NoteTerrainEdit();
+     // FlushCache();
+ }
+ 
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index 40e62982..902a7870 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -12,6 +12,11 @@
+ #include <Poseidon/Graphics/Rendering/Frame/Frame.hpp>
+ #include <Poseidon/Graphics/Shared/ScreenshotWriter.hpp>
+ #include <Poseidon/Dev/Debug/DebugOverlay.hpp>
++#include <Poseidon/World/Scene/LandFitCache.hpp>
++
++#include <algorithm>
++#include <cstring>
++#include <vector>
+ 
+ using namespace Poseidon::Dev;
+ 
+@@ -38,6 +43,12 @@ class VertexBufferGL33 : public VertexBuffer
+     int _vertexCount = 0;
+     int _indexCount = 0;
+     AutoArray<VBSectionInfo> _sections;
++    // W1-9: a dynamic buffer keeps a CPU copy of what it last uploaded and
++    // uploads again only when the shape's vertices differ from it. The first
++    // Update always uploads (`_uploaded`): skipping it drew empty buffers in
++    // the measure2 stand-in (p1-dynonly-invalid).
++    bool _uploaded = false;
++    std::vector<SVertex> _shadow;
+ 
+   public:
+     VertexBufferGL33() = default;
+@@ -48,6 +59,9 @@ class VertexBufferGL33 : public VertexBuffer
+ 
+   private:
+     void CopyVertices(const Shape& src);
++    bool UploadIfChanged(const Shape& src);
++    int UploadCount(const Shape& src) const { return std::min(src.NVertex(), _vertexCount); }
++    static void FillVertices(const Shape& src, SVertex* dst, int count);
+     void SetupVertexAttribs();
+ };
+ 
+@@ -70,6 +84,64 @@ void VertexBufferGL33::SetupVertexAttribs()
+     Poseidon::render::vao::SetupSVertexLayout();
+ }
+ 
++// The vertex stream of a shape as the buffer holds it.
++void VertexBufferGL33::FillVertices(const Shape& src, SVertex* sData, int count)
++{
++    const UVPair* uv = &src.UV(0);
++    const Vector3* pos = &src.Pos(0);
++    const Vector3* norm = &src.Norm(0);
++    for (int i = count; --i >= 0;)
++    {
++        sData->pos = Vector3P(pos->X(), pos->Y(), pos->Z());
++        // Normals are negated (matches D3D11 convention)
++        sData->norm = Vector3P(-norm->X(), -norm->Y(), -norm->Z());
++        pos++;
++        norm++;
++        sData->t0 = *uv;
++        uv++;
++        sData++;
++    }
++}
++
++// W1-9: a dynamic buffer (a shape that may animate) used to upload on every
++// draw, whether or not its vertices had changed: 3,100 uploads a frame at the
++// valley, each serialising the GPU behind it (measurements-2 1b). Its vertices
++// are compared with the copy last uploaded instead, and uploaded only when
++// they differ. Byte-equal vertices draw the same pixels, so this needs no
++// dirty mark to be right: shapes that move their vertices without one
++// (ForestPlain::Animate, flag cloth, AnimationUV) still upload when they change.
++bool VertexBufferGL33::UploadIfChanged(const Shape& src)
++{
++    const int count = UploadCount(src);
++    if (count <= 0)
++        return false;
++    static std::vector<SVertex> s_scratch;
++    s_scratch.resize(static_cast<size_t>(count));
++    FillVertices(src, s_scratch.data(), count);
++    const size_t bytes = static_cast<size_t>(count) * sizeof(SVertex);
++    if (_uploaded && _shadow.size() == static_cast<size_t>(count) &&
++        std::memcmp(_shadow.data(), s_scratch.data(), bytes) == 0)
++    {
++        Poseidon::LandFit::Stats().dynSkipped++;
++        return false;
++    }
++    glBindBuffer(GL_ARRAY_BUFFER, _vbo);
++    void* mapped = Poseidon::render::buf::MapDynamicWriteInvalidate(GL_ARRAY_BUFFER, 0, _vertexCount * sizeof(SVertex));
++    if (!mapped)
++    {
++        LOG_ERROR(Graphics, "GL33: VBO map failed");
++        return false;
++    }
++    std::memcpy(mapped, s_scratch.data(), bytes);
++    glUnmapBuffer(GL_ARRAY_BUFFER);
++    _shadow.swap(s_scratch);
++    _uploaded = true;
++    Poseidon::LandFit::FrameStats& stats = Poseidon::LandFit::Stats();
++    stats.dynUploads++;
++    stats.dynUploadKB += static_cast<int>(bytes / 1024);
++    return true;
++}
++
+ void VertexBufferGL33::CopyVertices(const Shape& src)
+ {
+     if (_vertexCount <= 0)
+@@ -91,20 +163,8 @@ void VertexBufferGL33::CopyVertices(const Shape& src)
+         return;
+     }
+ 
+-    const UVPair* uv = &src.UV(0);
+-    const Vector3* pos = &src.Pos(0);
+-    const Vector3* norm = &src.Norm(0);
+-    for (int i = src.NVertex(); --i >= 0;)
+-    {
+-        sData->pos = Vector3P(pos->X(), pos->Y(), pos->Z());
+-        // Normals are negated (matches D3D11 convention)
+-        sData->norm = Vector3P(-norm->X(), -norm->Y(), -norm->Z());
+-        pos++;
+-        norm++;
+-        sData->t0 = *uv;
+-        uv++;
+-        sData++;
+-    }
++    // Never past the mapped range, should a level's vertex count change.
++    FillVertices(src, sData, UploadCount(src));
+ 
+     glUnmapBuffer(GL_ARRAY_BUFFER);
+ }
+@@ -209,10 +269,19 @@ bool VertexBufferGL33::Init(const Shape& src, VBType type)
+ 
+ void VertexBufferGL33::Update(const Shape& src, bool dynamic)
+ {
+-    if (_dynamic || dynamic || bufferDirty)
++    if (_dynamic)
++    {
++        // Compared, not trusted: a dirty mark or an animating material
++        // (`dynamic`) uploads only if the vertices really changed.
++        UploadIfChanged(src);
++        bufferDirty = false;
++        return;
++    }
++    if (dynamic || bufferDirty)
+     {
+         CopyVertices(src);
+         bufferDirty = false;
++        Poseidon::LandFit::Stats().staticUploads++;
+     }
+ }
+ 
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index b7e22f4f..f74a2d01 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -498,6 +498,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     World/Scene/test_surface_draw_order.cpp
+     World/Scene/test_alpha_sort_order.cpp
+     World/Scene/test_instanced_run_rules.cpp
++    World/Scene/test_land_fit_cache.cpp
+     World/Scene/test_terrain_occlusion.cpp
+     World/Scene/test_streetlamp_casting.cpp
+ 

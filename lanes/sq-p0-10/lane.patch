@@ -1,0 +1,390 @@
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+index 598ac042..cf7ec4a4 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+@@ -326,6 +326,8 @@ GameValue TriAssertPixelDarkerThan(const GameState*, GameValuePar);
+ // TriAssert*/TriGet* families directly.  Their own INIT_MODULEs register the verbs.
+ void EnsureGameStateExtTestGenericLinked();
+ void EnsureGameStateExtTestGettersLinked();
++void EnsureGameStateExtTestDeterminismLinked(); // P0-6: triResetTemporal, triSeedRandom, triDeterministic
++void EnsureGameStateExtTestRecordLinked();      // P0-10: triRecord, triRecordState, triCamPath
+ 
+ // Audio test surface — direct GSoundsys read/write so tests can verify
+ // AudioPage's UI plumbing without scraping rendered text.
+@@ -3465,4 +3467,6 @@ INIT_MODULE(GameStateExtTest, 3)
+     // link graph; their own INIT_MODULEs register the actual verbs.
+     EnsureGameStateExtTestGenericLinked();
+     EnsureGameStateExtTestGettersLinked();
++    EnsureGameStateExtTestDeterminismLinked();
++    EnsureGameStateExtTestRecordLinked();
+ };
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index f0fc3356..2c5eb3ab 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -31,6 +31,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/Foundation/Platform/AppConfig.hpp>
+ #include <Poseidon/UI/Settings/GameSettingsConfig.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Graphics/Textures/TextureBank.hpp>
+ #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+@@ -375,6 +376,10 @@ void Scene::DrawRain()
+         rainT += deltaRT;
+         rainOffset += deltaRT;
+         float yOffset = -fastFmod(rainOffset, 1);
++        // P0-6 deterministic mode (triDeterministic): the phase from the sim
++        // clock, not the float sum of every frame's step since the first rain.
++        if (remaster::TemporalDeterministic())
++            yOffset = -remaster::RainStreakPhase(Glob.time.toInt());
+         float xOffset = atan2(dir.X(), dir.Z()) * 0.3f;
+         float yDensity = 0.3f + fabs(dir.Y()) + speed;
+         saturate(yDensity, 0.1f, 1);
+diff --git a/arma_CWR/engine/Poseidon/World/World.cpp b/arma_CWR/engine/Poseidon/World/World.cpp
+index d6277fb2..3556b5b2 100644
+--- a/arma_CWR/engine/Poseidon/World/World.cpp
++++ b/arma_CWR/engine/Poseidon/World/World.cpp
+@@ -86,6 +86,7 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
+ #include <Poseidon/UI/Locale/StringtableExt.hpp>
+ 
+ #include <Poseidon/World/WorldShared.hpp>
++#include <Poseidon/World/TriCamPath.hpp>
+ AbstractOptionsUI* CreateChannelUI();
+ 
+ namespace Poseidon
+@@ -1255,6 +1256,13 @@ void World::Simulate(float deltaT, bool& enableDraw)
+             }
+             transform.SetPosition(camPos);
+         }
++        // P0-10 motion clips: a triCamPath camera path, stepped by the
++        // simulation step, drives the render-view override.
++        if (Poseidon::tricam::CamPose pathPose; Poseidon::tricam::StepCamPath(deltaT, pathPose))
++        {
++            const Vector3 dir(pathPose.dir[0], pathPose.dir[1], pathPose.dir[2]);
++            World_SetTriViewOverride(Vector3(pathPose.pos[0], pathPose.pos[1], pathPose.pos[2]), dir.Normalized(), VUp);
++        }
+         if (s_triViewActive)
+         {
+             transform = s_triViewTransform;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 12b609db..334b8720 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -47,6 +47,7 @@ enum PixelShaderSpecular
+ #include <Poseidon/Graphics/Remaster/SurfaceMaterials.hpp>
+ #include <Poseidon/Graphics/Remaster/SurfaceLight.hpp>
+ #include <Poseidon/Graphics/Remaster/TemporalAA.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Graphics/Remaster/TerrainHorizon.hpp>
+ #include <Poseidon/Graphics/Remaster/Wetness.hpp>
+ #include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+@@ -1528,6 +1529,24 @@ class EngineGL33 : public Engine
+         float drift[2] = {0.0f, 0.0f};
+         float driftTime = -1.0f;
+     } _fog;
++    // P0-6 temporal determinism (Graphics/Remaster/TemporalDeterminism.hpp,
++    // the tri verbs triResetTemporal and triDeterministic;
++    // EngineGL33_PostTemporal.cpp): the last reset request applied, the frame
++    // it applied at (the reflections' probe frames count from it in
++    // deterministic mode), and whether the histories are dropped once more
++    // when the camera's snap lands.
++    struct TemporalDetState
++    {
++        Poseidon::remaster::TemporalResetLatch latch;
++        std::uint32_t frameBase = 0;
++        bool redropOnSnap = false;
++    } _temporalDet;
++    // Applies a new reset request once, at the first of the frame's passes
++    // that reads temporal state (ApplyTaaJitter, UpdateCameraFrame,
++    // EndWorldScene); a no-op otherwise.
++    void ApplyTemporalReset();
++    // Drops the TAA, fog and surface-occlusion histories.
++    void DropTemporalHistories();
+     ShadowMapTuning GetShadowMapTuning() const override { return _shadowTuning; }
+     void SetShadowMapTuning(const ShadowMapTuning& tuning) override { _shadowTuning = tuning; }
+     void SetShadowMapSunFactor(float f) override { _shadowSunFactor = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Camera.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Camera.cpp
+index 03cfcdfe..30e30c92 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Camera.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Camera.cpp
+@@ -28,6 +28,8 @@
+ #include <PoseidonGL33/EngineGL33_PostPass.hpp>
+ #include <Poseidon/Graphics/Remaster/FeatureSwitches.hpp>
+ #include <Poseidon/Graphics/Remaster/PhotoCamera.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
++#include <Poseidon/Core/Game/GameLoop.hpp>
+ #include <Poseidon/World/Scene/Scene.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+@@ -93,6 +95,7 @@ bool EngineGL33::CameraWanted() const
+ 
+ void EngineGL33::UpdateCameraFrame(const rm::LightRig& rig, bool atmosphereOn)
+ {
++    ApplyTemporalReset(); // P0-6: a triResetTemporal request, once (no-op in play)
+     CameraState& c = _camera;
+     const bool on =
+         rig.physical && _featureGates.computed && _featureGates[rm::Feature::PhotoLight].on && CameraWanted();
+@@ -184,15 +187,28 @@ void EngineGL33::CameraAdapt()
+     bool fresh = false;
+     std::uint32_t freshFrame = 0;
+     int newest = -1;
++    const bool deterministic = rm::TemporalDeterministic();
+     for (int k = 0; k < CameraState::kRing; ++k)
+     {
+         const int i = (c.next + k) % CameraState::kRing;
+         if (!c.fence[i])
+             continue;
+         GLsync sync = static_cast<GLsync>(c.fence[i]);
+-        const GLenum st = glClientWaitSync(sync, 0, 0);
+-        if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED)
+-            break;
++        if (deterministic)
++        {
++            // P0-6 deterministic mode: every meter at least
++            // kDeterministicReadbackLag frames old, waited for when the GPU is
++            // behind; the younger ones stay in flight whether or not they
++            // have arrived, so the meter read never depends on GPU time.
++            if (!rm::DeterministicReadbackDue(c.pboFrame[i], GetFrameCounter()) || !WaitFenceDeterministic(sync))
++                break;
++        }
++        else
++        {
++            const GLenum st = glClientWaitSync(sync, 0, 0);
++            if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED)
++                break;
++        }
+         glDeleteSync(sync);
+         c.fence[i] = nullptr;
+         newest = i;
+@@ -239,8 +255,10 @@ void EngineGL33::CameraAdapt()
+     const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+     c.cpuCollectMs += (ms - c.cpuCollectMs) * 0.05f;
+     const double now = NowSeconds();
+-    const float dt = c.lastStep < 0.0 ? 0.0f : static_cast<float>(std::min(std::max(now - c.lastStep, 0.0), 0.25));
++    float dt = c.lastStep < 0.0 ? 0.0f : static_cast<float>(std::min(std::max(now - c.lastStep, 0.0), 0.25));
+     c.lastStep = now;
++    if (deterministic)
++        dt = rm::DeterministicAdaptStep(Poseidon::FixedSimStep()); // P0-6: the fixed step, not the wall clock
+     if (c.meter.valid)
+         c.targetLog2 =
+             rm::TargetExposureLog2(c.meter, c.nightEffect, _lighting, c.duskEffect, c.duskKeep, c.timeEv, c.veil);
+@@ -251,6 +269,13 @@ void EngineGL33::CameraAdapt()
+             c.exposureLog2 = c.targetLog2;
+             c.snap = false;
+             c.adapted = true;
++            // P0-6: after a triResetTemporal the histories start again from
++            // this frame, the first one shown at the snapped exposure.
++            if (_temporalDet.redropOnSnap)
++            {
++                _temporalDet.redropOnSnap = false;
++                DropTemporalHistories();
++            }
+         }
+         return;
+     }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index 6cf0107f..a9704335 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -494,6 +494,7 @@ void EngineGL33::PostFrameSun(PostFrame& f) const
+ 
+ void EngineGL33::EndWorldScene()
+ {
++    ApplyTemporalReset(); // P0-6: a triResetTemporal request, once (no-op in play)
+     // Only the frame that actually drew the world through the remastered
+     // shaders has a sky light share in its alpha and a world depth buffer.
+     const bool worldDrawn = _worldPassOpen;
+@@ -585,9 +586,10 @@ void EngineGL33::EndWorldScene()
+     in.ssrTags = _ssrTagFrame == GetFrameCounter() && rm::FeatureOn(_lighting.features, rm::Feature::Ssr);
+     in.ssr = in.ssrTags && _featureGates.computed && _featureGates.frame == GetFrameCounter() &&
+              _featureGates[rm::Feature::Ssr].on;
+-    in.ssrTags =
+-        in.ssrTags && (in.ssr || GetFrameCounter() % static_cast<std::uint32_t>(rm::kSsrShareProbeFrames) == 0 ||
+-                       in.debugView == rm::kDebugViewSsrTags || in.debugView == rm::kDebugViewSsrReflection);
++    in.ssrTags = in.ssrTags && (in.ssr ||
++                                rm::SsrShareProbeDue(GetFrameCounter(), _temporalDet.frameBase,
++                                                     rm::kSsrShareProbeFrames, rm::TemporalDeterministic()) ||
++                                in.debugView == rm::kDebugViewSsrTags || in.debugView == rm::kDebugViewSsrReflection);
+     // The combat shadow mask of the next frame traces through this frame's
+     // linear depth.
+     in.combatMask = combatWasActive && _featureGates.computed && _featureGates.frame == GetFrameCounter() &&
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
+index f67f6fd6..41e56ce2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
+@@ -740,7 +740,15 @@ void EngineGL33::PostFog(const PostFrame& f)
+     float drift[2] = {_fog.drift[0], _fog.drift[1]};
+     {
+         const float now = Glob.time.toFloat();
+-        if (_fog.driftTime >= 0.0f)
++        float held[2];
++        if (rm::TemporalMistHeld(held[0], held[1]))
++        {
++            // P0-6: held for captures (triResetTemporal [x, z]); a release
++            // drifts on from here.
++            drift[0] = held[0];
++            drift[1] = held[1];
++        }
++        else if (_fog.driftTime >= 0.0f)
+         {
+             const float dt = std::clamp(now - _fog.driftTime, 0.0f, 0.5f);
+             Landscape* land = GScene->GetLandscape();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostPass.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostPass.hpp
+index c3db46b1..ce841d15 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostPass.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostPass.hpp
+@@ -51,4 +51,21 @@ inline void Set4(GLuint prog, const char* name, float a, float b, float c, float
+         glUniform4f(loc, a, b, c, d);
+ }
+ 
++// P0-6 deterministic mode only (Graphics/Remaster/TemporalDeterminism.hpp):
++// waits for a readback's fence, flushing first, up to about 2 s; false when it
++// failed or timed out (the caller then treats the readback as not arrived).
++// Play never waits on a fence: every other read polls with a zero timeout.
++inline bool WaitFenceDeterministic(GLsync sync)
++{
++    for (int tries = 0; tries < 20; ++tries)
++    {
++        const GLenum st = glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, 100000000ull); // 100 ms
++        if (st == GL_ALREADY_SIGNALED || st == GL_CONDITION_SATISFIED)
++            return true;
++        if (st == GL_WAIT_FAILED)
++            return false;
++    }
++    return false;
++}
++
+ } // namespace Poseidon::gl33post
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
+index 64628841..cdcf15cc 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
+@@ -299,14 +299,27 @@ void EngineGL33::ReadSsrShares()
+     SsrTargets& s = _ssr;
+     // Every measurement the GPU has finished, oldest first (never waited on):
+     // the next slot to write holds the oldest.
++    const bool deterministic = rm::TemporalDeterministic();
+     for (int k = 0; k < SsrTargets::kRing; ++k)
+     {
+         const int i = (s.ringNext + k) % SsrTargets::kRing;
+         if (!s.fence[i])
+             continue;
+-        const GLenum r = glClientWaitSync(s.fence[i], 0, 0);
+-        if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED)
+-            continue;
++        if (deterministic)
++        {
++            // P0-6 deterministic mode: every measurement at least
++            // kDeterministicReadbackLag frames old, waited for when the GPU is
++            // behind; the younger ones stay in flight whether or not they
++            // have arrived, so the shares never depend on GPU time.
++            if (!rm::DeterministicReadbackDue(s.pboFrame[i], GetFrameCounter()) || !WaitFenceDeterministic(s.fence[i]))
++                break;
++        }
++        else
++        {
++            const GLenum r = glClientWaitSync(s.fence[i], 0, 0);
++            if (r != GL_ALREADY_SIGNALED && r != GL_CONDITION_SATISFIED)
++                continue;
++        }
+         std::uint8_t cells[rm::kSsrShareW * rm::kSsrShareH * 4];
+         glBindBuffer(GL_PIXEL_PACK_BUFFER, s.pbo[i]);
+         glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, sizeof(cells), cells);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+index 51091cdc..f3b0b9be 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+@@ -47,6 +47,7 @@ bool EngineGL33::TaaWantedThisFrame() const
+ 
+ void EngineGL33::ApplyTaaJitter()
+ {
++    ApplyTemporalReset(); // P0-6: a triResetTemporal request, once (no-op in play)
+     const std::uint32_t frame = GetFrameCounter();
+     if (!(_taa.frameOn && _taa.frame == frame) && TaaWantedThisFrame())
+     {
+@@ -190,3 +191,38 @@ void EngineGL33::PostSharpen(const PostFrame& f)
+     Set4(p.progTaaSharpen, "sharpen", _lighting.taaSharpen, static_cast<float>(f.w), static_cast<float>(f.h), 0.0f);
+     DrawTo(_ssaaFbo, f.w, f.h);
+ }
++
++// ---- P0-6 temporal determinism (Graphics/Remaster/TemporalDeterminism.hpp) ----
++// A triResetTemporal request, applied once at the first pass of the next
++// frame that reads temporal state. Play never requests one: the latch then
++// has nothing to take and this returns at once.
++void EngineGL33::ApplyTemporalReset()
++{
++    const rm::TemporalControlState& tc = rm::TemporalControl();
++    if (!_temporalDet.latch.Take(tc.resetSerial))
++        return;
++    const std::uint32_t frame = GetFrameCounter();
++    _taa.sequence = 0;
++    _fog.sequence = 0;
++    DropTemporalHistories();
++    // The photoreal camera takes the first meter of this frame at once (as at
++    // a cut). Deterministic, the exposure in use until then is rounded to a
++    // whole stop, so this frame's pre-exposure, and with it the meter the
++    // snap reads, is the same whatever the exposure had adapted to.
++    _camera.snap = true;
++    _camera.snapFrame = frame;
++    if (tc.deterministic)
++        _camera.exposureLog2 = rm::ResetExposureLog2(_camera.exposureLog2);
++    _temporalDet.redropOnSnap = true;
++    _temporalDet.frameBase = frame;
++    rm::NoteTemporalResetApplied(tc.resetSerial, frame);
++    LOG_INFO(Graphics, "GL33: temporal reset {} at frame {} (deterministic {}, mist {})", tc.resetSerial, frame,
++             tc.deterministic ? 1 : 0, tc.mistHeld ? "held" : "free");
++}
++
++void EngineGL33::DropTemporalHistories()
++{
++    _taa.history.exists = false;
++    _fog.historyValid = false;
++    _surfAoHist.exists = false;
++}
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index e8e5dbba..40e62982 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -599,6 +599,10 @@ void EngineGL33::CaptureScreenshotIfPending()
+         BindFrameRenderTarget();
+ }
+ 
++// P0-10 recorder (EngineGL33_Recorder.cpp): reads the presented frame into its
++// pixel-pack ring while a triRecord is armed; returns at once otherwise.
++void GL33RecordPresentedFrame(SDL_Window* window, int fallbackW, int fallbackH, bool screenshotFrame);
++
+ void EngineGL33::BackToFront()
+ {
+     // SSAA: the game frame (3D + HUD) is complete on the scaled target —
+@@ -624,7 +628,10 @@ void EngineGL33::BackToFront()
+     // readback samples the same back buffer that's about to swap.
+     // Readback after SwapWindow on a double-buffered context is
+     // undefined, so the capture has to happen pre-swap.
++    const bool screenshotFrame = _pendingScreenshotPath.GetLength() > 0;
+     CaptureScreenshotIfPending();
++    // The triRecord recorder reads the same pixels at the same point.
++    GL33RecordPresentedFrame(_sdlWindow, _w, _h, screenshotFrame);
+ 
+     if (_glContext && _sdlWindow)
+         SDL_GL_SwapWindow(_sdlWindow);
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 573aad94..1bae30a6 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -169,6 +169,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_ubo_mirror.cpp
+     Graphics/test_post_stages.cpp
+     Graphics/test_temporal_aa.cpp
++    Graphics/test_temporal_determinism.cpp
+     Graphics/test_atmosphere.cpp
+     Graphics/test_terrain_detail.cpp
+     Graphics/test_sun_shadows.cpp
+@@ -188,6 +189,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_custom_face_texture_cache.cpp
+     Graphics/test_window_metrics.cpp
+     Graphics/test_window_placement.cpp
++    Graphics/test_frame_recorder.cpp
+ )
+ 
+ if(WIN32)

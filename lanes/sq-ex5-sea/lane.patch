@@ -1,0 +1,1482 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+index 7aea54ea..c33354c5 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+@@ -994,6 +994,10 @@ class Engine : public IGraphicsEngine
+     /// detail program as before.
+     virtual void BeginSea(Texture* /*otherFrame*/, float /*otherWeight*/) {}
+     virtual void EndSea() {}
++    /// True between BeginSea and EndSea while the backend draws the sea's
++    /// faces with its remastered water program (XP sea flow asks, so the
++    /// frames it picks reach only that program).
++    virtual bool SeaRouted() const { return false; }
+ 
+     /// Read / replace the full shadow-map tuning set (see ShadowMapTuning).
+     /// Default base returns an all-default set; only the GL33 backend stores it.
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.cpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.cpp
+new file mode 100644
+index 00000000..1404f9fe
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.cpp
+@@ -0,0 +1,44 @@
++#include <Poseidon/Graphics/Remaster/SeaMirror.hpp>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++
++namespace Poseidon::remaster
++{
++
++float ParseSeaMirrorXp(const char* value)
++{
++    if (!value || !*value)
++        return 0.0f;
++    char* end = nullptr;
++    const float v = std::strtof(value, &end);
++    if (end == value || !std::isfinite(v) || v <= 0.0f)
++        return 0.0f;
++    return std::min(v, 4.0f);
++}
++
++float ParseSeaMirrorWeight(const char* value)
++{
++    if (!value || !*value)
++        return 1.0f;
++    char* end = nullptr;
++    const float v = std::strtof(value, &end);
++    if (end == value || !std::isfinite(v))
++        return 1.0f;
++    return std::clamp(v, 0.0f, 1.0f);
++}
++
++float SeaMirrorXpWeight()
++{
++    static const float weight = ParseSeaMirrorWeight(std::getenv("POSEIDON_XP_SEAMIRROR_WEIGHT"));
++    return weight;
++}
++
++float SeaMirrorXpScale()
++{
++    static const float scale = ParseSeaMirrorXp(std::getenv("POSEIDON_XP_SEAMIRROR"));
++    return scale;
++}
++
++} // namespace Poseidon::remaster
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.hpp b/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.hpp
+new file mode 100644
+index 00000000..731e3a8b
+--- /dev/null
++++ b/arma_CWR/engine/Poseidon/Graphics/Remaster/SeaMirror.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++
++// Experiment (perf squad lane EX5-SEA, plan item R-2): one wave field for the
++// sea's shading and its mirror. Off by default; POSEIDON_XP_SEAMIRROR turns it
++// on for a clean A/B with one build.
++//
++// Today the sea program (s_psWaterRemasterMain) shades its waves from the sea
++// texture's own brightness, while the screen-space reflections break the
++// mirrored hills and boats up with ripples of their own (four octaves of
++// drifting noise, rippleNormal in the trace): the mirror image does not move
++// with the waves the player sees, and only the sea's mean sky share is
++// swapped for what is mirrored. With the switch on:
++//   - the sea program also writes its wave slope (the gradient that built its
++//     normal, after the shore's calming) into a sea-only multisampled target,
++//     attachment 2 of the frame target while the sea draws;
++//   - the trace reads that slope over its half-resolution texel (the mean
++//     moves the mirror image, the spread of the four slopes blurs it, in place
++//     of the ripples' lost detail), and swaps the sea's own sky weight on that
++//     normal (Fresnel, F0 0.02, as the sea program weighs its sky) for the
++//     mirrored image, so a facet that shows sky shows the hill in its place.
++// Off (unset or 0) the sea program and the trace are built from their stock
++// sources, byte for byte. The experiment needs a multisampled frame target
++// (the default 4x MSAA); without one the trace keeps its ripples.
++//
++//   POSEIDON_XP_SEAMIRROR   unset or 0: off; 1 (or any number above 0): on,
++//                           the number scales the slope the mirror image is
++//                           moved by (1 = the sea program's own waves)
++
++namespace Poseidon::remaster
++{
++
++// The switch's value from the text of the variable: 0 off, else the mirror's
++// slope scale. Unset, empty, non-numeric or not above 0 is off; capped at 4.
++float ParseSeaMirrorXp(const char* value);
++
++// The process's value (POSEIDON_XP_SEAMIRROR, read once).
++float SeaMirrorXpScale();
++
++// POSEIDON_XP_SEAMIRROR_WEIGHT, 0 to 1 (unset: 1): the share of the sea
++// program's own sky weight over its waves in what the mirror image replaces;
++// 0 keeps the stock trace's mean share (the mirror as strong as today, its
++// image moved by the sea's own waves).
++float ParseSeaMirrorWeight(const char* value);
++float SeaMirrorXpWeight();
++
++inline bool SeaMirrorXpOn()
++{
++    return SeaMirrorXpScale() > 0.0f;
++}
++
++} // namespace Poseidon::remaster
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+index 96c769b0..f6425c23 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.cpp
+@@ -5,6 +5,7 @@
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
++#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/World/Scene/LandFitCache.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+@@ -773,6 +774,22 @@ Texture* Landscape::SkyTexture()
+     return _weather.SkyTexture();
+ }
+ 
++// XP sea flow (POSEIDON_XP_SEAFLOW_HEAVE, Graphics/Remaster/SeaFlow.hpp): the
++// level the sea is DRAWN at. The simulated level (GetSeaLevel: boats, wading,
++// collisions, the network) is never touched; only the picture keeps a share
++// of the sea level's rise and fall, so the wave pattern is not slid toward
++// the viewer and back every period. At share 1 (the switches unset) it is
++// the simulated level itself, bit for bit.
++float Landscape::GetSeaLevelDrawn() const
++{
++    const float share = remaster::SeaFlowXpHeave();
++    if (share >= 1.0f)
++    {
++        return _seaLevelWave;
++    }
++    return _seaLevel + (_seaLevelWave - _seaLevel) * share;
++}
++
+ void Landscape::Simulate(float deltaT)
+ {
+     // simulate weather changes
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.hpp b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.hpp
+index 7981f4b8..aee94ab3 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Landscape.hpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Landscape.hpp
+@@ -816,6 +816,8 @@ class Landscape: public SerializeClass
+     void RestartWeatherWalks() { _weather.RestartRandomWalks(); }
+ 	void Simulate( float deltaT );
+ 	float GetSeaLevel() const {return _seaLevelWave;}
++    // The level the sea is drawn at (XP sea flow; else GetSeaLevel).
++    float GetSeaLevelDrawn() const;
+     float GetSeaLevelNoWave() const { return _seaLevel; } // the tide alone
+ 	void SetSeaWaveSpeed( float seaWaveSpeed ) {_seaWaveSpeed=seaWaveSpeed;}
+ 
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+index 9b4769e3..a9ae13b0 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+@@ -7,6 +7,7 @@
+ #include <Poseidon/Graphics/Core/TLVertex.hpp>
+ #include <Poseidon/World/World.hpp>
+ #include <Poseidon/Graphics/Core/Engine.hpp>
++#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
+ #include <Poseidon/Graphics/Remaster/SeaWaves.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+@@ -1157,12 +1158,42 @@ void Landscape::DrawWater(const LandBegEnd& bigRect, Scene& scene)
+     // loop) into its neighbour, so the waves it derives from the texture do
+     // not pop at each frame switch. Classic and the switch off draw them as
+     // before.
++    //
++    // XP sea flow (POSEIDON_XP_SEAFLOW, Graphics/Remaster/SeaFlow.hpp): the
++    // animation's 2 s ping-pong (the phase below runs 0 -> 1 -> 0) is what
++    // made the waves play forward and then backward. With the switch on and
++    // the water program drawing, the faces carry a frame the flow picks
++    // (flowPhase) and the program moves its layers over the world instead.
++    float flowPhase = -1.0f;
++    if (remaster::SeaFlowXpOn() && _texture[0] && _texture[0]->AnimationLength() > 1)
++    {
++        Texture* sea = _texture[0];
++        const int frames = sea->AnimationLength();
++        const remaster::SeaFlowFrames f =
++            remaster::SeaFlowFrameBlend(Glob.time.toFloat(), frames, remaster::SeaFlowXpMorph());
++        GEngine->BeginSea(sea->GetAnimation(f.other), f.otherWeight);
++        // Not routed (Classic, or the sea feature off): the backend opened
++        // nothing, and the animation plays as before.
++        if (GEngine->SeaRouted())
++        {
++            flowPhase = remaster::SeaFlowAnimationPhase(f.bound, frames);
++        }
++    }
++    // Probe (POSEIDON_XP_SEAFLOW_PROBE=freeze, never a look): the stock sea
++    // with its animation held on one frame, to tell the animation's share of
++    // the back-and-forth from the sea level's.
++    const bool freezeProbe = remaster::SeaFlowXpFreezeProbe();
++    if (flowPhase < 0.0f)
+     {
+         float texPhase = fastFmod(Glob.time.toFloat(), 2);
+         if (texPhase > 1.0f)
+         {
+             texPhase = 2 - texPhase;
+         }
++        if (freezeProbe)
++        {
++            texPhase = 0.0f;
++        }
+         Texture* sea = _texture[0];
+         Texture* other = nullptr;
+         float otherWeight = 0.0f;
+@@ -1218,7 +1249,7 @@ void Landscape::DrawWater(const LandBegEnd& bigRect, Scene& scene)
+                     bool isClipped = scene.GetCamera()->IsClipped(bCenter, bRadius, 1);
+                     if (!isClipped)
+                     {
+-                        Vector3 offset = seg->Offset() + Vector3(0, _seaLevelWave, 0);
++                        Vector3 offset = seg->Offset() + Vector3(0, GetSeaLevelDrawn(), 0);
+                         Matrix4 trans(MTranslation, offset);
+                         Matrix4 iTrans(MTranslation, -offset);
+                         // calculate z2
+@@ -1235,6 +1266,14 @@ void Landscape::DrawWater(const LandBegEnd& bigRect, Scene& scene)
+                         {
+                             texPhase = 2 - texPhase;
+                         }
++                        if (flowPhase >= 0.0f)
++                        {
++                            texPhase = flowPhase; // XP sea flow: the flow's frame
++                        }
++                        else if (freezeProbe)
++                        {
++                            texPhase = 0.0f;
++                        }
+                         sec.properties.AnimateTexture(texPhase);
+ 
+                         shape->PrepareTextures(z2, 0);
+@@ -1328,16 +1367,17 @@ void Landscape::DrawGround(const LandBegEnd& bigRect, Scene& scene, const Ground
+             }
+ 
+             {
+-                if (seg->_someWater && seg->_seaLevel != _seaLevelWave)
++                const float seaDrawn = GetSeaLevelDrawn(); // XP sea flow: else _seaLevelWave
++                if (seg->_someWater && seg->_seaLevel != seaDrawn)
+                 {
+                     // change level of all water points
+                     // for TL: adjust matrix
+ 
+-                    seg->_seaLevel = _seaLevelWave;
++                    seg->_seaLevel = seaDrawn;
+                     VertexTable& table = seg->_wTable;
+                     for (int i = 0; i < table.NPos(); i++)
+                     {
+-                        table.SetPos(i)[1] = _seaLevelWave;
++                        table.SetPos(i)[1] = seaDrawn;
+                     }
+                 }
+             }
+@@ -1438,7 +1478,7 @@ void Landscape::DrawHorizont(Scene& scene)
+ 
+     const Camera* camera = scene.GetCamera();
+ 
+-    float cameraAbove = horPos.Y() - GetSeaLevel();
++    float cameraAbove = horPos.Y() - GetSeaLevelDrawn();
+     float backZ = scene.GetCamera()->ClipFar() * 0.99f;
+     float posX = backZ * scene.GetCamera()->Left() * 2.0f;
+     float negX = -posX;
+@@ -1504,7 +1544,7 @@ void Landscape::DrawHorizont(Scene& scene)
+     // no LOD for horizont
+ 
+     float horizBorder = backZ * 0.025f;
+-    scene.GetCamera()->SetUserClipPars(VUp, -GetSeaLevel() + horizBorder);
++    scene.GetCamera()->SetUserClipPars(VUp, -GetSeaLevelDrawn() + horizBorder);
+     //_horizontObject->Draw(0,ClipAll&~ClipBack|ClipUser0,*_horizontObject);
+     _horizontObject->Draw(0, ClipAll & ~ClipBack | ClipUser0, *_horizontObject);
+     scene.GetCamera()->CancelUserClip();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..bcd8ad6c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -797,8 +797,21 @@ class EngineGL33 : public Engine
+     void EndSea() override;
+     // Between BeginSea and EndSea with the feature on: the landscape's sea
+     // faces route to the water program (BuildContext::remasteredSea).
+-    bool SeaRouted() const { return _seaOpen; }
++    bool SeaRouted() const override { return _seaOpen; }
+     bool _seaOpen = false;
++    // XP sea mirror (EngineGL33_XpSeaMirror.cpp, POSEIDON_XP_SEAMIRROR): the
++    // sea's wave slope, a multisampled RG16F texture on attachment 2 of the
++    // frame target, in the draw buffers only between BeginSea and EndSea.
++    void SeaWaveBegin();
++    void SeaWaveEnd();
++    void DestroySeaWaveTarget();
++    bool SeaWaveThisFrame() const; // the sea wrote the slope this frame
++    unsigned int _seaWaveTex = 0;
++    int _seaWaveW = 0, _seaWaveH = 0, _seaWaveSamples = 0;
++    uint32_t _seaWaveFrame = 0;
++    bool _seaWaveFrameValid = false;
++    bool _seaWaveOpen = false;
++    bool _seaWaveFailed = false;
+     // --- Long tree shadows: the canopy and its sun-visibility map (EngineGL33_Canopy.cpp) ---
+     void SetTerrainCanopy(std::shared_ptr<const Poseidon::remaster::CanopyField> canopy) override;
+     void TerrainCanopyChanged(const Poseidon::remaster::CanopyRect* rects, int count) override;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+index 00a7ef43..9e856ac9 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+@@ -5,6 +5,13 @@
+ // for the shading model and Poseidon/Graphics/Remaster/LightRig.hpp for the
+ // light rig.
+ 
++#include <string>
++
++namespace Poseidon::remaster
++{
++enum class SeaFlowField; // XP sea flow (Graphics/Remaster/SeaFlow.hpp)
++}
++
+ namespace Poseidon::gl33lighting
+ {
+ 
+@@ -17,6 +24,28 @@ const char* RemasterVertexSource(int vs);
+ const char* RemasterFragmentCommon();
+ const char* RemasterFragmentMain(int ps);
+ 
++// XP sea mirror (Graphics/Remaster/SeaMirror.hpp, EngineGL33_XpSeaMirror.cpp):
++// the water program's main and the reflection trace's source with the
++// experiment's additions, built once from the stock text; null when an anchor
++// is missing (the experiment then stays off). RemasterFragmentMain and the
++// trace take these only while POSEIDON_XP_SEAMIRROR is on.
++const char* SeaMirrorWaterMainXp();
++const char* SeaMirrorTraceSourceXp();
++// XP sea flow (Graphics/Remaster/SeaFlow.hpp): the water program's main with
++// `field`'s travelling layers at `speed`, the dissolve's `rho` and whether it
++// runs (`morph`), with or without the mirror's slope output; empty when an
++// anchor is missing.
++std::string SeaFlowWaterMainXp(bool mirror, float speed, float rho, bool morph, Poseidon::remaster::SeaFlowField field);
++// The water program's main for this process's switches (POSEIDON_XP_SEAMIRROR,
++// POSEIDON_XP_SEAFLOW); null with both off or an anchor missing (the stock
++// main then draws).
++const char* SeaWaterMainXp();
++// The water program's stock main (RemasterFragmentMain(PSWater) with the
++// experiment off).
++const char* RemasterWaterMainStock();
++// The trace's unit for the sea's slope target (a multisampled texture).
++constexpr int kSeaMirrorWaveUnit = 6;
++
+ // The common prelude, split by concern:
+ // RemasterFragmentCommon() is these pieces joined in this order. A feature
+ // edits the piece of its concern. Overrides still replace the joined prelude
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+index 6869f3e9..62252d08 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+@@ -1941,6 +1941,11 @@ const char* LitConstantsBlock()
+     return kLitConstantsBlockGLSL;
+ }
+ 
++const char* RemasterWaterMainStock()
++{
++    return s_psWaterRemasterMain;
++}
++
+ const char* RemasterFragmentMain(int ps)
+ {
+     switch (ps)
+@@ -1952,6 +1957,10 @@ const char* RemasterFragmentMain(int ps)
+         case PSGrass:
+             return s_psGrassRemasterMain;
+         case PSWater:
++            // XP sea mirror, XP sea flow: the main that also writes the wave
++            // slope, the main whose layers travel, or both (null: neither).
++            if (const char* xp = SeaWaterMainXp())
++                return xp;
+             return s_psWaterRemasterMain;
+         default:
+             return nullptr; // PSFlat / PSShadow reuse the classic sources
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
+index cdcf15cc..4ff3bb4b 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostSsr.cpp
+@@ -30,6 +30,7 @@
+ #include <Poseidon/Graphics/Core/GLBlendState.hpp>
+ #include <Poseidon/Graphics/Core/GLDepthStencilState.hpp>
+ #include <Poseidon/Graphics/Remaster/FeatureSwitches.hpp>
++#include <Poseidon/Graphics/Remaster/SeaMirror.hpp>
+ #include <Poseidon/World/Scene/Scene.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+@@ -69,9 +70,10 @@ GLuint CompileSsrShader(GLenum type, const char* src, const char* name)
+     return s;
+ }
+ 
+-GLuint LinkSsrProgram(GLuint vs, PostShader shader)
++GLuint LinkSsrProgram(GLuint vs, PostShader shader, const char* source = nullptr)
+ {
+-    GLuint fs = CompileSsrShader(GL_FRAGMENT_SHADER, PostShaderSource(shader), PostShaderName(shader));
++    GLuint fs =
++        CompileSsrShader(GL_FRAGMENT_SHADER, source ? source : PostShaderSource(shader), PostShaderName(shader));
+     if (!vs || !fs)
+     {
+         if (fs)
+@@ -203,7 +205,9 @@ bool EngineGL33::EnsureSsrResources(int w, int h)
+                                      PostShaderName(PostShader::Vertex));
+         s.progTag = LinkSsrProgram(vs, PostShader::SsrTag);
+         s.progShare = LinkSsrProgram(vs, PostShader::SsrShare);
+-        s.progTrace = LinkSsrProgram(vs, PostShader::SsrTrace);
++        // XP sea mirror: the trace that reads the sea's own wave slope.
++        s.progTrace = LinkSsrProgram(vs, PostShader::SsrTrace,
++                                     rm::SeaMirrorXpOn() ? Poseidon::gl33lighting::SeaMirrorTraceSourceXp() : nullptr);
+         s.progBlur = LinkSsrProgram(vs, PostShader::SsrBlur);
+         s.progComposite = LinkSsrProgram(vs, PostShader::SsrComposite);
+         if (vs)
+@@ -464,6 +468,15 @@ void EngineGL33::PostSsr(PostFrame& f)
+     // The ground field, the land's classes the forward pass used (the world's
+     // own binding of that unit, so it stays bound after the stage).
+     BindTex(Poseidon::gl33lighting::kGroundFieldUnit, GroundFieldTexture());
++    // XP sea mirror: the sea's wave slope (the stock trace has neither uniform).
++    const bool seaWave = seaProgram && rm::SeaMirrorXpOn() && SeaWaveThisFrame();
++    if (seaWave)
++    {
++        glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kSeaMirrorWaveUnit);
++        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, _seaWaveTex);
++    }
++    SetInt(tr, "seaWave", Poseidon::gl33lighting::kSeaMirrorWaveUnit);
++    Set4(tr, "ssrSea", seaWave ? 1.0f : 0.0f, rm::SeaMirrorXpScale(), rm::SeaMirrorXpWeight(), 0.0f);
+     // (The raw binds above left the bind cache's active unit stale: without
+     // this the sky table could land on unit 5, the depth's.)
+     GL33Bind::Invalidate();
+@@ -479,7 +492,7 @@ void EngineGL33::PostSsr(PostFrame& f)
+     const GLint v2wLoc = glGetUniformLocation(tr, "v2w");
+     if (v2wLoc >= 0)
+         glUniformMatrix3fv(v2wLoc, 1, GL_FALSE, v2w);
+-    Set4(tr, "camWorld", cp.X(), cp.Y(), cp.Z(), land ? land->GetSeaLevel() : 0.0f);
++    Set4(tr, "camWorld", cp.X(), cp.Y(), cp.Z(), land ? land->GetSeaLevelDrawn() : 0.0f);
+     // The world's fog as BeginPass copied it (the surfaces the trace changes
+     // draw with it), not the frame state's fog flag, which is the last draw's.
+     Set4(tr, "fogParam", _ssrWorldFog[0], _ssrWorldFog[1], 0.0f, 0.0f);
+@@ -489,6 +502,12 @@ void EngineGL33::PostSsr(PostFrame& f)
+          seaProgram ? 1.0f : 0.0f);
+     Set4(tr, "ssrWetMode", wetWeather ? 1.0f : 0.0f, wetWeather ? _wetFrame.puddles : 0.0f, 0.0f, 0.0f);
+     DrawTo(s.traceFbo, f.hw, f.hh);
++    if (seaWave)
++    {
++        glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kSeaMirrorWaveUnit);
++        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
++        GL33Bind::Invalidate();
++    }
+ 
+     // 3. The rough blur: the trace gathered sideways over each texel's spread.
+     const GLuint bl = s.progBlur;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index df608649..ca39b024 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -19,6 +19,7 @@
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+ #include <Poseidon/Graphics/Remaster/FeatureSwitches.hpp>
++#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
+ #include <Poseidon/Graphics/Remaster/SeaWaves.hpp>
+ #include <Poseidon/World/Scene/Scene.hpp>
+ #include <Poseidon/Core/Global.hpp>
+@@ -47,7 +48,9 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     // The frame to cross-fade into, at its finest level (the faces' own frame
+     // is loaded for the nearest sea; every frame comes round every 2 s). Until
+     // it has a texture, the faces' frame shows alone.
+-    TextureGL33* other = otherWeight > 0.0f ? static_cast<TextureGL33*>(otherFrame) : nullptr;
++    // XP sea flow: the other frame is a wave layer of its own, at any share.
++    const bool flow = rm::SeaFlowXpOn();
++    TextureGL33* other = (otherWeight > 0.0f || flow) ? static_cast<TextureGL33*>(otherFrame) : nullptr;
+     unsigned int handle = 0;
+     if (other && _textBank)
+     {
+@@ -72,6 +75,8 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     SetLitSlot(LitConst::Water1, sheen.r, sheen.g, sheen.b, c.sheenFlat);
+     FlushLitConstants();
+     _seaOpen = true;
++    // XP sea mirror: the sea's draws also write their wave slope (off: nothing).
++    SeaWaveBegin();
+ }
+ 
+ void EngineGL33::EndSea()
+@@ -80,6 +85,7 @@ void EngineGL33::EndSea()
+         return;
+     // The sea's draws commit with the water program.
+     FlushQueues();
++    SeaWaveEnd();
+     _seaOpen = false;
+     GL33Bind::Tex2D(kSeaNextFrameUnit, _post.whiteTex);
+     glBindSampler(kSeaNextFrameUnit, 0);
+@@ -114,12 +120,17 @@ void EngineGL33::UploadLitSeaShore()
+                     _featureGates[rm::Feature::SeaWaves].on;
+     if (!on)
+     {
+-        SetLitSlot(LitConst::Water2, 0.0f, 0.0f, 0.0f, 0.0f);
++        // XP sea flow: the water program's clock runs without the shore too
++        // (y is read only by the shore's foam, which parts 0 leaves out).
++        const float clock = rm::SeaFlowXpOn() ? std::fmod(Glob.time.toFloat(), rm::kSeaFlowTimeWrap) : 0.0f;
++        SetLitSlot(LitConst::Water2, 0.0f, clock, 0.0f, 0.0f);
+         return;
+     }
+-    // The swash line: the tide's level plus the highest the sea level's wave
+-    // reaches (Landscape::Simulate), and a little run-up above it.
+-    const float swash = land->GetSeaLevelNoWave() + maxWave + 0.15f;
++    static_assert(rm::kSeaFlowTimeWrap == 4096.0f, "the sea flow's rates are whole numbers of 1 / this clock's wrap");
++    // The swash line: the tide's level plus the highest the drawn sea level's
++    // wave reaches (Landscape::Simulate; XP sea flow draws a share of it), and
++    // a little run-up above it.
++    const float swash = land->GetSeaLevelNoWave() + maxWave * rm::SeaFlowXpHeave() + 0.15f;
+     SetLitSlot(LitConst::Water2, static_cast<float>(parts), std::fmod(Glob.time.toFloat(), 4096.0f),
+-               land->GetSeaLevel(), swash);
++               land->GetSeaLevelDrawn(), swash);
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index 6f32eaff..365979b2 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -523,6 +523,7 @@ void EngineGL33::DestroySSAATarget()
+         glDeleteRenderbuffers(1, &_ssaaResolveRb);
+     // The surfaces switch's target was attachment 1 of the frame target.
+     DestroySurfaceTarget();
++    DestroySeaWaveTarget(); // XP sea mirror: attachment 2
+     _ssaaFbo = _ssaaResolveFbo = _ssaaColorRb = _ssaaDepthRb = _ssaaResolveRb = 0;
+     _ssaaW = _ssaaH = 0;
+ }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_XpSeaMirror.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_XpSeaMirror.cpp
+new file mode 100644
+index 00000000..ae21e589
+--- /dev/null
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_XpSeaMirror.cpp
+@@ -0,0 +1,453 @@
++// XP sea mirror (perf squad lane EX5-SEA, plan item R-2; the switch and what
++// it does: Graphics/Remaster/SeaMirror.hpp). One wave field for the sea's
++// shading and its mirror:
++//   - the water program writes the slope that built its wave normal into a
++//     sea-only target: a multisampled RG16F texture on attachment 2 of the
++//     frame target, in the draw buffers only between BeginSea and EndSea, so
++//     no other draw writes it and it needs no clear (the trace reads it only
++//     where this frame's tags say the sea's water program drew last);
++//   - the reflection trace reads it over each half-resolution texel in place
++//     of its own ripples and swaps the sea's own sky weight on that normal.
++// Both shaders are built from their stock text with the additions spliced in
++// at fixed anchors, so with the switch off the stock sources are used
++// unchanged.
++
++#include <PoseidonGL33/EngineGL33.hpp>
++#include <PoseidonGL33/EngineGL33_Lighting.hpp>
++#include <PoseidonGL33/GL33BindCache.hpp>
++#include <Poseidon/Graphics/Remaster/FeatureSwitches.hpp>
++#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
++#include <Poseidon/Graphics/Remaster/SeaMirror.hpp>
++
++#include <cstdio>
++#include <string>
++
++namespace rm = Poseidon::remaster;
++
++namespace
++{
++
++// Inserts `text` after (or before) the first `anchor` in `s`; false when the
++// anchor is missing.
++bool SpliceAfter(std::string& s, const char* anchor, const char* text)
++{
++    const size_t at = s.find(anchor);
++    if (at == std::string::npos)
++        return false;
++    s.insert(at + std::char_traits<char>::length(anchor), text);
++    return true;
++}
++
++bool SpliceBefore(std::string& s, const char* anchor, const char* text)
++{
++    const size_t at = s.find(anchor);
++    if (at == std::string::npos)
++        return false;
++    s.insert(at, text);
++    return true;
++}
++
++bool Replace(std::string& s, const char* anchor, const char* text)
++{
++    const size_t at = s.find(anchor);
++    if (at == std::string::npos)
++        return false;
++    s.replace(at, std::char_traits<char>::length(anchor), text);
++    return true;
++}
++
++// XP sea flow (Graphics/Remaster/SeaFlow.hpp): the travelling layers. The
++// rates are the process's (the switch's speed scale), written into the text.
++std::string Num(float v)
++{
++    char buf[48];
++    std::snprintf(buf, sizeof(buf), "%.9g", static_cast<double>(v));
++    std::string t = buf;
++    if (t.find_first_of(".e") == std::string::npos)
++        t += ".0";
++    return t;
++}
++
++std::string Vec2(const float v[2])
++{
++    return "vec2(" + Num(v[0]) + ", " + Num(v[1]) + ")";
++}
++
++std::string Mat2(const float m[4])
++{
++    return "mat2(" + Num(m[0]) + ", " + Num(m[1]) + ", " + Num(m[2]) + ", " + Num(m[3]) + ")";
++}
++
++bool SpliceFlow(std::string& s, float speed, float rho, bool morph, rm::SeaFlowField field)
++{
++    const rm::SeaFlowRates r = rm::ComputeSeaFlowRates(speed, field);
++    const rm::SeaFlowShape& shape = rm::SeaFlowFieldShape(field);
++    float chopMap[4];
++    rm::SeaFlowChopMap(shape, chopMap);
++    float swell2Map[4];
++    rm::SeaFlowSwell2Map(shape, swell2Map);
++    // The swell's partner (the sea field): the swell's own size, travelling
++    // against it, so the big waves stand as the fine ones do.
++    const bool swell2 = shape.swell2K > 0.0f;
++    const std::string swell2Decls =
++        swell2 ? "const vec2 kFlowRateS2 = " + Vec2(r.swell2) + ";\nconst mat2 kFlowSwell2Map = " + Mat2(swell2Map) +
++                     ";\nconst float kFlowSwell2Freq = " + Num(rm::kSeaFlowSwellFreq * shape.swell2Freq) +
++                     ";\nconst float kFlowSwell2K = " + Num(shape.swell2K) + "; // the swell's partner\n"
++               : std::string();
++    const std::string swell2Code =
++        swell2 ? "        // XP sea flow: the swell's partner, travelling against it.\n"
++                 "        vec2 uvS2 = kFlowSwell2Map * vUV0 + vec2(0.53, 0.11) + fract(kFlowRateS2 * flowT);\n"
++                 "        vec2 gUs2 = kFlowSwell2Map[0][0] * gU + kFlowSwell2Map[1][0] * gV;\n"
++                 "        vec2 gVs2 = kFlowSwell2Map[0][1] * gU + kFlowSwell2Map[1][1] * gV;\n"
++                 "        float eS2 = max(1.0 / 512.0, e0 * kFlowSwell2Freq);\n"
++                 "        grad += kFlowSwell2K * seaGradS(uvS2, seaLumS(uvS2), gUs2, gVs2, eS2);\n"
++               : "";
++    // The swell's frame: without the dissolve, seaNext alone (a pattern of its
++    // own; one fetch, as litWater0.y is 0 then: the round 3 first cut fetched
++    // tex0 too and mixed it in at weight 0, which cost as much as the dissolve);
++    // with it, the same one-way mix as the other layers (a mix the other way
++    // round would jump at each step, where the frames change places).
++    const char* swellLum =
++        morph ? "    return dot(mix(texture(tex0, uv), texture(seaNext, uv), litWater0.y).rgb, kLuma);\n"
++              : "    return dot(texture(seaNext, uv).rgb, kLuma);\n";
++    const std::string decls = "// XP sea flow (Graphics/Remaster/SeaFlow.hpp): the sea's animation does not play\n"
++                              "// back and forth. Every wave layer travels over the world at its own speed and\n"
++                              "// heading (offsets per second of the clock litWater2.y, whole numbers of 1 / 4096 so\n"
++                              "// the clock's wrap does not show). litWater0.y is the one-way dissolve from tex0 to\n"
++                              "// seaNext (0 without it, and then the swell takes seaNext alone).\n"
++                              "const vec2 kFlowRateB = " +
++                              Vec2(r.base) +
++                              ";\n"
++                              "const vec2 kFlowRateS = " +
++                              Vec2(r.swell) +
++                              ";\n"
++                              "const vec2 kFlowRateC = " +
++                              Vec2(r.chop) +
++                              ";\n"
++                              "const vec2 kFlowRateR = " +
++                              Vec2(r.ripple) +
++                              ";\n"
++                              "const mat2 kFlowChopMap = " +
++                              Mat2(chopMap) +
++                              ";\n"
++                              "const float kFlowChopFreq = " +
++                              Num(shape.chopFreq) +
++                              ";\n"
++                              "const float kFlowBaseK = " +
++                              Num(shape.baseK) +
++                              "; // the texture's layer (stock 0.8)\n"
++                              "const float kFlowChopK = " +
++                              Num(shape.chopK) +
++                              "; // the third layer\n"
++                              "const float kFlowSwellK = " +
++                              Num(shape.swellK) + "; // the swell (stock 1.2)\n" + swell2Decls +
++                              "const float kFlowRho = " + Num(rho) +
++                              "; // gradient correlation of the two frames\n"
++                              "float seaLumS(vec2 uv) {\n" +
++                              std::string(swellLum) +
++                              "}\n"
++                              "vec2 seaGradS(vec2 uv, float h0, vec2 gU, vec2 gV, float e) {\n"
++                              "    float hu = seaLumS(uv + vec2(e, 0.0));\n"
++                              "    float hv = seaLumS(uv + vec2(0.0, e));\n"
++                              "    return ((hu - h0) * gU + (hv - h0) * gV) / e;\n"
++                              "}\n";
++    bool ok = true;
++    ok = ok && SpliceAfter(s, "uniform sampler2D seaNext; // unit 11: the animation frame tex0 cross-fades into\n",
++                           decls.c_str());
++    ok = ok && Replace(s, "void main() {\n    vec4 t1 = texture(tex1, vUV1);\n",
++                       "void main() {\n"
++                       "    // XP sea flow: the layers' coordinates at this instant.\n"
++                       "    float flowT = litWater2.y;\n"
++                       "    vec2 uvB = vUV0 + fract(kFlowRateB * flowT);\n"
++                       "    vec2 uvR = vUV1 + fract(kFlowRateR * flowT);\n"
++                       "    vec4 t1 = texture(tex1, uvR);\n");
++    ok = ok && Replace(s, "        vec4 t0 = seaTex(vUV0);\n", "        vec4 t0 = seaTex(uvB);\n");
++    ok = ok && Replace(s, "        vec2 grad = kSeaWaveK * seaGrad(vUV0, dot(t0.rgb, kLuma), gU, gV, e0);\n",
++                       "        vec2 grad = kFlowBaseK * seaGrad(uvB, dot(t0.rgb, kLuma), gU, gV, e0);\n");
++    ok = ok && Replace(s, "        vec2 uvS = R * vUV0 + vec2(0.31, 0.57);\n",
++                       "        vec2 uvS = R * vUV0 + vec2(0.31, 0.57) + fract(kFlowRateS * flowT);\n");
++    const std::string swellAndChop =
++        "        grad += kFlowSwellK * seaGradS(uvS, seaLumS(uvS), gUs, gVs, eS);\n" + swell2Code +
++        "        // XP sea flow: the third layer (the sea field: the texture's twin,\n"
++        "        // travelling against it).\n"
++        "        vec2 uvC = kFlowChopMap * vUV0 + vec2(0.73, 0.19) + fract(kFlowRateC * flowT);\n"
++        "        vec2 gUc = kFlowChopMap[0][0] * gU + kFlowChopMap[1][0] * gV;\n"
++        "        vec2 gVc = kFlowChopMap[0][1] * gU + kFlowChopMap[1][1] * gV;\n"
++        "        float eC = max(1.0 / 512.0, e0 * kFlowChopFreq);\n"
++        "        grad += kFlowChopK * seaGrad(uvC, seaLum(uvC), gUc, gVc, eC);\n";
++    ok = ok &&
++         Replace(s, "        grad += kSeaSwellK * seaGrad(uvS, seaLum(uvS), gUs, gVs, eS);\n", swellAndChop.c_str());
++    ok = ok && Replace(s, "        grad += kSeaRippleK * seaRippleGrad(vUV1, t1.a, gU * 32.0, gV * 32.0, e1);\n",
++                       "        grad += kSeaRippleK * seaRippleGrad(uvR, t1.a, gU * 32.0, gV * 32.0, e1);\n");
++    ok = ok && Replace(s, "2.0 * w * (1.0 - w) * kSeaFrameRho;\n", "2.0 * w * (1.0 - w) * kFlowRho;\n");
++    return ok;
++}
++
++std::string BuildWaterMain(bool mirror, bool flow, float flowSpeed, float flowRho, bool flowMorph,
++                           rm::SeaFlowField flowField)
++{
++    std::string s = Poseidon::gl33lighting::RemasterWaterMainStock();
++    bool ok = true;
++    if (flow)
++        ok = ok && SpliceFlow(s, flowSpeed, flowRho, flowMorph, flowField);
++    if (!mirror)
++        return ok ? s : std::string();
++    ok = ok && SpliceAfter(s, "uniform sampler2D seaNext; // unit 11: the animation frame tex0 cross-fades into\n",
++                           "// XP sea mirror: the wave slope (the gradient that built the wave normal) for the\n"
++                           "// reflections' trace; a sea-only target, in the draw buffers only while the sea draws.\n"
++                           "layout(location = 2) out vec4 fragWave;\n");
++    ok = ok && SpliceAfter(s, "void main() {\n", "    fragWave = vec4(0.0, 0.0, 0.0, 1.0);\n");
++    ok = ok && SpliceBefore(s, "        // The surface target: the body's sky light, as the stock share has it.\n",
++                            "        // XP sea mirror: the slope the trace moves the mirror image by.\n"
++                            "        fragWave = vec4(grad, 0.0, 1.0);\n");
++    return ok ? s : std::string();
++}
++
++const char kTraceUniforms[] = R"(// XP sea mirror (EngineGL33_XpSeaMirror.cpp): the sea program's wave slope per sample.
++uniform sampler2DMS seaWave; // unit 6
++uniform vec4 ssrSea;         // x 1 = the sea wrote its slope this frame, y the mirror's slope scale, z the sea's own sky weight's share
++)";
++
++const char kTraceHelpers[] = R"(// XP sea mirror: the sea program's own waves over the water pixels of this
++// half-resolution texel. Each pixel's sky weight is the sea program's (wSky:
++// the mean share plus the waves' Fresnel part at full weight, F0 0.02, and the
++// wave masking when its part runs); meanW is their mean. The mirror image
++// moves by their slopes' mean weighted by that sky weight (the facets that
++// show the sky are the ones whose sky the reflection replaces), scaled by
++// ssrSea.y; the weighted spread of the slopes, which a half-resolution trace
++// cannot follow, blurs it instead (lostVar, per axis).
++vec3 seaWaveNormal(ivec2 ij, ivec2 lim, vec3 vW, float dist, out float lostVar, out float meanW) {
++    float Ff = 0.02 + 0.98 * pow(1.0 - clamp(vW.y, 0.0, 1.0), 5.0);
++    float skyMean = litWater0.z * mix(kSeaFarSkyFloor, 1.0, 1.0 - smoothstep(kSeaFarSkyStart, kSeaFarSkyEnd, dist));
++    bool masking = (int(litWater2.x + 0.5) & 8) != 0;
++    vec2 sum = vec2(0.0);
++    float sq = 0.0;
++    float wsum = 0.0;
++    float wtot = 0.0;
++    float n = 0.0;
++    for (int k = 0; k < 4; ++k) {
++        ivec2 q = min(ij * 2 + ivec2(k & 1, k >> 1), lim);
++        int tg = int(texelFetch(tagTex, q, 0).r * 255.0 + 0.5);
++        if ((tg & 0x20) != 0 || ((tg >> 6) & 3) != 2) continue;
++        vec2 g = clamp(texelFetch(seaWave, q, 0).rg, vec2(-4.0), vec2(4.0));
++        vec3 nk = normalize(vec3(-g.x, 1.0, -g.y));
++        float F = 0.02 + 0.98 * pow(clamp(1.0 - max(dot(nk, vW), 0.0), 0.0, 1.0), 5.0);
++        float w = clamp(skyMean * Ff + (F - Ff), 0.0, 0.95);
++        if (masking) w *= mix(0.6, 1.0, smoothstep(-0.08, 0.0, reflect(-vW, nk).y));
++        wtot += w;
++        n += 1.0;
++        float a = w + 0.02;
++        sum += a * g;
++        sq += a * dot(g, g);
++        wsum += a;
++    }
++    meanW = n > 0.0 ? wtot / n : 0.0;
++    vec2 mg = wsum > 0.0 ? sum / wsum : vec2(0.0);
++    float var = wsum > 0.0 ? max(sq / wsum - dot(mg, mg), 0.0) : 0.0;
++    lostVar = 0.5 * var * ssrSea.y * ssrSea.y;
++    vec2 gm = mg * ssrSea.y;
++    return normalize(vec3(-gm.x, 1.0, -gm.y));
++}
++
++)";
++
++std::string BuildTraceSource()
++{
++    std::string s = Poseidon::gl33lighting::PostShaderSource(Poseidon::gl33lighting::PostShader::SsrTrace);
++    bool ok = true;
++    ok = ok && SpliceAfter(s,
++                           "uniform vec4 ssrWetMode; // x 1 = the wet weather shades the wet ground (no darkening "
++                           "here; its puddles), y its puddle level\n",
++                           kTraceUniforms);
++    ok = ok && SpliceBefore(s, "void main() {\n    ivec2 ij = ivec2(gl_FragCoord.xy);\n    fragSpread = 0.0;\n",
++                            kTraceHelpers);
++    ok = ok && Replace(s, "        vec3 nWave = rippleNormal(posW.xz, ssrParams.z, foot, lostVar);\n",
++                       "        // XP sea mirror: the sea program's own waves move the mirror image\n"
++                       "        // (its ripples only when the sea wrote no slope this frame).\n"
++                       "        float seaW = 0.0;\n"
++                       "        vec3 nWave = ssrSea.x > 0.5 ? seaWaveNormal(ij, lim, vW, dist, lostVar, seaW)\n"
++                       "                                    : rippleNormal(posW.xz, ssrParams.z, foot, lostVar);\n");
++    ok = ok &&
++         Replace(s,
++                 "        }\n"
++                 "        // A covered panel the ray met first (a boat's canvas or glass) lies\n",
++                 "        } else if (ssrSea.x > 0.5) {\n"
++                 "            // XP sea mirror: the flat mirror ray met nothing on screen, but a\n"
++                 "            // wave facet tilted away from the viewer reflects lower: what stands\n"
++                 "            // on screen in its direction (land, a hull; never the sky or the sea)\n"
++                 "            // takes the sky's place, as for a hit, so the edge of a mirrored hill\n"
++                 "            // breaks up with the waves instead of ending in a line.\n"
++                 "            vec3 dV = w2v * rP;\n"
++                 "            vec2 uvD = dV.z > 0.02 ? uvOfView(dV) : vec2(-1.0);\n"
++                 "            float zD = inFrame(uvD) ? sceneZ(halfOfUv(uvD)) : kSsrSkyDepth;\n"
++                 "            vec3 hv = w2v * (relW + rP * min(zD, 1.0e5));\n"
++                 "            if (zD < kSsrSkyDepth && hv.z > 0.1) {\n"
++                 "                vec2 uvP = uvOfView(hv);\n"
++                 "                int tp = tagAt(uvP);\n"
++                 "                float zP = sceneZ(halfOfUv(uvP));\n"
++                 "                if (inFrame(uvP) && (tp & 0xC0) != 0x80 && zP < kSsrSkyDepth && zP > z * 0.98) {\n"
++                 "                    float px = sigma * zD / (max(zP, 0.1) * pixAngle);\n"
++                 "                    pxH = px * sqrt(max(vW.y, 0.02)) * 2.0;\n"
++                 "                    conf = edgeFade(uvP);\n"
++                 "                    R = streakSample(uvP, px, pxH);\n"
++                 "                }\n"
++                 "            }\n"
++                 "        }\n"
++                 "        // A covered panel the ray met first (a boat's canvas or glass) lies\n");
++    ok = ok && Replace(s,
++                       "        float seaLum = dot(frameLin(textureLod(mipTex, uvC, kSsrSeaBlurLod).rgb), kLuma);\n"
++                       "        float share = clamp(skyMean * Ff * dot(S, kLuma) / max(seaLum, 1e-4), 0.0, 1.0);\n",
++                       "        float seaLum = dot(frameLin(textureLod(mipTex, uvC, kSsrSeaBlurLod).rgb), kLuma);\n"
++                       "        // XP sea mirror: ssrSea.z of the sea program's own sky weight over its\n"
++                       "        // waves (seaW) over the light of the 2 x 2 pixels this texel covers, in\n"
++                       "        // place of the mean share over the sea's colour around the pixel.\n"
++                       "        float wS = skyMean * Ff;\n"
++                       "        if (ssrSea.x > 0.5 && ssrSea.z > 0.0) {\n"
++                       "            vec2 uvT = (vec2(ij) * 2.0 + 1.0) / screen.xy;\n"
++                       "            float lumT = dot(frameLin(textureLod(mipTex, uvT, 1.0).rgb), kLuma);\n"
++                       "            wS = mix(wS, seaW, ssrSea.z);\n"
++                       "            seaLum = mix(seaLum, lumT, ssrSea.z);\n"
++                       "        }\n"
++                       "        float share = clamp(wS * dot(S, kLuma) / max(seaLum, 1e-4), 0.0, 1.0);\n");
++    return ok ? s : std::string();
++}
++
++} // namespace
++
++namespace Poseidon::gl33lighting
++{
++
++const char* SeaMirrorWaterMainXp()
++{
++    static const std::string s = BuildWaterMain(true, false, 1.0f, 0.3f, false, rm::SeaFlowField::Sea);
++    return s.empty() ? nullptr : s.c_str();
++}
++
++std::string SeaFlowWaterMainXp(bool mirror, float speed, float rho, bool morph, rm::SeaFlowField field)
++{
++    return BuildWaterMain(mirror, true, speed, rho, morph, field);
++}
++
++const char* SeaWaterMainXp()
++{
++    // The process's switches: the mirror, the flow, both or neither (null).
++    static const std::string s = []
++    {
++        const bool mirror = rm::SeaMirrorXpOn();
++        const bool flow = rm::SeaFlowXpOn();
++        if (!mirror && !flow)
++            return std::string();
++        std::string both = BuildWaterMain(mirror, flow, rm::SeaFlowXpSpeed(), rm::SeaFlowXpRho(),
++                                          rm::SeaFlowXpMorph() > 0.0f, rm::SeaFlowXpField());
++        // A missing anchor for the flow leaves the mirror alone, if it runs.
++        if (both.empty() && mirror && flow)
++            both = BuildWaterMain(true, false, 1.0f, 0.3f, false, rm::SeaFlowField::Sea);
++        return both;
++    }();
++    return s.empty() ? nullptr : s.c_str();
++}
++
++const char* SeaMirrorTraceSourceXp()
++{
++    static const std::string s = BuildTraceSource();
++    return s.empty() ? nullptr : s.c_str();
++}
++
++} // namespace Poseidon::gl33lighting
++
++// ---- The sea's slope target ------------------------------------------------
++
++void EngineGL33::DestroySeaWaveTarget()
++{
++    if (_seaWaveTex)
++    {
++        GL33Bind::OnTexDeleted(_seaWaveTex);
++        glDeleteTextures(1, &_seaWaveTex);
++    }
++    _seaWaveTex = 0;
++    _seaWaveW = _seaWaveH = _seaWaveSamples = 0;
++    _seaWaveOpen = false;
++}
++
++void EngineGL33::SeaWaveBegin()
++{
++    if (_seaWaveOpen || _seaWaveFailed || !rm::SeaMirrorXpOn() || !Poseidon::gl33lighting::SeaMirrorWaterMainXp() ||
++        !Poseidon::gl33lighting::SeaMirrorTraceSourceXp() || _msaaSamples < 2 || !_ssaaFbo ||
++        !rm::FeatureOn(_lighting.features, rm::Feature::Ssr))
++        return;
++    GLint drawFbo = 0;
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
++    if (static_cast<unsigned int>(drawFbo) != _ssaaFbo)
++        return;
++    if (_seaWaveTex && (_seaWaveW != _ssaaW || _seaWaveH != _ssaaH || _seaWaveSamples != _msaaSamples))
++    {
++        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D_MULTISAMPLE, 0, 0);
++        DestroySeaWaveTarget();
++    }
++    bool created = false;
++    if (!_seaWaveTex)
++    {
++        created = true;
++        // Made on first use and attached for the frame target's life
++        // (DestroySSAATarget drops it with the frame target).
++        glGenTextures(1, &_seaWaveTex);
++        glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kSeaMirrorWaveUnit);
++        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, _seaWaveTex);
++        glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, _msaaSamples, GL_RG16F, _ssaaW, _ssaaH, GL_TRUE);
++        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
++        GL33Bind::Invalidate();
++        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D_MULTISAMPLE, _seaWaveTex, 0);
++        if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++        {
++            LOG_WARN(Graphics, "GL33: XP sea mirror target {}x{} ({} samples) incomplete; the mirror keeps its ripples",
++                     _ssaaW, _ssaaH, _msaaSamples);
++            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D_MULTISAMPLE, 0, 0);
++            DestroySeaWaveTarget();
++            _seaWaveFailed = true;
++            return;
++        }
++        _seaWaveW = _ssaaW;
++        _seaWaveH = _ssaaH;
++        _seaWaveSamples = _msaaSamples;
++        LOG_INFO(Graphics, "GL33: XP sea mirror target {}x{} ({} samples), slope scale {}", _ssaaW, _ssaaH,
++                 _msaaSamples, rm::SeaMirrorXpScale());
++    }
++    const GLenum surfBuf = _surfTargetOn ? static_cast<GLenum>(GL_COLOR_ATTACHMENT1) : static_cast<GLenum>(GL_NONE);
++    const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, surfBuf, GL_COLOR_ATTACHMENT2};
++    glDrawBuffers(3, bufs);
++    glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    if (created)
++    {
++        // A new target starts as flat water everywhere (the trace reads it
++        // only under this frame's sea tags, but nothing should ever read
++        // what the driver left in it).
++        const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
++        if (scissor)
++            glDisable(GL_SCISSOR_TEST);
++        const GLfloat flat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
++        glClearBufferfv(GL_COLOR, 2, flat);
++        if (scissor)
++            glEnable(GL_SCISSOR_TEST);
++    }
++    _seaWaveOpen = true;
++    _seaWaveFrame = GetFrameCounter();
++    _seaWaveFrameValid = true;
++}
++
++void EngineGL33::SeaWaveEnd()
++{
++    if (!_seaWaveOpen)
++        return;
++    _seaWaveOpen = false;
++    GLint drawFbo = 0;
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, _ssaaFbo);
++    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
++    glDrawBuffers(_surfTargetOn ? 2 : 1, bufs);
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawFbo));
++}
++
++bool EngineGL33::SeaWaveThisFrame() const
++{
++    return _seaWaveTex && _seaWaveFrameValid && _seaWaveFrame == GetFrameCounter();
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 04d09d7d..50cf8c0b 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -184,6 +184,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_air_medium.cpp
+     Graphics/test_night_lights.cpp
+     Graphics/test_screen_reflections.cpp
++    Graphics/test_sea_mirror_xp.cpp
+     Graphics/test_wet_weather.cpp
+     Graphics/test_combat_lights.cpp
+     Graphics/test_surface_light.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_sea_mirror_xp.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_sea_mirror_xp.cpp
+new file mode 100644
+index 00000000..4996c640
+--- /dev/null
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_sea_mirror_xp.cpp
+@@ -0,0 +1,467 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <glslang/Public/ResourceLimits.h>
++#include <glslang/Public/ShaderLang.h>
++
++#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
++#include <Poseidon/Graphics/Remaster/SeaMirror.hpp>
++#include <PoseidonGL33/EngineGL33_Lighting.hpp>
++
++#include <cmath>
++#include <cstdlib>
++#include <set>
++#include <string>
++#include <vector>
++
++// XP sea mirror (perf squad lane EX5-SEA, plan R-2; Graphics/Remaster/SeaMirror.hpp,
++// EngineGL33_XpSeaMirror.cpp): the switch's parsing, and the two shader
++// variants it builds from the stock sources.
++
++namespace gl = Poseidon::gl33lighting;
++namespace rm = Poseidon::remaster;
++
++namespace
++{
++
++bool CompilesFragment(const std::string& src, std::string& log)
++{
++    glslang::TShader shader(EShLangFragment);
++    const char* strings[1] = {src.c_str()};
++    shader.setStrings(strings, 1);
++    const bool ok = shader.parse(GetDefaultResources(), 330, false, EShMsgDefault);
++    log = shader.getInfoLog();
++    return ok;
++}
++
++struct GlslangInit
++{
++    GlslangInit() { glslang::InitializeProcess(); }
++    ~GlslangInit() { glslang::FinalizeProcess(); }
++};
++
++size_t CountOf(const std::string& s, const std::string& what)
++{
++    size_t n = 0;
++    for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + what.size()))
++        ++n;
++    return n;
++}
++
++} // namespace
++
++TEST_CASE("XP sea mirror: the switch's value", "[Graphics][SeaMirrorXp]")
++{
++    CHECK(rm::ParseSeaMirrorXp(nullptr) == 0.0f);
++    CHECK(rm::ParseSeaMirrorXp("") == 0.0f);
++    CHECK(rm::ParseSeaMirrorXp("0") == 0.0f);
++    CHECK(rm::ParseSeaMirrorXp("-1") == 0.0f);
++    CHECK(rm::ParseSeaMirrorXp("on") == 0.0f);
++    CHECK(rm::ParseSeaMirrorXp("1") == 1.0f);
++    CHECK(rm::ParseSeaMirrorXp("0.5") == 0.5f);
++    CHECK(rm::ParseSeaMirrorXp("9") == 4.0f);
++    CHECK(rm::ParseSeaMirrorWeight(nullptr) == 1.0f);
++    CHECK(rm::ParseSeaMirrorWeight("") == 1.0f);
++    CHECK(rm::ParseSeaMirrorWeight("x") == 1.0f);
++    CHECK(rm::ParseSeaMirrorWeight("0") == 0.0f);
++    CHECK(rm::ParseSeaMirrorWeight("0.5") == 0.5f);
++    CHECK(rm::ParseSeaMirrorWeight("3") == 1.0f);
++    CHECK(rm::ParseSeaMirrorWeight("-2") == 0.0f);
++}
++
++TEST_CASE("XP sea mirror: off keeps the stock water main", "[Graphics][SeaMirrorXp]")
++{
++    // The test process runs without POSEIDON_XP_SEAMIRROR and POSEIDON_XP_SEAFLOW.
++    if (rm::SeaMirrorXpOn() || rm::SeaFlowXpOn())
++        return; // a switch is set in this environment
++    CHECK(gl::SeaWaterMainXp() == nullptr);
++    CHECK(std::string(gl::RemasterFragmentMain(3)) == gl::RemasterWaterMainStock());
++    CHECK(std::string(gl::RemasterFragmentMain(3)).find("fragWave") == std::string::npos);
++}
++
++TEST_CASE("XP sea mirror: the water main writes its slope and compiles", "[Graphics][SeaMirrorXp]")
++{
++    const char* xp = gl::SeaMirrorWaterMainXp();
++    REQUIRE(xp != nullptr);
++    const std::string main = xp;
++    const std::string stock = gl::RemasterWaterMainStock();
++    CHECK(CountOf(main, "layout(location = 2) out vec4 fragWave;") == 1);
++    CHECK(CountOf(main, "fragWave = vec4(0.0, 0.0, 0.0, 1.0);") == 1);
++    // The slope that built n, after the shore's calming, before the surface target.
++    const size_t calm = main.find("if ((xpParts & 1) != 0) grad *= mix(kXpCalm");
++    const size_t normal = main.find("vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));");
++    const size_t write = main.find("fragWave = vec4(grad, 0.0, 1.0);");
++    const size_t surf = main.find("g_surfShare = ambientShare * (1.0 - wSky);");
++    REQUIRE(calm != std::string::npos);
++    REQUIRE(write != std::string::npos);
++    CHECK(calm < normal);
++    CHECK(normal < write);
++    CHECK(write < surf);
++    // Nothing else changes: the stock text with the added lines taken out.
++    std::string back = main;
++    for (const char* added :
++         {"// XP sea mirror: the wave slope (the gradient that built the wave normal) for the\n"
++          "// reflections' trace; a sea-only target, in the draw buffers only while the sea draws.\n"
++          "layout(location = 2) out vec4 fragWave;\n",
++          "    fragWave = vec4(0.0, 0.0, 0.0, 1.0);\n",
++          "        // XP sea mirror: the slope the trace moves the mirror image by.\n"
++          "        fragWave = vec4(grad, 0.0, 1.0);\n"})
++    {
++        const size_t at = back.find(added);
++        REQUIRE(at != std::string::npos);
++        back.erase(at, std::string(added).size());
++    }
++    CHECK(back == stock);
++
++    GlslangInit init;
++    std::string log;
++    const bool ok = CompilesFragment(std::string(gl::RemasterFragmentCommon()) + main, log);
++    CAPTURE(log);
++    CHECK(ok);
++}
++
++TEST_CASE("XP sea mirror: the trace reads the sea's slope and compiles", "[Graphics][SeaMirrorXp]")
++{
++    const char* xp = gl::SeaMirrorTraceSourceXp();
++    REQUIRE(xp != nullptr);
++    const std::string trace = xp;
++    CHECK(CountOf(trace, "uniform sampler2DMS seaWave;") == 1);
++    CHECK(CountOf(trace, "uniform vec4 ssrSea;") == 1);
++    CHECK(CountOf(trace, "vec3 seaWaveNormal(ivec2 ij, ivec2 lim, vec3 vW, float dist, out float lostVar, out "
++                         "float meanW) {") == 1);
++    CHECK(CountOf(trace, "texelFetch(seaWave, q, 0)") == 1);
++    // The ripples remain the fallback; the sea's normal comes first.
++    CHECK(CountOf(trace, "vec3 nWave = ssrSea.x > 0.5 ? seaWaveNormal(ij, lim, vW, dist, lostVar, seaW)") == 1);
++    CHECK(CountOf(trace, ": rippleNormal(posW.xz, ssrParams.z, foot, lostVar);") == 1);
++    // Each pixel's sky weight as the sea program has it, Fresnel F0 0.02.
++    CHECK(CountOf(trace, "float F = 0.02 + 0.98 * pow(clamp(1.0 - max(dot(nk, vW), 0.0), 0.0, 1.0), 5.0);") == 1);
++    CHECK(CountOf(trace, "float w = clamp(skyMean * Ff + (F - Ff), 0.0, 0.95);") == 1);
++    CHECK(CountOf(trace, "if (masking) w *= mix(0.6, 1.0, smoothstep(-0.08, 0.0, reflect(-vW, nk).y));") == 1);
++    CHECK(CountOf(trace, "wS = mix(wS, seaW, ssrSea.z);") == 1);
++    // A wave facet whose flat mirror ray met nothing still mirrors what stands
++    // on screen in its own direction (never the sky or the sea).
++    CHECK(CountOf(trace, "vec2 uvD = dV.z > 0.02 ? uvOfView(dV) : vec2(-1.0);") == 1);
++    CHECK(CountOf(trace, "if (inFrame(uvP) && (tp & 0xC0) != 0x80 && zP < kSsrSkyDepth && zP > z * 0.98) {") == 1);
++    CHECK(CountOf(trace, "float share = clamp(wS * dot(S, kLuma) / max(seaLum, 1e-4), 0.0, 1.0);") == 1);
++    // The water program weighs its sky the same way.
++    const std::string water = gl::RemasterWaterMainStock();
++    CHECK(water.find("float F = 0.02 + 0.98 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);") != std::string::npos);
++    CHECK(water.find("float wSky = clamp(skyMean * Ff + kSeaSkyVar * (F - Ff), 0.0, 0.95);") != std::string::npos);
++    CHECK(water.find("const float kSeaSkyVar = 1.0;") != std::string::npos);
++    CHECK(
++        water.find("if ((xpParts & 8) != 0) wSky *= mix(kXpMaskFloor, 1.0, smoothstep(-kXpMaskSpan, 0.0, xpRawY));") !=
++        std::string::npos);
++    CHECK(water.find("const float kXpMaskFloor = 0.6;") != std::string::npos);
++    CHECK(water.find("const float kXpMaskSpan = 0.08;") != std::string::npos);
++    // The stock trace is untouched.
++    const std::string stock = gl::PostShaderSource(gl::PostShader::SsrTrace);
++    CHECK(stock.find("seaWave") == std::string::npos);
++
++    GlslangInit init;
++    std::string log;
++    const bool ok = CompilesFragment(trace, log);
++    CAPTURE(log);
++    CHECK(ok);
++}
++
++// XP sea flow (rounds 2 and 3; Graphics/Remaster/SeaFlow.hpp): the sea's
++// animation no longer plays forward and backward, and its layers neither loop
++// nor flow one way.
++
++TEST_CASE("XP sea flow: the switches' values", "[Graphics][SeaFlowXp]")
++{
++    CHECK(rm::ParseSeaFlowXp(nullptr) == 0.0f);
++    CHECK(rm::ParseSeaFlowXp("") == 0.0f);
++    CHECK(rm::ParseSeaFlowXp("0") == 0.0f);
++    CHECK(rm::ParseSeaFlowXp("-2") == 0.0f);
++    CHECK(rm::ParseSeaFlowXp("on") == 0.0f);
++    CHECK(rm::ParseSeaFlowXp("1") == 1.0f);
++    CHECK(rm::ParseSeaFlowXp("1.5") == 1.5f);
++    CHECK(rm::ParseSeaFlowXp("40") == 4.0f);
++    CHECK(rm::ParseSeaFlowField(nullptr) == rm::SeaFlowField::Sea);
++    CHECK(rm::ParseSeaFlowField("sea") == rm::SeaFlowField::Sea);
++    CHECK(rm::ParseSeaFlowField("x") == rm::SeaFlowField::Sea);
++    CHECK(rm::ParseSeaFlowField("river") == rm::SeaFlowField::River);
++    const rm::SeaFlowField sea = rm::SeaFlowField::Sea, river = rm::SeaFlowField::River;
++    CHECK(rm::kSeaFlowSeaMorphSec == 0.0f); // the dissolve is a switch, not a default (its cost)
++    CHECK(rm::ParseSeaFlowMorph(nullptr, sea) == rm::kSeaFlowSeaMorphSec);
++    CHECK(rm::ParseSeaFlowMorph("0.8", sea) == 0.8f);
++    CHECK(rm::ParseSeaFlowMorph("x", sea) == rm::kSeaFlowSeaMorphSec);
++    CHECK(rm::ParseSeaFlowMorph(nullptr, river) == 0.0f);
++    CHECK(rm::ParseSeaFlowMorph("0", sea) == 0.0f);
++    CHECK(rm::ParseSeaFlowMorph("0.1", sea) == 0.0f);
++    CHECK(rm::ParseSeaFlowMorph("6", river) == 6.0f);
++    CHECK(rm::ParseSeaFlowMorph("999", sea) == 120.0f);
++    CHECK(rm::ParseSeaFlowRho(nullptr, sea) == rm::kSeaFlowSeaRho);
++    CHECK(rm::ParseSeaFlowRho(nullptr, river) == 0.3f);
++    CHECK(rm::ParseSeaFlowRho("x", river) == 0.3f);
++    CHECK(rm::ParseSeaFlowRho("0.5", sea) == 0.5f);
++    CHECK(rm::ParseSeaFlowRho("2", sea) == 0.95f);
++    // The drawn sea's share of the sea level's wave: a quarter with the flow
++    // on, today's with it off, unless the variable says otherwise.
++    CHECK(rm::ParseSeaFlowHeave(nullptr, true) == 0.25f);
++    CHECK(rm::ParseSeaFlowHeave("x", true) == 0.25f);
++    CHECK(rm::ParseSeaFlowHeave(nullptr, false) == 1.0f);
++    CHECK(rm::ParseSeaFlowHeave("", false) == 1.0f);
++    CHECK(rm::ParseSeaFlowHeave("x", false) == 1.0f);
++    CHECK(rm::ParseSeaFlowHeave("0", false) == 0.0f);
++    CHECK(rm::ParseSeaFlowHeave("0", true) == 0.0f);
++    CHECK(rm::ParseSeaFlowHeave("1", true) == 1.0f);
++    CHECK(rm::ParseSeaFlowHeave("7", true) == 1.0f);
++    CHECK(rm::ParseSeaFlowFreezeProbe("freeze"));
++    CHECK_FALSE(rm::ParseSeaFlowFreezeProbe(nullptr));
++    CHECK_FALSE(rm::ParseSeaFlowFreezeProbe("1"));
++    // With the switches unset, the drawn sea level's wave is today's.
++    if (!rm::SeaFlowXpOn() && !std::getenv("POSEIDON_XP_SEAFLOW_HEAVE"))
++        CHECK(rm::SeaFlowXpHeave() == 1.0f);
++}
++
++TEST_CASE("XP sea flow: the frames never play backward and never repeat", "[Graphics][SeaFlowXp]")
++{
++    CHECK(rm::SeaFlowFrameStride(7) == 3);
++    CHECK(rm::SeaFlowFrameStride(2) == 1);
++    CHECK(rm::SeaFlowFrameStride(5) == 2);
++    // No dissolve: two different frames that are not neighbours, for ever.
++    for (double t : {0.0, 0.7, 1.0, 1.9, 2.0, 117.3})
++    {
++        const rm::SeaFlowFrames f = rm::SeaFlowFrameBlend(t, 7, 0.0f);
++        CHECK(f.bound == 0);
++        CHECK(f.other == 3);
++        CHECK(f.otherWeight == 0.0f);
++    }
++    // One frame: nothing to pick.
++    CHECK(rm::SeaFlowFrameBlend(3.0, 1, 4.0f).other == 0);
++    // The dissolve's order: one or two frames forward round the 7-frame cycle,
++    // never back, and the run of steps has no period.
++    std::vector<int> steps;
++    for (long long s = 0; s < 400; s++)
++    {
++        const int d = (rm::SeaFlowMorphFrame(s + 1, 7) - rm::SeaFlowMorphFrame(s, 7) + 7) % 7;
++        REQUIRE((d == 1 || d == 2));
++        steps.push_back(d);
++    }
++    for (size_t period = 1; period <= 60; period++)
++    {
++        bool periodic = true;
++        for (size_t i = 0; i + period < steps.size() && periodic; i++)
++            periodic = steps[i] == steps[i + period];
++        CHECK_FALSE(periodic);
++    }
++    // The dissolve: each frame's share is continuous in time, every step goes
++    // from the frame just reached to a new one (never back to the one before),
++    // and it visits all seven.
++    const float step = 0.8f;
++    std::set<int> seen;
++    int prevBound = -1, prevOther = -1;
++    double prevShare[7] = {1, 0, 0, 0, 0, 0, 0};
++    for (int i = 0; i <= 20 * 400; i++)
++    {
++        const double t = i * (step / 400.0);
++        const rm::SeaFlowFrames f = rm::SeaFlowFrameBlend(t, 7, step);
++        REQUIRE(f.bound != f.other);
++        double share[7] = {0, 0, 0, 0, 0, 0, 0};
++        share[f.bound] += 1.0 - f.otherWeight;
++        share[f.other] += f.otherWeight;
++        for (int k = 0; k < 7; k++)
++            REQUIRE(std::abs(share[k] - prevShare[k]) < 0.004);
++        if (f.bound != prevBound && prevBound >= 0)
++        {
++            REQUIRE(f.bound == prevOther); // the frame just reached carries on
++            REQUIRE(f.other != prevBound); // and the next is not the one it came from
++        }
++        prevBound = f.bound;
++        prevOther = f.other;
++        for (int k = 0; k < 7; k++)
++            prevShare[k] = share[k];
++        seen.insert(f.bound);
++    }
++    CHECK(seen.size() == 7);
++    // AnimateTexture binds floor(phase * n).
++    for (int k = 0; k < 7; k++)
++        CHECK(static_cast<int>(std::floor(rm::SeaFlowAnimationPhase(k, 7) * 7)) == k);
++}
++
++TEST_CASE("XP sea flow: the sea field's layers cross their crests and cancel", "[Graphics][SeaFlowXp]")
++{
++    for (const rm::SeaFlowField field : {rm::SeaFlowField::Sea, rm::SeaFlowField::River})
++    {
++        const rm::SeaFlowRates r = rm::ComputeSeaFlowRates(1.0f, field);
++        const float* all[5] = {r.base, r.swell, r.chop, r.ripple, r.swell2};
++        for (const float* v : all)
++        {
++            for (int c = 0; c < 2; c++)
++            {
++                // Whole numbers of 1 / 4096: fract(rate * t) is continuous where the clock wraps.
++                const float k = v[c] * rm::kSeaFlowTimeWrap;
++                CHECK(k == std::round(k));
++            }
++        }
++        for (const float* v : {r.base, r.swell, r.chop})
++            CHECK(std::hypot(v[0], v[1]) > 0.0f);
++        // Both fields keep the stock sea's slope spread, on the fine pair and on the swell.
++        const rm::SeaFlowShape& sh = rm::SeaFlowFieldShape(field);
++        CHECK(std::abs(sh.baseK * sh.baseK + sh.chopFreq * sh.chopFreq * sh.chopK * sh.chopK - 0.8f * 0.8f) < 0.01f);
++        CHECK(std::abs(sh.swellK * sh.swellK + sh.swell2Freq * sh.swell2Freq * sh.swell2K * sh.swell2K - 1.2f * 1.2f) <
++              0.01f);
++    }
++    // Round 2's ripples went one way and it had no swell partner; round 3's
++    // ripples stay where they are (as today's) and its swell has a partner.
++    const rm::SeaFlowRates rr = rm::ComputeSeaFlowRates(1.0f, rm::SeaFlowField::River);
++    CHECK(std::hypot(rr.ripple[0], rr.ripple[1]) > 0.0f);
++    CHECK(rr.swell2[0] == 0.0f);
++    CHECK(rr.swell2[1] == 0.0f);
++    CHECK(rm::kSeaFlowRiverShape.swell2K == 0.0f);
++    const rm::SeaFlowRates rs = rm::ComputeSeaFlowRates(1.0f, rm::SeaFlowField::Sea);
++    CHECK(rs.ripple[0] == 0.0f);
++    CHECK(rs.ripple[1] == 0.0f);
++    CHECK(std::hypot(rs.swell2[0], rs.swell2[1]) > 0.0f);
++    // The swell partner's map: 37 - 8 degrees, 0.27 x 0.88.
++    float m2[4];
++    rm::SeaFlowSwell2Map(rm::kSeaFlowSeaShape, m2);
++    const float f2 = 0.27f * 0.88f;
++    CHECK(std::abs(m2[0] - std::cos(29.0f * 0.01745329252f) * f2) < 1e-4f);
++    CHECK(std::abs(m2[1] - std::sin(29.0f * 0.01745329252f) * f2) < 1e-4f);
++    CHECK(std::abs(m2[2] + std::sin(29.0f * 0.01745329252f) * f2) < 1e-4f);
++    CHECK(std::abs(m2[3] - m2[0]) < 1e-6f);
++    // The third layer's map turns and scales the texture's coordinates
++    // (round 2's literal map: 0.61 x, turned -16 degrees).
++    float m[4];
++    rm::SeaFlowChopMap(rm::kSeaFlowRiverShape, m);
++    CHECK(std::abs(m[0] - 0.9613f * 0.61f) < 1e-4f);
++    CHECK(std::abs(m[1] + 0.2756f * 0.61f) < 1e-4f);
++    CHECK(std::abs(m[2] - 0.2756f * 0.61f) < 1e-4f);
++    CHECK(std::abs(m[3] - 0.9613f * 0.61f) < 1e-4f);
++
++    // The crests each layer shows on the world: the texture's, turned back by
++    // the layer's map.
++    auto crestsOf = [](const rm::SeaFlowShape& sh, float out[5])
++    {
++        out[0] = rm::kSeaFlowTexCrestDeg;
++        out[1] = rm::kSeaFlowTexCrestDeg - rm::kSeaFlowSwellTurnDeg;
++        out[2] = rm::kSeaFlowTexCrestDeg - sh.chopTurnDeg;
++        out[3] = rm::kSeaFlowRippleCrestDeg;
++        out[4] = rm::kSeaFlowTexCrestDeg - rm::kSeaFlowSwellTurnDeg - sh.swell2TurnDeg;
++    };
++    auto offCrest = [](float heading, float crest)
++    {
++        float off = std::fmod(std::abs(heading - crest), 180.0f);
++        return std::min(off, 180.0f - off); // 0 along the crests, 90 across
++    };
++    const rm::SeaFlowLayers& L = rm::kSeaFlowSea;
++    const rm::SeaFlowShape& S = rm::kSeaFlowSeaShape;
++    float crests[5];
++    crestsOf(S, crests);
++    // Round 3: each moving layer travels square to its crests (the ripples
++    // stand still).
++    const rm::SeaFlowLayer layers[5] = {L.base, L.swell, L.chop, L.ripple, L.swell2};
++    for (int i = 0; i < 5; i++)
++    {
++        if (i == 3)
++            CHECK(layers[i].speedMps == 0.0f);
++        else
++            CHECK(std::abs(offCrest(layers[i].headingDeg, crests[i]) - 90.0f) < 0.5f);
++    }
++    // Round 2's moved along them (within 12 degrees): the streaks slid lengthwise.
++    float riverCrests[5];
++    crestsOf(rm::kSeaFlowRiverShape, riverCrests);
++    const rm::SeaFlowLayer river[4] = {rm::kSeaFlowRiver.base, rm::kSeaFlowRiver.swell, rm::kSeaFlowRiver.chop,
++                                       rm::kSeaFlowRiver.ripple};
++    for (int i = 0; i < 4; i++)
++        CHECK(offCrest(river[i].headingDeg, riverCrests[i]) < 12.0f);
++
++    // The fine detail: the texture's layer and the third one. In the sea field
++    // they have the same slope share, near the same size and speed, and go
++    // opposite ways, so their motions cancel; in round 2's they went the same
++    // way.
++    auto pairDrift = [](const rm::SeaFlowLayers& f, const rm::SeaFlowShape& sh)
++    {
++        const double wb = sh.baseK * f.base.speedMps, wc = sh.chopK * sh.chopFreq * f.chop.speedMps;
++        const double ab = f.base.headingDeg * 0.017453292519943295, ac = f.chop.headingDeg * 0.017453292519943295;
++        return std::hypot(wb * std::cos(ab) + wc * std::cos(ac), wb * std::sin(ab) + wc * std::sin(ac)) / (wb + wc);
++    };
++    CHECK(std::abs(S.baseK - S.chopK * S.chopFreq) < 0.01f);
++    CHECK(S.chopFreq > 0.8f);
++    CHECK(pairDrift(rm::kSeaFlowSea, S) < 0.1);
++    CHECK(pairDrift(rm::kSeaFlowRiver, rm::kSeaFlowRiverShape) > 0.9);
++    // The swell and its partner the same way: same slope share, opposite ways.
++    const double ws = S.swellK * rm::kSeaFlowSwellFreq * L.swell.speedMps,
++                 ws2 = S.swell2K * S.swell2Freq * rm::kSeaFlowSwellFreq * L.swell2.speedMps;
++    const double as = L.swell.headingDeg * 0.017453292519943295, as2 = L.swell2.headingDeg * 0.017453292519943295;
++    CHECK(std::abs(S.swellK - S.swell2K * S.swell2Freq) < 0.01f);
++    CHECK(std::hypot(ws * std::cos(as) + ws2 * std::cos(as2), ws * std::sin(as) + ws2 * std::sin(as2)) / (ws + ws2) <
++          0.1);
++
++    // Speeds by feature size: sqrt of the size ratio, and far slower than round 2's.
++    CHECK(std::abs(L.swell.speedMps / L.base.speedMps - std::sqrt(1.0f / rm::kSeaFlowSwellFreq)) < 0.01f);
++    CHECK(std::abs(L.chop.speedMps / L.base.speedMps - std::sqrt(1.0f / S.chopFreq)) < 0.01f);
++    CHECK(std::abs(L.swell2.speedMps / L.swell.speedMps - std::sqrt(1.0f / S.swell2Freq)) < 0.01f);
++    CHECK(L.base.speedMps < 0.5f * rm::kSeaFlowRiver.base.speedMps);
++    CHECK(L.swell.speedMps < 0.5f * rm::kSeaFlowRiver.swell.speedMps);
++    // The texture's layer: the base speed over a 50 m repeat, along its
++    // heading (the offset runs against the travel).
++    const rm::SeaFlowRates r = rm::ComputeSeaFlowRates(1.0f, rm::SeaFlowField::Sea);
++    CHECK(std::abs(std::hypot(r.base[0], r.base[1]) - rm::kSeaFlowSeaBaseMps / 50.0f) < 0.0005f);
++    CHECK(r.base[1] < 0.0f);
++    // The layers come round at their own times, and no two come round
++    // together inside 4 minutes.
++    const double tb = 50.0 / L.base.speedMps;
++    const double ts = 50.0 / rm::kSeaFlowSwellFreq / L.swell.speedMps;
++    const double tc = 50.0 / S.chopFreq / L.chop.speedMps;
++    const double ts2 = 50.0 / (rm::kSeaFlowSwellFreq * S.swell2Freq) / L.swell2.speedMps;
++    CHECK(tb > 30.0);
++    const double pairs[6][2] = {{ts, tb}, {tc, tb}, {ts, tc}, {ts2, tb}, {ts2, tc}, {ts2, ts}};
++    for (const auto& pr : pairs)
++        for (int p = 1; p <= 4; p++)
++            for (int q = 1; q <= 4; q++)
++                if (std::abs(pr[0] / pr[1] - static_cast<double>(p) / q) <= 0.02)
++                    CHECK(q * pr[0] > 240.0);
++    // The speed scale scales the rates.
++    const rm::SeaFlowRates r2 = rm::ComputeSeaFlowRates(2.0f, rm::SeaFlowField::Sea);
++    CHECK(std::abs(r2.base[0] - 2.0f * r.base[0]) < 2.0f / rm::kSeaFlowTimeWrap);
++}
++
++TEST_CASE("XP sea flow: the water main moves every layer and compiles", "[Graphics][SeaFlowXp]")
++{
++    const std::string stock = gl::RemasterWaterMainStock();
++    // The stock main is what plays the loop: fixed coordinates, one mixed frame.
++    CHECK(stock.find("vec4 t0 = seaTex(vUV0);") != std::string::npos);
++    CHECK(stock.find("flowT") == std::string::npos);
++
++    GlslangInit init;
++    for (const bool mirror : {false, true})
++    {
++        for (const bool morph : {false, true})
++        {
++            const rm::SeaFlowField field = morph ? rm::SeaFlowField::Sea : rm::SeaFlowField::River;
++            const std::string main = gl::SeaFlowWaterMainXp(mirror, 1.0f, 0.3f, morph, field);
++            REQUIRE(!main.empty());
++            CHECK(CountOf(main, "float flowT = litWater2.y;") == 1);
++            CHECK(CountOf(main, "vec2 uvB = vUV0 + fract(kFlowRateB * flowT);") == 1);
++            CHECK(CountOf(main, "vec4 t0 = seaTex(uvB);") == 1);
++            CHECK(CountOf(main, "vec2 grad = kFlowBaseK * seaGrad(uvB, dot(t0.rgb, kLuma), gU, gV, e0);") == 1);
++            CHECK(CountOf(main, "+ fract(kFlowRateS * flowT);") == 1);
++            CHECK(CountOf(main, "grad += kFlowSwellK * seaGradS(uvS, seaLumS(uvS), gUs, gVs, eS);") == 1);
++            // The sea field's swell has a partner; round 2's has none.
++            CHECK(CountOf(main, "grad += kFlowSwell2K * seaGradS(uvS2, seaLumS(uvS2), gUs2, gVs2, eS2);") ==
++                  (field == rm::SeaFlowField::Sea ? 1u : 0u));
++            CHECK(CountOf(main, "grad += kFlowChopK * seaGrad(uvC, seaLum(uvC), gUc, gVc, eC);") == 1);
++            CHECK(CountOf(main, "grad += kSeaRippleK * seaRippleGrad(uvR, t1.a, gU * 32.0, gV * 32.0, e1);") == 1);
++            CHECK(CountOf(main, "vec4 t1 = texture(tex1, uvR);") == 1);
++            // With the dissolve the swell mixes the frames the same way round as
++            // the other layers (the other way, it would jump at each step).
++            CHECK(CountOf(main, "float seaLumS(vec2 uv) {\n    return dot(mix(texture(tex0, uv), texture(seaNext, uv), "
++                                "litWater0.y).rgb, kLuma);\n}") == (morph ? 1u : 0u));
++            // Without it the swell takes seaNext alone, in one fetch.
++            CHECK(CountOf(main, "float seaLumS(vec2 uv) {\n    return dot(texture(seaNext, uv).rgb, kLuma);\n}") ==
++                  (morph ? 0u : 1u));
++            // No wave layer is left on the still coordinates.
++            CHECK(main.find("seaGrad(vUV0") == std::string::npos);
++            CHECK(main.find("seaTex(vUV0)") == std::string::npos);
++            CHECK(main.find("seaRippleGrad(vUV1") == std::string::npos);
++            CHECK(CountOf(main, "fragWave = vec4(grad, 0.0, 1.0);") == (mirror ? 1u : 0u));
++            std::string log;
++            const bool ok = CompilesFragment(std::string(gl::RemasterFragmentCommon()) + main, log);
++            CAPTURE(log);
++            CHECK(ok);
++        }
++    }
++}

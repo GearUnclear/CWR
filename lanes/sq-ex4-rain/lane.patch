@@ -1,0 +1,333 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+index 7aea54ea..92e5f7e8 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+@@ -31,6 +31,7 @@ struct TerrainHorizonMap;
+ struct FeatureGates;
+ struct CanopyField;
+ struct CanopyRect;
++struct RainXpFrame;
+ } // namespace Poseidon::remaster
+ 
+ // Forward-decl for `EmitDraw` — the frame layer's `Draw` value (full param-pack
+@@ -901,6 +902,12 @@ class Engine : public IGraphicsEngine
+     /// camera writes this frame's scene light: the particle then takes it in
+     /// place of the classic sun and ambient. False otherwise (classic light).
+     virtual bool ParticleRigLight(float /*linear*/[3]) const { return false; }
++    /// Rain you can see (POSEIDON_XP_RAIN=world, Graphics/Remaster/RainXp.hpp):
++    /// true when the backend draws this frame's rain as world-space streaks
++    /// after the TAA resolve (the scene then leaves its screen overlay out),
++    /// and the scene's rain for it. Off by default: false, and nothing drawn.
++    virtual bool RainXpWorldReady() const { return false; }
++    virtual void SetRainXpFrame(const Poseidon::remaster::RainXpFrame& /*rain*/) {}
+     /// True while the frame's combat lights (the combatLights feature,
+     /// Graphics/Rendering/Lighting/CombatLights.hpp) light the world: the
+     /// classic light of a muzzle flash, an explosion, a wreck, a fire, a flare
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp b/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
+index 3ff5a28d..87337fbc 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
+@@ -189,6 +189,14 @@ class Scene
+ 
+     Ref<Object> _collisionStar;
+ 
++    // Rain you can see (POSEIDON_XP_RAIN, Graphics/Remaster/RainXp.hpp): the
++    // overlay DrawRain held back for DrawRainLate (mode late).
++    struct RainLate
++    {
++        bool pending = false;
++        float alpha = 0.0f, yDensity = 0.0f, xOffset = 0.0f, yOffset = 0.0f;
++    } _rainLate;
++
+     // fog functions for different types of objects
+     FogFunction _fog, _skyFog, _shadowFog, _tacticalFog;
+     float _tacticalVisibility;                    // AI sensors
+@@ -374,6 +382,11 @@ class Scene
+ 
+     void DrawRainLevel(float alpha, float yDensity, float xOffset, float yOffset, float z);
+     void DrawRain();
++    // POSEIDON_XP_RAIN=late: the overlay DrawRain held back, drawn after the
++    // post pass (World::Draw, right after EndWorldScene); nothing otherwise.
++    void DrawRainLate();
++    // A cockpit (pass 3) draws over the world this frame.
++    bool CockpitThisFrame() const;
+ 
+     void DrawDiagModel(Vector3Par pos, LODShapeWithShadow* shape, float size = 0.1, PackedColor color = PackedWhite);
+     void DrawCollisionStar(Vector3Par pos, float size = 0.1, PackedColor color = PackedWhite);
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index 9ca289f3..b6136510 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -33,6 +33,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/Graphics/Core/Engine.hpp>
+ #include <Poseidon/Graphics/Shadow/ShadowXp.hpp>
+ #include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
++#include <Poseidon/Graphics/Remaster/RainXp.hpp>
+ #include <Poseidon/Graphics/Textures/TextureBank.hpp>
+ #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+@@ -341,6 +342,7 @@ void Scene::DrawRainLevel(float alpha, float yDensity, float xOffset, float yOff
+ void Scene::DrawRain()
+ {
+     // start with single level rain
++    _rainLate.pending = false;
+     if (!GetLandscape())
+     {
+         return;
+@@ -377,11 +379,84 @@ void Scene::DrawRain()
+             if (tuning.features.photoLight > 0.5f)
+                 density *= 0.9f;
+         }
++        // Rain you can see (POSEIDON_XP_RAIN, off by default): the overlay held
++        // back until after the TAA resolve, or world-space streaks in its
++        // place. A cockpit draws over the world after the rain, so a frame
++        // with one keeps the overlay here, under it.
++        const remaster::RainXpMode xpRain = remaster::RainXpModeFromEnv();
++        if (xpRain != remaster::RainXpMode::Off && GEngine && !CockpitThisFrame())
++        {
++            if (xpRain == remaster::RainXpMode::Late)
++            {
++                _rainLate.pending = true;
++                _rainLate.alpha = density;
++                _rainLate.yDensity = yDensity;
++                _rainLate.xOffset = xOffset;
++                _rainLate.yOffset = yOffset;
++                return;
++            }
++            // The drops' travel is summed from frame to frame (RainDriftStep:
++            // velocity times the clock made the rain stand or rise whenever
++            // the density or the wind changed). A capture's temporal reset
++            // starts it again, so a pinned shot repeats.
++            static remaster::RainXpDrift drift;
++            static std::uint32_t driftReset = 0;
++            if (const std::uint32_t serial = remaster::TemporalControl().resetSerial; serial != driftReset)
++            {
++                driftReset = serial;
++                drift = remaster::RainXpDrift();
++            }
++            remaster::RainXpFrame rain;
++            rain.frame = GEngine->GetFrameCounter();
++            const Vector3 windV = GetLandscape()->GetWind();
++            const float wind[3] = {windV.X(), windV.Y(), windV.Z()};
++            Vector3Val pos = GetCamera()->Position();
++            const double camPos[3] = {pos.X(), pos.Y(), pos.Z()};
++            const double now = 1e-3 * static_cast<double>(Glob.time.toInt());
++            const float rainDensity = GetLandscape()->GetRainDensity();
++            remaster::RainDriftStep(drift, now, rainDensity, wind, camPos, rain);
++            if (remaster::RainXpProbeFromEnv())
++            {
++                LOG_INFO(Graphics,
++                         "xp rain probe: frame {} t {:.3f} density {:.5f} fall {:.3f} wind {:.2f},{:.2f} cam {:.2f},"
++                         "{:.2f},{:.2f} | round1 drops move {:.2f},{:.2f},{:.2f} m/s | fixed drops move {:.2f},{:.2f},"
++                         "{:.2f} m/s (rel to camera {:.2f},{:.2f},{:.2f})",
++                         rain.frame, now, rainDensity, remaster::RainFallSpeed(rainDensity), wind[0], wind[2],
++                         drift.camVel[0], drift.camVel[1], drift.camVel[2], drift.r1Speed[0], drift.r1Speed[1],
++                         drift.r1Speed[2], rain.relVel[1][0] + drift.camVel[0], rain.relVel[1][1] + drift.camVel[1],
++                         rain.relVel[1][2] + drift.camVel[2], rain.relVel[1][0], rain.relVel[1][1], rain.relVel[1][2]);
++            }
++            if (remaster::RainXpRound1FromEnv())
++                remaster::RainDriftAsRound1(drift, rain);
++            GEngine->SetRainXpFrame(rain);
++            if (GEngine->RainXpWorldReady())
++                return;
++        }
+         DrawRainLevel(density, yDensity, xOffset, yOffset, 8);
+         DrawRainLevel(density, yDensity, xOffset, yOffset, 2);
+     }
+ }
+ 
++void Scene::DrawRainLate()
++{
++    if (!_rainLate.pending)
++        return;
++    _rainLate.pending = false;
++    DrawRainLevel(_rainLate.alpha, _rainLate.yDensity, _rainLate.xOffset, _rainLate.yOffset, 8);
++    DrawRainLevel(_rainLate.alpha, _rainLate.yDensity, _rainLate.xOffset, _rainLate.yOffset, 2);
++}
++
++bool Scene::CockpitThisFrame() const
++{
++    for (int i = 0; i < _drawMergers.Size(); i++)
++    {
++        const SortObject* oi = _drawMergers[i];
++        if (oi->passNum == 3 && oi->drawLOD != LOD_INVISIBLE && !oi->hillHidden)
++            return true;
++    }
++    return false;
++}
++
+ void Scene::ObjectsDrawn()
+ {
+     // release all references
+diff --git a/arma_CWR/engine/Poseidon/World/World.cpp b/arma_CWR/engine/Poseidon/World/World.cpp
+index 3556b5b2..3e11883d 100644
+--- a/arma_CWR/engine/Poseidon/World/World.cpp
++++ b/arma_CWR/engine/Poseidon/World/World.cpp
+@@ -1577,6 +1577,9 @@ void World::Simulate(float deltaT, bool& enableDraw)
+                 // effects (cinema borders, cutscene overlays) draw over it
+                 // untouched. The call below is then a no-op.
+                 GEngine->EndWorldScene();
++                // POSEIDON_XP_RAIN=late: the rain overlay over the finished
++                // frame, after the TAA resolve (nothing otherwise).
++                _scene.DrawRainLate();
+                 if (_cameraEffect)
+                 {
+                     _cameraEffect->Draw();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..d28c3f68 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -44,6 +44,7 @@ enum PixelShaderSpecular
+ #include <Poseidon/Graphics/Remaster/LightRig.hpp>
+ #include <Poseidon/Graphics/Remaster/PhotoCamera.hpp>
+ #include <Poseidon/Graphics/Remaster/PostStages.hpp>
++#include <Poseidon/Graphics/Remaster/RainXp.hpp>
+ #include <Poseidon/Graphics/Remaster/ScreenReflections.hpp>
+ #include <Poseidon/Graphics/Remaster/SurfaceMaterials.hpp>
+ #include <Poseidon/Graphics/Remaster/SurfaceLight.hpp>
+@@ -763,6 +764,8 @@ class EngineGL33 : public Engine
+     bool RemasterMoonKey() const override;
+     bool ParticleNightLight(Vector3Par pos, float linear[3]) const override;
+     bool ParticleRigLight(float linear[3]) const override;
++    bool RainXpWorldReady() const override;
++    void SetRainXpFrame(const Poseidon::remaster::RainXpFrame& rain) override;
+     bool CombatLightsActive() const override { return _combat.active; }
+     void SetDecalGlow(PackedColor glow) override { _decalGlow = glow; }
+     void RequestShaderReload() override { _shaderReloadPending = true; }
+@@ -1425,6 +1428,39 @@ class EngineGL33 : public Engine
+     float _sunGlareGain = 0.0f;
+     XpSunGlareFrame PostXpSunGlare(const PostFrame& f);
+     void DestroyXpSunGlare();
++    // Rain you can see (POSEIDON_XP_RAIN=world, perf-squad lane EX4-RAIN;
++    // EngineGL33_XpRain.cpp, Graphics/Remaster/RainXp.hpp): camera-anchored
++    // world-space streaks drawn over the finished frame after the TAA resolve,
++    // in the scene's rain (SetRainXpFrame), lit by the frame's rig (captured
++    // with it in UploadLitFrameConstants) and its lamps and headlights.
++    struct XpRainState
++    {
++        Poseidon::remaster::RainXpFrame scene; // the scene's rain this frame
++        // The rig's light on a drop (linear, before any exposure): the sky's
++        // mean radiance (times the shade) and the key's radiance (the sun's
++        // through the cloud field, or the moon's), toward the key, and the
++        // rig's exposure; for frame lightFrame.
++        float sky[3] = {0.0f, 0.0f, 0.0f};
++        float key[3] = {0.0f, 0.0f, 0.0f};
++        float toward[3] = {0.0f, 1.0f, 0.0f};
++        float rigExposure = 1.0f;
++        float localScale = 1.0f; // the local lights' knob and night gain (litGround.w)
++        std::uint32_t lightFrame = 0xffffffffu;
++        unsigned int prog = 0;
++        bool tried = false;
++        std::uint32_t logged = 0; // frames logged (the first few, for the job logs)
++        // The smoke in front of the rain: the frame's smoke and fire puffs on
++        // a coarse screen grid (NoteRainCover, from DrawDecal), for coverFrame.
++        Poseidon::remaster::RainCoverGrid cover;
++        std::uint32_t coverFrame = 0xffffffffu;
++        unsigned int coverTex = 0;
++    } _xpRain;
++    void PostXpRain(const PostFrame& f, bool nightLights);
++    void DestroyXpRain();
++    // A decal (a smoke or fire puff) of this frame, for the rain behind it:
++    // its centre and half size on screen (px), opacity and depth (m). Does
++    // nothing unless the world-space rain is drawing.
++    void NoteRainCover(float x, float y, float sx, float sy, float opacity, float depthM);
+     void PostTemporal(const PostFrame& f);
+     void PostSharpen(const PostFrame& f);
+     void PostDebugView(const PostFrame& f);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+index 57bb9579..2f4fbc99 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_DrawShared.cpp
+@@ -43,6 +43,16 @@ void EngineGL33::DrawDecal(Vector3Par screen, float rhw, float sizeX, float size
+ 
+     float oow = rhw;
+ 
++    // POSEIDON_XP_RAIN=world: a smoke or fire puff hides the rain behind it
++    // (EngineGL33_XpRain.cpp; a light's flare does not). The vertex alpha is
++    // the puff's opacity under IsAlphaFog, else one minus it (Object::DrawDecal).
++    if (_xpRain.scene.frame != 0xffffffffu && !(specFlags & static_cast<int>(Poseidon::render::Backend::IsLight)) &&
++        rhw > 1e-6f)
++    {
++        const float a8 = static_cast<float>(color.A8()) * (1.0f / 255.0f);
++        NoteRainCover(vx, vy, sizeX, sizeY, (specFlags & IsAlphaFog) ? a8 : 1.0f - a8, 1.0f / rhw);
++    }
++
+     // perform simple clipping
+     float xBeg = vx - sizeX;
+     float xEnd = vx + sizeX;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index bee25cf1..10e9c3f7 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -982,6 +982,27 @@ void EngineGL33::UploadLitFrameConstants()
+         _particleRigLight[1] = irr.g * k;
+         _particleRigLight[2] = irr.b * k;
+         _particleRigFrame = GetFrameCounter();
++        // POSEIDON_XP_RAIN=world (EngineGL33_XpRain.cpp): the same rig split
++        // into the sky (all round a drop) and the key (scattered forward).
++        if (rm::RainXpModeFromEnv() == rm::RainXpMode::World)
++        {
++            const float field = 1.0f - std::min(std::max(rig.cloudCover, 0.0f), 1.0f) *
++                                           (1.0f - std::min(std::max(rig.cloudTransmit, 0.0f), 1.0f));
++            const rm::Rgb sky =
++                (rig.skyZenith + rig.skyHorizon + rig.skyHorizonSun + rig.skyGround) * (0.25f * std::max(shade, 0.0f));
++            const rm::Rgb direct = key.radiance * (key.IsMoon() ? 1.0f : field) + rig.moon;
++            _xpRain.sky[0] = sky.r;
++            _xpRain.sky[1] = sky.g;
++            _xpRain.sky[2] = sky.b;
++            _xpRain.key[0] = direct.r;
++            _xpRain.key[1] = direct.g;
++            _xpRain.key[2] = direct.b;
++            for (int i = 0; i < 3; ++i)
++                _xpRain.toward[i] = key.toward[i];
++            _xpRain.rigExposure = _combat.exposure;
++            _xpRain.localScale = _lighting.localLights * localGain;
++            _xpRain.lightFrame = GetFrameCounter();
++        }
+     }
+     SetSlot(LitConst::Zenith, rig.skyZenith.r, rig.skyZenith.g, rig.skyZenith.b, _combat.exposure);
+     SetSlot(LitConst::Horizon, rig.skyHorizon.r, rig.skyHorizon.g, rig.skyHorizon.b, _lighting.specular);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index 1a8df199..c350fb48 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -249,6 +249,7 @@ void EngineGL33::DestroyPostPrograms()
+     p.airUnavailable = false;
+     DestroySsrPrograms();
+     DestroyXpSunGlare();
++    DestroyXpRain();
+ }
+ 
+ bool EngineGL33::EnsurePostResources(int w, int h)
+@@ -518,6 +519,9 @@ void EngineGL33::EndWorldScene()
+     // own list, by the classic model, combat sources with their classic
+     // lights. The composite still scatters this frame's combat lights
+     // (combatWasActive).
++    // (POSEIDON_XP_RAIN=world: the drops take the physical lamps and low beams
++    // that lit this world pass.)
++    const bool rainNightLights = _nightLightsActive && _lightTiles.frame == GetFrameCounter();
+     _lightTilesActive = false;
+     _nightLightsActive = false;
+     const bool combatWasActive = _combat.active;
+@@ -646,6 +650,9 @@ void EngineGL33::EndWorldScene()
+         if (stage == rm::PostStage::Resolve)
+             BeginPostFullscreen();
+     }
++    // POSEIDON_XP_RAIN=world: the rain's streaks over the finished frame.
++    if (_xpRain.scene.frame == GetFrameCounter())
++        PostXpRain(f, rainNightLights);
+     GpuMark(Poseidon::gpu::Mark::PostEnd);
+     EndPostFullscreen();
+     // The linear depth the next frame's combat shadow mask traces through,
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index 04d09d7d..44fb09c8 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -138,6 +138,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_shadowmap_math.cpp
+     Graphics/test_shadow_xp.cpp
+     Graphics/test_look_options.cpp
++    Graphics/test_rain_xp.cpp
+     Graphics/test_paa_decode_fixtures.cpp
+     Graphics/test_paa_decoder.cpp
+     Graphics/test_shape_loader.cpp

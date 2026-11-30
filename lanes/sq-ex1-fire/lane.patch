@@ -1,0 +1,765 @@
+diff --git a/arma_CWR/engine/Poseidon/AI/AIUnit.cpp b/arma_CWR/engine/Poseidon/AI/AIUnit.cpp
+index 7fedebe4..b0d0ca8e 100644
+--- a/arma_CWR/engine/Poseidon/AI/AIUnit.cpp
++++ b/arma_CWR/engine/Poseidon/AI/AIUnit.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/Game/Guerrilla/AssailantSystem.hpp>
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/AI/AI.hpp>
+@@ -2152,7 +2153,13 @@ bool AIUnit::CreateNoRoadPath(Vector3Val from, Vector3Val pos, const IPaths* fro
+         {
+             LOG_DEBUG(AI, "Here.");
+         }
+-        bool result = map.FindPath(this, dir, xs, zs, xe, ze, true);
++        Poseidon::perf::FrameCounters& counters = Poseidon::perf::GPerfCounters().Frame();
++        ++counters.pathCalls;
++        bool result = false;
++        {
++            Poseidon::perf::CpuMsTimer pathTimer(counters.pathMs);
++            result = map.FindPath(this, dir, xs, zs, xe, ze, true);
++        }
+ 
+         origSize = map._path.Size();
+         if (!result)
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+index 74763617..d8f0328f 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestAudio.cpp
+@@ -199,6 +199,7 @@ GameValue TriGraphicsReset(const GameState*, GameValuePar);
+ GameValue TriRetryMission(const GameState*);
+ GameValue TriCpuStats(const GameState*, GameValuePar);
+ GameValue TriSimStats(const GameState*);
++GameValue TriSimRing(const GameState*, GameValuePar);
+ GameValue TriPipeStats(const GameState*, GameValuePar);
+ GameValue TriPinObjectDetail(const GameState*, GameValuePar);
+ GameValue TriSceneStats(const GameState*);
+@@ -3300,6 +3301,7 @@ INIT_MODULE(GameStateExtTest, 3)
+     GGameState.NewNularOp(GameNular(GameString, "triRetryMission", TriRetryMission));
+     GGameState.NewFunction(GameFunction(GameString, "triCpuStats", TriCpuStats, GameBool));
+     GGameState.NewNularOp(GameNular(GameString, "triSimStats", TriSimStats));
++    GGameState.NewFunction(GameFunction(GameString, "triSimRing", TriSimRing, GameScalar | GameArray));
+     GGameState.NewFunction(GameFunction(GameString, "triPipeStats", TriPipeStats, GameBool));
+     GGameState.NewFunction(GameFunction(GameString, "triPinObjectDetail", TriPinObjectDetail, GameScalar));
+     GGameState.NewNularOp(GameNular(GameString, "triSceneStats", TriSceneStats));
+diff --git a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp
+index 66f949be..26aab02e 100644
+--- a/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp
++++ b/arma_CWR/engine/Poseidon/Game/Commands/GameStateExtTestPerf.cpp
+@@ -198,6 +198,32 @@ GameValue TriSimStats(const GameState* /*state*/)
+     return GameValue(s.c_str());
+ }
+ 
++/// triSimRing <n> or [<n>, "<label>"]: the last n frames of the simulation
++/// counters (Counters::SimRingCsv: AI, target tracking, fog marches, path
++/// searches, sensors, particles, combat lights), oldest first, row for row with
++/// triPerfRing's, written to <TRI_OUTPUT_DIR>/simring-<label>.csv. The ms
++/// fields read 0 unless triCpuStats is on. Returns "OK:<n>", "FAIL:no_frames"
++/// or "FAIL:csv".
++GameValue TriSimRing(const GameState* /*state*/, GameValuePar arg)
++{
++    static int s_unlabelled = 0;
++    const perf::Counters& counters = perf::GPerfCounters();
++    if (counters.WindowFrames() == 0)
++        return GameValue("FAIL:no_frames");
++    int n = 0;
++    std::string label;
++    RingArgs(arg, n, label);
++    if (n <= 0 || n > counters.WindowFrames())
++        n = counters.WindowFrames();
++    const std::string path = WriteRingCsv("simring", label, s_unlabelled, counters.SimRingCsv(n));
++    if (path.empty())
++        return GameValue("FAIL:csv");
++    LOG_INFO(Core, "[tri] triSimRing csv={} frames={}", path, n);
++    char buf[32];
++    std::snprintf(buf, sizeof(buf), "OK:%d", n);
++    return GameValue(buf);
++}
++
+ /// triPipeStats <on>: GL_ARB_pipeline_statistics_query around the world
+ /// pass's ground and opaque-object spans (primitives submitted, clipping in
+ /// and out, vertex and fragment shader invocations), read back a few frames
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+index d209ad6e..e96a171c 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.cpp
+@@ -109,6 +109,29 @@ constexpr Field kFieldList[] = {
+     {&FC::simHashes, nullptr},
+     {&FC::sensorUpdates, nullptr},
+     {nullptr, &FC::sensorMs},
++    // EX1-FIRE
++    {nullptr, &FC::intervalMs},
++    {nullptr, &FC::aiMs},
++    {nullptr, &FC::vehMs},
++    {nullptr, &FC::trackMs},
++    {nullptr, &FC::fogMs},
++    {nullptr, &FC::pathMs},
++    {nullptr, &FC::cloudSimMs},
++    {nullptr, &FC::manSimMs},
++    {nullptr, &FC::shotSimMs},
++    {nullptr, &FC::decalCombatMs},
++    {nullptr, &FC::decalLightMs},
++    {&FC::pathCalls, nullptr},
++    {&FC::lightsMuzzle, nullptr},
++    {&FC::lightsTracer, nullptr},
++    {&FC::lightsFire, nullptr},
++    {&FC::lightsBurst, nullptr},
++    {&FC::lightsOther, nullptr},
++    {&FC::addedMuzzle, nullptr},
++    {&FC::addedTracer, nullptr},
++    {&FC::bullets, nullptr},
++    {&FC::marchesNoCrew, nullptr},
++    {nullptr, &FC::soldierMs},
+ };
+ // The list holds every member (all are 4 bytes), and the header sized the sums
+ // for it.
+@@ -216,6 +239,11 @@ Counters& GPerfCounters()
+ 
+ void Counters::EndFrame()
+ {
++    // EX1-FIRE: the wall clock between frame closes, whatever ran between them.
++    static std::chrono::steady_clock::time_point s_lastEnd = std::chrono::steady_clock::now();
++    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
++    _frame.intervalMs = std::chrono::duration<float, std::milli>(now - s_lastEnd).count();
++    s_lastEnd = now;
+     _ring[_head] = _frame;
+     _head = (_head + 1) % kWindow;
+     if (_count < kWindow)
+@@ -311,6 +339,32 @@ std::string Counters::SimSummary() const
+     return buf;
+ }
+ 
++std::string Counters::SimRingCsv(int n) const
++{
++    if (n <= 0 || n > _count)
++        n = _count;
++    std::string s = "i,interval,ai,veh,track,fog,path,cloudsim,mansim,shotsim,sensor,decal,decalcombat,decallight,"
++                    "combat,fogcalls,marches,landvis0,outcone,decals,paths,sensorupd,records,muzzle,tracer,fire,burst,"
++                    "other,addmuzzle,addtracer,bullets,nocrew,soldier\n";
++    s.reserve(s.size() + static_cast<std::size_t>(n) * 160);
++    char b[320];
++    for (int back = n - 1; back >= 0; --back)
++    {
++        const FrameCounters& c = WindowFrame(back);
++        std::snprintf(b, sizeof(b),
++                      "%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,"
++                      "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f\n",
++                      n - 1 - back, c.intervalMs, c.aiMs, c.vehMs, c.trackMs, c.fogMs, c.pathMs, c.cloudSimMs,
++                      c.manSimMs, c.shotSimMs, c.sensorMs, c.decalMs, c.decalCombatMs, c.decalLightMs, c.combatLightMs,
++                      c.fogSightTarget, c.fogMarches, c.fogMarchesLandVis0, c.fogOutOfCone, c.decalCalls, c.pathCalls,
++                      c.sensorUpdates, c.combatLightRecords, c.lightsMuzzle, c.lightsTracer, c.lightsFire,
++                      c.lightsBurst, c.lightsOther, c.addedMuzzle, c.addedTracer, c.bullets, c.marchesNoCrew,
++                      c.soldierMs);
++        s += b;
++    }
++    return s;
++}
++
+ // --- CPU sub-scopes ---
+ 
+ bool gCpuScopesOn = false;
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+index 4f708286..cd491382 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/PerfCounters.hpp
+@@ -117,6 +117,29 @@ struct FrameCounters
+     int simHashes = 0;          // spatial hash inserts and lookups of the simulation
+     int sensorUpdates = 0;      // SensorList::SmartUpdateAll calls
+     float sensorMs = 0.0f;      // CPU: SensorList::SmartUpdateAll, outside every profiled phase today
++    // --- EX1-FIRE: a live fight, frame by frame (triSimRing); the ms fields are timed while triCpuStats is on ---
++    float intervalMs = 0.0f;    // wall clock since the last frame closed: everything, also what no phase covers
++    float aiMs = 0.0f;          // CPU: World::PerformAI
++    float vehMs = 0.0f;         // CPU: World::SimulateAllVehicles
++    float trackMs = 0.0f;       // CPU: EntityAI::TrackTargets (inside aiMs)
++    float fogMs = 0.0f;         // CPU: the fog share of EntityAI::CalcVisibility (inside trackMs)
++    float pathMs = 0.0f;        // CPU: OperMap path searches (inside aiMs)
++    float cloudSimMs = 0.0f;    // CPU: World::SimulateCloudlets (inside vehMs)
++    float manSimMs = 0.0f;      // CPU: Man::Simulate (inside vehMs)
++    float shotSimMs = 0.0f;     // CPU: ShotBullet::Simulate (inside vehMs)
++    float decalCombatMs = 0.0f; // CPU: the combat record loop of DrawDecal (inside decalMs)
++    float decalLightMs = 0.0f;  // CPU: the local light loop of DrawDecal (inside decalMs)
++    int pathCalls = 0;          // OperMap path searches
++    int lightsMuzzle = 0;       // combat records alive by kind, after the frame's Tick
++    int lightsTracer = 0;
++    int lightsFire = 0;
++    int lightsBurst = 0;    // explosions and cannon flashes
++    int lightsOther = 0;    // flares and motors
++    int addedMuzzle = 0;    // muzzle flashes added since the last frame: about one per shot
++    int addedTracer = 0;    // tracer lights added since the last frame
++    int bullets = 0;        // ShotBullet::Simulate calls
++    int marchesNoCrew = 0;  // fog marches at a target with nobody in command of it
++    float soldierMs = 0.0f; // CPU: Soldier::Simulate (inside vehMs, holds manSimMs)
+ };
+ 
+ // The first rule an object failed to join or head an instanced run
+@@ -184,10 +207,13 @@ class Counters
+     //  cpu=<ms> | decals calls=<n> cpu=<ms> | cloudlets=<n> hashes=<n> | sensors updates=<n> cpu=<ms>
+     //  | n=<window frames>".
+     std::string SimSummary() const;
++    // The last n closed frames (n <= 0 or more than the window: all it holds), oldest first, for triSimRing:
++    // a header line, then one line per frame, row for row with the frame profiler's ring.
++    std::string SimRingCsv(int n) const;
+ 
+     // One per FrameCounters member (PerfCounters.cpp lists them; a static_assert
+     // there keeps the count).
+-    static constexpr int kFields = 81;
++    static constexpr int kFields = 81 + 22;
+ 
+   private:
+     // Sums over the window, in double so a long window does not round.
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.cpp
+index b8a7ab89..865bbd9f 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.cpp
+@@ -671,6 +671,7 @@ std::uint32_t CombatLightSet::Add(CombatLightKind kind, const float pos[3], floa
+     _seed = _seed * 1664525U + 1013904223U;
+     r.owned = owned;
+     _records.push_back(r);
++    ++_added[static_cast<int>(kind)];
+     return r.id;
+ }
+ 
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp
+index e3e89ca5..40252bf9 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp
+@@ -489,6 +489,8 @@ class CombatLightSet
+     // Seconds of simulation ticked so far (the hysteresis clock).
+     double SimTime() const { return _simTime; }
+     const std::vector<CombatLightRecord>& Records() const { return _records; }
++    // Lights of a kind added since boot (EX1-FIRE: how many tracers per shot).
++    std::uint32_t Added(CombatLightKind kind) const { return _added[static_cast<int>(kind)]; }
+     const CombatLightRecord* Find(std::uint32_t id) const;
+ 
+   private:
+@@ -500,6 +502,7 @@ class CombatLightSet
+     std::uint32_t _nextId = 1;
+     std::uint32_t _seed = 0x9e3779b9u;
+     double _simTime = 0.0;
++    std::uint32_t _added[kCombatLightKinds] = {};
+ };
+ 
+ // The game's set.
+diff --git a/arma_CWR/engine/Poseidon/World/Detection/Target.cpp b/arma_CWR/engine/Poseidon/World/Detection/Target.cpp
+index cb75b56a..a31f884c 100644
+--- a/arma_CWR/engine/Poseidon/World/Detection/Target.cpp
++++ b/arma_CWR/engine/Poseidon/World/Detection/Target.cpp
+@@ -13,7 +13,9 @@
+ #include <Poseidon/World/Terrain/Landscape.hpp>
+ #include <Poseidon/World/Terrain/Visibility.hpp>
+ #include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <cmath>
++#include <cstdlib>
+ #include <Poseidon/Foundation/Common/FltOpts.hpp>
+ #include <Poseidon/Foundation/Containers/Array.hpp>
+ #include <Poseidon/Foundation/Framework/DebugLog.hpp>
+@@ -598,6 +600,36 @@ static void TargetSeesItself(Target* target, EntityAI* ai, AIUnit* unit, float t
+     target->posReported = target->position;
+ }
+ 
++namespace
++{
++// EX1-FIRE: true while TrackTargets runs, so the fog counters know their caller.
++bool s_inTrackTargets = false;
++// PERF-PLAN W5-1: with POSEIDON_XP_FOGSKIP in the environment CalcVisibility reads the landscape
++// visibility first and skips the march when it is 0, where fog * sizeVis * 0 == +0 whatever the fog.
++bool XpFogSkip()
++{
++    static const bool on = std::getenv("POSEIDON_XP_FOGSKIP") != nullptr;
++    return on;
++}
++// W5-1 too: with POSEIDON_XP_FOGSNAP a TrackTargets pass takes the fog snapshot once instead of once
++// per target (a lock and two atomics each). Only the simulation step publishes one, never a pass.
++bool XpFogSnap()
++{
++    static const bool on = std::getenv("POSEIDON_XP_FOGSNAP") != nullptr;
++    return on;
++}
++const Poseidon::remaster::FogSightSnapshot* s_passSight = nullptr;
++// W5-2, for sizing only: with POSEIDON_XP_FOGCONE a target outside every eye and weapon cone, with no
++// radar or laser contact, skips the march. Downstream the eye terms are multiplied by 0 out of the cone,
++// but the undercover check also reads this visibility, so this is not proven decision-identical.
++bool XpFogCone()
++{
++    static const bool on = std::getenv("POSEIDON_XP_FOGCONE") != nullptr;
++    return on;
++}
++bool s_skipFogForTarget = false;
++} // namespace
++
+ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, bool assumeLOS)
+ {
+     if (audibility)
+@@ -612,6 +644,7 @@ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, boo
+     }
+ 
+     float vis = 1;
++    bool marched = false;
+     const EntityAIType* type = GetType();
+     float irRange = type->GetIRScanRange();
+     if (ai->GetType()->GetLaserTarget())
+@@ -640,18 +673,42 @@ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, boo
+         // the Lighting row on Classic: the classic tactical fog the classic
+         // renderer draws. The snapshot is the simulation's, never what this
+         // machine drew.
+-        const std::shared_ptr<const Poseidon::remaster::FogSightSnapshot> sight = Poseidon::remaster::FogSightNow();
+-        if (sight && sight->volumetric)
++        Poseidon::perf::FrameCounters& counters = Poseidon::perf::GPerfCounters().Frame();
++        Poseidon::perf::CountFogSight(counters, s_inTrackTargets ? Poseidon::perf::FogSightCaller::Target
++                                                                 : Poseidon::perf::FogSightCaller::Other);
++        if (XpFogSkip() && !assumeLOS && GWorld->Visibility(brain, ai) == 0)
+         {
+-            const Vector3 eye = CameraPosition();
+-            const Vector3 aim = ai->AimingPosition();
+-            const float from[3] = {eye.X(), eye.Y(), eye.Z()};
+-            const float to[3] = {aim.X(), aim.Y(), aim.Z()};
+-            vis = Poseidon::remaster::FogSightTransmittance(*sight, from, to);
++            vis = 0; // multiplied by landVis, 0, below
++        }
++        else if (s_skipFogForTarget)
++        {
++            vis = 1;
+         }
+         else
+         {
+-            vis = 1 - GLOB_SCENE->TacticalFog8(dist2) * (1.0f / 255);
++            Poseidon::perf::CpuMsTimer fogTimer(counters.fogMs);
++            std::shared_ptr<const Poseidon::remaster::FogSightSnapshot> ownSight;
++            const Poseidon::remaster::FogSightSnapshot* sight = s_passSight;
++            if (!sight)
++            {
++                ownSight = Poseidon::remaster::FogSightNow();
++                sight = ownSight.get();
++            }
++            if (sight && sight->volumetric)
++            {
++                const Vector3 eye = CameraPosition();
++                const Vector3 aim = ai->AimingPosition();
++                const float from[3] = {eye.X(), eye.Y(), eye.Z()};
++                const float to[3] = {aim.X(), aim.Y(), aim.Z()};
++                vis = Poseidon::remaster::FogSightTransmittance(*sight, from, to);
++                marched = vis > 0; // past the view-distance edge nothing is marched
++                counters.fogMarches += marched ? 1 : 0;
++                counters.marchesNoCrew += marched && !ai->CommanderUnit() ? 1 : 0;
++            }
++            else
++            {
++                vis = 1 - GLOB_SCENE->TacticalFog8(dist2) * (1.0f / 255);
++            }
+         }
+     }
+     else
+@@ -670,6 +727,10 @@ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, boo
+     // aiRadius intentionally uses GetRadius, not VisibleSize; VisibleMovement accounts for size separately
+     float aiRadius = ai->GetRadius();
+     float landVis = assumeLOS ? 1 : GWorld->Visibility(brain, ai);
++    if (marched && landVis == 0)
++    {
++        ++Poseidon::perf::GPerfCounters().Frame().fogMarchesLandVis0;
++    }
+ 
+     if (ai->GetType()->GetLaserTarget())
+     {
+@@ -725,6 +786,26 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
+         return;
+     }
+ 
++    Poseidon::perf::CpuMsTimer trackTimer(Poseidon::perf::GPerfCounters().Frame().trackMs);
++    struct InTrackTargets
++    {
++        std::shared_ptr<const Poseidon::remaster::FogSightSnapshot> sight;
++        InTrackTargets()
++        {
++            s_inTrackTargets = true;
++            if (XpFogSnap())
++            {
++                sight = Poseidon::remaster::FogSightNow();
++                s_passSight = sight.get();
++            }
++        }
++        ~InTrackTargets()
++        {
++            s_inTrackTargets = false;
++            s_passSight = nullptr;
++        }
++    } inTrackTargets;
++
+     PoseidonAssert(GLOB_WORLD->CheckVehicleStructure());
+ 
+     float opticsFov = 0.30;
+@@ -856,10 +937,18 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
+ 
+         float audibility = 0;
+         float visibility = 0;
++        if (XpFogCone() && !radarContact && !laserContact)
++        {
++            const Vector3 toTarget = ai->Position() - Position();
++            const float cosEyeNow = GetEyeDirection().CosAngle(toTarget);
++            const float cosWepNow = _currentWeapon >= 0 ? wepDir.CosAngle(toTarget) : cosEyeNow;
++            s_skipFogForTarget = !(cosWepNow > cosOpt) && !(cosEyeNow > cosEye) && !ai->GetType()->GetLaserTarget();
++        }
+         if (!ai->GetType()->GetLaserTarget() || GetType()->GetLaserScanner())
+         {
+             visibility = CalcVisibility(ai, dist2, &audibility);
+         }
++        s_skipFogForTarget = false;
+ 
+         // Guerrilla deep undercover: does the per-observer evaluation own
+         // this observer/target pair?  A single global bool for the 99.9%
+@@ -904,6 +993,10 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
+         {
+             cosEyeAdjusted = -1;
+         }
++        if (!(cosFiWep > cosOpt) && !(cosFiEye > cosEyeAdjusted))
++        {
++            ++Poseidon::perf::GPerfCounters().Frame().fogOutOfCone;
++        }
+ 
+         float nightAccCoef = 1 - night;
+         if (radarContact || laserContact)
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
+index d136256b..6e9e240e 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldAI.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/World/Entities/Infantry/SoldierOldCommon.hpp>
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/Input/InputSubsystem.hpp>
+@@ -1176,6 +1177,7 @@ float Soldier::FireInRange(int weapon, float& timeToAim, const Target& target) c
+ 
+ void Soldier::Simulate(float deltaT, SimulationImportance prec)
+ {
++    Poseidon::perf::CpuMsTimer soldierTimer(Poseidon::perf::GPerfCounters().Frame().soldierMs);
+     if (!_isDead)
+     {
+         if (!_ladderBuilding)
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldSim.cpp b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldSim.cpp
+index 81fce1ee..bcb0f382 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldSim.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Infantry/SoldierOldSim.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/World/Entities/Infantry/SoldierOldCommon.hpp>
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/Input/InputSubsystem.hpp>
+@@ -539,6 +540,7 @@ void Man::OnPositionChanged()
+ 
+ void Man::Simulate(float deltaT, SimulationImportance prec)
+ {
++    Poseidon::perf::CpuMsTimer manTimer(Poseidon::perf::GPerfCounters().Frame().manSimMs);
+     if (_ladderBuilding && _ladderIndex >= 0)
+     {
+         ResetLean();
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Weapons/Shots.cpp b/arma_CWR/engine/Poseidon/World/Entities/Weapons/Shots.cpp
+index 1e297575..74b8d9f9 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Weapons/Shots.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Weapons/Shots.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/Core/Application.hpp>
+ #include <Poseidon/Core/Config/EngineConfig.hpp>
+ #include <Poseidon/Core/Config/UserConfig.hpp>
+@@ -813,6 +814,9 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
+ 
+ void ShotBullet::Simulate(float deltaT, SimulationImportance prec)
+ {
++    Poseidon::perf::FrameCounters& counters = Poseidon::perf::GPerfCounters().Frame();
++    ++counters.bullets;
++    Poseidon::perf::CpuMsTimer shotTimer(counters.shotSimMs);
+     base::Simulate(deltaT, prec);
+     SetEnd(Position());
+     // A visible tracer carries a small combat light along its path
+@@ -822,6 +826,7 @@ void ShotBullet::Simulate(float deltaT, SimulationImportance prec)
+     {
+         const Vector3 at = Position();
+         const float p[3] = {at.X(), at.Y(), at.Z()};
++        Poseidon::perf::CpuMsTimer tracerTimer(counters.combatLightMs);
+         _tracerLight.Set(lighting::CombatLightKind::Tracer, p, std::min(a8 / 255.0f * 4.0f, 1.5f));
+     }
+     else
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+index 096a11b2..afa6ff5d 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Object.cpp
+@@ -1,3 +1,5 @@
++#include <Poseidon/World/Entities/Vehicles/House.hpp>
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/Core/Application.hpp>
+ 
+ #include <Poseidon/World/Scene/Object.hpp>
+@@ -378,12 +380,25 @@ bool PlainClass(const Object& obj)
+     return t == typeid(ObjectPlain) || t == typeid(Object);
+ }
+ 
++// EX1-FIRE: a fully collapsed building no longer changes. With POSEIDON_XP_RUINCACHE its draw takes the
++// destroyed shape's own level (LODShapeWithShadow::MakeDestroyed, the positions Object::Animate copies in)
++// with that level's own vertex buffer, instead of rewriting the shared level and its buffer on every draw,
++// and its bounds are kept like a land fit's.
++bool RuinSettled(const Object& obj)
++{
++    static const bool s_ruinCache = std::getenv("POSEIDON_XP_RUINCACHE") != nullptr;
++    return s_ruinCache && obj.IsDestroyed() && obj.GetDestroyed() > 0.99f && obj.GetDestructType() != DestructTree &&
++           dynamic_cast<const Building*>(&obj);
++}
++
+ // True when Object::Animate's land branch is the only change a draw of this
+ // level makes to its vertices.
+ bool Cacheable(const Object& obj, const Shape* shape)
+ {
+     if (!shape || !GLOB_LAND || shape->NPos() <= 0)
+         return false;
++    if (RuinSettled(obj))
++        return true;
+     if (!(shape->GetOrHints() & (ClipLandKeep | ClipLandOn)))
+         return false; // nothing to fit
+     if ((shape->GetAndHints() & ClipLandMask) == ClipLandOn)
+@@ -1167,7 +1182,20 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+     // draws its own fitted copy, fitted once (LandFitCache.hpp), instead of
+     // refitting the shared level and re-uploading it on every draw.
+     const LandFit::FitPayload* fit = nullptr;
+-    if (LandFit::Cacheable(*this, sShape) &&
++    bool ruin = false;
++    if (LandFit::RuinSettled(*this))
++    {
++        LODShape* destroyed = _shape->MakeDestroyed();
++        Shape* level = destroyed ? destroyed->LevelOpaque(forceLOD) : nullptr;
++        if (level && level->NPos() == sShape->NPos())
++        {
++            if (!level->GetVertexBuffer())
++                level->ConvertToVBuffer(VBStatic);
++            sShape = level;
++            ruin = true;
++        }
++    }
++    if (!ruin && LandFit::Cacheable(*this, sShape) &&
+         LandFit::DrawsFromVertexBuffer(*sShape, clipFlags, sShape->Special() | GetObjSpecial()))
+     {
+         fit = LandFit::ForDraw(*this, forceLOD, sShape);
+@@ -1175,7 +1203,7 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+ 
+     // test if reference points to valid object
+     // get object position in clipping coordinates
+-    if (!fit)
++    if (!fit && !ruin)
+     {
+         Animate(forceLOD);
+     }
+@@ -1190,6 +1218,10 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+             bCenter = fit->bCenter;
+             bRadius = fit->bRadius;
+         }
++        else if (ruin)
++        {
++            sShape->BSphereDynamic(bCenter, bRadius);
++        }
+         else
+         {
+             AnimatedBSphere(forceLOD, bCenter, bRadius, true);
+@@ -1207,7 +1239,7 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+     LightList work(true);
+     // many object are not fogged at all
+     // disable fog calculation for them
+-    int special = sShape->Special() | GetObjSpecial();
++    int special = (ruin ? _shape->LevelOpaque(forceLOD) : sShape)->Special() | GetObjSpecial();
+     float dist2 = GScene->GetCamera()->Position().Distance2(pos.Position());
+ 
+     float constFog = -1;
+@@ -1279,7 +1311,7 @@ void Object::Draw(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+ 
+         GScene->SetConstantFog(-1);
+     }
+-    if (!fit)
++    if (!fit && !ruin)
+     {
+         Deanimate(forceLOD);
+     }
+@@ -1446,6 +1478,9 @@ Color CombatLitParticle(ColorVal color, Vector3Par at, float albedo, float emit[
+ 
+ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+ {
++    Poseidon::perf::FrameCounters& counters = Poseidon::perf::GPerfCounters().Frame();
++    ++counters.decalCalls;
++    Poseidon::perf::CpuMsTimer decalTimer(counters.decalMs);
+     if (forceLOD == LOD_INVISIBLE)
+     {
+         return; // invisible LOD
+@@ -1565,6 +1600,7 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+             float addLightsFactor = sun->NightEffect();
+             if (addLightsFactor > 0.01)
+             {
++                Poseidon::perf::CpuMsTimer lightTimer(counters.decalLightMs);
+                 // The remastered night (nightLights): street lamps and
+                 // headlights light the puff by their physical model, summed in
+                 // linear light with the rest; the other lights keep theirs.
+@@ -1607,7 +1643,10 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
+                     const Color own = fireball ? fireballOwn : (ColorVal)GetConstantColor();
+                     albedo = 0.2126f * own.R() + 0.7152f * own.G() + 0.0722f * own.B();
+                 }
+-                colorI = CombatLitParticle(colorI, pos.Position(), albedo, flameEmit, fireball);
++                {
++                    Poseidon::perf::CpuMsTimer combatTimer(counters.decalCombatMs);
++                    colorI = CombatLitParticle(colorI, pos.Position(), albedo, flameEmit, fireball);
++                }
+                 for (int i = 0; i < 3; ++i)
+                     flameEmit[i] += fireballEmit[i];
+             }
+diff --git a/arma_CWR/engine/Poseidon/World/World.cpp b/arma_CWR/engine/Poseidon/World/World.cpp
+index 3556b5b2..4e508fca 100644
+--- a/arma_CWR/engine/Poseidon/World/World.cpp
++++ b/arma_CWR/engine/Poseidon/World/World.cpp
+@@ -165,6 +165,46 @@ void World::UpdateInputContext()
+     }
+ }
+ 
++namespace
++{
++// EX1-FIRE: the frame's combat records by kind and what joined since the last frame.
++void CountCombatLightsForFrame()
++{
++    Poseidon::perf::FrameCounters& c = Poseidon::perf::GPerfCounters().Frame();
++    const lighting::CombatLightSet& set = lighting::GCombatLights();
++    c.combatLightRecords = static_cast<int>(set.Records().size());
++    for (const lighting::CombatLightRecord& r : set.Records())
++    {
++        switch (r.kind)
++        {
++            case lighting::CombatLightKind::Muzzle:
++                ++c.lightsMuzzle;
++                break;
++            case lighting::CombatLightKind::Tracer:
++                ++c.lightsTracer;
++                break;
++            case lighting::CombatLightKind::Fire:
++                ++c.lightsFire;
++                break;
++            case lighting::CombatLightKind::Explosion:
++            case lighting::CombatLightKind::Cannon:
++                ++c.lightsBurst;
++                break;
++            default:
++                ++c.lightsOther;
++                break;
++        }
++    }
++    static std::uint32_t s_muzzle = 0, s_tracer = 0;
++    const std::uint32_t muzzle = set.Added(lighting::CombatLightKind::Muzzle);
++    const std::uint32_t tracer = set.Added(lighting::CombatLightKind::Tracer);
++    c.addedMuzzle = static_cast<int>(muzzle - s_muzzle);
++    c.addedTracer = static_cast<int>(tracer - s_tracer);
++    s_muzzle = muzzle;
++    s_tracer = tracer;
++}
++} // namespace
++
+ void World::Simulate(float deltaT, bool& enableDraw)
+ {
+     // Frame-phase profiler — feeds the dev panel Perf tab and triPerfStats.
+@@ -1730,11 +1770,18 @@ void World::Simulate(float deltaT, bool& enableDraw)
+         // Combat lights age by the simulation step (a paused game holds them
+         // still); bursts fired during this step start at age 0, so the frame
+         // after a shot shows its flash at full strength.
+-        lighting::GCombatLights().Tick(deltaT);
++        {
++            Poseidon::perf::CpuMsTimer timer(Poseidon::perf::GPerfCounters().Frame().combatLightMs);
++            lighting::GCombatLights().Tick(deltaT);
++        }
++        CountCombatLightsForFrame();
+ #if BACKGROUND_AI
+         _secThread->FinishSecondary();
+ #else
+-        PerformAI(deltaT, noAccDeltaT);
++        {
++            Poseidon::perf::CpuMsTimer timer(Poseidon::perf::GPerfCounters().Frame().aiMs);
++            PerformAI(deltaT, noAccDeltaT);
++        }
+ #endif
+         // the Guerrilla block below is timed as its own "gm" phase (issue
+         // #71 budgets); Mark accumulates, so ai+veh still covers PerformAI
+@@ -1777,7 +1824,10 @@ void World::Simulate(float deltaT, bool& enableDraw)
+         // flips; steps its records at CounterAttack::TickInterval.
+         Guerrilla::CounterAttack::Instance().Simulate(deltaT);
+         perf.Mark(Dev::FrameProfiler::PhaseGuerrilla);
+-        SimulateAllVehicles(deltaT, noAccDeltaT, camVehicle);
++        {
++            Poseidon::perf::CpuMsTimer timer(Poseidon::perf::GPerfCounters().Frame().vehMs);
++            SimulateAllVehicles(deltaT, noAccDeltaT, camVehicle);
++        }
+     }
+ 
+     perf.Mark(Dev::FrameProfiler::PhaseAiVehicles);
+@@ -1854,7 +1904,10 @@ void World::Simulate(float deltaT, bool& enableDraw)
+ #endif
+     )
+     {
+-        GetSensorList()->SmartUpdateAll();
++        // Runs after the frame closed, so it counts into the next frame's record.
++        Poseidon::perf::FrameCounters& counters = Poseidon::perf::GPerfCounters().Frame();
++        Poseidon::perf::CpuMsTimer timer(counters.sensorMs);
++        counters.sensorUpdates += GetSensorList()->SmartUpdateAll();
+     }
+ }
+ 
+diff --git a/arma_CWR/engine/Poseidon/World/WorldImpl.cpp b/arma_CWR/engine/Poseidon/World/WorldImpl.cpp
+index 7cb26605..6a457c21 100644
+--- a/arma_CWR/engine/Poseidon/World/WorldImpl.cpp
++++ b/arma_CWR/engine/Poseidon/World/WorldImpl.cpp
+@@ -1,3 +1,4 @@
++#include <Poseidon/Graphics/Core/PerfCounters.hpp>
+ #include <Poseidon/Game/Guerrilla/PortraitService.hpp>
+ #include <Poseidon/Game/Guerrilla/AssailantSystem.hpp>
+ #include <Poseidon/Core/Global.hpp>
+@@ -751,7 +752,10 @@ void World::SimulateAllVehicles(float deltaT, float noAccDeltaT, Entity* cameraV
+         vehicle->StartFrame();
+     }
+ 
+-    SimulateCloudlets(deltaT);
++    {
++        Poseidon::perf::CpuMsTimer timer(Poseidon::perf::GPerfCounters().Frame().cloudSimMs);
++        SimulateCloudlets(deltaT);
++    }
+     float toSimVehicles = deltaT;
+     float toSimFast = deltaT;
+     while (toSimVehicles > MAX_SIM_STEP_VEHICLES)
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+index 7605332f..0e976a5c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include <Poseidon/Game/Guerrilla/PortraitService.hpp>
+ #include <PoseidonGL33/EngineGL33.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+@@ -226,6 +227,11 @@ void EngineGL33::FinishDraw()
+ 
+         CloseAllQueues(_queueNo);
+         GpuMark(Poseidon::gpu::Mark::FrameEnd);
++        // EX1-FIRE: with POSEIDON_XP_SIMFLUSH the frame's commands reach the GPU before the
++        // simulation runs, so it works during the AI instead of waiting for the swap's flush.
++        static const bool s_simFlush = std::getenv("POSEIDON_XP_SIMFLUSH") != nullptr;
++        if (s_simFlush)
++            glFlush();
+ 
+         LOG_DEBUG(
+             Graphics,
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+index bee25cf1..b80f753c 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.cpp
+@@ -392,6 +392,7 @@ void EngineGL33::UpdateLightTiles()
+     }
+     if (_combat.active)
+     {
++        Poseidon::perf::CpuMsTimer combatTimer(Poseidon::perf::GPerfCounters().Frame().combatLightMs);
+         std::vector<fl::FrameLight> combat;
+         GatherCombatLights(view, combat);
+         _combat.count = fl::MergeCombatFrameLights(t.lights, combat);
+@@ -786,6 +787,7 @@ void EngineGL33::UpdateFeatureGates(const rm::LightRig* rig)
+         }
+         ct.scatter = _lighting.combatScatter;
+         fl::CombatLightSet& combat = fl::GCombatLights();
++        Poseidon::perf::CpuMsTimer combatTimer(Poseidon::perf::GPerfCounters().Frame().combatLightMs);
+         combat.Evaluate(ct, _combat.night);
+         const Vector3 cam = camera ? camera->Position() : VZero;
+         for (const fl::CombatLightRecord& r : combat.Records())

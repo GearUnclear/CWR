@@ -1,0 +1,486 @@
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index 293a9957..e2022123 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -39,6 +39,7 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/World/Scene/Object.hpp>
+ #include <Poseidon/World/Scene/SurfaceDrawOrder.hpp>
+ #include <Poseidon/World/Scene/AlphaSortOrder.hpp>
++#include <Poseidon/World/Scene/ShapeDrawOrder.hpp>
+ #include <Poseidon/World/Scene/InstancedRunRules.hpp>
+ #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
+ #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+@@ -99,55 +100,18 @@ static int CmpRevAlphaSortObj(const SortObjectItem* p1, const SortObjectItem* p0
+     return AlphaSort::CompareAlphaDepth((*p1)->zCoord, (*p0)->zCoord);
+ }
+ 
++// Pass ascending; between shapes, simple shapes first then shape identity; within a
++// shape, coarse LODs (large LOD numbers) first, then back to front (helps alpha
++// transparency). Shape identity compares addresses, never a truncated pointer
++// difference (W1-7): see Scene/ShapeDrawOrder.hpp.
+ static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
+ {
+     const SortObject* o1 = *p1;
+     const SortObject* o2 = *p2;
+-
+-    // first sort by pass
+-    int sDif = o1->passNum - o2->passNum;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
+-
+-    LODShape* s1 = o1->object->GetShape();
+-    LODShape* s2 = o2->object->GetShape();
+-    sDif = (intptr_t)s2 - (intptr_t)s1;
++    const ShapeDraw::ShapeDrawKey<LODShape> k1{o1->passNum, o1->object->GetShape(), o1->drawLOD, o1->distance2};
++    const ShapeDraw::ShapeDrawKey<LODShape> k2{o2->passNum, o2->object->GetShape(), o2->drawLOD, o2->distance2};
+     // no invisible LODs here
+-    if (sDif)
+-    {
+-        Shape* ss1 = s1->Level(0);
+-        Shape* ss2 = s2->Level(0);
+-        int complex1 = ss1->NFaces();
+-        int complex2 = ss2->NFaces();
+-        int cDiff = complex1 - complex2;
+-        // sort by shape complexity
+-        // first draw simple shapes
+-        if (cDiff)
+-        {
+-            return cDiff;
+-        }
+-        return sDif;
+-    }
+-    // sort by LOD - fine LODs (small LOD numbers) last
+-    sDif = o2->drawLOD - o1->drawLOD;
+-    if (sDif)
+-    {
+-        return sDif;
+-    }
+-    // first draw
+-    // same shape sort by distance, back first (helps to alpha transparency)
+-    Coord fDif = o2->distance2 - o1->distance2;
+-    if (fDif < 0)
+-    {
+-        return -1;
+-    }
+-    if (fDif > 0)
+-    {
+-        return +1;
+-    }
+-    return 0;
++    return ShapeDraw::CompareShapeDraw(k1, k2, [](LODShape* s) { return s->Level(0)->NFaces(); });
+ }
+ 
+ void Scene::EndObjects()
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 028a70a7..c8d78f73 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -418,6 +418,25 @@ class EngineGL33 : public Engine
+     void CreateSamplerStates();
+     void DestroySamplerStates();
+     void ApplySamplerState();
++    // W1-1 TAA pre-biased twin sampler set: _samplerBiased mirrors
++    // _samplerObjects (filter, wrap, anisotropy; ConfigureSampler for both) and
++    // carries the TAA texture LOD bias, so a TAA frame's world passes swap sets
++    // instead of re-biasing samplers the GPU may still be reading
++    // (EngineGL33_State.cpp, EngineGL33_PostTemporal.cpp).
++    unsigned int _samplerBiased[8] = {};
++    float _samplerBiasedValue = 0.0f; // the LOD bias the twin set holds
++    float _samplerAniso = 1.0f;       // both sets' anisotropy (16x at most)
++    bool _samplerBiasOn = false;      // material sampler binds take the twin set
++    int _samplerSlot0 = 0;            // material sampler index on unit 0
++    // Every material sampler bind goes through this: the set of the moment.
++    unsigned int MaterialSampler(int i) const { return _samplerBiasOn ? _samplerBiased[i] : _samplerObjects[i]; }
++    void ConfigureSampler(unsigned int sampler, int bits, float aniso, float bias);
++    // Unit 0 to material sampler i (the restores after passes that unbind it).
++    void BindMaterialSampler0(int i);
++    // Swaps the material binds between the sets; rebinds units 0, 1 and the sea's.
++    void SetMaterialSamplerBias(bool on);
++    // InitDraw: the taaMipBias knob into the twin set, only when it changes.
++    void UpdateTaaBiasedSamplers();
+ 
+     TexLoc _texLoc;
+ 
+@@ -1196,8 +1215,8 @@ class EngineGL33 : public Engine
+     // pass, then hands the jitter to the vertex shaders and the texture LOD
+     // bias to the material samplers (zero and none outside a TAA frame).
+     void ApplyTaaJitter();
+-    // Writes `ndc` into vpScale.zw (and flushes) and `bias` into the material
+-    // samplers, each only when it changes.
++    // Writes `ndc` into vpScale.zw (and flushes) when it changes, and binds the
++    // material samplers of `bias`: the twin set when non-zero, else the plain set.
+     void SetTaaJitterState(Poseidon::remaster::TaaOffset ndc, float bias);
+     void BeginTranslucentObjects() override;
+     // The photoreal camera (feature switch photoLight;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+index 0a6d170d..068ede80 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lifecycle.cpp
+@@ -199,6 +199,7 @@ void EngineGL33::InitDraw(bool clear, PackedColor color)
+     // not hand them to the next frame's menus).
+     _taa.frameOn = false;
+     SetTaaJitterState({}, 0.0f);
++    UpdateTaaBiasedSamplers();
+ 
+     TLMaterial invalidMat;
+     invalidMat.diffuse = Color(-1, -1, -1, -1);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
+index 19aabc69..7f0b8e94 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostCombat.cpp
+@@ -574,6 +574,7 @@ void EngineGL33::UpdateCombatMask()
+     // sampler belongs to the pipeline, restored below) and the mask's unit.
+     glBindSampler(0, 0);
+     glBindSampler(kCombatMaskUnit, 0);
++    _samplerSlot0 = -1;
+ 
+     const fl::CombatMaskCamera& dc = c.depthCamera;
+     // The trace into maskTex[0], from the linear depth on unit 0.
+@@ -607,7 +608,7 @@ void EngineGL33::UpdateCombatMask()
+     DrawTo(c.maskFbo[0], hw, hh);
+ 
+     GL33Bind::Tex2D(0, 0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glUseProgram(0);
+     BindFrameRenderTarget();
+     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+index a9704335..d8864415 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFX.cpp
+@@ -735,6 +735,7 @@ void EngineGL33::BeginPostFullscreen()
+     glBindVertexArray(_post.vao);
+     for (int unit : Poseidon::gl33lighting::kPostUnits)
+         glBindSampler(static_cast<GLuint>(unit), 0);
++    _samplerSlot0 = -1; // no material sampler on unit 0 until EndPostFullscreen
+ }
+ 
+ void EngineGL33::PostLinearDepth(const PostFrame& f)
+@@ -1069,7 +1070,7 @@ void EngineGL33::EndPostFullscreen()
+         glBindTexture(GL_TEXTURE_2D, 0);
+     }
+     glActiveTexture(GL_TEXTURE0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glBindVertexArray(0);
+     glUseProgram(0);
+     BindFrameRenderTarget();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+index f3b0b9be..5d006d88 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostTemporal.cpp
+@@ -9,8 +9,9 @@
+ //     first world pass and hands the offset to the remastered vertex shaders
+ //     through vpScale.zw (UploadVSScreenConstants keeps it for the world's
+ //     screen-space draws), with a negative texture LOD bias on the material
+-//     samplers; EndWorldScene takes both away before the HUD, and so does the
+-//     next frame's InitDraw;
++//     samplers (the twin sampler set, which InitDraw biases only when the
++//     taaMipBias knob changes); EndWorldScene takes both away before the HUD,
++//     and so does the next frame's InitDraw;
+ //   - BeginTranslucentObjects, called by the scene between the opaque world
+ //     and the translucent objects, copies the frame target for the particle
+ //     mask;
+@@ -88,14 +89,12 @@ void EngineGL33::SetTaaJitterState(rm::TaaOffset ndc, float bias)
+         _taa.ndcApplied = ndc;
+         UploadVSJitter(ndc.x, ndc.y);
+     }
+-    if (bias != _taa.mipBiasApplied && _samplerObjects[0])
+-    {
+-        // The material samplers (units 0 and 1), shared with the HUD: the
+-        // bias is set for the world's passes and taken off after them.
+-        for (unsigned int s : _samplerObjects)
+-            glSamplerParameterf(s, GL_TEXTURE_LOD_BIAS, bias);
+-        _taa.mipBiasApplied = bias;
+-    }
++    // The material samplers (units 0 and 1), shared with the HUD: the world's
++    // passes take the twin set, which holds the bias (UpdateTaaBiasedSamplers,
++    // between frames), and hand the plain set back after them. No sampler is
++    // written here.
++    SetMaterialSamplerBias(bias != 0.0f);
++    _taa.mipBiasApplied = bias;
+ }
+ 
+ void EngineGL33::BeginTranslucentObjects()
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+index 6f96ec4d..4c51bb03 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Sea.cpp
+@@ -55,7 +55,7 @@ void EngineGL33::BeginSea(Texture* otherFrame, float otherWeight)
+     GL33Bind::Tex2D(kSeaNextFrameUnit, handle ? handle : _post.whiteTex);
+     // The faces' frame samples through unit 0's sampler object (linear, wrap,
+     // anisotropic, the TAA texture LOD bias): the other frame gets the same.
+-    glBindSampler(kSeaNextFrameUnit, _samplerObjects[0]);
++    glBindSampler(kSeaNextFrameUnit, MaterialSampler(0));
+     GL33Bind::ActiveUnit(0);
+ 
+     LightSun* sun = GScene->MainLight();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+index 50bd95a8..caa3c143 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+@@ -2030,7 +2030,7 @@ void EngineGL33::ApplyGammaPass()
+ 
+     glBindVertexArray(0);
+     glBindTexture(GL_TEXTURE_2D, 0);
+-    glBindSampler(0, _samplerObjects[0]);
++    BindMaterialSampler0(0);
+     glUseProgram(0);
+     // The shader selector short-circuits on its cached selection, so it must be
+     // told the bound program is gone or the next frame's sky draws through it.
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+index 72ea3534..d8261b35 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_State.cpp
+@@ -1,4 +1,5 @@
+ #include <PoseidonGL33/EngineGL33.hpp>
++#include <PoseidonGL33/EngineGL33_Lighting.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
+ #include <PoseidonGL33/TextureGL33.hpp>
+ #include <Poseidon/Graphics/Core/GLBlendState.hpp>
+@@ -12,37 +13,52 @@
+ 
+ #include <glad/gl.h>
+ 
+-void EngineGL33::CreateSamplerStates()
++void EngineGL33::ConfigureSampler(unsigned int sampler, int bits, float aniso, float bias)
+ {
+-    glGenSamplers(8, _samplerObjects);
+     // Sampler objects override the per-texture filter state, so they must match
+     // the trilinear + anisotropic setup from TextureGL33_Init — mip-nearest with
+     // no anisotropy here made distant oblique textures (chain-link fences, fence
+     // tops) shimmer with bright pixel highlights as mip selection flipped.
++    const bool point = (bits & 4) != 0;
++    const bool clampU = (bits & 1) != 0;
++    const bool clampV = (bits & 2) != 0;
++
++    GLenum minFilter = point ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
++    GLenum magFilter = point ? GL_NEAREST : GL_LINEAR;
++
++    glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, minFilter);
++    glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, magFilter);
++    glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++    glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
++    if (!point && aniso > 1.0f)
++    {
++        glSamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
++    }
++    // The TAA texture LOD bias, only ever on the twin set (a new sampler's
++    // bias is 0): UpdateTaaBiasedSamplers between frames.
++    if (bias != 0.0f)
++        glSamplerParameterf(sampler, GL_TEXTURE_LOD_BIAS, bias);
++}
++
++void EngineGL33::CreateSamplerStates()
++{
++    glGenSamplers(8, _samplerObjects);
++    glGenSamplers(8, _samplerBiased);
+     float maxAniso = 1.0f;
+     glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAniso);
+-    const float aniso = maxAniso < 16.0f ? maxAniso : 16.0f;
++    _samplerAniso = maxAniso < 16.0f ? maxAniso : 16.0f;
++    // The twin set starts unbiased; the next InitDraw gives it the knob's bias.
+     for (int i = 0; i < 8; i++)
+     {
+-        bool point = (i & 4) != 0;
+-        bool clampU = (i & 1) != 0;
+-        bool clampV = (i & 2) != 0;
+-
+-        GLenum minFilter = point ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
+-        GLenum magFilter = point ? GL_NEAREST : GL_LINEAR;
+-
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_MIN_FILTER, minFilter);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_MAG_FILTER, magFilter);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_WRAP_S, clampU ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+-        glSamplerParameteri(_samplerObjects[i], GL_TEXTURE_WRAP_T, clampV ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+-        if (!point && aniso > 1.0f)
+-        {
+-            glSamplerParameterf(_samplerObjects[i], GL_TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+-        }
++        ConfigureSampler(_samplerObjects[i], i, _samplerAniso, 0.0f);
++        ConfigureSampler(_samplerBiased[i], i, _samplerAniso, 0.0f);
+     }
++    _samplerBiasedValue = 0.0f;
++    _samplerBiasOn = false;
+     // Bind default sampler (linear, wrap) to both texture units
+     glBindSampler(0, _samplerObjects[0]);
+     glBindSampler(1, _samplerObjects[0]);
++    _samplerSlot0 = 0;
+     _taa.mipBiasApplied = 0.0f; // new samplers carry no TAA texture LOD bias
+ }
+ 
+@@ -50,6 +66,45 @@ void EngineGL33::DestroySamplerStates()
+ {
+     glDeleteSamplers(8, _samplerObjects);
+     memset(_samplerObjects, 0, sizeof(_samplerObjects));
++    glDeleteSamplers(8, _samplerBiased);
++    memset(_samplerBiased, 0, sizeof(_samplerBiased));
++    _samplerBiasedValue = 0.0f;
++    _samplerBiasOn = false;
++}
++
++void EngineGL33::UpdateTaaBiasedSamplers()
++{
++    // Between frames only (InitDraw, after the bias is off): a sampler the GPU
++    // may still read is written only when the knob moves to a new non-zero
++    // value, never per frame or mid-frame. A knob of 0 binds the plain set.
++    const float bias = _lighting.taaMipBias;
++    if (!_samplerBiased[0] || bias == 0.0f || bias == _samplerBiasedValue)
++        return;
++    for (int i = 0; i < 8; i++)
++        ConfigureSampler(_samplerBiased[i], i, _samplerAniso, bias);
++    _samplerBiasedValue = bias;
++}
++
++void EngineGL33::SetMaterialSamplerBias(bool on)
++{
++    // The world's passes of a TAA frame draw through the twin set, everything
++    // else through the plain one. Swapping sets rebinds what holds a material
++    // sampler now: unit 0 (its sampler index kept), unit 1 (the default
++    // sampler) and the sea's next-frame unit while the sea is open.
++    if (on == _samplerBiasOn || !_samplerObjects[0])
++        return;
++    _samplerBiasOn = on;
++    if (_samplerSlot0 >= 0)
++        Poseidon::render::sampler::BindSlot0(MaterialSampler(_samplerSlot0));
++    glBindSampler(1, MaterialSampler(0));
++    if (_seaOpen)
++        glBindSampler(Poseidon::gl33lighting::kSeaNextFrameUnit, MaterialSampler(0));
++}
++
++void EngineGL33::BindMaterialSampler0(int i)
++{
++    _samplerSlot0 = i;
++    Poseidon::render::sampler::BindSlot0(MaterialSampler(i));
+ }
+ 
+ void EngineGL33::ApplySamplerState()
+@@ -60,7 +115,8 @@ void EngineGL33::ApplySamplerState()
+     // the default linear-wrap sampler set during
+     // CreateSamplerStates().  B-022's "leftover slot-1 sampler"
+     // class is unrepresentable here: there is no `BindSlot1` helper.
+-    Poseidon::render::sampler::BindSlot0(_samplerObjects[bits]);
++    _samplerSlot0 = bits;
++    Poseidon::render::sampler::BindSlot0(MaterialSampler(bits));
+ }
+ 
+ void EngineGL33::ApplyBlendMode(BlendMode mode)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index ea1f32f7..5f567467 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -496,6 +496,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     World/Scene/test_object.cpp
+     World/Scene/test_scene.cpp
+     World/Scene/test_scene_preloader.cpp
++    World/Scene/test_shape_draw_order.cpp
+     World/Scene/test_surface_draw_order.cpp
+     World/Scene/test_alpha_sort_order.cpp
+     World/Scene/test_instanced_run_rules.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+index ef698ca8..4bff0424 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_gl_state_cache_audit.cpp
+@@ -65,7 +65,10 @@ constexpr AllowedCallsite kGlClearAllowed[] = {
+ };
+ 
+ constexpr AllowedCallsite kGlBindSamplerSlot1Allowed[] = {
+-    {"EngineGL33_State.cpp", "CreateSamplerStates init binding (slot 1 = default)", 1},
++    // CreateSamplerStates' init binding (slot 1 = default) and the TAA twin
++    // set swap (SetMaterialSamplerBias: the default sampler of the set of the
++    // moment, W1-1).
++    {"EngineGL33_State.cpp", "CreateSamplerStates init binding (slot 1 = default) + SetMaterialSamplerBias", 2},
+ };
+ 
+ int CountOccurrences(const std::string& haystack, const std::string& needle)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+index 449f9984..09aa111b 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_aa.cpp
+@@ -418,14 +418,80 @@ TEST_CASE("TAA backend: the jitter and the texture LOD bias never reach the HUD"
+     REQUIRE(jitter != std::string::npos);
+     CHECK(gates < jitter);
+ 
+-    // The LOD bias has one writer, which also takes it off.
++    // W1-1: the LOD bias lives on a twin sampler set. One writer,
++    // ConfigureSampler, which makes both sets alike (filter, wrap, anisotropy)
++    // and biases only when asked; nothing re-biases a sampler per pass.
+     int biasWriters = 0;
+     for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
+         if (entry.path().extension() == ".cpp")
+             biasWriters += CountOf(ReadTextFile(entry.path()), "GL_TEXTURE_LOD_BIAS");
+     CHECK(biasWriters == 1);
+-    CHECK(FunctionBody(temporal, "void EngineGL33::SetTaaJitterState(").find("GL_TEXTURE_LOD_BIAS") !=
+-          std::string::npos);
++    const std::string state = ReadTextFile(Gl33Dir() / "EngineGL33_State.cpp");
++    REQUIRE_FALSE(state.empty());
++    const std::string configure = FunctionBody(state, "void EngineGL33::ConfigureSampler(");
++    REQUIRE_FALSE(configure.empty());
++    CHECK(configure.find("GL_TEXTURE_LOD_BIAS") != std::string::npos);
++    CHECK(configure.find("if (bias != 0.0f)") != std::string::npos);
++    const std::string setJitter = FunctionBody(temporal, "void EngineGL33::SetTaaJitterState(");
++    REQUIRE_FALSE(setJitter.empty());
++    CHECK(setJitter.find("glSamplerParameter") == std::string::npos);
++    CHECK(setJitter.find("SetMaterialSamplerBias(bias != 0.0f);") != std::string::npos);
++
++    // Both sets come from the same ConfigureSampler calls with the same
++    // anisotropy, unbiased at creation, and the Reset path binds the plain set.
++    const std::string create = FunctionBody(state, "void EngineGL33::CreateSamplerStates()");
++    REQUIRE_FALSE(create.empty());
++    CHECK(create.find("ConfigureSampler(_samplerObjects[i], i, _samplerAniso, 0.0f);") != std::string::npos);
++    CHECK(create.find("ConfigureSampler(_samplerBiased[i], i, _samplerAniso, 0.0f);") != std::string::npos);
++    CHECK(create.find("_samplerBiasOn = false;") != std::string::npos);
++    CHECK(create.find("glBindSampler(0, _samplerObjects[0]);") != std::string::npos);
++    CHECK(create.find("glBindSampler(1, _samplerObjects[0]);") != std::string::npos);
++
++    // The twin set takes the knob between frames only: in InitDraw, after the
++    // bias is off, and only when the knob moves to a new non-zero value.
++    const std::string init = FunctionBody(life, "void EngineGL33::InitDraw(");
++    const size_t off = init.find("SetTaaJitterState({}, 0.0f);");
++    const size_t update = init.find("UpdateTaaBiasedSamplers();");
++    REQUIRE(off != std::string::npos);
++    REQUIRE(update != std::string::npos);
++    CHECK(off < update);
++    int updateCallers = 0;
++    for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
++        if (entry.path().extension() == ".cpp")
++            updateCallers += CountOf(ReadTextFile(entry.path()), "UpdateTaaBiasedSamplers();");
++    CHECK(updateCallers == 1);
++    const std::string biased = FunctionBody(state, "void EngineGL33::UpdateTaaBiasedSamplers()");
++    REQUIRE_FALSE(biased.empty());
++    CHECK(biased.find("bias == 0.0f || bias == _samplerBiasedValue") != std::string::npos);
++    CHECK(biased.find("ConfigureSampler(_samplerBiased[i], i, _samplerAniso, bias);") != std::string::npos);
++    CHECK(biased.find("_samplerObjects") == std::string::npos);
++
++    // Every material sampler bind goes through MaterialSampler: no file but
++    // EngineGL33_State.cpp names either set's samplers, and the restores after
++    // passes that unbind unit 0 (combat mask, post pass, gamma) and the sea's
++    // next-frame unit take the set of the moment.
++    for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
++    {
++        if (entry.path().extension() != ".cpp" || entry.path().filename() == "EngineGL33_State.cpp")
++            continue;
++        const std::string text = ReadTextFile(entry.path());
++        CAPTURE(entry.path().filename().string());
++        CHECK(text.find("_samplerObjects[") == std::string::npos);
++        CHECK(text.find("_samplerBiased[") == std::string::npos);
++    }
++    CHECK(CountOf(ReadTextFile(Gl33Dir() / "EngineGL33_Sea.cpp"), "MaterialSampler(0)") == 1);
++    CHECK(CountOf(ReadTextFile(Gl33Dir() / "EngineGL33_PostCombat.cpp"), "BindMaterialSampler0(0);") == 1);
++    CHECK(CountOf(post, "BindMaterialSampler0(0);") == 1);
++    CHECK(CountOf(shaders, "BindMaterialSampler0(0);") == 1);
++    const std::string apply = FunctionBody(state, "void EngineGL33::ApplySamplerState()");
++    CHECK(apply.find("Poseidon::render::sampler::BindSlot0(MaterialSampler(bits));") != std::string::npos);
++    // A set swap rebinds what holds a material sampler: unit 0 (its index),
++    // unit 1 and the open sea's unit.
++    const std::string swap = FunctionBody(state, "void EngineGL33::SetMaterialSamplerBias(bool on)");
++    REQUIRE_FALSE(swap.empty());
++    CHECK(swap.find("BindSlot0(MaterialSampler(_samplerSlot0));") != std::string::npos);
++    CHECK(swap.find("glBindSampler(1, MaterialSampler(0));") != std::string::npos);
++    CHECK(swap.find("if (_seaOpen)") != std::string::npos);
+ }
+ 
+ TEST_CASE("TAA backend: the opaque world is copied between the opaque and the translucent objects",

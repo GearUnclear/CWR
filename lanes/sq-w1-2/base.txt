@@ -1,0 +1,6 @@
+7fcec91cb0344be95cc7c82b72bc6dd8fc9d7966
+remaster: capture hold, forward-looking soldiers and fixed seeds for exact stills
+contained in: origin/fire-spread origin/graphics-experimental origin/graphics-remaster origin/occupier-graphics origin/video-production
+source: D:/Arma_CWA_worktrees/sq-w1-2
+archived: 2026-11-30
+files in lane.patch: 10; untracked copied: 0/0

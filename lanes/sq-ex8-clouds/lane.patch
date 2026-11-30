@@ -1,0 +1,407 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+index 7aea54ea..14cb9309 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+@@ -982,6 +982,10 @@ class Engine : public IGraphicsEngine
+     /// Work the remastered sky has in flight (the atmosphere tables' and the
+     /// cloud-density map's worker builds); triSettleScene waits for it.
+     virtual bool RemasterSkyPending() const { return false; }
++    /// The experiment POSEIDON_XP_CLOUDS: this frame's sky pass drew the
++    /// volumetric clouds in the dome, so the painted sky-cloud sheets
++    /// (Landscape::DrawClouds) stay out of it.
++    virtual bool VolumetricCloudsDrawn() const { return false; }
+     /// triSkyTableCheck: the GPU sky-view table read back against its CPU
+     /// mirror at `texels` texels ("OK:..." or "FAIL:<why>").
+     virtual std::string RemasterSkyCheck(int /*texels*/) { return "FAIL:no sky table in this backend"; }
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+index 9b4769e3..fd3e5790 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/LandscapeRender.cpp
+@@ -1758,6 +1758,12 @@ struct CloudInfo
+ 
+ void Landscape::DrawClouds(Scene& scene)
+ {
++    // The volumetric clouds (POSEIDON_XP_CLOUDS) take the painted sheets'
++    // place in this frame's sky.
++    if (GEngine->VolumetricCloudsDrawn())
++    {
++        return;
++    }
+     const Camera& camera = *scene.GetCamera();
+ 
+     // Matrix4Val invView=camera.Transform();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..cfdc24e0 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -791,6 +791,7 @@ class EngineGL33 : public Engine
+     void BeginRemasterSky(Poseidon::RemasterSky mode) override;
+     void EndRemasterSky() override;
+     bool RemasterSkyPending() const override;
++    bool VolumetricCloudsDrawn() const override;
+     std::string RemasterSkyCheck(int texels) override;
+     // --- The remastered sea (EngineGL33_Sea.cpp) ---
+     void BeginSea(Texture* otherFrame, float otherWeight) override;
+@@ -1098,6 +1099,19 @@ class EngineGL33 : public Engine
+     void PinSkyShadowAnchor(bool pinned);
+     // The Sky and SkyShadow slots; `cloudField` = the rig casts cloud shadows.
+     void UploadLitClouds(float skyThrough, bool cloudField);
++    // The experiment POSEIDON_XP_CLOUDS (EngineGL33_XpClouds.cpp): volumetric
++    // clouds from the weather sky's density map, marched at half the 3D
++    // viewport's width and height before the dome draws, blended with the last
++    // frame's reprojected result; the dome and the sun disk read them on unit
++    // 11 (litXpClouds). RunXpClouds runs the march when the sky pass opens the
++    // dome with the sky table on by day (`domeTable`); BindXpClouds binds the
++    // result (or the white stand-in) and sets the slot for the sky pass's mode.
++    void RunXpClouds(bool domeTable);
++    void BindXpClouds(bool on);
++    void DeinitXpClouds();
++    // The extra clouds position the time-lapse adds (POSEIDON_XP_CLOUDS_TIMELAPSE:
++    // that many units per second of simulation time; 0 when unset).
++    float XpCloudsTimelapse() const;
+     // The canopy (EngineGL33_Canopy.cpp): the stand-ins on units 10 and 15, the
+     // canopy texture (uploaded whole, or the rectangles that changed), the GPU
+     // build of the sun-visibility map when the sun or the camera moved, the
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+index 00a7ef43..c1d1c7dd 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Lighting.hpp
+@@ -173,6 +173,9 @@ enum class PostShader : int
+ // The override file stem (vsPost, psPostAo, ...) and the assembled source.
+ const char* PostShaderName(PostShader shader);
+ const char* PostShaderSource(PostShader shader);
++// The volumetric clouds' fragment sources (the experiment POSEIDON_XP_CLOUDS,
++// EngineGL33_XpClouds.cpp): 0 the march, 1 the resolve; null past the end.
++const char* XpCloudsShaderSource(int which);
+ 
+ // Uniform-buffer binding point of LitConstants (VS = 0, PS = 1, WorldInstances = 2).
+ constexpr unsigned int kLitBinding = 3;
+@@ -226,6 +229,13 @@ constexpr int kGroundFieldUnit = 12;
+ // everywhere, and the program's sampler count stays within the 16 a fragment
+ // stage is guaranteed. Bound only around a batched draw.
+ constexpr int kDecalLayerUnit = 16;
++// The volumetric clouds (the experiment POSEIDON_XP_CLOUDS,
++// EngineGL33_XpClouds.cpp), one sampler (xpClouds) for two textures: during the
++// sky pass's dome and sun draws the march's resolve (litXpClouds.x 1), after
++// them the clouds' shadow map (litXpClouds.y set), which domeCloudCover reads
++// in the world, air and fog passes. Like unit 16, a valid unit everywhere, and
++// a world program's sampler count stays within 16.
++constexpr int kXpCloudsUnit = 17;
+ // The volumetric fog's floor map (the lowest ground nearby) shares
+ // the ground field's unit: only the fog's injection pass samples it, binds it
+ // itself (no world program declares it) and unbinds it at its end; the world
+@@ -320,6 +330,9 @@ constexpr LitSampler kLitSamplers[] = {
+     {"canopyHeight", kCanopyUnit},           // the canopy heightfield (the sky it hides: surfaces)
+     {"groundField", kGroundFieldUnit},       // the land's own colour (the wet weather's land classes)
+     {"decalLayers", kDecalLayerUnit},        // the decal batch's texture array (W4-1)
++    // The volumetric clouds (POSEIDON_XP_CLOUDS): the march's resolve during
++    // the sky pass's dome and sun draws, the clouds' shadow map after them.
++    {"xpClouds", kXpCloudsUnit},
+ };
+ 
+ // LitConstants vec4 slots; must match LitConstantsBlock() (the layout test
+@@ -444,7 +457,16 @@ enum : int
+     // before): x 0 (the lane's window glow, not brought over), y the light
+     // bounce's gain, z 1 while the combat shadow mask traces street lamps, w 0.
+     XpNight = 92,
+-    Count = 93,
++    // Volumetric clouds (the experiment POSEIDON_XP_CLOUDS, EngineGL33_XpClouds.cpp;
++    // zero while it is off, which leaves every fragment as before): x 1 while
++    // the dome and the sun disk take the volumetric clouds from xpClouds
++    // (unit 17 during the sky pass) in place of the painted thick cloud, y and z
++    // the density map's range where the painted cloud gives way, w the layer's
++    // height over the camera per haze distance. Outside those draws x is 0, y
++    // 1 / the shadow map's size while the clouds' shadow map is drawn (0 keeps
++    // today's shadows), z the cloud base it lies on (m), w 0.
++    XpClouds = 93,
++    Count = 94,
+ };
+ constexpr int MaxLights = 8;
+ constexpr int PlannedCount = Weather - Planned;
+@@ -472,7 +494,8 @@ static_assert(Camera == Surface3 + 1, "the camera slot follows the surface slots
+ static_assert(CameraLook == Camera + 1, "the camera's look follows the camera slot");
+ static_assert(Water2 == CameraLook + 1, "the experimental water slot follows the camera's look");
+ static_assert(XpNight == Water2 + 1, "the xp-nightlight slot follows the experimental water slot");
+-static_assert(Count == XpNight + 1, "LitConst size out of sync");
++static_assert(XpClouds == XpNight + 1, "the xp-clouds slot follows the xp-nightlight slot");
++static_assert(Count == XpClouds + 1, "LitConst size out of sync");
+ } // namespace LitConst
+ 
+ // The slots allocated to features not yet in the block, so no two features
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+index 6869f3e9..8ac7a6eb 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShaders.cpp
+@@ -418,6 +418,7 @@ layout(std140) uniform LitConstants {
+     vec4 litCameraLook;   // 90: photo camera's look: x weather veil, y lamp ambient kept, z lamp gain, w low-sun sky blue
+     vec4 litWater2;       // 91: shore water: x parts mask (1 shallow, 2 foam, 4 wet sand, 8 wave masking; 0 off), y time (s), z sea surface (m), w swash line (m)
+     vec4 litXpNight;      // 92: lamp shadows: x 0, y light bounce gain, z lamps in the combat mask, w 0
++    vec4 litXpClouds;     // 93: volumetric clouds (POSEIDON_XP_CLOUDS): x 1 = the dome and sun disk read xpClouds, yz painted give-way range, w layer height / haze; x 0: y 1 / shadow map size (0 off), z cloud base (m)
+ };
+ )";
+ 
+@@ -806,9 +807,15 @@ float skyShadowCoverFrom(vec3 q, vec2 anchor) {
+     vec3 w = q - vec3(anchor.x, 0.0, anchor.y);
+     return w.y > 1.0 ? skyShadowCoverToward(w) : 0.0;
+ }
+-float domeCloudCover(vec3 rel) {
+-    vec3 l = litSunDir.xyz;
+-    float up = max(l.y, 0.06);
++// The volumetric clouds' shadow map (POSEIDON_XP_CLOUDS, while litXpClouds.y
++// is set outside the sky pass): r the sun's share through the march's own
++// clouds from a point on their base (litXpClouds.z), in world xz, wrapping
++// every 1 / litXpClouds.y metres around the camera's base point along the sun.
++#ifndef XP_CLOUDS_SAMPLER
++#define XP_CLOUDS_SAMPLER
++uniform sampler2D xpClouds; // unit 17 (kXpCloudsUnit)
++#endif
++float domeCloudCoverToday(vec3 rel, vec3 l, float up) {
+     vec3 q = rel + l * (max(kSkyShadowDeck - (rel.y + litCamPos.y), 0.0) / up);
+     float c = skyShadowCoverFrom(q, litSkyShadow.xy);
+     if (litSkyShadow.w > 0.0) {
+@@ -817,6 +824,22 @@ float domeCloudCover(vec3 rel) {
+     }
+     return c;
+ }
++float domeCloudCover(vec3 rel) {
++    vec3 l = litSunDir.xyz;
++    float up = max(l.y, 0.06);
++    if (litXpClouds.x < 0.5 && litXpClouds.y > 0.0) {
++        // The clouds the march draws over this point, along the sun; today's
++        // cover again toward the map's edge.
++        float hb = litXpClouds.z;
++        vec2 at = rel.xz + litCamPos.xz + l.xz * (max(hb - (rel.y + litCamPos.y), 0.0) / up);
++        vec2 centre = litCamPos.xz + l.xz * (max(hb - litCamPos.y, 0.0) / up);
++        vec2 e = abs(at - centre) * (2.0 * litXpClouds.y);
++        float w = 1.0 - smoothstep(0.8, 0.95, max(e.x, e.y));
++        float xc = 1.0 - textureLod(xpClouds, at * litXpClouds.y, 0.0).r;
++        return w >= 1.0 ? xc : mix(domeCloudCoverToday(rel, l, up), xc, w);
++    }
++    return domeCloudCoverToday(rel, l, up);
++}
+ 
+ // Broken-cloud shadows: the ground point is projected along the sun ray up to
+ // the cloud deck and looked up in a drifting noise field whose covered fraction
+@@ -1189,7 +1212,9 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
+     bool camSun = litCamera.x > 0.5 && litSkyFwd.w > 2.5 && litSkyFwd.w < 3.5 && vLitMode < 0.5 && vLitMode > -0.5;
+     if (camSun) {
+         r0 = camSunDisc();
+-        if (litSky.y > 0.5) r0 *= mix(1.0, kSkySunBehindCloud, skyShadowCoverToward(skySunDir()));
++        // Behind the volumetric clouds the disk keeps what they let through.
++        if (litXpClouds.x > 0.5) r0 *= xpCloudsToward(skySunDir()).a;
++        else if (litSky.y > 0.5) r0 *= mix(1.0, kSkySunBehindCloud, skyShadowCoverToward(skySunDir()));
+         nightEye = false;
+     }
+     if (alphaRef.z > 0.5) {
+@@ -1331,7 +1356,9 @@ void main() {
+         // The sun disk behind a dome cloud (skyCloudShadows): its colour and
+         // its coverage both, so it fades into the cloud whatever its blending
+         // (a dimmed colour alone drew a dark disk over the sky).
+-        if (litSkyFwd.w > 2.5 && litSky.y > 0.5)
++        if (litSkyFwd.w > 2.5 && litXpClouds.x > 0.5)
++            r0 *= xpCloudsToward(skySunDir()).a;
++        else if (litSkyFwd.w > 2.5 && litSky.y > 0.5)
+             r0 *= mix(1.0, kSkySunBehindCloud, skyShadowCoverToward(skySunDir()));
+     }
+     finishFragment(r0, ambientShare, true);
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShadersSky.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShadersSky.cpp
+index 11b90eb8..edc17b74 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShadersSky.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_LightingShadersSky.cpp
+@@ -24,6 +24,26 @@ vec3 skySunDir() { return litSkySun.xyz; }
+ float skySunElevation() { return litSkySun.w; }
+ vec3 skySunRadiance() { return litNight.w > 0.0 ? vec3(0.0) : litSun.rgb; }
+ 
++// ---- Volumetric clouds (the experiment POSEIDON_XP_CLOUDS; EngineGL33_XpClouds.cpp) --
++// While litXpClouds.x is 1 (the sky pass's dome and sun draws) the dome's
++// clouds are the volumetric march's, on unit 17 at half the frame's width and
++// height: rgb the light the clouds send toward the eye (linear, the dome's
++// units), a the share of the clear sky behind them that still shows. Looked up
++// by the view direction through the camera basis (unjittered), so the dome's
++// TAA jitter does not move them.
++#ifndef XP_CLOUDS_SAMPLER
++#define XP_CLOUDS_SAMPLER
++uniform sampler2D xpClouds; // unit 17 (kXpCloudsUnit)
++#endif
++vec4 xpCloudsToward(vec3 d) {
++    vec3 R = litSkyRight.xyz;
++    vec3 U = litSkyUp.xyz;
++    float fz = dot(d, litSkyFwd.xyz);
++    if (fz <= 1e-4) return vec4(0.0, 0.0, 0.0, 1.0);
++    vec2 n = vec2(dot(d, R) / max(dot(R, R), 1e-12), dot(d, U) / max(dot(U, U), 1e-12)) / fz;
++    return texture(xpClouds, clamp(n * 0.5 + 0.5, vec2(0.0), vec2(1.0)));
++}
++
+ // Irradiance from the sky hemisphere (and the ground below it) onto a surface
+ // with normal n. The horizon band is brighter, and takes the sky's colour,
+ // toward the sun; opposite the sun it keeps the cool zenith colour, so a low
+@@ -470,7 +490,23 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
+         }
+     }
+     float local = clamp((lumT - bg - litAtmo.w) / max(kSkyCloudWhite - bg, 0.08), 0.0, 1.0);
++    // The volumetric clouds take the painted thick broken cloud's place (where
++    // the density map's broken cloud, the deck left out, reaches litXpClouds.y
++    // to .z, as the march's cover does, squared: thin cover gives the march
++    // only small puffs), as far as the march's clouds do not fade into the
++    // haze at that elevation (litXpClouds.w: the layer's height over the
++    // camera per haze distance), so the far painted cloud stays toward the
++    // horizon; the painted thin cloud, the cirrus and an overcast deck stay.
++    // The march's clouds go over it below.
++    bool xpVol = litXpClouds.x > 0.5;
+     float cloud = max(local, litAtmo.y);
++    if (xpVol) {
++        vec4 xm = textureLod(skyDensity, vUV0, 0.0);
++        float cb = xm.r * (0.75 + 0.25 * xm.b) * (1.0 - xm.g * (1.0 - smoothstep(0.35, 0.75, litSky.w)));
++        float sw = smoothstep(litXpClouds.y, litXpClouds.z, cb);
++        float near = exp(-litXpClouds.w / max(d.y, 0.01));
++        cloud = max(local * (1.0 - sw * sw * near), litAtmo.y);
++    }
+     vec3 a = skyClear(d, bgC * litAtmoDome.rgb, bgC * litAtmoGlow.rgb, bgC);
+     float c = dot(d, skySunDir());
+     const float g = 0.6; // forward scattering of a thin cloud deck
+@@ -532,6 +568,12 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
+             cloudLin *= pow(rel, kCamDeckRelief * deck) * mix(1.0, kCamDeckDark * rainDeck, deck);
+         }
+     }
++    // The volumetric clouds over the clear sky, in linear light.
++    if (xpVol) {
++        vec4 v = xpCloudsToward(d);
++        a = a * v.a + v.rgb;
++        cloudLin = cloudLin * v.a + v.rgb;
++    }
+     // Cover over clear sky in display space, where the mask measured it: a
+     // faint cloud keeps about the texture's own contrast (mixed in linear light
+     // the texture's faint blotches read 40 % stronger than in the original).
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostAir.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostAir.cpp
+index 8fce80df..b340f6e8 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostAir.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostAir.cpp
+@@ -245,6 +245,7 @@ void EngineGL33::PostAir(const PostFrame& f)
+         SetInt(prog, "cloudNoise", kCloudNoiseUnit);
+         SetInt(prog, "skyDensity", kSkyDensityUnit);
+         SetInt(prog, "canopySun", kCanopyVisUnit);
++        SetInt(prog, "xpClouds", kXpCloudsUnit); // POSEIDON_XP_CLOUDS: the clouds' shadow map then
+         BindTex(0, p.linDepthTex);
+         // Unit 2: the cascade array (or the depth stand-in) under the
+         // comparison sampler, as the world's passes read it.
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
+index 41e56ce2..baf6c5ab 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_PostFog.cpp
+@@ -782,6 +782,7 @@ void EngineGL33::PostFog(const PostFrame& f)
+         SetInt(prog, "fogFloor", kFogFloorUnit);
+         SetInt(prog, "canopySun", kCanopyVisUnit);
+         SetInt(prog, "fogRing", kFogRingUnit);
++        SetInt(prog, "xpClouds", kXpCloudsUnit); // POSEIDON_XP_CLOUDS: the clouds' shadow map then
+         if (shadowMap)
+         {
+             const GLint loc = glGetUniformLocation(prog, "cascadeVP");
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyClouds.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyClouds.cpp
+index 8d8a9a8f..daed7f9f 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyClouds.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyClouds.cpp
+@@ -355,7 +355,8 @@ void EngineGL33::UploadLitClouds(float skyThrough, bool cloudField)
+     const bool shadows = _featureGates[rm::Feature::SkyCloudShadows].on && cloudField;
+     // The dome turns with the sky clouds' drift whenever a clouds switch is on
+     // (not only when gated on: the dome would jump when a gate opened).
+-    const float turn = rm::SkyDomeTurnU(land->CloudsPosition());
++    // (POSEIDON_XP_CLOUDS_TIMELAPSE adds its drift; 0 when unset.)
++    const float turn = rm::SkyDomeTurnU(land->CloudsPosition() + XpCloudsTimelapse());
+     SetLitSlot(LC::Sky, lit, shadows ? 1.0f : 0.0f, turn, skyThrough);
+ 
+     // The shadow anchor, once per frame (the sky pass and the world pass both
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyTable.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyTable.cpp
+index 77d23676..09499b7d 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyTable.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_SkyTable.cpp
+@@ -253,6 +253,7 @@ void EngineGL33::InitSkyTable()
+ 
+ void EngineGL33::DeinitSkyTable()
+ {
++    DeinitXpClouds();
+     // GL objects only: the atmosphere tables are CPU data and survive a
+     // context loss (the next build re-uploads them).
+     DeleteTexture(s_sky.standIn);
+@@ -563,6 +564,14 @@ void EngineGL33::BeginRemasterSky(Poseidon::RemasterSky mode)
+     s_sky.mode = static_cast<int>(mode);
+     Landscape* land = GScene->GetLandscape();
+     UploadLitSky(-sun->Direction(), land ? land->SkyThrough() : 1.0f);
++    // The volumetric clouds (POSEIDON_XP_CLOUDS): marched before the dome
++    // draws, from the frame's constants; the dome and the sun disk read them.
++    if (dome)
++    {
++        FlushLitConstants();
++        RunXpClouds(atmosphere && s_sky.built && rm::SkyDayFade(sunElevRad * kDeg) > 0.0f);
++    }
++    BindXpClouds(dome || sunDisk);
+     FlushLitConstants();
+     BindSkyTable();
+     BindSkyDensity();
+@@ -575,6 +584,7 @@ void EngineGL33::EndRemasterSky()
+         return;
+     // The sky's draws commit with its programs and sky mode.
+     FlushQueues();
++    BindXpClouds(false);
+     const bool dome = s_sky.mode == static_cast<int>(Poseidon::RemasterSky::Dome);
+     s_sky.open = false;
+     s_sky.mode = 0;
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+index 0bbaaffc..7b79c840 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_remaster_lighting.cpp
+@@ -1309,6 +1309,26 @@ TEST_CASE("Remaster fragment prelude is its concern pieces in order", "[Graphics
+     CHECK(CountOf(screen, gl::LitConstantsBlock()) == 1);
+ }
+ 
++TEST_CASE("Volumetric clouds experiment shaders compile under glslang", "[Graphics][Shaders][remaster]")
++{
++    // POSEIDON_XP_CLOUDS (EngineGL33_XpClouds.cpp): the march (with the
++    // LitConstants block) and the resolve, as the engine assembles them.
++    GlslangInit init;
++    int n = 0;
++    for (int i = 0; gl::XpCloudsShaderSource(i); ++i)
++    {
++        CAPTURE(i);
++        std::string log;
++        const bool ok = Compiles(gl::XpCloudsShaderSource(i), EShLangFragment, log);
++        CAPTURE(log);
++        CHECK(ok);
++        ++n;
++    }
++    CHECK(n == 3);
++    CHECK(CountOf(gl::XpCloudsShaderSource(0), gl::LitConstantsBlock()) == 1);
++    CHECK(CountOf(gl::XpCloudsShaderSource(2), gl::LitConstantsBlock()) == 1);
++}
++
+ TEST_CASE("Post shaders are the pieces their table names", "[Graphics][Shaders][remaster]")
+ {
+     // The same contract for the post pass: kPostShaders in
+@@ -1568,6 +1588,7 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
+         {"litCameraLook", LC::CameraLook, 1},
+         {"litWater2", LC::Water2, 1},
+         {"litXpNight", LC::XpNight, 1},
++        {"litXpClouds", LC::XpClouds, 1},
+     };
+     // Walks the members of one declaration, slot by slot.
+     auto checkBlock = [](const std::string& block)
+@@ -1665,7 +1686,9 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
+     CHECK(static_cast<int>(LC::Water2) == static_cast<int>(LC::CameraLook) + 1);
+     // The experiment xp-nightlight's slot follows the experimental water slot.
+     CHECK(static_cast<int>(LC::XpNight) == static_cast<int>(LC::Water2) + 1);
+-    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::XpNight) + 1);
++    // The experiment xp-clouds' slot follows it.
++    CHECK(static_cast<int>(LC::XpClouds) == static_cast<int>(LC::XpNight) + 1);
++    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::XpClouds) + 1);
+ 
+     // The decoded horizon range in the shader is the encoder's.
+     std::ostringstream range;
+@@ -1689,7 +1712,8 @@ TEST_CASE("Remaster texture units come from one table that binds every sampler",
+         CAPTURE(s.name, s.unit);
+         CHECK(s.unit >= 2);
+         CHECK(s.unit != 7);
+-        CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers")));
++        CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers") ||
++               (s.unit == gl::kXpCloudsUnit && std::string(s.name) == "xpClouds")));
+         CHECK(units.insert(s.unit).second);
+         CHECK(names.insert(s.name).second);
+     }

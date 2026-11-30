@@ -1,0 +1,1458 @@
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/DrawListSort.hpp b/arma_CWR/engine/Poseidon/World/Scene/DrawListSort.hpp
+index c677ca98..4c42694b 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/DrawListSort.hpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/DrawListSort.hpp
+@@ -6,6 +6,8 @@
+ #include <Poseidon/World/Scene/ShapeDrawOrder.hpp>
+ #include <Poseidon/World/Scene/SurfaceDrawOrder.hpp>
+ 
++#include <algorithm>
++#include <cstdint>
+ #include <vector>
+ 
+ namespace Poseidon::DrawListSort
+@@ -79,6 +81,225 @@ void SortByKeys(Foundation::Ref<T>* items, int n, MakeKey makeKey, Compare compa
+     }
+ }
+ 
++// ---- XP-cputhreads (POSEIDON_XP_CPUTHREADS): the same sort on worker threads ----
++//
++// QSortWithContext partitions a range around its middle element and then sorts
++// the two sides; each side's sort touches only that side's elements and its
++// moves depend only on that side's contents. So partitioning the top levels
++// exactly as QSortWithContext does (PartitionStep is its partition loop line for
++// line) and then running QSortWithContext on every remaining side, in any order
++// and on any thread, leaves the array exactly as one QSortWithContext call
++// does, ties and NaN keys included. The key reads and the final gather are pure
++// per entry and run on the workers too. The pool needs
++// ParallelFor(uint32_t count, f(start, end)) (Poseidon::TaskPool).
++
++struct SortRange
++{
++    int lo; // first index
++    int hi; // last index (inclusive)
++};
++
++// One partition step of QSortWithContext on [lo, hi] (more than QSortCutoff
++// entries). The sides it would go on to sort are returned in side[0] and side[1];
++// a side it would not sort (fewer than two entries) has hi < lo.
++template <class Type, class ContextType, class Compare>
++inline void PartitionStep(Type* base, SortRange r, ContextType context, Compare comp, SortRange (&side)[2])
++{
++    namespace qd = Foundation::PoseidonBase::Algorithms::Detail;
++    Type* lo = base + r.lo;
++    Type* hi = base + r.hi;
++    const unsigned size = static_cast<unsigned>((hi - lo) + 1);
++    Type* mid = lo + (size / 2);
++    qd::Swap(mid, lo);
++    Type* loguy = lo;
++    Type* higuy = hi + 1;
++    for (;;)
++    {
++        do
++        {
++            loguy++;
++        } while (loguy <= hi && comp(loguy, lo, context) <= 0);
++        do
++        {
++            higuy--;
++        } while (higuy > lo && comp(higuy, lo, context) >= 0);
++        if (higuy < loguy)
++        {
++            break;
++        }
++        qd::Swap(loguy, higuy);
++    }
++    qd::Swap(lo, higuy);
++    side[0] = SortRange{r.lo, -1};
++    side[1] = SortRange{r.lo, -1};
++    if (lo + 1 < higuy)
++    {
++        side[0] = SortRange{r.lo, static_cast<int>(higuy - 1 - base)};
++    }
++    if (loguy < hi)
++    {
++        side[1] = SortRange{static_cast<int>(loguy - base), r.hi};
++    }
++}
++
++struct ParallelScratch
++{
++    std::vector<SortRange> cur, next;
++};
++
++// QSortWithContext(base, num, context, comp), with up to `levels` partition
++// levels split over the pool and every remaining side sorted as one task,
++// largest first. A range is split further only while it holds more than
++// leafMin entries and more than num / 32 (a middle pivot can leave one side
++// much larger than the other, and that side would bound the whole sort).
++template <class Pool, class Type, class ContextType, class Compare>
++void ParallelQSortWithContext(Type* base, int num, ContextType context, Compare comp, Pool& pool,
++                              ParallelScratch& scratch, int levels = 10, int leafMin = 256)
++{
++    if (num < 2)
++    {
++        return;
++    }
++    const int cutoff = static_cast<int>(Foundation::PoseidonBase::Algorithms::Detail::QSortCutoff);
++    int keep = leafMin > cutoff ? leafMin : cutoff;
++    keep = keep > num / 32 ? keep : num / 32;
++    std::vector<SortRange>& cur = scratch.cur;
++    std::vector<SortRange>& next = scratch.next;
++    cur.assign(1, SortRange{0, num - 1});
++    for (int level = 0; level < levels; ++level)
++    {
++        bool split = false;
++        for (const SortRange& r : cur)
++        {
++            split = split || (r.hi - r.lo + 1) > keep;
++        }
++        if (!split)
++        {
++            break;
++        }
++        next.assign(cur.size() * 2, SortRange{0, -1});
++        auto step = [&](uint32_t i)
++        {
++            const SortRange r = cur[i];
++            if (r.hi - r.lo + 1 <= keep)
++            {
++                next[2 * i] = r; // a leaf: sorted whole below
++                return;
++            }
++            SortRange side[2];
++            PartitionStep(base, r, context, comp, side);
++            next[2 * i] = side[0];
++            next[2 * i + 1] = side[1];
++        };
++        if (cur.size() == 1)
++        {
++            step(0);
++        }
++        else
++        {
++            pool.ParallelFor(static_cast<uint32_t>(cur.size()),
++                             [&](uint32_t s, uint32_t e)
++                             {
++                                 for (uint32_t i = s; i < e; ++i)
++                                 {
++                                     step(i);
++                                 }
++                             });
++        }
++        cur.clear();
++        for (const SortRange& r : next)
++        {
++            if (r.hi > r.lo)
++            {
++                cur.push_back(r);
++            }
++        }
++    }
++    // Largest first, so the long sides start at once (the order the sides are
++    // sorted in does not change the result).
++    std::sort(cur.begin(), cur.end(),
++              [](const SortRange& a, const SortRange& b) { return (a.hi - a.lo) > (b.hi - b.lo); });
++    pool.ParallelFor(static_cast<uint32_t>(cur.size()),
++                     [&](uint32_t s, uint32_t e)
++                     {
++                         for (uint32_t i = s; i < e; ++i)
++                         {
++                             Foundation::QSortWithContext(base + cur[i].lo, cur[i].hi - cur[i].lo + 1, context, comp);
++                         }
++                     });
++}
++
++// Reusable buffers of SortByKeysParallel.
++template <class Key, class T>
++struct ParallelSortScratch
++{
++    Scratch<Key, T> main;
++    ParallelScratch ranges;
++    std::vector<Entry<Key>> verify; // the serial sort's keys, POSEIDON_XP_CPUTHREADS_VERIFY only
++};
++
++// Exactly SortByKeys (same final order), with the key reads, the quicksort and
++// the gather on the pool. Lists shorter than `minParallel` sort serially. When
++// `mismatches` is not null the serial sort runs too, on a copy of the keys, and
++// the number of positions whose entry differs is added to it.
++template <class Pool, class T, class Key, class MakeKey, class Compare>
++void SortByKeysParallel(Foundation::Ref<T>* items, int n, MakeKey makeKey, Compare compare,
++                        ParallelSortScratch<Key, T>& scratch, Pool& pool, int minParallel = 1024,
++                        int* mismatches = nullptr)
++{
++    if (n < 2)
++    {
++        return;
++    }
++    if (n < minParallel)
++    {
++        SortByKeys(items, n, makeKey, compare, scratch.main);
++        return;
++    }
++    scratch.main.keys.resize(n);
++    Entry<Key>* keys = scratch.main.keys.data();
++    pool.ParallelFor(static_cast<uint32_t>(n),
++                     [&](uint32_t s, uint32_t e)
++                     {
++                         for (uint32_t i = s; i < e; ++i)
++                         {
++                             keys[i].key = makeKey(items[i].GetRef());
++                             keys[i].index = static_cast<int>(i);
++                         }
++                     });
++    auto cmp = [](const Entry<Key>* a, const Entry<Key>* b, const Compare* c) { return (*c)(a->key, b->key); };
++    if (mismatches)
++    {
++        scratch.verify.assign(keys, keys + n);
++    }
++    ParallelQSortWithContext(keys, n, &compare, cmp, pool, scratch.ranges);
++    if (mismatches)
++    {
++        Entry<Key>* ref = scratch.verify.data();
++        Foundation::QSortWithContext(ref, n, &compare, cmp);
++        int bad = 0;
++        for (int i = 0; i < n; i++)
++        {
++            bad += ref[i].index != keys[i].index ? 1 : 0;
++        }
++        *mismatches += bad;
++    }
++    scratch.main.items.resize(n);
++    T** sorted = scratch.main.items.data();
++    pool.ParallelFor(static_cast<uint32_t>(n),
++                     [&](uint32_t s, uint32_t e)
++                     {
++                         for (uint32_t i = s; i < e; ++i)
++                         {
++                             sorted[i] = items[keys[i].index].GetRef();
++                         }
++                     });
++    for (int i = 0; i < n; i++)
++    {
++        items[i].SetRef(sorted[i]);
++    }
++}
++
+ // ---- The four keys and their comparisons. Each returns exactly what the entry
+ // comparator it replaces returned (SceneDraw.cpp before W3-11). ----
+ 
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+index ca03d96b..79e1e87a 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Scene.cpp
+@@ -953,6 +953,138 @@ void Scene::ObjectForDrawing(Object* obj, int forceLOD, ClipFlags clip)
+     sObj->notUsed = false;
+ }
+ 
++// XP-cputhreads (prep part): ObjectForDrawing above, statement for statement,
++// split at the list update. Everything before it reads the object, the camera,
++// the main light and the landscape only; nothing it reads is written by the
++// update, so deciding every object first (on the pool) and applying the answers
++// in call order leaves the list and every SortObject exactly as above.
++Scene::DrawDecision Scene::DecideObjectForDrawing(Object* obj)
++{
++    DrawDecision d;
++    LODShapeWithShadow* shape = obj->GetShapeOnPos(obj->Position());
++
++    bool invisible = false;
++    Vector3Val pos = obj->Position();
++    if (!shape)
++    {
++        return d;
++    }
++    float radius = obj->GetRadius();
++
++    if (obj != GWorld->CameraOn())
++    {
++        if (_camera->IsClipped(pos, radius, 1))
++        {
++            if (shape->Special() & NoShadow)
++            {
++                return d;
++            }
++            if (_camera->IsClipped(pos, radius + 50, 1))
++            {
++                return d;
++            }
++
++            Vector3 objTop = obj->Position() + Vector3(0, radius, 0);
++            Vector3 shadowPos = objTop;
++
++            if (!ShadowPos(objTop, shadowPos, _mainLight))
++            {
++                return d;
++            }
++            if (_camera->IsClipped(shadowPos, 0.5f, 1))
++            {
++                float distTopBot = shadowPos.Distance(pos) * 0.5f;
++                Vector3 shadowCenter = (shadowPos + pos) * 0.5f;
++                float shadowRadius = floatMax(distTopBot, radius);
++                if (_camera->IsClipped(shadowCenter, shadowRadius, 1))
++                {
++                    return d;
++                }
++            }
++            invisible = true;
++        }
++    }
++
++    float dist2 = _camera->Position().Distance2Inline(pos);
++
++#if DENSITY_LOD
++    if (dist2 > Square(ENGINE_CONFIG.objectsZ))
++        return d;
++
++    float areaK = _camera->InvLeft() * _camera->InvTop() * GEngine->Width() * GEngine->Height();
++    if (Square(radius * 2) * areaK < dist2)
++    {
++        return d;
++    }
++#endif
++
++    if ((shape->GetAndHints() & ClipFogMask) == ClipFogShadow && (shape->GetOrHints() & ClipFogMask) == ClipFogShadow)
++    {
++        if (dist2 >= Square(_shadowFogMaxRange + radius))
++        {
++            return d;
++        }
++    }
++
++    d.keep = true;
++    d.shape = shape;
++    d.radius = radius;
++    d.invisible = invisible;
++    d.zCoord = AlphaSort::AlphaObjectDepth((ScaledInvTransform() * pos).Z(), radius);
++    if (Square(radius) > dist2 * Square(0.25))
++    {
++        float dist = dist2 * InvSqrt(dist2);
++        float distNear = dist - radius;
++        saturateMax(distNear, 0);
++        dist2 = Square(distNear);
++    }
++    d.distance2 = dist2;
++    return d;
++}
++
++void Scene::ApplyObjectForDrawing(Object* obj, int forceLOD, ClipFlags clip, const DrawDecision& d)
++{
++    if (!d.keep)
++    {
++        return;
++    }
++    SortObject* sObj = obj->GetInList();
++    if (!sObj)
++    {
++        int index = _drawObjects.Add(new SortObject);
++        sObj = _drawObjects[index];
++
++        sObj->object = obj;
++        sObj->shape = d.shape;
++        sObj->radius = d.radius;
++        obj->SetInList(sObj); // this object is in list
++    }
++
++    if (d.invisible)
++    {
++        sObj->forceDrawLOD = LOD_INVISIBLE;
++    }
++    else
++    {
++        sObj->forceDrawLOD = forceLOD;
++    }
++    sObj->zCoord = d.zCoord;
++
++#if DENSITY_LOD
++    sObj->shadowLOD = -1;
++    sObj->drawLOD = -1;
++#else
++    sObj->shadowLOD = LOD_INVISIBLE;
++    sObj->drawLOD = LOD_INVISIBLE;
++#endif
++    sObj->hillHidden = false;
++    sObj->distance2 = d.distance2;
++    sObj->passNum = -1;
++
++    sObj->orClip = clip;
++    sObj->notUsed = false;
++}
++
+ #define DRAW_OBJS 1
+ 
+ void Scene::CloudletForDrawing(Object* obj)
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp b/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
+index 3ff5a28d..60d034cd 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/Scene.hpp
+@@ -357,6 +357,22 @@ class Scene
+     void CloudletForDrawing(Object* obj);
+     void ObjectForDrawing(Object* obj);
+ 
++    // XP-cputhreads (prep part): ObjectForDrawing(obj, forceLOD, clip) split in
++    // two. DecideObjectForDrawing reads only the object, the camera and the
++    // landscape (any thread); ApplyObjectForDrawing does the list update with
++    // that answer (main thread, in the order ObjectForDrawing was called).
++    struct DrawDecision
++    {
++        LODShapeWithShadow* shape = nullptr;
++        float radius = 0.0f;
++        float distance2 = 0.0f;
++        float zCoord = 0.0f;
++        bool keep = false;
++        bool invisible = false;
++    };
++    DrawDecision DecideObjectForDrawing(Object* obj);
++    void ApplyObjectForDrawing(Object* obj, int forceLOD, ClipFlags clip, const DrawDecision& d);
++
+     void EndObjects(); // sort all objects
+     void DrawReflections(const WaterLevel& water);
+     void DrawObjectsAndShadowsPass1();
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+index 22d7d4b2..faef4e81 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneDraw.cpp
+@@ -65,6 +65,8 @@ using Poseidon::Foundation::Time;
+ #include <Poseidon/Dev/Diag/DiagModes.hpp>
+ #include <Poseidon/World/Terrain/Occlusion.hpp>
+ #include <Poseidon/World/Scene/OcclusionRange.hpp>
++#include <Poseidon/World/Scene/XpCpuThreads.hpp>
++#include <Poseidon/Core/TaskPool.hpp>
+ 
+ using namespace Poseidon;
+ 
+@@ -83,13 +85,35 @@ typedef Ref<SortObject> SortObjectItem;
+ // per-entry comparators gave, ties included. The keys are the old comparators'
+ // inputs; the key comparisons are the old comparisons.
+ 
++// XP-cputhreads: with the sort part on, a draw-list sort runs on the pool
++// (DrawListSort::SortByKeysParallel, the same final order); off, it is the tip's
++// SortByKeys. Each list keeps its own scratch buffers.
++template <class Key, class MakeKey, class Compare>
++static void SortDrawList(SortObjectItem* items, int n, MakeKey makeKey, Compare compare,
++                         DrawListSort::Scratch<Key, SortObject>& scratch,
++                         DrawListSort::ParallelSortScratch<Key, SortObject>& parallelScratch, XpCpuThreads::Stage stage)
++{
++    XpCpuThreads::StageTimer timer(stage);
++    if (TaskPool* pool = XpCpuThreads::Pool(XpCpuThreads::kSort))
++    {
++        int mismatches = 0;
++        DrawListSort::SortByKeysParallel(items, n, makeKey, compare, parallelScratch, *pool, 1024,
++                                         XpCpuThreads::VerifyOn() ? &mismatches : nullptr);
++        XpCpuThreads::AddMismatches(stage, mismatches);
++        return;
++    }
++    DrawListSort::SortByKeys(items, n, makeKey, compare, scratch);
++}
++
+ // The occluder list: the first object is the nearest one (was CmpRevDistObj).
+ static void SortNearestFirst(SortObjectItem* items, int n)
+ {
+     static DrawListSort::Scratch<float, SortObject> scratch;
+-    DrawListSort::SortByKeys(
++    static DrawListSort::ParallelSortScratch<float, SortObject> parallelScratch;
++    SortDrawList(
+         items, n, [](const SortObject* o) { return o->distance2; },
+-        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch);
++        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch, parallelScratch,
++        XpCpuThreads::Stage::SortOccluders);
+ }
+ 
+ // Far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp;
+@@ -97,9 +121,10 @@ static void SortNearestFirst(SortObjectItem* items, int n)
+ static void SortAlphaFarToNear(SortObjectItem* items, int n)
+ {
+     static DrawListSort::Scratch<float, SortObject> scratch;
+-    DrawListSort::SortByKeys(
+-        items, n, [](const SortObject* o) { return o->zCoord; },
+-        [](float a, float b) { return DrawListSort::CompareAlphaKeys(a, b); }, scratch);
++    static DrawListSort::ParallelSortScratch<float, SortObject> parallelScratch;
++    SortDrawList(
++        items, n, [](const SortObject* o) { return o->zCoord; }, [](float a, float b)
++        { return DrawListSort::CompareAlphaKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortAlpha);
+ }
+ 
+ // Pass ascending; between shapes, simple shapes first then shape identity; within a
+@@ -123,10 +148,11 @@ static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
+ static void SortByShape(SortObjectItem* items, int n)
+ {
+     static DrawListSort::Scratch<DrawListSort::ShapeKey, SortObject> scratch;
+-    DrawListSort::SortByKeys(
++    static DrawListSort::ParallelSortScratch<DrawListSort::ShapeKey, SortObject> parallelScratch;
++    SortDrawList(
+         items, n, [](const SortObject* o) { return MakeShapeKey(o); },
+         [](const DrawListSort::ShapeKey& a, const DrawListSort::ShapeKey& b)
+-        { return DrawListSort::CompareShapeKeys(a, b); }, scratch);
++        { return DrawListSort::CompareShapeKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortShape);
+ }
+ 
+ void Scene::EndObjects()
+@@ -1210,6 +1236,36 @@ void Scene::AdjustComplexity()
+ // const float invShadowAreaCoef = 1/shadowAreaCoef;
+ #endif
+ 
++    // XP-cputhreads (lod part): every object's covered area is computed once on
++    // the pool (the same pure function of the same inputs the loops below call
++    // up to four times per object) and, once the final density is known, every
++    // remaining draw and shadow LOD search too; the loops keep their order, so
++    // the sums, the density and every chosen LOD stay exactly the serial ones.
++    XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::Lod);
++    TaskPool* const lodPool = XpCpuThreads::Pool(XpCpuThreads::kLod);
++    const int nLodObjects = _drawObjects.Size();
++    const bool lodParallel = lodPool && nLodObjects >= 1024;
++    static std::vector<float> s_lodArea;
++    static std::vector<int> s_lodDraw, s_lodShadow;
++    if (lodParallel)
++    {
++        s_lodArea.resize(static_cast<size_t>(nLodObjects));
++        lodPool->ParallelFor(static_cast<uint32_t>(nLodObjects),
++                             [&](uint32_t b, uint32_t e)
++                             {
++                                 for (uint32_t k = b; k < e; ++k)
++                                 {
++                                     const SortObject* ok = _drawObjects[static_cast<int>(k)];
++                                     s_lodArea[k] = CoveredArea(ok->object, ok->distance2, ok->object->Scale());
++                                 }
++                             });
++    }
++    auto areaOf = [&](int i, const SortObject* oi)
++    {
++        return lodParallel ? s_lodArea[static_cast<size_t>(i)]
++                           : CoveredArea(oi->object, oi->distance2, oi->object->Scale());
++    };
++
+     // calculate total covered area
+     float totalArea = 0;
+     // sum complexity of objects that are excluded from lod management
+@@ -1228,7 +1284,7 @@ void Scene::AdjustComplexity()
+         }
+         else
+         {
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             totalArea += area;
+         }
+ 
+@@ -1236,7 +1292,7 @@ void Scene::AdjustComplexity()
+         if (shape && !(shape->Special() & NoShadow) && oi->distance2 < Square(_shadowFogMaxRange) &&
+             shadowFactorI >= 12 && obj->CastShadow())
+         {
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             totalArea += area * shadowAreaCoef;
+         }
+         else
+@@ -1269,7 +1325,7 @@ void Scene::AdjustComplexity()
+         if (oi->forceDrawLOD < 0)
+         {
+             LODShape* lShape = obj->GetShape();
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             float oComplexity = area * density;
+             int level = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+             if (level == 0)
+@@ -1301,7 +1357,7 @@ void Scene::AdjustComplexity()
+         if (oi->shadowLOD < 0)
+         {
+             LODShape* lShape = obj->GetShape();
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             float oComplexity = area * density * shadowAreaCoef;
+             int level = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+             if (level == 0) // lShape->_minShadow should be used here instead
+@@ -1323,6 +1379,34 @@ void Scene::AdjustComplexity()
+     }
+ 
+     // selects lods for all other objects
++    if (lodParallel)
++    {
++        // The searches below read only the shape, the area and the final
++        // density: run them all first, on the pool.
++        s_lodDraw.resize(static_cast<size_t>(nLodObjects));
++        s_lodShadow.resize(static_cast<size_t>(nLodObjects));
++        lodPool->ParallelFor(
++            static_cast<uint32_t>(nLodObjects),
++            [&](uint32_t b, uint32_t e)
++            {
++                for (uint32_t k = b; k < e; ++k)
++                {
++                    const SortObject* ok = _drawObjects[static_cast<int>(k)];
++                    LODShape* lShape = ok->object->GetShape();
++                    const float area = s_lodArea[k];
++                    if (ok->drawLOD < 0)
++                    {
++                        float oComplexity = area * density;
++                        s_lodDraw[k] = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
++                    }
++                    if (ok->shadowLOD < 0)
++                    {
++                        float oComplexity = area * density * shadowAreaCoef;
++                        s_lodShadow[k] = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
++                    }
++                }
++            });
++    }
+     for (int i = 0; i < _drawObjects.Size(); i++)
+     {
+         SortObject* oi = _drawObjects[i];
+@@ -1330,9 +1414,10 @@ void Scene::AdjustComplexity()
+         if (oi->drawLOD < 0)
+         {
+             LODShape* lShape = obj->GetShape();
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             float oComplexity = area * density;
+-            int level = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
++            int level = lodParallel ? s_lodDraw[static_cast<size_t>(i)]
++                                    : FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+             if (level < 0)
+             {
+                 oi->drawLOD = LOD_INVISIBLE;
+@@ -1355,9 +1440,10 @@ void Scene::AdjustComplexity()
+         if (oi->shadowLOD < 0)
+         {
+             LODShape* lShape = obj->GetShape();
+-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
++            float area = areaOf(i, oi);
+             float oComplexity = area * density * shadowAreaCoef;
+-            int level = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
++            int level = lodParallel ? s_lodShadow[static_cast<size_t>(i)]
++                                    : FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+             if (level < 0)
+             {
+                 oi->shadowLOD = LOD_INVISIBLE;
+@@ -1459,6 +1545,7 @@ static InstancedRun::RunEntry InstancedRunEntry(const SortObject* so, const LODS
+ 
+ void Scene::DrawObjectsAndShadowsPass1()
+ {
++    XpCpuThreads::FrameTick();
+     // select first objects - those with highest visual priority
+ 
+     int s = 0, t = 0;
+@@ -1767,17 +1854,76 @@ void Scene::DrawObjectsAndShadowsPass1()
+             }
+             const int wedgesBefore = hc.table.WedgesBuilt();
+             const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
++            XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::Hill);
++            auto hillCandidate = [cameraOn](const SortObject* oi)
++            {
++                const Object* obj = oi->object;
++                return !(oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3);
++            };
++            // XP-cputhreads (hill part): every candidate's horizon test runs on
++            // the pool first (TestConcurrent: the same answer as Test; a wedge
++            // is still built once, by whichever test first needs it, with the
++            // same contents), then the loop below flags, prepares textures and
++            // counts in list order, exactly as with the serial tests.
++            static std::vector<std::uint8_t> s_hillResults;
++            TaskPool* hillPool = XpCpuThreads::Pool(XpCpuThreads::kHill);
++            const int nMergers = _drawMergers.Size();
++            if (hillPool && nMergers >= 512)
++            {
++                s_hillResults.assign(static_cast<size_t>(nMergers), 0);
++                hc.table.BeginConcurrent();
++                hillPool->ParallelFor(static_cast<uint32_t>(nMergers),
++                                      [&](uint32_t s, uint32_t e)
++                                      {
++                                          for (uint32_t k = s; k < e; ++k)
++                                          {
++                                              const SortObject* oi = _drawMergers[static_cast<int>(k)];
++                                              if (!hillCandidate(oi))
++                                              {
++                                                  continue;
++                                              }
++                                              const Vector3 pos = oi->object->Position();
++                                              s_hillResults[k] = static_cast<std::uint8_t>(hc.table.TestConcurrent(
++                                                  pos.X(), pos.Y(), pos.Z(), oi->object->GetRadius()));
++                                          }
++                                      });
++                hc.table.EndConcurrent();
++                if (XpCpuThreads::VerifyOn())
++                {
++                    int bad = 0;
++                    for (int k = 0; k < nMergers; k++)
++                    {
++                        const SortObject* oi = _drawMergers[k];
++                        if (!hillCandidate(oi))
++                        {
++                            continue;
++                        }
++                        const Vector3 pos = oi->object->Position();
++                        const TerrainOcclusion::Result rs =
++                            hc.table.Test(pos.X(), pos.Y(), pos.Z(), oi->object->GetRadius());
++                        bad += static_cast<std::uint8_t>(rs) != s_hillResults[static_cast<size_t>(k)] ? 1 : 0;
++                    }
++                    XpCpuThreads::AddMismatches(XpCpuThreads::Stage::Hill, bad);
++                }
++            }
++            else
++            {
++                s_hillResults.clear();
++            }
++            const bool hillPrecomputed = !s_hillResults.empty();
+             int tested = 0;
+             for (int i = 0; i < _drawMergers.Size(); i++)
+             {
+                 SortObject* oi = _drawMergers[i];
+                 Object* obj = oi->object;
+-                if (oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3)
++                if (!hillCandidate(oi))
+                 {
+                     continue;
+                 }
+                 const Vector3 pos = obj->Position();
+-                const TerrainOcclusion::Result r = hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
++                const TerrainOcclusion::Result r =
++                    hillPrecomputed ? static_cast<TerrainOcclusion::Result>(s_hillResults[static_cast<size_t>(i)])
++                                    : hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
+                 if (r == TerrainOcclusion::Result::NotTested)
+                 {
+                     continue;
+@@ -1804,6 +1950,7 @@ void Scene::DrawObjectsAndShadowsPass1()
+ 
+ #if DRAW_OBJS
+     {
++        XpCpuThreads::StageTimer xpLoopTimer(XpCpuThreads::Stage::Pass1Loop);
+         // Instanced runs (perf effort 08): _drawMergers is shape-sorted, so
+         // identical static shapes arrive contiguously. A batchable run draws
+         // the head once inside Begin/EndInstancedRun, and every TL section then
+@@ -1972,7 +2119,8 @@ static bool IsSurfaceBlendDraw(const SortObject* oi)
+ static void SortBySurfaceOrder(SortObjectItem* items, int n)
+ {
+     static DrawListSort::Scratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> scratch;
+-    DrawListSort::SortByKeys(
++    static DrawListSort::ParallelSortScratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> parallelScratch;
++    SortDrawList(
+         items, n,
+         [](const SortObject* o)
+         {
+@@ -1981,7 +2129,7 @@ static void SortBySurfaceOrder(SortObjectItem* items, int n)
+                 o->object ? static_cast<const void*>(o->object->GetShape()) : nullptr, o->distance2};
+         },
+         [](const Poseidon::SurfaceDraw::SurfaceDrawKey& a, const Poseidon::SurfaceDraw::SurfaceDrawKey& b)
+-        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch);
++        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortSurface);
+ }
+ 
+ void Scene::DrawObjectsAndShadowsPass2()
+@@ -2008,6 +2156,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+         // (SetAutoCenter(false)) and would tie the road tile under the vehicle,
+         // letting the road repaint over it.  Re-sorted by distance below.
+         SortBySurfaceOrder(_drawMergers.Data(), nDraw);
++        XpCpuThreads::StageTimer xpSurfTimer(XpCpuThreads::Stage::Pass2Surface);
+         for (int i = 0; i < nDraw; i++)
+         {
+             SortObject* oi = _drawMergers[i];
+@@ -2018,6 +2167,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+             GSectionFilter = SectionClassFilter::All;
+         }
+         GEngine->FlushQueues();
++        xpSurfTimer.Stop();
+         GEngine->EnableReorderQueues(true);
+ 
+         // Shadow-map depth pass (durable shadow fix; off by default).  Render the
+@@ -2082,6 +2232,7 @@ void Scene::DrawObjectsAndShadowsPass2()
+     GEngine->BeginTranslucentObjects();
+     GEngine->EnableReorderQueues(false);
+     SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());
++    XpCpuThreads::StageTimer xpAlphaTimer(XpCpuThreads::Stage::Pass2Alpha);
+     // last draw alpha objects (not roads - they are already drawn)
+     for (int i = 0; i < nDraw; i++)
+     {
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/SceneShadowPass.cpp b/arma_CWR/engine/Poseidon/World/Scene/SceneShadowPass.cpp
+index f619da84..1682ec17 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/SceneShadowPass.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/SceneShadowPass.cpp
+@@ -10,6 +10,8 @@
+ #include <Poseidon/Graphics/Rendering/Primitives/Poly.hpp>
+ #include <Poseidon/Graphics/Shadow/ShadowMath.hpp>
+ #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
++#include <Poseidon/World/Scene/XpCpuThreads.hpp>
++#include <Poseidon/Core/TaskPool.hpp>
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -235,8 +237,70 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
+         walkShape(s, *obj, cacheSolid, cacheAlpha);
+     };
+     const float camX = camPos.X(), camY = camPos.Y(), camZ = camPos.Z();
++    // XP-cputhreads (shadow part): a cached static caster's copies are reserved
++    // in place (the buffers grow exactly as below) and recorded; they run on the
++    // pool once the walk is done, before the alpha buckets are flattened. Every
++    // float is the same subtraction of the same values, so the buffers end up
++    // byte for byte as the serial copies leave them.
++    struct DeferredCopy
++    {
++        const float* src;
++        std::vector<float>* dst;
++        size_t dstFloat; // first float in dst
++        int verts;
++        int stride; // 3 (xyz) or 5 (xyz then uv, copied)
++    };
++    static std::vector<DeferredCopy> s_deferred;
++    s_deferred.clear();
++    XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::ShadowCollect);
++    TaskPool* const xpPool = XpCpuThreads::Pool(XpCpuThreads::kShadow);
++    auto deferCachedEntry = [&](const StaticCasterCache& e)
++    {
++        if (!e.solidWorld.empty())
++        {
++            const size_t base = smVerts.size();
++            smVerts.resize(base + e.solidWorld.size());
++            s_deferred.push_back({e.solidWorld.data(), &smVerts, base, static_cast<int>(e.solidWorld.size() / 3), 3});
++        }
++        for (const StaticCasterCache::AlphaChunk& chunk : e.alphaChunks)
++        {
++            std::vector<float>& buf = s_alphaByTex[chunk.tex];
++            const size_t b2 = buf.size();
++            buf.resize(b2 + static_cast<size_t>(chunk.count) * 5);
++            s_deferred.push_back(
++                {e.alphaWorld.data() + static_cast<size_t>(chunk.first) * 5, &buf, b2, chunk.count, 5});
++        }
++    };
++    auto runDeferred = [&](const DeferredCopy& d, float* dst)
++    {
++        const float* src = d.src;
++        if (d.stride == 3)
++        {
++            const size_t nf = static_cast<size_t>(d.verts) * 3;
++            for (size_t i = 0; i < nf; i += 3)
++            {
++                dst[i] = src[i] - camX;
++                dst[i + 1] = src[i + 1] - camY;
++                dst[i + 2] = src[i + 2] - camZ;
++            }
++            return;
++        }
++        for (int i = 0; i < d.verts; i++, src += 5, dst += 5)
++        {
++            dst[0] = src[0] - camX;
++            dst[1] = src[1] - camY;
++            dst[2] = src[2] - camZ;
++            dst[3] = src[3];
++            dst[4] = src[4];
++        }
++    };
+     auto emitCachedEntry = [&](const StaticCasterCache& e)
+     {
++        if (xpPool)
++        {
++            deferCachedEntry(e);
++            return;
++        }
+         const size_t base = smVerts.size();
+         smVerts.resize(base + e.solidWorld.size());
+         const float* src = e.solidWorld.data();
+@@ -378,6 +442,43 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
+         g_lastShadowProxyVerts += static_cast<int>((smVerts.size() - solidBeforeProxy) / 3);
+     }
+     gSmDepthCachedCasters = censusCached;
++    if (xpPool && !s_deferred.empty())
++    {
++        size_t floats = 0;
++        for (const DeferredCopy& d : s_deferred)
++        {
++            floats += static_cast<size_t>(d.verts) * d.stride;
++        }
++        auto runRange = [&](uint32_t s, uint32_t e)
++        {
++            for (uint32_t i = s; i < e; ++i)
++            {
++                const DeferredCopy& d = s_deferred[i];
++                runDeferred(d, d.dst->data() + d.dstFloat);
++            }
++        };
++        if (floats >= 49152)
++        {
++            xpPool->ParallelFor(static_cast<uint32_t>(s_deferred.size()), runRange);
++        }
++        else
++        {
++            runRange(0, static_cast<uint32_t>(s_deferred.size()));
++        }
++        if (XpCpuThreads::VerifyOn())
++        {
++            static std::vector<float> s_check;
++            int bad = 0;
++            for (const DeferredCopy& d : s_deferred)
++            {
++                s_check.resize(static_cast<size_t>(d.verts) * d.stride);
++                runDeferred(d, s_check.data());
++                bad += std::memcmp(s_check.data(), d.dst->data() + d.dstFloat, s_check.size() * sizeof(float)) != 0 ? 1
++                                                                                                                    : 0;
++            }
++            XpCpuThreads::AddMismatches(XpCpuThreads::Stage::ShadowCollect, bad);
++        }
++    }
+     // Flatten the per-texture alpha buckets into one buffer + batch ranges.
+     for (auto& kv : s_alphaByTex)
+     {
+@@ -392,6 +493,8 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
+         smAlphaVerts.insert(smAlphaVerts.end(), kv.second.begin(), kv.second.end());
+         smAlphaBatches.push_back(batch);
+     }
++    xpTimer.Stop();
++    XpCpuThreads::StageTimer xpGlTimer(XpCpuThreads::Stage::ShadowRender);
+     // Cascaded shadow maps fit in camera-relative space, snapped to a world grid
+     // (ShadowMath::BuildShadowCascadesTiered, proven by [ShadowMath] unit tests), so
+     // the shadow stays world-anchored (no crawl/jump) while the casters stay
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.cpp b/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.cpp
+index 297459c6..f15a5866 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.cpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <thread>
+ 
+ namespace Poseidon::TerrainOcclusion
+ {
+@@ -150,6 +151,13 @@ bool HorizonTable::Matches(float eyeX, float eyeY, float eyeZ, float range) cons
+ }
+ 
+ void HorizonTable::BuildWedge(int b)
++{
++    ComputeWedgeRow(b);
++    _gen[static_cast<size_t>(b)] = _buildGen;
++    ++_wedgesBuilt;
++}
++
++void HorizonTable::ComputeWedgeRow(int b)
+ {
+     const size_t k = _dist.size();
+     float* row = &_slope[static_cast<size_t>(b) * k];
+@@ -170,11 +178,70 @@ void HorizonTable::BuildWedge(int b)
+         steepest = std::max(steepest, slope);
+         row[j] = steepest;
+     }
+-    _gen[static_cast<size_t>(b)] = _buildGen;
+-    ++_wedgesBuilt;
++}
++
++void HorizonTable::BeginConcurrent()
++{
++    if (!_valid)
++        return;
++    const int rays = static_cast<int>(_gen.size());
++    if (!_cc)
++        _cc = std::make_unique<Concurrent>();
++    if (_cc->size != rays)
++    {
++        _cc->claimed = std::make_unique<std::atomic<std::uint32_t>[]>(static_cast<size_t>(rays));
++        _cc->ready = std::make_unique<std::atomic<std::uint32_t>[]>(static_cast<size_t>(rays));
++        _cc->size = rays;
++    }
++    for (int b = 0; b < rays; ++b)
++    {
++        const std::uint32_t g = _gen[static_cast<size_t>(b)];
++        _cc->claimed[b].store(g, std::memory_order_relaxed);
++        _cc->ready[b].store(g, std::memory_order_relaxed);
++    }
++    _cc->built.store(0, std::memory_order_relaxed);
++}
++
++void HorizonTable::EnsureWedgeConcurrent(int b)
++{
++    const std::uint32_t gen = _buildGen;
++    std::atomic<std::uint32_t>& claimed = _cc->claimed[b];
++    std::uint32_t c = claimed.load(std::memory_order_acquire);
++    while (c != gen)
++    {
++        if (claimed.compare_exchange_weak(c, gen, std::memory_order_acq_rel, std::memory_order_acquire))
++        {
++            ComputeWedgeRow(b);
++            _gen[static_cast<size_t>(b)] = gen; // only this thread writes this element
++            _cc->built.fetch_add(1, std::memory_order_relaxed);
++            _cc->ready[b].store(gen, std::memory_order_release);
++            return;
++        }
++    }
++    // Another thread claimed it: wait for its row.
++    while (_cc->ready[b].load(std::memory_order_acquire) != gen)
++    {
++        std::this_thread::yield();
++    }
++}
++
++void HorizonTable::EndConcurrent()
++{
++    if (_valid && _cc)
++        _wedgesBuilt += _cc->built.exchange(0, std::memory_order_relaxed);
++}
++
++Result HorizonTable::TestConcurrent(float cx, float cy, float cz, float radius)
++{
++    return TestImpl(cx, cy, cz, radius, true);
+ }
+ 
+ Result HorizonTable::Test(float cx, float cy, float cz, float radius)
++{
++    return TestImpl(cx, cy, cz, radius, false);
++}
++
++Result HorizonTable::TestImpl(float cx, float cy, float cz, float radius, bool concurrent)
+ {
+     if (!_valid)
+         return Result::NotTested;
+@@ -207,7 +274,12 @@ Result HorizonTable::Test(float cx, float cy, float cz, float radius)
+     for (int b = b0; b <= b1; ++b)
+     {
+         const int w = ((b % _p.rays) + _p.rays) % _p.rays;
+-        if (_gen[static_cast<size_t>(w)] != _buildGen)
++        if (concurrent)
++        {
++            if (_cc->ready[w].load(std::memory_order_acquire) != _buildGen)
++                EnsureWedgeConcurrent(w);
++        }
++        else if (_gen[static_cast<size_t>(w)] != _buildGen)
+             BuildWedge(w);
+         if (!(_slope[static_cast<size_t>(w) * chords + k] > objSlope))
+             return Result::Visible;
+diff --git a/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.hpp b/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.hpp
+index b15517fe..881df9dc 100644
+--- a/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.hpp
++++ b/arma_CWR/engine/Poseidon/World/Scene/TerrainOcclusion.hpp
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
++#include <atomic>
+ #include <cstdint>
++#include <memory>
+ #include <utility>
+ #include <vector>
+ 
+@@ -128,13 +130,37 @@ class HorizonTable
+     // margins of Params are added here) hidden by the terrain?
+     Result Test(float cx, float cy, float cz, float radius);
+ 
++    // XP-cputhreads: Test from many threads at once. Between BeginConcurrent
++    // and EndConcurrent (both on one thread, with no Test in between) any
++    // number of threads may call TestConcurrent; each returns what Test
++    // returns. A wedge a test needs is built by the first thread to claim it
++    // (the others wait for it), with the same contents BuildWedge gives, so
++    // later answers and WedgesBuilt match the serial tests exactly.
++    void BeginConcurrent();
++    Result TestConcurrent(float cx, float cy, float cz, float radius);
++    void EndConcurrent();
++
+     int Chords() const { return static_cast<int>(_dist.size()); }
+     float ChordDistance(int k) const { return _dist[static_cast<size_t>(k)]; }
+     int WedgesBuilt() const { return _wedgesBuilt; }
+     const Params& GetParams() const { return _p; }
+ 
+   private:
++    Result TestImpl(float cx, float cy, float cz, float radius, bool concurrent);
+     void BuildWedge(int b);
++    void ComputeWedgeRow(int b); // the slope row of wedge b; no bookkeeping
++    void EnsureWedgeConcurrent(int b);
++
++    // XP-cputhreads: per wedge, the build generation it was claimed in and the
++    // one it is ready in (TestConcurrent).
++    struct Concurrent
++    {
++        std::unique_ptr<std::atomic<std::uint32_t>[]> claimed;
++        std::unique_ptr<std::atomic<std::uint32_t>[]> ready;
++        int size = 0;
++        std::atomic<int> built{0};
++    };
++    std::unique_ptr<Concurrent> _cc;
+ 
+     const HeightGrid* _terrain = nullptr;
+     Params _p;
+diff --git a/arma_CWR/engine/Poseidon/World/World.cpp b/arma_CWR/engine/Poseidon/World/World.cpp
+index 3556b5b2..a1a1d171 100644
+--- a/arma_CWR/engine/Poseidon/World/World.cpp
++++ b/arma_CWR/engine/Poseidon/World/World.cpp
+@@ -44,6 +44,10 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
+ #include <Poseidon/Dev/Diag/FrameProfiler.hpp>
+ 
+ #include <Poseidon/Dev/Diag/DiagModes.hpp>
++#include <Poseidon/World/Scene/XpCpuThreads.hpp>
++#include <Poseidon/Core/TaskPool.hpp>
++#include <cstring>
++#include <vector>
+ #include <chrono>
+ 
+ #include <Poseidon/Core/Progress.hpp>
+@@ -1475,6 +1479,28 @@ void World::Simulate(float deltaT, bool& enableDraw)
+                         zMax = ObjRange - 1;
+                     }
+ #define RECT_CLIPPERS 1
++                    // XP-cputhreads (prep part): the walk below gathers the
++                    // ObjectForDrawing calls in order; their decisions run on
++                    // the pool and the list updates follow in that order
++                    // (Scene::DecideObjectForDrawing / ApplyObjectForDrawing).
++                    // Diagnostic draws interleave their own calls: serial then.
++                    struct XpPrepCall
++                    {
++                        Object* obj;
++                        int forceLOD;
++                        ClipFlags clip;
++                    };
++                    static std::vector<XpPrepCall> s_xpPrepCalls;
++                    static std::vector<Scene::DrawDecision> s_xpPrepDecisions;
++                    s_xpPrepCalls.clear();
++                    TaskPool* xpPrepPool = XpCpuThreads::Pool(XpCpuThreads::kPrep);
++#if _ENABLE_CHEATS
++                    if (DiagMode)
++                    {
++                        xpPrepPool = nullptr;
++                    }
++#endif
++                    XpCpuThreads::StageTimer xpPrepTimer(XpCpuThreads::Stage::Prep);
+                     for (z = zMin; z <= zMax; z++)
+                     {
+                         for (x = xMin; x <= xMax; x++)
+@@ -1520,7 +1546,12 @@ void World::Simulate(float deltaT, bool& enableDraw)
+                                     clip = ClipAll;
+                                 }
+ #endif
+-                                if (obj == camInsideVehicle)
++                                if (xpPrepPool)
++                                {
++                                    s_xpPrepCalls.push_back(
++                                        {obj, obj == camInsideVehicle ? obj->InsideLOD(_camType) : -1, clip});
++                                }
++                                else if (obj == camInsideVehicle)
+                                 {
+                                     _scene.ObjectForDrawing(obj, obj->InsideLOD(_camType), clip);
+ #if _ENABLE_CHEATS
+@@ -1543,6 +1574,65 @@ void World::Simulate(float deltaT, bool& enableDraw)
+                             }
+                         }
+                     }
++                    if (xpPrepPool && !s_xpPrepCalls.empty())
++                    {
++                        const int nCalls = static_cast<int>(s_xpPrepCalls.size());
++                        s_xpPrepDecisions.resize(s_xpPrepCalls.size());
++                        xpPrepPool->ParallelFor(static_cast<uint32_t>(nCalls),
++                                                [&](uint32_t b, uint32_t e)
++                                                {
++                                                    for (uint32_t k = b; k < e; ++k)
++                                                    {
++                                                        s_xpPrepDecisions[k] =
++                                                            _scene.DecideObjectForDrawing(s_xpPrepCalls[k].obj);
++                                                    }
++                                                });
++                        for (int k = 0; k < nCalls; k++)
++                        {
++                            const XpPrepCall& c = s_xpPrepCalls[static_cast<size_t>(k)];
++                            _scene.ApplyObjectForDrawing(c.obj, c.forceLOD, c.clip,
++                                                         s_xpPrepDecisions[static_cast<size_t>(k)]);
++                        }
++                        if (XpCpuThreads::VerifyOn())
++                        {
++                            // The serial calls again: they must find every field
++                            // already as they would set it.
++                            int bad = 0;
++                            for (const XpPrepCall& c : s_xpPrepCalls)
++                            {
++                                SortObject* so = c.obj->GetInList();
++                                struct Fields
++                                {
++                                    int forceDrawLOD, drawLOD, shadowLOD, passNum;
++                                    float zCoord, distance2;
++                                    ClipFlags orClip;
++                                    bool notUsed;
++                                };
++                                auto read = [](const SortObject* o)
++                                {
++                                    return Fields{o->forceDrawLOD, o->drawLOD,   o->shadowLOD, o->passNum,
++                                                  o->zCoord,       o->distance2, o->orClip,    o->notUsed};
++                                };
++                                const bool had = so != nullptr;
++                                const Fields before = had ? read(so) : Fields{};
++                                _scene.ObjectForDrawing(c.obj, c.forceLOD, c.clip);
++                                const SortObject* after = c.obj->GetInList();
++                                bool same = had == (after != nullptr);
++                                if (same && had)
++                                {
++                                    const Fields a = read(after);
++                                    same = std::memcmp(&before.zCoord, &a.zCoord, sizeof(float)) == 0 &&
++                                           std::memcmp(&before.distance2, &a.distance2, sizeof(float)) == 0 &&
++                                           before.forceDrawLOD == a.forceDrawLOD && before.drawLOD == a.drawLOD &&
++                                           before.shadowLOD == a.shadowLOD && before.passNum == a.passNum &&
++                                           before.orClip == a.orClip && before.notUsed == a.notUsed;
++                                }
++                                bad += same ? 0 : 1;
++                            }
++                            XpCpuThreads::AddMismatches(XpCpuThreads::Stage::Prep, bad);
++                        }
++                    }
++                    xpPrepTimer.Stop();
+                     for (int i = 0; i < NCloudlets(); i++)
+                     {
+                         _scene.CloudletForDrawing(GetCloudlet(i));
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index fce62738..5b15cd60 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -406,6 +406,7 @@ list(APPEND POSEIDON_TEST_SOURCES
+     # Scene/Camera tests (batch-17)
+     World/Scene/test_camera_enums.cpp
+     World/Scene/test_draw_list_sort.cpp
++    World/Scene/test_xp_cputhreads_bench.cpp
+ 
+     # Game tests
+     Game/test_game_state_ext.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_draw_list_sort.cpp b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_draw_list_sort.cpp
+index 0df837b6..5b15e9a2 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_draw_list_sort.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_draw_list_sort.cpp
+@@ -1,6 +1,7 @@
+ #include <catch2/catch_test_macros.hpp>
+ 
+ #include <Poseidon/World/Scene/DrawListSort.hpp>
++#include <Poseidon/Core/TaskPool.hpp>
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -360,3 +361,172 @@ TEST_CASE("DrawListSort: the shape key compares like CmpShapeObj on every pair",
+         }
+     }
+ }
++
++// ---- XP-cputhreads: SortByKeysParallel (the same order on worker threads) ----
++
++namespace
++{
++// The four keyed sorts again, through SortByKeysParallel on a real pool, with the
++// serial check on as well (it must count no difference).
++struct ParallelSorts
++{
++    Poseidon::TaskPool& pool;
++    int minParallel;
++    int mismatches = 0;
++
++    void RevDist(Item* items, int n)
++    {
++        static dls::ParallelSortScratch<float, FakeEntry> scratch;
++        dls::SortByKeysParallel(
++            items, n, [](const FakeEntry* o) { return o->distance2; },
++            [](float a, float b) { return dls::CompareRevDistance(a, b); }, scratch, pool, minParallel, &mismatches);
++    }
++    void Alpha(Item* items, int n)
++    {
++        static dls::ParallelSortScratch<float, FakeEntry> scratch;
++        dls::SortByKeysParallel(
++            items, n, [](const FakeEntry* o) { return o->zCoord; },
++            [](float a, float b) { return dls::CompareAlphaKeys(a, b); }, scratch, pool, minParallel, &mismatches);
++    }
++    void Shape(Item* items, int n)
++    {
++        static dls::ParallelSortScratch<dls::ShapeKey, FakeEntry> scratch;
++        dls::SortByKeysParallel(
++            items, n, [](const FakeEntry* o)
++            { return dls::ShapeKey{{o->passNum, o->shape, o->drawLOD, o->distance2}, o->shape ? o->shape->faces : 0}; },
++            [](const dls::ShapeKey& a, const dls::ShapeKey& b) { return dls::CompareShapeKeys(a, b); }, scratch, pool,
++            minParallel, &mismatches);
++    }
++    void Surface(Item* items, int n)
++    {
++        static dls::ParallelSortScratch<Poseidon::SurfaceDraw::SurfaceDrawKey, FakeEntry> scratch;
++        dls::SortByKeysParallel(
++            items, n,
++            [](const FakeEntry* o)
++            {
++                return Poseidon::SurfaceDraw::SurfaceDrawKey{
++                    o->hasObject ? o->passOrder : 0, o->hasObject ? static_cast<const void*>(o->shape) : nullptr,
++                    o->distance2};
++            },
++            [](const Poseidon::SurfaceDraw::SurfaceDrawKey& a, const Poseidon::SurfaceDraw::SurfaceDrawKey& b)
++            { return dls::CompareSurfaceKeys(a, b); }, scratch, pool, minParallel, &mismatches);
++    }
++};
++
++template <class F>
++void CheckParallelSame(const std::vector<Item>& list, OldCmp oldCmp, F parallelSort)
++{
++    std::vector<Item> a = list;
++    std::vector<Item> b = list;
++    std::vector<int> counts;
++    for (const Item& it : list)
++    {
++        counts.push_back(it->RefCounter());
++    }
++    QSort(a.data(), static_cast<int>(a.size()), oldCmp);
++    parallelSort(b.data(), static_cast<int>(b.size()));
++    REQUIRE(SameSequence(a, b));
++    for (size_t i = 0; i < list.size(); i++)
++    {
++        REQUIRE(list[i]->RefCounter() == counts[i]);
++    }
++}
++} // namespace
++
++TEST_CASE("DrawListSort: the parallel sorts give QSort's order exactly, ties included", "[drawsort][xp-cputhreads]")
++{
++    Fixture w = MakeFixture();
++    Poseidon::TaskPool pool(4);
++    // minParallel 2 forces the parallel path on every list, small ones included.
++    for (int minParallel : {2, 1024})
++    {
++        ParallelSorts ps{pool, minParallel};
++        std::mt19937 rng(0x9a11u + static_cast<unsigned>(minParallel));
++        const int sizes[] = {0, 1, 2, 3, 8, 9, 17, 100, 257, 258, 1000, 1023, 1024, 4096, 9000};
++        for (int round = 0; round < 4; round++)
++        {
++            for (int n : sizes)
++            {
++                for (int mode = 0; mode < 2; mode++)
++                {
++                    const std::vector<Item> list = MakeList(w, rng, n, mode);
++                    CheckParallelSame(list, OldRevDist, [&](Item* it, int k) { ps.RevDist(it, k); });
++                    CheckParallelSame(list, OldAlpha, [&](Item* it, int k) { ps.Alpha(it, k); });
++                    CheckParallelSame(list, OldShape, [&](Item* it, int k) { ps.Shape(it, k); });
++                    CheckParallelSame(list, OldSurface, [&](Item* it, int k) { ps.Surface(it, k); });
++                }
++            }
++        }
++        CHECK(ps.mismatches == 0);
++    }
++}
++
++TEST_CASE("DrawListSort: the parallel sort of sorted, reversed and all-equal input", "[drawsort][xp-cputhreads]")
++{
++    Fixture w = MakeFixture();
++    Poseidon::TaskPool pool(8);
++    ParallelSorts ps{pool, 2};
++    std::mt19937 rng(5u);
++    for (int n : {300, 5000})
++    {
++        std::vector<Item> list = MakeList(w, rng, n, 1);
++        QSort(list.data(), n, OldShape);
++        CheckParallelSame(list, OldShape, [&](Item* it, int k) { ps.Shape(it, k); });
++        std::vector<Item> rev(list.rbegin(), list.rend());
++        CheckParallelSame(rev, OldShape, [&](Item* it, int k) { ps.Shape(it, k); });
++        CheckParallelSame(rev, OldAlpha, [&](Item* it, int k) { ps.Alpha(it, k); });
++        std::vector<Item> same;
++        for (int i = 0; i < n; i++)
++        {
++            FakeEntry* e = new FakeEntry;
++            e->shape = &w.shapes[0];
++            e->distance2 = 25.0f;
++            e->zCoord = 25.0f;
++            w.owners.emplace_back(e);
++            same.emplace_back(e);
++        }
++        CheckParallelSame(same, OldShape, [&](Item* it, int k) { ps.Shape(it, k); });
++        CheckParallelSame(same, OldRevDist, [&](Item* it, int k) { ps.RevDist(it, k); });
++    }
++    CHECK(ps.mismatches == 0);
++}
++
++TEST_CASE("DrawListSort: ParallelQSortWithContext matches QSortWithContext on ints", "[drawsort][xp-cputhreads]")
++{
++    // Equal values carry their original position, so any tie order change shows.
++    struct V
++    {
++        int key;
++        int pos;
++    };
++    Poseidon::TaskPool pool(6);
++    dls::ParallelScratch scratch;
++    std::mt19937 rng(1234u);
++    auto cmp = [](const V* a, const V* b, const int*) { return a->key < b->key ? -1 : (a->key > b->key ? 1 : 0); };
++    const int ctx = 0;
++    for (int n : {2, 9, 300, 2049, 20000})
++    {
++        for (int range : {3, 50, 1000000})
++        {
++            for (int levels : {1, 2, 4, 6})
++            {
++                std::uniform_int_distribution<int> pick(0, range);
++                std::vector<V> a(static_cast<size_t>(n));
++                for (int i = 0; i < n; i++)
++                {
++                    a[static_cast<size_t>(i)] = V{pick(rng), i};
++                }
++                std::vector<V> b = a;
++                Poseidon::Foundation::QSortWithContext(a.data(), n, &ctx, cmp);
++                dls::ParallelQSortWithContext(b.data(), n, &ctx, cmp, pool, scratch, levels, 16);
++                bool same = true;
++                for (int i = 0; i < n; i++)
++                {
++                    same = same && a[static_cast<size_t>(i)].key == b[static_cast<size_t>(i)].key &&
++                           a[static_cast<size_t>(i)].pos == b[static_cast<size_t>(i)].pos;
++                }
++                REQUIRE(same);
++            }
++        }
++    }
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_terrain_occlusion.cpp b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_terrain_occlusion.cpp
+index ef0b648c..23962fee 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_terrain_occlusion.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/World/Scene/test_terrain_occlusion.cpp
+@@ -1,6 +1,7 @@
+ #include <catch2/catch_test_macros.hpp>
+ 
+ #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
++#include <Poseidon/Core/TaskPool.hpp>
+ 
+ #include <algorithm>
+ #include <array>
+@@ -393,3 +394,63 @@ TEST_CASE("TerrainOcclusion: the governor idles on views the cull does not pay f
+     }
+     CHECK(sparse.Idle());
+ }
++
++TEST_CASE("TerrainOcclusion: concurrent tests answer as the serial tests, wedge for wedge",
++          "[scene][occlusion][xp-cputhreads]")
++{
++    // XP-cputhreads: the hill cull's tests on the pool (TestConcurrent) against
++    // the serial Test on a twin table: the same answer per object, the same
++    // number of wedges built, and later serial tests on the concurrent table
++    // still agree (the wedges it built are the serial ones).
++    const Terrain t(512, 12.5f, Hills);
++    const HeightGrid p = t.Grid();
++    Poseidon::TaskPool pool(8);
++    std::mt19937 rng(97);
++    std::uniform_real_distribution<float> where(800.0f, 5600.0f), unit(0.0f, 1.0f);
++    for (int e = 0; e < 6; ++e)
++    {
++        const float ex = where(rng), ez = where(rng);
++        const float ey = t.SurfaceY(ex, ez) + (e % 2 == 0 ? 30.0f : 1.75f);
++        struct Obj
++        {
++            float x, y, z, r;
++        };
++        std::vector<Obj> objs;
++        for (int o = 0; o < 3000; ++o)
++        {
++            const float ang = unit(rng) * 2.0f * kPi;
++            const float dist = 20.0f + unit(rng) * 2400.0f;
++            const float px = ex + std::sin(ang) * dist, pz = ez + std::cos(ang) * dist;
++            const float radius = 0.5f + unit(rng) * 12.0f;
++            objs.push_back({px, t.SurfaceY(px, pz) + radius * (0.2f + unit(rng)), pz, radius});
++        }
++        HorizonTable serial, concurrent;
++        serial.Build(p, ex, ey, ez, 2500.0f, Params());
++        concurrent.Build(p, ex, ey, ez, 2500.0f, Params());
++        std::vector<Result> want(objs.size()), got(objs.size());
++        for (size_t i = 0; i < objs.size(); ++i)
++            want[i] = serial.Test(objs[i].x, objs[i].y, objs[i].z, objs[i].r);
++        // Two rounds: the first builds wedges concurrently, the second finds them built.
++        for (int round = 0; round < 2; ++round)
++        {
++            concurrent.BeginConcurrent();
++            pool.ParallelFor(static_cast<uint32_t>(objs.size()),
++                             [&](uint32_t s, uint32_t f)
++                             {
++                                 for (uint32_t i = s; i < f; ++i)
++                                     got[i] = concurrent.TestConcurrent(objs[i].x, objs[i].y, objs[i].z, objs[i].r);
++                             });
++            concurrent.EndConcurrent();
++            int differ = 0;
++            for (size_t i = 0; i < objs.size(); ++i)
++                differ += want[i] != got[i] ? 1 : 0;
++            CHECK(differ == 0);
++            CHECK(concurrent.WedgesBuilt() == serial.WedgesBuilt());
++        }
++        int differ = 0;
++        for (size_t i = 0; i < objs.size(); ++i)
++            differ += concurrent.Test(objs[i].x, objs[i].y, objs[i].z, objs[i].r) != want[i] ? 1 : 0;
++        CHECK(differ == 0);
++        CHECK(concurrent.WedgesBuilt() == serial.WedgesBuilt());
++    }
++}

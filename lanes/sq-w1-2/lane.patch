@@ -1,0 +1,980 @@
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+index fcf2076e..b365d402 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+@@ -772,6 +772,25 @@ class Engine : public IGraphicsEngine
+     /// or out of range. Used by the trident harness for visual regression checks.
+     virtual bool SamplePixel(int /*x*/, int /*y*/, uint8_t* /*outRGB*/) { return false; }
+ 
++    /// One world probe result: the window pixel queued by QueueWorldProbe during
++    /// frame `frame` (GetFrameCounter at queue time), as 8-bit R, G, B.
++    struct WorldProbe
++    {
++        uint32_t frame = 0;
++        uint8_t rgb[3] = {0, 0, 0};
++    };
++
++    /// Queue an asynchronous read of the world pixel at window coords (top-left
++    /// origin, as SamplePixel) as the frame target holds it now, before the post
++    /// pass and the HUD. Never waits on the GPU: returns false when the sample
++    /// is dropped (no free slot, out of range, or not supported). The frame
++    /// observer's near-black check uses it; tri pixel verbs keep SamplePixel.
++    virtual bool QueueWorldProbe(int /*x*/, int /*y*/) { return false; }
++
++    /// Collect finished world probes, oldest first, into `out` (up to `max`)
++    /// without waiting. Returns how many were written.
++    virtual int PollWorldProbes(WorldProbe* /*out*/, int /*max*/) { return 0; }
++
+     /// Render `vertCount` triangle vertices (3 floats each, GL_TRIANGLES) from the
+     /// light into an offscreen depth FBO at `res`x`res`, given a column-major light
+     /// view-projection (16 floats), and read the depth back into `outDepth`
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.cpp
+index 91ce0efb..1725c16b 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.cpp
+@@ -25,6 +25,85 @@ std::optional<RuntimeViolation> DetectBlackFrame(bool had3DContent, const std::u
+     return std::nullopt;
+ }
+ 
++void BlackFrameTracker::ExpectSample(std::uint32_t frame)
++{
++    Event e;
++    e.frame = frame;
++    e.kind = Kind::Sample;
++    _events.push_back(e);
++}
++
++void BlackFrameTracker::NoContent(std::uint32_t frame)
++{
++    Event e;
++    e.frame = frame;
++    e.kind = Kind::NoContent;
++    e.state = State::Resolved;
++    _events.push_back(e);
++}
++
++void BlackFrameTracker::Resolve(std::uint32_t frame, const std::uint8_t rgb[3])
++{
++    for (Event& e : _events)
++    {
++        if (e.kind != Kind::Sample || e.state != State::Waiting)
++            continue;
++        const auto age = static_cast<std::int32_t>(e.frame - frame);
++        if (age > 0)
++            break; // newer than this result: still in flight
++        if (age == 0)
++        {
++            e.rgb[0] = rgb[0];
++            e.rgb[1] = rgb[1];
++            e.rgb[2] = rgb[2];
++            e.state = State::Resolved;
++            break;
++        }
++        // Older than this result: results arrive in queue order, so its
++        // readback was lost.
++        e.state = State::Dropped;
++    }
++}
++
++std::vector<BlackFrameTracker::Log> BlackFrameTracker::Advance(std::uint32_t nowFrame)
++{
++    std::vector<Log> out;
++    while (!_events.empty())
++    {
++        Event& e = _events.front();
++        if (e.kind == Kind::NoContent)
++        {
++            _consecutive = 0;
++            _events.pop_front();
++            continue;
++        }
++        if (e.state == State::Waiting)
++        {
++            if (static_cast<std::int32_t>(nowFrame - e.frame) <= static_cast<std::int32_t>(kMaxDelayFrames))
++                break; // its result may still come: later events wait behind it
++            e.state = State::Dropped;
++        }
++        if (e.state == State::Resolved)
++        {
++            if (auto vio = DetectBlackFrame(true, e.rgb))
++            {
++                ++_consecutive;
++                if (_consecutive >= kThreshold && _logs < kLogCap)
++                {
++                    out.push_back({std::move(*vio), _consecutive});
++                    ++_logs;
++                }
++            }
++            else
++            {
++                _consecutive = 0;
++            }
++        }
++        _events.pop_front();
++    }
++    return out;
++}
++
+ std::optional<RuntimeViolation> DetectMissingMeshHandles(unsigned int tlDrawCount, unsigned int tlDrawsWithZeroVao)
+ {
+     if (tlDrawsWithZeroVao == 0)
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp
+index 8225df17..9d1b6952 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp
+@@ -1,8 +1,10 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <deque>
+ #include <optional>
+ #include <string>
++#include <vector>
+ 
+ // Runtime invariant helpers — pure, testable functions that operate
+ // on values read back from the live engine after Execute.  Kept
+@@ -41,6 +43,70 @@ std::optional<RuntimeViolation> DetectBlackFrame(
+     const std::uint8_t centerPixelRGB[3],
+     int threshold = 8);
+ 
++// I-29 over time (W1-2). A loading screen, scene swap, pre-dawn cutscene or
++// short fade can give a string of legitimately near-black frames, so the
++// observer escalates only after kThreshold consecutive black observed frames
++// (about half a second under tri, which observes every frame) and logs at
++// most kLogCap times. The centre pixel arrives asynchronously (a fenced
++// readback, a few frames late, or dropped when no readback slot is free), so
++// the tracker keeps the observer's per-frame events in frame order and
++// applies each one only when its outcome is known: the counts and log lines
++// are the ones the old synchronous readback gave, at most kMaxDelayFrames
++// later. A dropped sample changes nothing, as a failed SamplePixel did.
++class BlackFrameTracker
++{
++  public:
++    static constexpr int kThreshold = 30;
++    static constexpr int kLogCap = 5;
++    // A queued sample whose result is still missing this many frames after
++    // its frame is treated as dropped (its readback was lost).
++    static constexpr std::uint32_t kMaxDelayFrames = 8;
++
++    struct Log
++    {
++        RuntimeViolation violation;
++        int consecutive = 0; // the run length the log line reports
++    };
++
++    // An observed frame with 3D content whose centre-pixel probe was queued.
++    void ExpectSample(std::uint32_t frame);
++    // An observed frame without 3D content: ends the run, in frame order.
++    void NoContent(std::uint32_t frame);
++    // A probe result (results arrive oldest first). Earlier samples still
++    // waiting can no longer arrive and are dropped.
++    void Resolve(std::uint32_t frame, const std::uint8_t rgb[3]);
++    // Applies every leading event whose outcome is known and drops samples
++    // older than kMaxDelayFrames; returns the log lines to emit, in order.
++    std::vector<Log> Advance(std::uint32_t nowFrame);
++
++    int Consecutive() const { return _consecutive; }
++    int LogsEmitted() const { return _logs; }
++    size_t Pending() const { return _events.size(); }
++
++  private:
++    enum class Kind : std::uint8_t
++    {
++        Sample,
++        NoContent
++    };
++    enum class State : std::uint8_t
++    {
++        Waiting,
++        Resolved,
++        Dropped
++    };
++    struct Event
++    {
++        std::uint32_t frame = 0;
++        Kind kind = Kind::Sample;
++        State state = State::Waiting;
++        std::uint8_t rgb[3] = {0, 0, 0};
++    };
++    std::deque<Event> _events;
++    int _consecutive = 0;
++    int _logs = 0;
++};
++
+ // The active GL viewport rect at observation time must match
+ // the rect the SceneInputs carried.  Mismatch means a resize, fullscreen
+ // transition, or scissor rect leaked into the viewport — exactly the
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+index c35eeef0..a741d507 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.cpp
+@@ -18,8 +18,38 @@ namespace render::frame
+ 
+ namespace
+ {
+-// Pass shape of the most recently observed frame — render thread only.
++// Render thread only, like everything in the observer.
++// Pass shape of the most recently observed frame.
+ std::vector<ObservedPass> s_lastShape;
++// Observation cadence: frames left until the next observed one (play), and
++// whether every frame is observed (tri). Read by ObserverRecordsThisFrame
++// before the frame's draws; until the first observation latches the mode the
++// backend records, as it always did.
++int s_sampleCountdown = 0;
++bool s_everyFrame = true;
++// I-29: the near-black run across observed frames (W1-2).
++BlackFrameTracker s_blackFrames;
++
++void LogBlackFrames(const std::vector<BlackFrameTracker::Log>& logs)
++{
++    for (const auto& l : logs)
++        LOG_WARN(Graphics, "frame runtime {}: {} (consecutive frames: {})", l.violation.ruleId,
++                 l.violation.detail.c_str(), l.consecutive);
++}
++
++// The centre-pixel probes that have arrived (oldest first), into the tracker.
++void CollectWorldProbes(Engine& engine)
++{
++    Engine::WorldProbe results[8];
++    int n;
++    do
++    {
++        n = engine.PollWorldProbes(results, 8);
++        for (int i = 0; i < n; ++i)
++            s_blackFrames.Resolve(results[i].frame, results[i].rgb);
++    } while (n == 8);
++    LogBlackFrames(s_blackFrames.Advance(engine.GetFrameCounter()));
++}
+ } // namespace
+ 
+ const std::vector<ObservedPass>& LastObservedFrameShape()
+@@ -27,8 +57,18 @@ const std::vector<ObservedPass>& LastObservedFrameShape()
+     return s_lastShape;
+ }
+ 
++bool ObserverRecordsThisFrame()
++{
++    // ObserveRenderedFrame observes when --s_sampleCountdown <= 0.
++    return s_everyFrame || s_sampleCountdown <= 1;
++}
++
+ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+ {
++    // Probe results come in on every frame, observed or not, so a result is
++    // late by the GPU's latency only.
++    CollectWorldProbes(engine);
++
+     // Diagnostics, not rendering: extraction walks every draw bucket
+     // (O(draw calls) copies per frame) and the validators scan the result.
+     // Sample every 16th frame in normal play — a real invariant violation
+@@ -37,11 +77,11 @@ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+     // tests assert on observer output (pass shape, viewport, near-black)
+     // at exact frames.
+     {
+-        static int s_sampleCountdown = 0;
+         // POSEIDON_OBSERVER_SAMPLE=1 forces sampling under the harness so
+         // the perf bench can measure normal-play behavior.
+-        static const bool s_everyFrame =
++        static const bool everyFrame =
+             Foundation::AppConfig::Instance().AutoTest() && getenv("POSEIDON_OBSERVER_SAMPLE") == nullptr;
++        s_everyFrame = everyFrame;
+         if (!s_everyFrame)
+         {
+             if (--s_sampleCountdown > 0)
+@@ -56,16 +96,6 @@ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+     static unsigned int s_lastGlErrorCount = 0;
+     static int s_violationLogs = 0;
+     static int s_statsCountdown = 0;
+-    // Transient-frame tolerance: a loading screen, scene swap,
+-    // pre-dawn cutscene (e.g. the demo intro at 5:35 AM with center
+-    // pixel ~(6,6,8)), or any short fade can produce a string of
+-    // legitimately near-black frames.  Only escalate to a logged
+-    // violation after roughly half a second of solid near-black so
+-    // we don't spam during transitions — a catastrophic clear-too-
+-    // late or scene-matrix bug holds the black for far longer and
+-    // still gets caught.
+-    static int s_consecutiveBlackFrames = 0;
+-    static int s_blackFrameLogs = 0;
+     static int s_viewportMismatchLogs = 0;
+     static int s_meshHandleLogs = 0;
+ 
+@@ -153,40 +183,28 @@ void ObserveRenderedFrame(Engine& engine, Scene& scene)
+     // can't see.  Counts opaque + transparent world buckets as the
+     // "3D content was meant to be drawn" signal; HUD-only frames
+     // (menus, options screen) are intentionally exempt.
++    //
++    // The centre pixel is read asynchronously (W1-2): a synchronous read
++    // here resolved the whole multisampled frame twice and stalled the CPU
++    // until the GPU had drawn it (a 100 ms stall per observed frame on long
++    // views). The probe resolves one pixel into a fenced readback; the
++    // tracker applies its result a few frames later, in frame order, with
++    // the same 30-frame threshold (a pre-dawn cutscene such as the demo
++    // intro at 5:35 AM reads about (6,6,8) for a while) and 5-log cap. A
++    // probe that cannot be queued without waiting is dropped and changes
++    // nothing, as a failed read did.
++    const std::uint32_t frame = engine.GetFrameCounter();
+     const bool had3DContent = !si.worldOpaqueDraws.empty() || !si.worldTransparentDraws.empty();
+     if (had3DContent)
+     {
+         const int cx = f.camera.viewport.x + f.camera.viewport.width / 2;
+         const int cy = f.camera.viewport.y + f.camera.viewport.height / 2;
+-        std::uint8_t rgb[3] = {255, 255, 255};
+-        if (engine.SamplePixel(cx, cy, rgb))
+-        {
+-            const auto vio = DetectBlackFrame(true, rgb);
+-            if (vio)
+-            {
+-                ++s_consecutiveBlackFrames;
+-                // Threshold of 30 (~0.5s at 60 FPS) lets transient
+-                // fades, dim pre-dawn cutscenes, and short scene
+-                // swaps pass without a warning; a real stuck-black
+-                // bug holds for far longer than half a second.
+-                // 5-log cap keeps a still-misbehaving world from
+-                // filling the log on every frame after that.
+-                if (s_consecutiveBlackFrames >= 30 && s_blackFrameLogs < 5)
+-                {
+-                    LOG_WARN(Graphics, "frame runtime {}: {} (consecutive frames: {})", vio->ruleId,
+-                             vio->detail.c_str(), s_consecutiveBlackFrames);
+-                    ++s_blackFrameLogs;
+-                }
+-            }
+-            else
+-            {
+-                s_consecutiveBlackFrames = 0;
+-            }
+-        }
++        if (engine.QueueWorldProbe(cx, cy))
++            s_blackFrames.ExpectSample(frame);
+     }
+     else
+     {
+-        s_consecutiveBlackFrames = 0;
++        s_blackFrames.NoContent(frame);
+     }
+ 
+     // Optional per-frame stats summary — gated by AppConfig flag
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp
+index f9034df8..81e3f1d5 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp
+@@ -12,6 +12,12 @@ namespace render::frame
+ 
+ void ObserveRenderedFrame(Engine& engine, Scene& scene);
+ 
++// Whether the next ObserveRenderedFrame call observes its frame (every frame
++// under the tri harness, 1 in 16 in play). The backend records its per-draw
++// DrawItems for the observer only while this is true (S3-28): on the other
++// frames nothing reads them. True until the first observation.
++bool ObserverRecordsThisFrame();
++
+ // Pass shape of the most recently observed frame — kind + draw count
+ // per emitted pass, in emission order.  Read by the tri harness
+ // (`triGetFrameShape` / `triAssertFrameShape`) to pin the pipeline's
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 334b8720..daf8db5f 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -607,6 +607,29 @@ class EngineGL33 : public Engine
+     int MinSatY() const override { return _minGuardY; }
+     int MaxSatY() const override { return _maxGuardY; }
+ 
++    // --- W1-2: asynchronous world probe (the frame observer's near-black
++    // check). One pixel of the frame target resolved into a 1x1 target and
++    // read into a 4-slot fenced pixel-pack ring; a busy slot drops the sample
++    // instead of waiting. Made on first use; released with the GL context.
++    // Implemented in EngineGL33_VertexBuffer.cpp next to SamplePixel.
++    bool QueueWorldProbe(int x, int y) override;
++    int PollWorldProbes(WorldProbe* out, int max) override;
++
++  protected:
++    struct WorldProbeState
++    {
++        static constexpr int kRing = 4;
++        unsigned int fbo = 0;
++        unsigned int rb = 0;
++        unsigned int pbo[kRing] = {};
++        void* fence[kRing] = {};
++        std::uint32_t frame[kRing] = {};
++        int next = 0;
++        bool broken = false; // the 1x1 target was incomplete: no probes
++    };
++    WorldProbeState _worldProbe;
++    // --- end W1-2
++
+   protected:
+     void WorkToBack();
+     void BackToFront();
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+index 39dccc3b..215bad25 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Queue.cpp
+@@ -8,6 +8,7 @@
+ #include <Poseidon/World/Scene/Scene.hpp>
+ #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
+ #include <Poseidon/Graphics/Rendering/BuildRenderPassDescriptor.hpp>
++#include <Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
+ 
+ #include <glad/gl.h>
+@@ -131,12 +132,15 @@ void EngineGL33::FlushQueue(QueueGL33& queue, int index)
+         glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_SHORT, (void*)(intptr_t)(indexOffset * sizeof(WORD)));
+         ++Poseidon::gPerfDrawCalls;
+ 
+-        // Record DrawItem
+-        DrawItem item = {};
+-        item.isTLDraw = false;
+-        item.specFlags = Poseidon::render::SplitLegacy(triq._special);
+-        item.passId = triq._passId;
+-        _drawItems.push_back(item);
++        // Record DrawItem, only on frames the frame validator observes (S3-28)
++        if (Poseidon::render::frame::ObserverRecordsThisFrame())
++        {
++            DrawItem item = {};
++            item.isTLDraw = false;
++            item.specFlags = Poseidon::render::SplitLegacy(triq._special);
++            item.passId = triq._passId;
++            _drawItems.push_back(item);
++        }
+ 
+         triq._triangleQueue.Clear();
+     }
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+index 40e62982..2fe33b65 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_VertexBuffer.cpp
+@@ -10,6 +10,7 @@
+ #include <Poseidon/Graphics/Core/GLPipelineState.hpp>
+ #include <PoseidonGL33/GLVertexAttribLayouts.hpp>
+ #include <Poseidon/Graphics/Rendering/Frame/Frame.hpp>
++#include <Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp>
+ #include <Poseidon/Graphics/Shared/ScreenshotWriter.hpp>
+ #include <Poseidon/Dev/Debug/DebugOverlay.hpp>
+ 
+@@ -260,18 +261,22 @@ void EngineGL33::DrawSectionTL(const Shape& sMesh, int beg, int end)
+               _currentDrawItem.worldMatrix._41, _currentDrawItem.worldMatrix._42, _currentDrawItem.worldMatrix._43);
+ 
+     // Record DrawItem for the frame validator (it walks these at
+-    // end-of-frame; the actual GL draw happens inline below).
+-    DrawItem item = _currentDrawItem;
+-    item.isTLDraw = true;
+-    item.sectionBegin = beg;
+-    item.sectionEnd = end;
+-    item.firstIndex = siBeg.beg;
+-    item.indexCount = indexCount;
+-    item.vertexBuffer = buf;
+-    item.backendMeshHandle = buf->_vao;
+-    item.backendTexture1Handle = _lastTexture1Handle;
+-    item.passId = SpecToPassId(item.specFlags);
+-    _drawItems.push_back(item);
++    // end-of-frame; the actual GL draw happens inline below), only on
++    // frames it observes (S3-28).
++    if (Poseidon::render::frame::ObserverRecordsThisFrame())
++    {
++        DrawItem item = _currentDrawItem;
++        item.isTLDraw = true;
++        item.sectionBegin = beg;
++        item.sectionEnd = end;
++        item.firstIndex = siBeg.beg;
++        item.indexCount = indexCount;
++        item.vertexBuffer = buf;
++        item.backendMeshHandle = buf->_vao;
++        item.backendTexture1Handle = _lastTexture1Handle;
++        item.passId = SpecToPassId(item.specFlags);
++        _drawItems.push_back(item);
++    }
+ 
+     // Build the typed `Poseidon::render::frame::Draw` value from
+     // current state and dispatch through `EmitDraw`.  State
+@@ -280,11 +285,11 @@ void EngineGL33::DrawSectionTL(const Shape& sMesh, int beg, int end)
+     // `EmitDraw` just needs to bind the mesh-specific VAO + textures,
+     // upload the per-draw world matrix, and issue the indexed draw.
+     Poseidon::render::frame::Draw d;
+-    d.world = item.worldMatrix;
++    d.world = _currentDrawItem.worldMatrix;
+     d.mesh.vao = buf->_vao;
+     d.indexBegin = siBeg.beg;
+     d.indexCount = indexCount;
+-    d.textures[0].id = item.backendTextureHandle;
++    d.textures[0].id = _currentDrawItem.backendTextureHandle;
+     d.textures[1].id = _lastTexture1Handle;
+     EmitDraw(d);
+ }
+@@ -703,3 +708,119 @@ bool EngineGL33::SamplePixel(int x, int y, uint8_t* outRGB)
+     return true;
+ }
+ 
++// W1-2: the frame observer's centre-pixel probe without a GPU wait. SamplePixel
++// above resolves and downsamples the whole frame into the window and reads it
++// at once, so the CPU waits for the GPU to finish the frame. Here one pixel of
++// the frame target is resolved into a 1x1 target and read into a pixel-pack
++// buffer behind a fence; PollWorldProbes copies it out once the fence has
++// passed (the exposure meter's pattern, EngineGL33_Camera.cpp). A slot still in
++// flight drops the sample: the caller polls before it queues, so a busy slot
++// means the GPU is more than three probes behind.
++bool EngineGL33::QueueWorldProbe(int x, int y)
++{
++    WorldProbeState& p = _worldProbe;
++    if (!_glContext || _portraitTargetSize || p.broken)
++        return false;
++    const int i = p.next;
++    if (p.fence[i])
++        return false;
++
++    // Window coords, top-left origin, the range SamplePixel accepts.
++    int winW = _w, winH = _h;
++    if (_sdlWindow)
++        SDL_GetWindowSizeInPixels(_sdlWindow, &winW, &winH);
++    if (winW <= 0 || winH <= 0 || x < 0 || y < 0 || x >= winW || y >= winH)
++        return false;
++
++    if (!p.fbo)
++    {
++        glGenRenderbuffers(1, &p.rb);
++        glBindRenderbuffer(GL_RENDERBUFFER, p.rb);
++        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 1, 1);
++        glBindRenderbuffer(GL_RENDERBUFFER, 0);
++        glGenFramebuffers(1, &p.fbo);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.fbo);
++        glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, p.rb);
++        const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
++        glGenBuffers(WorldProbeState::kRing, p.pbo);
++        for (GLuint pbo : p.pbo)
++        {
++            glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
++            glBufferData(GL_PIXEL_PACK_BUFFER, 4, nullptr, GL_STREAM_READ);
++        }
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++        glBindFramebuffer(GL_FRAMEBUFFER, SSAAActive() ? _ssaaFbo : 0);
++        if (status != GL_FRAMEBUFFER_COMPLETE)
++        {
++            // Never retried: the near-black check then gets no samples, as on
++            // a backend without probes.
++            LOG_WARN(Graphics, "GL33: world probe target incomplete (0x{:x}); near-black check off", status);
++            p.broken = true;
++            return false;
++        }
++    }
++
++    const int glY = winH - 1 - y; // glReadPixels uses bottom-left origin
++    int readX = x, readY = glY;
++    if (SSAAActive())
++    {
++        // The frame-target pixel nearest to where the window downsample samples
++        // this window pixel's centre. At render scale 1 that is the pixel itself,
++        // so the value is the one the full resolve gave. One pixel in, one out:
++        // a legal multisample resolve.
++        const int tx = ((2 * x + 1) * _ssaaW) / (2 * winW);
++        const int ty = ((2 * glY + 1) * _ssaaH) / (2 * winH);
++        readX = tx < _ssaaW ? tx : _ssaaW - 1;
++        readY = ty < _ssaaH ? ty : _ssaaH - 1;
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, _ssaaFbo);
++        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, p.fbo);
++        glBlitFramebuffer(readX, readY, readX + 1, readY + 1, 0, 0, 1, 1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, p.fbo);
++        readX = readY = 0;
++    }
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, p.pbo[i]);
++    glReadPixels(readX, readY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    p.fence[i] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++    p.frame[i] = GetFrameCounter();
++    p.next = (i + 1) % WorldProbeState::kRing;
++
++    // The frame target stays bound for the rest of the frame, as SamplePixel
++    // leaves it; the viewport is not touched.
++    if (SSAAActive())
++        glBindFramebuffer(GL_FRAMEBUFFER, _ssaaFbo);
++    return true;
++}
++
++int EngineGL33::PollWorldProbes(WorldProbe* out, int max)
++{
++    if (!_glContext || !out || max <= 0)
++        return 0;
++    WorldProbeState& p = _worldProbe;
++    // Fences pass in submission order: walk from the oldest slot and stop at
++    // the first one still in flight. Never waits (zero timeout).
++    int n = 0;
++    for (int k = 0; k < WorldProbeState::kRing && n < max; ++k)
++    {
++        const int i = (p.next + k) % WorldProbeState::kRing;
++        if (!p.fence[i])
++            continue;
++        GLsync sync = static_cast<GLsync>(p.fence[i]);
++        const GLenum st = glClientWaitSync(sync, 0, 0);
++        if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED)
++            break;
++        glDeleteSync(sync);
++        p.fence[i] = nullptr;
++        // The fence has passed: the copy out does not wait.
++        std::uint8_t px[4] = {0, 0, 0, 0};
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, p.pbo[i]);
++        glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, 4, px);
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++        out[n].frame = p.frame[i];
++        out[n].rgb[0] = px[0];
++        out[n].rgb[1] = px[1];
++        out[n].rgb[2] = px[2];
++        ++n;
++    }
++    return n;
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_emission_timing.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_emission_timing.cpp
+index 85888569..e397ce14 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_emission_timing.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_emission_timing.cpp
+@@ -95,3 +95,100 @@ TEST_CASE("I-33: the frame validator contains no replay dispatch", "[Rendering][
+     }
+     REQUIRE(scanned > 0);
+ }
++
++namespace
++{
++// The body of the function whose definition starts with `signature`, up to
++// the first line that is a lone closing brace.
++std::string FunctionBody(const std::string& file, const std::string& signature)
++{
++    const size_t start = file.find(signature);
++    if (start == std::string::npos)
++        return {};
++    const size_t end = file.find("\n}\n", start);
++    return file.substr(start, end == std::string::npos ? std::string::npos : end - start);
++}
++
++int CountOf(const std::string& haystack, const std::string& needle)
++{
++    int n = 0;
++    for (size_t pos = haystack.find(needle); pos != std::string::npos; pos = haystack.find(needle, pos + 1))
++        ++n;
++    return n;
++}
++} // namespace
++
++TEST_CASE("W1-2: the frame observer never reads the frame synchronously", "[Rendering][Frame][I-29][W1-2]")
++{
++    // A synchronous centre-pixel read in ObserveRenderedFrame resolved the
++    // whole multisampled frame twice and waited for the GPU (about 100 ms per
++    // observed frame on long views). The observer queues an asynchronous
++    // probe and collects finished ones instead.
++    const std::filesystem::path frameDir = RepoRoot() / "engine" / "Poseidon" / "Graphics" / "Rendering" / "Frame";
++    const std::string obs = ReadTextFile(frameDir / "WorldFrameObserver.cpp");
++    REQUIRE_FALSE(obs.empty());
++    CHECK(obs.find("SamplePixel(") == std::string::npos);
++    CHECK(obs.find("SampleBackBufferNonBlack(") == std::string::npos);
++    CHECK(obs.find("ResolveSSAAToDefault") == std::string::npos);
++    const std::string observe = FunctionBody(obs, "void ObserveRenderedFrame(Engine& engine, Scene& scene)");
++    REQUIRE_FALSE(observe.empty());
++    CHECK(CountOf(observe, "engine.QueueWorldProbe(cx, cy)") == 1);
++    // Results are collected at the top, before the sampling cadence returns.
++    const size_t collect = observe.find("CollectWorldProbes(engine);");
++    const size_t cadence = observe.find("--s_sampleCountdown");
++    REQUIRE(collect != std::string::npos);
++    REQUIRE(cadence != std::string::npos);
++    CHECK(collect < cadence);
++    CHECK(obs.find("engine.PollWorldProbes(") != std::string::npos);
++}
++
++TEST_CASE("W1-2: the GL33 world probe never waits and never resolves the whole frame", "[Rendering][Frame][I-29][W1-2]")
++{
++    const std::string vb = ReadTextFile(RepoRoot() / "engine" / "PoseidonGL33" / "EngineGL33_VertexBuffer.cpp");
++    REQUIRE_FALSE(vb.empty());
++    const std::string queue = FunctionBody(vb, "bool EngineGL33::QueueWorldProbe(int x, int y)");
++    const std::string poll = FunctionBody(vb, "int EngineGL33::PollWorldProbes(WorldProbe* out, int max)");
++    REQUIRE_FALSE(queue.empty());
++    REQUIRE_FALSE(poll.empty());
++    for (const std::string* body : {&queue, &poll})
++    {
++        CHECK(body->find("ResolveSSAAToDefault") == std::string::npos);
++        CHECK(body->find("BindFrameRenderTarget") == std::string::npos); // no viewport change
++        CHECK(body->find("glViewport") == std::string::npos);
++        CHECK(body->find("glFinish") == std::string::npos);
++        CHECK(body->find("glGetIntegerv") == std::string::npos);
++    }
++    // One pixel resolved into the 1x1 target, read into the slot's pack buffer
++    // behind a fence; a busy slot drops the sample.
++    CHECK(CountOf(queue, "glBlitFramebuffer(readX, readY, readX + 1, readY + 1, 0, 0, 1, 1,") == 1);
++    CHECK(CountOf(queue, "glReadPixels(readX, readY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);") == 1);
++    CHECK(CountOf(queue, "glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)") == 1);
++    CHECK(queue.find("if (p.fence[i])\n        return false;") != std::string::npos);
++    // The poll only ever asks with a zero timeout.
++    CHECK(CountOf(poll, "glClientWaitSync(") == 1);
++    CHECK(CountOf(poll, "glClientWaitSync(sync, 0, 0)") == 1);
++    // tri's pixel verbs keep the synchronous read of the final window image.
++    const std::string sample = FunctionBody(vb, "bool EngineGL33::SamplePixel(int x, int y, uint8_t* outRGB)");
++    REQUIRE_FALSE(sample.empty());
++    CHECK(sample.find("ResolveSSAAToDefault();") != std::string::npos);
++}
++
++TEST_CASE("S3-28: draw items are recorded only on frames the observer reads", "[Rendering][Frame][W1-2]")
++{
++    // Both DrawItem recording sites ask the observer's cadence first; nothing
++    // else reads the recording.
++    const std::filesystem::path gl33 = RepoRoot() / "engine" / "PoseidonGL33";
++    const std::string vb = ReadTextFile(gl33 / "EngineGL33_VertexBuffer.cpp");
++    const std::string q = ReadTextFile(gl33 / "EngineGL33_Queue.cpp");
++    REQUIRE_FALSE(vb.empty());
++    REQUIRE_FALSE(q.empty());
++    for (const std::string* file : {&vb, &q})
++    {
++        const size_t gate = file->find("if (Poseidon::render::frame::ObserverRecordsThisFrame())");
++        const size_t push = file->find("_drawItems.push_back(item);");
++        REQUIRE(gate != std::string::npos);
++        REQUIRE(push != std::string::npos);
++        CHECK(gate < push);
++        CHECK(CountOf(*file, "_drawItems.push_back(") == 1);
++    }
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_runtime_checks.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_runtime_checks.cpp
+index 5b2ce8c5..e4186207 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_runtime_checks.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/Rendering/test_render_frame_runtime_checks.cpp
+@@ -2,6 +2,10 @@
+ 
+ #include <Poseidon/Graphics/Rendering/Frame/RuntimeChecks.hpp>
+ 
++#include <string>
++#include <utility>
++#include <vector>
++
+ // Phase E.11.c — DetectBlackFrame is the pure decision function the
+ // production observer uses to fire I-29.  Tested standalone so its
+ // thresholding and "had 3D content" gating are locked down without
+@@ -179,3 +183,238 @@ TEST_CASE("Frame/B-007: DetectBindCacheDivergence catches the recycled-handle sh
+     REQUIRE(std::string(v->ruleId) == "B-007");
+     REQUIRE(v->detail.find("7") != std::string::npos);
+ }
++
++// I-29 over time (W1-2): BlackFrameTracker. The observer's centre pixel now
++// arrives through a fenced readback a few frames late, or not at all when no
++// slot is free; the tracker must give the counts and log lines the old
++// synchronous read gave.
++
++namespace
++{
++using Tracker = Poseidon::render::frame::BlackFrameTracker;
++constexpr std::uint8_t kBlack[3] = {0, 0, 0};
++constexpr std::uint8_t kLit[3] = {120, 122, 118};
++
++// One observed frame with its result in hand at once (the old synchronous read).
++std::vector<Tracker::Log> SyncSample(Tracker& t, std::uint32_t frame, const std::uint8_t rgb[3])
++{
++    t.ExpectSample(frame);
++    t.Resolve(frame, rgb);
++    return t.Advance(frame);
++}
++} // namespace
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker logs at the 30th consecutive black frame",
++          "[render-frame][runtime][I-29][W1-2]")
++{
++    Tracker t;
++    std::uint32_t f = 100;
++    for (int i = 1; i < Tracker::kThreshold; ++i)
++        REQUIRE(SyncSample(t, f++, kBlack).empty());
++    REQUIRE(t.Consecutive() == Tracker::kThreshold - 1);
++    const auto logs = SyncSample(t, f++, kBlack);
++    REQUIRE(logs.size() == 1);
++    CHECK(std::string(logs[0].violation.ruleId) == "I-29");
++    CHECK(logs[0].consecutive == Tracker::kThreshold);
++    CHECK(logs[0].violation.detail.find("RGB=(0,0,0)") != std::string::npos);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker resets on a lit frame and on a frame without 3D",
++          "[render-frame][runtime][I-29][W1-2]")
++{
++    Tracker t;
++    std::uint32_t f = 1;
++    for (int i = 0; i < 20; ++i)
++        SyncSample(t, f++, kBlack);
++    SyncSample(t, f++, kLit);
++    REQUIRE(t.Consecutive() == 0);
++    for (int i = 0; i < 20; ++i)
++        SyncSample(t, f++, kBlack);
++    REQUIRE(t.Consecutive() == 20);
++    t.NoContent(f);
++    REQUIRE(t.Advance(f++).empty());
++    REQUIRE(t.Consecutive() == 0);
++    // Neither 20-frame run reached the threshold.
++    REQUIRE(t.LogsEmitted() == 0);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker caps the log at five lines", "[render-frame][runtime][I-29][W1-2]")
++{
++    Tracker t;
++    std::vector<int> counts;
++    for (std::uint32_t f = 1; f <= 60; ++f)
++        for (const auto& l : SyncSample(t, f, kBlack))
++            counts.push_back(l.consecutive);
++    REQUIRE(counts == std::vector<int>{30, 31, 32, 33, 34});
++    REQUIRE(t.LogsEmitted() == Tracker::kLogCap);
++    // The cap holds for the session: a new run after a reset logs nothing more.
++    SyncSample(t, 61, kLit);
++    for (std::uint32_t f = 62; f <= 100; ++f)
++        REQUIRE(SyncSample(t, f, kBlack).empty());
++    CHECK(t.Consecutive() == 39);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker applies late results in frame order", "[render-frame][runtime][I-29][W1-2]")
++{
++    // Frames 1..30 are black and each result arrives 3 frames late; frame 31
++    // has no 3D content, so its reset is queued before the results of frames
++    // 28..30 arrive. Synchronously, frame 30 logged (run 30) and frame 31 then
++    // reset the run. The reset must neither wipe the late results nor be lost.
++    Tracker t;
++    for (std::uint32_t f = 1; f <= 30; ++f)
++    {
++        t.ExpectSample(f);
++        if (f > 3)
++            t.Resolve(f - 3, kBlack);
++        REQUIRE(t.Advance(f).empty());
++    }
++    REQUIRE(t.Consecutive() == 27);
++    t.NoContent(31);
++    t.Resolve(28, kBlack);
++    REQUIRE(t.Advance(31).empty());
++    t.Resolve(29, kBlack);
++    REQUIRE(t.Advance(32).empty());
++    REQUIRE(t.Consecutive() == 29);
++    REQUIRE(t.Pending() == 2); // frame 30's sample, then frame 31's reset
++    t.Resolve(30, kBlack);
++    const auto logs = t.Advance(33);
++    REQUIRE(logs.size() == 1);
++    CHECK(logs[0].consecutive == 30);
++    CHECK(t.Consecutive() == 0);
++    CHECK(t.Pending() == 0);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker matches the synchronous read with a three-frame delay",
++          "[render-frame][runtime][I-29][W1-2]")
++{
++    // A scripted 300-frame session: black stretches, lit frames, frames without
++    // 3D content. The delayed tracker must emit the same log lines (same run
++    // lengths, same order) as the synchronous one, each at most 3 frames late,
++    // and end on the same run.
++    auto kind = [](std::uint32_t f) -> int // 0 black, 1 lit, 2 no 3D content
++    {
++        if (f == 33 || f == 270)
++            return 2;
++        if (f % 41 == 0)
++            return 1;
++        return (f / 50) % 2 == 0 ? 0 : (f % 3 == 0 ? 1 : 0);
++    };
++    Tracker sync, late;
++    std::vector<std::pair<int, std::uint32_t>> syncLogs, lateLogs; // (run, frame logged)
++    constexpr std::uint32_t kDelay = 3;
++    constexpr std::uint32_t kFrames = 300;
++    for (std::uint32_t f = 1; f <= kFrames + kDelay; ++f)
++    {
++        if (f <= kFrames)
++        {
++            const int k = kind(f);
++            if (k == 2)
++            {
++                sync.NoContent(f);
++                late.NoContent(f);
++            }
++            else
++            {
++                sync.ExpectSample(f);
++                sync.Resolve(f, k == 0 ? kBlack : kLit);
++                late.ExpectSample(f);
++            }
++            for (const auto& l : sync.Advance(f))
++                syncLogs.emplace_back(l.consecutive, f);
++        }
++        // The result of frame f - kDelay arrives now.
++        if (f > kDelay && f - kDelay <= kFrames && kind(f - kDelay) != 2)
++            late.Resolve(f - kDelay, kind(f - kDelay) == 0 ? kBlack : kLit);
++        for (const auto& l : late.Advance(f))
++            lateLogs.emplace_back(l.consecutive, f);
++    }
++    REQUIRE(syncLogs.size() == 5);
++    REQUIRE(syncLogs.size() == lateLogs.size());
++    for (size_t i = 0; i < syncLogs.size(); ++i)
++    {
++        CHECK(syncLogs[i].first == lateLogs[i].first);
++        CHECK(lateLogs[i].second >= syncLogs[i].second);
++        CHECK(lateLogs[i].second - syncLogs[i].second <= kDelay);
++    }
++    CHECK(late.Consecutive() == sync.Consecutive());
++    CHECK(late.Pending() == 0);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker: a dropped sample changes nothing", "[render-frame][runtime][I-29][W1-2]")
++{
++    // Frame 15 could not be queued (no free slot): the observer never calls
++    // ExpectSample, just as a failed SamplePixel never touched the count.
++    Tracker t;
++    std::uint32_t logged = 0;
++    for (std::uint32_t f = 1; f <= 31; ++f)
++    {
++        if (f == 15)
++        {
++            REQUIRE(t.Advance(f).empty());
++            continue;
++        }
++        if (!SyncSample(t, f, kBlack).empty())
++            logged = f;
++    }
++    // 30 black samples in 31 frames: the run reaches 30 at frame 31.
++    CHECK(logged == 31);
++    CHECK(t.Consecutive() == 30);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker: a lost readback is skipped once a later one arrives",
++          "[render-frame][runtime][I-29][W1-2]")
++{
++    // Results arrive in queue order, so when frame 12's result comes, frame
++    // 11's (never delivered) is lost: it neither extends nor ends the run.
++    Tracker t;
++    for (std::uint32_t f = 1; f <= 10; ++f)
++        SyncSample(t, f, kBlack);
++    t.ExpectSample(11);
++    t.ExpectSample(12);
++    REQUIRE(t.Advance(12).empty());
++    REQUIRE(t.Consecutive() == 10);
++    t.Resolve(12, kBlack);
++    REQUIRE(t.Advance(13).empty());
++    CHECK(t.Consecutive() == 11);
++    CHECK(t.Pending() == 0);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker: a result that never comes ages out", "[render-frame][runtime][I-29][W1-2]")
++{
++    // A readback lost with no later result (the ring torn down, say) must not
++    // hold the events behind it for ever.
++    Tracker t;
++    for (std::uint32_t f = 1; f <= 5; ++f)
++        SyncSample(t, f, kBlack);
++    t.ExpectSample(6);
++    t.NoContent(7);
++    REQUIRE(t.Advance(6 + Tracker::kMaxDelayFrames).empty());
++    CHECK(t.Consecutive() == 5); // still waiting on frame 6
++    CHECK(t.Pending() == 2);
++    REQUIRE(t.Advance(6 + Tracker::kMaxDelayFrames + 1).empty());
++    CHECK(t.Consecutive() == 0); // frame 6 dropped, frame 7's reset applied
++    CHECK(t.Pending() == 0);
++    // A result for a sample already given up on is ignored.
++    t.Resolve(6, kBlack);
++    REQUIRE(t.Advance(20).empty());
++    CHECK(t.Consecutive() == 0);
++}
++
++TEST_CASE("Frame/W1-2: BlackFrameTracker survives the frame counter wrapping", "[render-frame][runtime][I-29][W1-2]")
++{
++    Tracker t;
++    std::uint32_t f = 0xFFFFFFF0u;
++    std::vector<int> counts;
++    for (int i = 0; i < 40; ++i, ++f)
++    {
++        t.ExpectSample(f);
++        if (i >= 2)
++            t.Resolve(f - 2, kBlack);
++        for (const auto& l : t.Advance(f))
++            counts.push_back(l.consecutive);
++    }
++    // 38 results delivered: logs at runs 30 to 34 (the cap).
++    REQUIRE(counts == std::vector<int>{30, 31, 32, 33, 34});
++    CHECK(t.Consecutive() == 38);
++    CHECK(t.Pending() == 2);
++}

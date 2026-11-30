@@ -1,0 +1,228 @@
+diff --git a/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp b/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
+index 86d70628..fe8d343a 100644
+--- a/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
++++ b/arma_CWR/engine/Poseidon/World/Entities/Infantry/Head.cpp
+@@ -2,6 +2,7 @@
+ #include <Poseidon/Foundation/Strings/RString.hpp>
+ 
+ #include <Poseidon/World/Entities/Infantry/Head.hpp>
++#include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
+ #include <Poseidon/Core/Global.hpp>
+ #include <Random/randomGen.hpp>
+ #include <Poseidon/IO/ParamFileExt.hpp>
+@@ -513,8 +514,19 @@ const float MimicPeriod = 5;
+ 
+ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance prec, bool dead)
+ {
++    // Capture determinism (triDeterministic): the face's random life (blinks, the
++    // random mimic, lip and brow and mouth twitches) draws from GRandGen over the whole
++    // session, so after triSeedRandom it still carries state drawn before the seed, and
++    // posed figures differed between boots at the face. Deterministic mode holds the face
++    // still and neutral instead; play (flag off) is unchanged.
++    const bool still = remaster::TemporalDeterministic();
+     const float winkSpeed = 8.0;
+-    if (Glob.time >= _nextWink)
++    if (still)
++    {
++        _winkPhase = 0;
++        _nextWink = Glob.time + 1.0f;
++    }
++    else if (Glob.time >= _nextWink)
+     {
+         _winkPhase += winkSpeed * deltaT;
+         if (_winkPhase >= 1)
+@@ -534,7 +546,7 @@ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance pre
+         if (_forceMimic.GetLength() > 0)
+         {
+         }
+-        else if (_mimicMode)
++        else if (_mimicMode && !still)
+         {
+             _nextMimicTime -= deltaT;
+             if (_nextMimicTime < 0)
+@@ -558,17 +570,26 @@ void Head::Simulate(const HeadType& type, float deltaT, SimulationImportance pre
+         }
+     }
+ 
+-    float diff = _wantedRandomLip - _actualRandomLip;
+-    saturate(diff, -_speedRandomLip * deltaT, _speedRandomLip * deltaT);
+-    _actualRandomLip += diff;
+-    if (Glob.time >= _nextChangeRandomLip)
++    if (still)
+     {
+-        NextRandomLip();
++        _wantedRandomLip = 0;
++        _actualRandomLip = 0;
++        _nextChangeRandomLip = Glob.time + 1.0f;
++    }
++    else
++    {
++        float diff = _wantedRandomLip - _actualRandomLip;
++        saturate(diff, -_speedRandomLip * deltaT, _speedRandomLip * deltaT);
++        _actualRandomLip += diff;
++        if (Glob.time >= _nextChangeRandomLip)
++        {
++            NextRandomLip();
++        }
+     }
+ 
+     if (prec <= SimulateVisibleNear)
+     {
+-        if (!dead)
++        if (!dead && !still)
+         {
+             _lBrowRandom.SimulateAndSetRandomTgt(deltaT, type._lBrowRandom);
+             _mBrowRandom.SimulateAndSetRandomTgt(deltaT, type._mBrowRandom);
+diff --git a/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp b/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
+index e4d346f8..b4adde0c 100644
+--- a/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
++++ b/arma_CWR/engine/Poseidon/World/Terrain/Geography.cpp
+@@ -10,6 +10,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <memory>
++#include <optional>
+ #include <Poseidon/Foundation/Common/FltOpts.hpp>
+ #include <Poseidon/Foundation/Containers/Array.hpp>
+ #include <Poseidon/Foundation/Containers/Array2D.hpp>
+@@ -689,9 +693,59 @@ inline int AvoidSteepChange(int val, int x, bool& someChange)
+     return x + dif;
+ }
+ 
++// The seed of a world's ground randomization: FNV-1a over the terrain file's base name
++// (no folder, no extension, lower case), so it does not depend on where the file lives.
++static std::uint32_t WorldRandomizationSeed(const char* terrainFile)
++{
++    const char* base = terrainFile ? terrainFile : "";
++    for (const char* c = base; *c; ++c)
++    {
++        if (*c == '\\' || *c == '/' || *c == ':')
++        {
++            base = c + 1;
++        }
++    }
++    std::uint32_t h = 2166136261u;
++    for (const char* c = base; *c && *c != '.'; ++c)
++    {
++        unsigned char ch = static_cast<unsigned char>(*c);
++        if (ch >= 'A' && ch <= 'Z')
++        {
++            ch = static_cast<unsigned char>(ch - 'A' + 'a');
++        }
++        h = (h ^ ch) * 16777619u;
++    }
++    return h;
++}
++
++// POSEIDON_DETERMINISTIC_WORLD set (and not "0") at world load: capture sessions ask for the
++// same ground randomization every session. Unset in play.
++static bool DeterministicWorldRequested()
++{
++    const char* v = std::getenv("POSEIDON_DETERMINISTIC_WORLD");
++    return v && *v && !(v[0] == '0' && v[1] == 0);
++}
++
+ void Landscape::InitRandomization()
+ {
+     I_AM_ALIVE();
++    // The per-cell ground colour and texture offsets of a world without stored randomization
++    // (4WVR files: every LoBo island) come from GRandGen, which WorldInit seeds from the tick
++    // count, so the same island shows a different ground pattern in every session and no
++    // capture of it can repeat (sinai_desert_noon differed by about 800,000 pixels between two
++    // boots of one build). With POSEIDON_DETERMINISTIC_WORLD set, a generator seeded by the
++    // world's name draws them instead: the same kind of randomization, the same every
++    // session. Unset (play) keeps the GRandGen path. OPRW worlds load theirs from the file
++    // and never get here.
++    std::unique_ptr<RandomGenerator> worldRandom;
++    std::optional<ScopedRandomGenerator> useWorldRandom;
++    if (DeterministicWorldRequested())
++    {
++        const std::uint32_t worldSeed = WorldRandomizationSeed(_name);
++        worldRandom = std::make_unique<RandomGenerator>(static_cast<int>(worldSeed & 0x7fffffffu),
++                                                        static_cast<int>((worldSeed >> 8) & 0x7fffffu));
++        useWorldRandom.emplace(*worldRandom);
++    }
+     int i, x, z;
+     _colorizePalette[0] = PackedColor(0x80, 0x80, 0x80, 0x80);
+     for (i = 1; i < 256; i++)
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
+index aa1969f3..1e3acc8b 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_temporal_determinism.cpp
+@@ -2,6 +2,7 @@
+ #include <catch2/catch_test_macros.hpp>
+ 
+ #include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
++#include <Random/randomGen.hpp>
+ 
+ #include <cmath>
+ #include <cstdint>
+@@ -448,3 +449,65 @@ TEST_CASE("Temporal determinism audit: only the tri verbs set the controls",
+         CHECK(FindSq(rain, "float yOffset = -fastFmod(rainOffset, 1);") < guard);
+     }
+ }
++
++TEST_CASE("Temporal determinism: ground randomization and faces repeat across sessions",
++          "[remaster][TemporalDeterminism]")
++{
++    // A seeded generator repeats its stream, and a scoped override
++    // redirects GRandGen to it (Landscape::InitRandomization relies on both).
++    RandomGenerator a(12345, 678), b(12345, 678);
++    bool same = true;
++    for (int i = 0; i < 1000; ++i)
++        same = same && a.RandomValue() == b.RandomValue();
++    CHECK(same);
++    RandomGenerator ref(777, 4242), local(777, 4242);
++    {
++        ScopedRandomGenerator scope(local);
++        bool redirected = true;
++        for (int i = 0; i < 100; ++i)
++            redirected = redirected && GRandGen.RandomValue() == ref.RandomValue();
++        CHECK(redirected);
++    }
++    CHECK(RandomGeneratorOverride() == nullptr);
++
++    // A world without stored randomization (4WVR) draws its ground colours
++    // and texture offsets from a generator seeded by the world's name only
++    // when POSEIDON_DETERMINISTIC_WORLD asks for it (capture sessions). Unset,
++    // nothing is installed and every draw stays on GRandGen as before (play).
++    const std::string geo = ReadTextFile(EngineDir() / "Poseidon" / "World" / "Terrain" / "Geography.cpp");
++    REQUIRE_FALSE(geo.empty());
++    CHECK(FindSq(geo, "std::getenv(\"POSEIDON_DETERMINISTIC_WORLD\")") != std::string::npos);
++    const std::string init = FunctionBody(geo, "void Landscape::InitRandomization()");
++    REQUIRE_FALSE(init.empty());
++    const size_t gate = FindSq(init, "if (DeterministicWorldRequested()) {");
++    const size_t seed = FindSq(init, "const std::uint32_t worldSeed = WorldRandomizationSeed(_name);");
++    const size_t scope = FindSq(init, "useWorldRandom.emplace(*worldRandom);");
++    const size_t firstDraw = FindSq(init, "GRandGen.RandomValue()");
++    REQUIRE(gate != std::string::npos);
++    REQUIRE(seed != std::string::npos);
++    REQUIRE(scope != std::string::npos);
++    REQUIRE(firstDraw != std::string::npos);
++    CHECK(gate < seed);
++    CHECK(seed < scope);
++    CHECK(scope < firstDraw);
++    // The override exists only inside the gate: the one emplace, no other
++    // ScopedRandomGenerator in the function.
++    CHECK(CountOf(init, "ScopedRandomGenerator") == 1); // the std::optional declaration
++    CHECK(CountOf(init, ".emplace(") == 1);
++
++    // In deterministic mode a face draws nothing and stays neutral; with the
++    // flag off it keeps its blinks, mimics and twitches.
++    const std::string head = ReadTextFile(EngineDir() / "Poseidon" / "World" / "Entities" / "Infantry" / "Head.cpp");
++    REQUIRE_FALSE(head.empty());
++    const std::string sim = FunctionBody(head, "void Head::Simulate(");
++    REQUIRE_FALSE(sim.empty());
++    const size_t still = FindSq(sim, "const bool still = remaster::TemporalDeterministic();");
++    REQUIRE(still != std::string::npos);
++    CHECK(FindSq(sim, "if (still) { _winkPhase = 0;") > still);
++    CHECK(FindSq(sim, "else if (Glob.time >= _nextWink)") > still);
++    CHECK(FindSq(sim, "else if (_mimicMode && !still)") != std::string::npos);
++    CHECK(FindSq(sim, "if (!dead && !still)") != std::string::npos);
++    const size_t lipHold = FindSq(sim, "if (still) { _wantedRandomLip = 0; _actualRandomLip = 0;");
++    REQUIRE(lipHold != std::string::npos);
++    CHECK(FindSq(sim, "NextRandomLip();") > lipHold);
++}
