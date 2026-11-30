@@ -545,6 +545,20 @@ The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while
   aircraft only. The owner is never listed. The maths is `Game/Kaiju/KaijuBeamMath.hpp` (unit test
   `test_kaiju_beam.cpp`); `KJ_beam_fnBurn` and `KJ_beam_fnStrike` take nothing else.
 
+## A building the beam touches burns (kjBeamIgnite, version 7)
+
+- `kjBeamIgnite [building, "ignite" | "state"]` returns 1 when the building is alight (caught), 0 when it
+  is lit and about to catch (or, for `"state"`, not alight), -1 while the fire lane is off, for an object
+  the lane never burns, or for one destroyed before it caught. `"ignite"` sets it alight now with
+  certainty, never a roll: the lane lights it as a big fireball's catch would (a shed's or barn's
+  timber; a house's windows blown in and the room behind alight, fast), through the lane's entry point
+  `firespread::NotifyIgniteBuilding` (added for this). With heat physics it catches at the lane's next
+  heat step (0.5 s), and the lane never catches a building that is destroyed first, so the beam holds the
+  building's fall until this says 1 (`kjeamns.sqf` `KJ_beam_fnDue`, at most `KJ_beamT_igniteWait`).
+  From there it burns, spreads and falls in by the lane's own rules, also after the beam destroys it.
+  The beam's devastation (`KJ_beamT_devastate`, on for every kaiju) uses it for every building its
+  drawn core touches.
+
 ## Not built
 
 - A beam primitive, burning objects, heat haze, looping sounds, object scale.

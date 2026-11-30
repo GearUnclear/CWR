@@ -37,10 +37,11 @@ namespace
 // look 3 (traits glowLook, glowShade) and the aim layer (kjAim, kjAimBones,
 // kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
 // glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay;
-// 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire).
+// 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire);
+// 7 = a building the beam touches set alight with certainty (kjBeamIgnite).
 // (kjBeamTouch, what the drawn beam touches, is asked for by its own nular
 // kjBeamTouchVersion, not by this number: it lands on more than one branch.)
-constexpr float kApiVersion = 6.0f;
+constexpr float kApiVersion = 7.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -484,6 +485,31 @@ GameValue BeamFire(const GameState*, GameValuePar oper)
     return (float)cells;
 }
 
+// kjBeamIgnite [building, "ignite" | "state"] -> 1 alight (caught), 0 lit and
+// about to catch ("state": not alight), -1 while the native fire lane is off,
+// for an object the lane never burns, or for one destroyed before it caught.
+// "ignite" sets it alight now with certainty, never a roll
+// (firespread::NotifyIgniteBuilding): the beam's devastation. With heat
+// physics it catches at the lane's next heat step, so the beam holds its fall
+// until this says 1 (a destroyed building that has not caught never catches).
+GameValue BeamIgnite(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!firespread::Enabled() || a.Size() < 1 || !IsObj(a[0]))
+    {
+        return -1.0f;
+    }
+    const bool ignite = a.Size() < 2 || !IsStr(a[1]) || strcmpi((const char*)GameStringType(a[1]), "state") != 0;
+    Object* o = GetObject(a[0]);
+    const int r = firespread::NotifyIgniteBuilding(o, ignite);
+    if (ignite)
+    {
+        LOG_INFO(Script, "KJBEAM ignite building: {} -> {}",
+                 o && o->GetShape() ? (const char*)o->GetShape()->GetName() : "none", r);
+    }
+    return (float)r;
+}
+
 // kjSteps unit -> [count, last was left foot, position of the last footfall]
 GameValue Steps(const GameState* state, GameValuePar oper)
 {
@@ -837,6 +863,7 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameArray, "kjAimGet", AimGet, GameObject));
     GGameState.NewNularOp(GameNular(GameBool, "kjFireLane", FireLane));
     GGameState.NewFunction(GameFunction(GameScalar, "kjBeamFire", BeamFire, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjBeamIgnite", BeamIgnite, GameArray));
     GGameState.NewNularOp(GameNular(GameScalar, "kjBeamTouchVersion", Poseidon::Kaiju::BeamTouchVersion));
     GGameState.NewFunction(GameFunction(GameArray, "kjBeamTouch", Poseidon::Kaiju::BeamTouch, GameArray));
 }

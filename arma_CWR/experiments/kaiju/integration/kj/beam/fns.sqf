@@ -298,8 +298,12 @@ KJ_beam_fnIgnite = {
 // burns when it falls. With the native fire lane on, a thing with a class (a house, a shed, a wall) takes
 // the beam's heat now, while it still stands, at the contact point (KJ_beam_fnIgnite "heat": only that
 // building). A forest block (a whole stand of trees in one object) is never brought down whole.
+// [beam devastation, KJ_beamT_devastate, on for every kaiju] Nothing is left to a roll: a man burns where he
+// fell (a razed fire at the point the core touched him), a building is set alight now with certainty
+// (KJ_beam_fnIgniteHouse) and falls only once it burns, a tree or bush burns at its contact point when it
+// falls (KJ_beam_fnDue). A vehicle is wrecked as before and burns from its own fuel (the lane's NotifyWreck).
 KJ_beam_fnTouch = {
-    private ["_o", "_q", "_t"];
+    private ["_o", "_q", "_t", "_w"];
     _o = _this select 0;
     _q = _this select 1;
     if (_o == KJ_beamOwner) exitWith {};
@@ -308,6 +312,7 @@ KJ_beam_fnTouch = {
     KJ_beamBurnt = KJ_beamBurnt + [_o];
     if (("Man" countType [_o]) > 0) exitWith {
         if (alive _o) then { [_o, KJ_beamOwner] call KJ_fnKill; KJ_beamKills = KJ_beamKills + 1 };
+        if (KJ_beamT_devastate) then { [[_q select 0, _q select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite };
     };
     if (("AllVehicles" countType [_o]) > 0) exitWith {
         if (alive _o) then {
@@ -324,9 +329,68 @@ KJ_beam_fnTouch = {
     };
     if (("Forest" countType [_o]) > 0) exitWith {};
     if ((damage _o) < 1) then {
-        KJ_beamQueue = KJ_beamQueue + [[_o, time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread, [_q select 0, _q select 1], (_q select 2) - ([_q select 0, _q select 1] call KJ_beam_fnGround)]];
-        if (call KJ_beam_fnFireLane) then { if (_o call KJ_beam_fnTakesHeat) then { [[_q select 0, _q select 1], 1, "heat"] call KJ_beam_fnIgnite } };
+        _w = time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread;
+        KJ_beamQueue = KJ_beamQueue + [[_o, _w, [_q select 0, _q select 1], (_q select 2) - ([_q select 0, _q select 1] call KJ_beam_fnGround), [_o, _q, _w] call KJ_beam_fnHeatNow]];
     };
+};
+
+// [object, [x, y, z] the contact point, time it is due to fall] call KJ_beam_fnHeatNow : the beam's fire on a
+// thing with a class (a house, a shed, a wall) while it still stands; returns the latest time its fall may
+// wait for it to catch (0: no wait). Devastation (KJ_beamT_devastate): KJ_beam_fnIgniteHouse, certain. Else,
+// with the native fire lane on, the lane's heat pass at the contact point (KJ_beam_fnIgnite "heat", a roll).
+KJ_beam_fnHeatNow = {
+    private ["_o", "_q", "_wait"];
+    _o = _this select 0;
+    _q = _this select 1;
+    _wait = 0;
+    if (_o call KJ_beam_fnTakesHeat) then {
+        if (KJ_beamT_devastate) then {
+            if (([_o, _q] call KJ_beam_fnIgniteHouse) == 0) then { _wait = (_this select 2) + KJ_beamT_igniteWait };
+        } else {
+            if (call KJ_beam_fnFireLane) then { [[_q select 0, _q select 1], 1, "heat"] call KJ_beam_fnIgnite };
+        };
+    };
+    _wait
+};
+
+// call KJ_beam_fnIgniteLane : true when the native fire lane is on and the engine sets a building alight
+// with certainty (kjBeamIgnite, kjVersion 7). Asked once and kept in KJ_beamIgniteLane.
+KJ_beam_fnIgniteLane = {
+    if (isNil "KJ_beamIgniteLane") then {
+        KJ_beamIgniteLane = false;
+        if (call KJ_beam_fnFireLane) then { KJ_beamIgniteLane = KJ_engineVersion >= 7 };
+        if (KJ_beamIgniteLane) then { KJ_beam_fnIgniteEngine = compile "kjBeamIgnite _this" };
+        logInfo format ["KJBEAM building ignition: engine %1", KJ_beamIgniteLane];
+    };
+    KJ_beamIgniteLane
+};
+
+// [object, [x, y, z] where the core touched it] call KJ_beam_fnIgniteHouse : [beam devastation] a building
+// the drawn core touches is set alight now, while it stands, with certainty, never a roll. With the native
+// fire lane on (kjBeamIgnite, the lane's NotifyIgniteBuilding) the lane lights it as a big fireball's catch
+// would (its windows blown in, the room behind alight, fast; a shed's or barn's timber), and from there it
+// burns, spreads and falls in by the lane's own rules. Returns the lane's word: 1 alight, 0 alight at the
+// lane's next heat step (KJ_beam_fnDue holds its fall until then: a destroyed building that has not caught
+// never catches), -1 not a building the lane burns (a lamp post). On a lane-on engine without the command,
+// the lane's heat pass (its roll), as before. With the lane off, a big scripted flame at the contact point
+// (KJ_beam_fnSite), recorded in KJ_beamIgnitions with the razed strength.
+KJ_beam_fnIgniteHouse = {
+    private ["_o", "_q", "_r"];
+    _o = _this select 0;
+    _q = _this select 1;
+    _r = -1;
+    if (call KJ_beam_fnIgniteLane) then {
+        _r = [_o, "ignite"] call KJ_beam_fnIgniteEngine;
+        logInfo format ["KJBEAM devastate: %1 %2 set alight at %3: %4", _o, typeOf _o, _q, _r];
+    } else {
+        if (call KJ_beam_fnFireLane) then {
+            [[_q select 0, _q select 1], 1, "heat"] call KJ_beam_fnIgnite;
+        } else {
+            KJ_beamIgnitions = KJ_beamIgnitions + [[_q select 0, _q select 1, KJ_beamT_razedStrength, time]];
+            [[_q select 0, _q select 1], true] call KJ_beam_fnSite;
+        };
+    };
+    _r
 };
 
 // [[mouth, unit direction, drawn length] (KJ_beamGeo), the same of the pass before or [], aircraft only]
@@ -425,12 +489,25 @@ KJ_beam_fnBurn = {
 // Brings down whatever is due to fall, and lights what it leaves: at the place kept when the beam
 // touched it, the point of it the core touched (an object that is gone by now is dropped, never lit at
 // [0, 0]), with KJ_beamT_razedStrength.
+// [beam devastation] A building set alight (KJ_beam_fnIgniteHouse) falls only once the lane says it burns,
+// or KJ_beamT_igniteWait seconds past its due time, so it burns as it falls; then it leans over
+// (KJ_beam_fnBreak) for every kaiju. A thing with no class (a tree, a bush) the core touched higher than
+// KJ_beamT_razedLow still burns at its contact point, with KJ_beamT_crownStrength (its crown's cell).
 KJ_beam_fnDue = {
-    private ["_keep", "_o", "_p", "_h"];
+    private ["_keep", "_o", "_p", "_h", "_hold"];
     if ((count KJ_beamQueue) > 0) then {
         _keep = [];
         {
-            if ((_x select 1) <= time) then {
+            _hold = false;
+            if (((_x select 1) <= time) and ((count _x) > 4)) then {
+                if ((_x select 4) > time) then {
+                    if (!(isNull (_x select 0))) then { _hold = (([_x select 0, "state"] call KJ_beam_fnIgniteEngine) == 0) };
+                    if (!_hold) then { _x set [4, 0] };
+                } else {
+                    if ((_x select 4) > 0) then { logInfo format ["KJBEAM devastate: %1 had not caught %2 s past its fall: it falls", _x select 0, KJ_beamT_igniteWait]; _x set [4, 0] };
+                };
+            };
+            if (((_x select 1) <= time) and (!_hold)) then {
                 _o = _x select 0;
                 _p = [0, 0];
                 if ((count _x) > 2) then { _p = _x select 2 };
@@ -442,10 +519,15 @@ KJ_beam_fnDue = {
                         // (only where the core touched it near the ground: a crown or a roof the beam passed over
                         // lights no ground fire under it, KJ_beamT_razedLow)
                         _h = 0; if ((count _x) > 3) then { _h = _x select 3 };
-                        if (_h <= KJ_beamT_razedLow) then { [[_p select 0, _p select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite };
+                        if (_h <= KJ_beamT_razedLow) then {
+                            [[_p select 0, _p select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite
+                        } else {
+                            if (KJ_beamT_devastate and (!(isNull _o))) then { if ((typeOf _o) == "") then { [[_p select 0, _p select 1], KJ_beamT_crownStrength, "razed"] call KJ_beam_fnIgnite } };
+                        };
                         // [garagon, fix round 2] a building the breath brought down leans over as it goes
+                        // ([beam devastation] for every kaiju)
                         if (isNil "KJ_beamSpine") then { KJ_beamSpine = false };
-                        if (KJ_beamSpine and (!(isNull _o))) then { [_o, 0.6] call KJ_beam_fnBreak };
+                        if ((KJ_beamSpine or KJ_beamT_devastate) and (!(isNull _o))) then { [_o, 0.6] call KJ_beam_fnBreak };
                     };
                 };
             } else {
@@ -770,7 +852,16 @@ KJ_beam_fnStrike = {
         if ((("AllVehicles" countType [_o]) > 0) and (("Man" countType [_o]) == 0)) then { _why = "wreck" };
         // with the native fire lane on, a building takes the breath's heat while it still stands (once: one
         // the burn walk already touched has had it)
-        if (((getDammage _o) < 1) and (!(_o in KJ_beamBurnt)) and (call KJ_beam_fnFireLane)) then { if (_o call KJ_beam_fnTakesHeat) then { [_hp, 1, "heat"] call KJ_beam_fnIgnite } };
+        if ((!KJ_beamT_devastate) and ((getDammage _o) < 1) and (!(_o in KJ_beamBurnt)) and (call KJ_beam_fnFireLane)) then { if (_o call KJ_beam_fnTakesHeat) then { [_hp, 1, "heat"] call KJ_beam_fnIgnite } };
+    };
+    // [beam devastation] a building the breath strikes is set alight now and falls (and leans) a beat later,
+    // once it burns, through the fall queue (KJ_beam_fnTouch, KJ_beam_fnDue); a man or a vehicle goes at once
+    if ((!(isNull _o)) and KJ_beamT_devastate) then {
+        if (((getDammage _o) < 1) and (("AllVehicles" countType [_o]) == 0) and (("Man" countType [_o]) == 0)) then {
+            if (!(_o in KJ_beamBurnt)) then { [_o, _tq] call KJ_beam_fnTouch };
+            KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, typeOf _o, getDammage _o]];
+            _o = objNull;
+        };
     };
     if (!(isNull _o)) then {
         if ((getDammage _o) < 1) then {
@@ -784,7 +875,7 @@ KJ_beam_fnStrike = {
         if ((("AllVehicles" countType [_o]) == 0) and (("Man" countType [_o]) == 0)) then { [_o, 0.15] call KJ_beam_fnBreak };
         KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, typeOf _o, getDammage _o]]
     } else {
-        KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]]
+        if ((count _tq) == 0) then { KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]] };
     };
     KJ_beamStrikes = KJ_beamStrikes + 1;
     if ((count _hp) == 2) then { [_hp, 1, _why] call KJ_beam_fnIgnite };
@@ -1121,5 +1212,8 @@ KJ_beam_fnBreak = {
         [_o, _this select 1, KJ_beamOwner] exec "kj\beam\break.sqs"
     };
 };
+
+// (the beam devastation's settings, should a caller use these functions before kj\beam\fire.sqs sets them)
+if (isNil "KJ_beamT_devastate") then { KJ_beamT_devastate = true; KJ_beamT_igniteWait = 3; KJ_beamT_crownStrength = 0 };
 
 KJ_beamFnsLoaded = true;

@@ -72,6 +72,18 @@ KJ_beamT_burnRadius = 10
 ; A building or tree stands this long after the beam has passed, plus up to the spread.
 KJ_beamT_fallDelay = 0.9
 KJ_beamT_fallSpread = 1.1
+; [beam devastation, 2026-11-30, owner: "The beam is devastation", "this is just how beams will work"] What the
+; drawn beam touches is devastated with certainty, never a roll, for every kaiju: a building is set alight now
+; through the native fire lane (kjBeamIgnite) and falls and leans once it burns, a man dies and burns where
+; he fell, a vehicle is wrecked and burns from its own fuel, a tree or bush falls and burns at the point the
+; core touched it. false (a debug override only) is the contact fix's beam, where the lane rolls a house's catch.
+KJ_beamT_devastate = true
+; A building set alight waits at most this many seconds past its fall for the lane to say it burns (with
+; heat physics it catches at the lane's next 0.5 s heat step).
+KJ_beamT_igniteWait = 3
+; The fire at a tree or bush the core touched higher than KJ_beamT_razedLow: at the contact point, with this
+; strength (0: a 2 m disc, the cell of the crown it touched).
+KJ_beamT_crownStrength = 0
 ; Aircraft: how far he hunts, the least height that counts as flying, the longest hunt, degrees
 ; a second the beam swings in the sky. (An aircraft is hit when the drawn core touches it.)
 KJ_beamT_skyRange = 900

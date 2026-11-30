@@ -179,6 +179,19 @@ void NotifyBuildingHeat(Vector3Par pos, float radiusM);
 // and burn-out are the grid's. The cells lit; 0 and nothing done while the
 // fire lane is off.
 int NotifyIgniteArea(Vector3Par pos, float radiusM);
+// (kaiju) A flame through one building from outside the lane (a kaiju's beam
+// touching it: Game/Kaiju KaijuCommands.cpp kjBeamIgnite), with certainty,
+// never a roll: obj (a house, a shed, a barn, a fence: a building the lane
+// burns) is lit now as a big fireball's catch lights it (a shed's or barn's
+// timber alight, a house's windows blown in and the room behind alight,
+// fast); then it burns, spreads and falls by the lane's own rules, also once
+// it is destroyed. With heat physics it catches at its first flame, the next
+// heat step: a caller that destroys it should wait for 1 (a destroyed
+// building that has not caught never catches). ignite false only asks.
+// 1 caught (alight), 0 lit and about to catch (or, asking, not lit), -1 and
+// nothing done while the lane is off, for an object the lane never burns, or
+// for one already destroyed before it caught.
+int NotifyIgniteBuilding(Object* obj, bool ignite);
 
 // The plume's puffs (Smokes.hpp PlumePuff; FirePlume.hpp): the fire's 10 m
 // wind (world m/s, x east and z north), and the light the flames below throw
