@@ -72,7 +72,104 @@ CLIPS = {
     # the start) and the lamps' flares; a pan right with a 2 m step east for parallax through the
     # smoke, ending with the fire about 6 degrees left of centre
     "town_rain_smoke_pan": dict(view="town_night_rain", keys=[(0, 0, 0, 0, 0, 0, 0), (9.5, 2.0, 0, 0, 12, 0, 1)], hold=0.5),
+    # shoreline water (XP water): the stock sea_noon view (Abel beach, 12 m up, heading 278) re-aimed by
+    # the first key to the xp-water lane's shore_along_north_noon pose (4 m up, heading 355, pitch -6:
+    # sea on the left, the surf line running away up the frame); a slow walk-speed drift 14 m north and
+    # 2 m east along the beach with a 7 degree pan toward the sea, so the waterline and foam stay in frame
+    "shore_surf_drift": dict(view="sea_noon", keys=[(0, 0, -8, 0, 77, 6, 0), (11, 2.0, -8, 14, 70, 5, 1)], hold=0.5),
+    # far shadow tiers (XP shadows): Eden from 250 m up (heading 288, pitch -12), the lower half of the
+    # frame 300 to 1200 m out; 50 m forward along the heading with a 6 degree pan right, so the sunlit
+    # trees near the bottom cross the 500 m reach of today's shadows while the 500 to 1000 m band moves
+    "eden_shadow_glide": dict(view="broken_high", keys=[(0, 0, 0, 0, 0, 0, 0), (10, -47.6, 0, 15.5, 6, 0, 1)], hold=0.5),
+    # lamp shadows (XP nightlight): the town square at night (heading 345), the street lamp about 21
+    # degrees right and the tree whose lamp shadow falls toward the camera; a 1.5 m side step right with
+    # a 10 degree pan right (from -6 to +4), lamp and tree shadow in frame throughout
+    "town_lamp_strafe": dict(view="town_night", keys=[(0, 0, 0, 0, -6, 0, 0), (10, 1.45, 0, 0.39, 4, 0, 1)], hold=0.5),
+    # rain (EX4-RAIN, POSEIDON_XP_RAIN): the grey rain day (overcast 1, rain 0.8) with a slow 10 degree
+    # pan right, the jeep and the treelines in frame, so the streaks are seen against sky and ground
+    "rain_day_pan": dict(view="rain_day", keys=[(0, 0, 0, 0, 0, 0, 0), (10, 0, 0, 0, 10, 0, 1)], hold=0.5),
+    # rain (EX4-RAIN): a 10 s night drive in rain on the flat road (heading 69.6), the camera at driving
+    # speed (7 m/s, 70 m, not eased) toward a second Jeep parked in the other lane 95 m ahead with its
+    # low beams on and facing the camera; the view's own Jeep stays behind at the start. The view's
+    # weather is overridden ("over") to the wet town's: overcast 0.9, rain 1.
+    # sea mirror (EX5-SEA, POSEIDON_XP_SEAMIRROR): the calm bay at dawn (eye 3 m ASL, heading 272), the
+    # patrol boat 45 m out and the hill beyond it mirrored in the sea; 4 s held, so the mirror's motion
+    # with the waves shows with nothing else moving, then a slow 6 degree pan right with the boat in frame
+    "bay_mirror_hold_pan": dict(view="bay_offshore", keys=[(0, 0, 0, 0, 0, 0, 0), (4, 0, 0, 0, 0, 0, 0),
+                                                           (10, 0, 0, 0, 6, 0, 1)], hold=0.5),
+    # sea mirror (EX5-SEA): the sunset sea off the Abel beach (heading 278), the sun's glitter path in
+    # frame; a slow 8 degree pan left, eased
+    "sunset_sea_pan": dict(view="coastline_sunset", keys=[(0, 0, 0, 0, 0, 0, 0), (10, 0, 0, 0, -8, 0, 1)], hold=0.5),
+    # sea flow (EX5-SEA round 2, POSEIDON_XP_SEAFLOW): the same sunset sea with the camera held for 30 s, so
+    # the only thing that moves is the water and its glitter: a movement on a loop shows as a repeat
+    # ("rec": 2 records at half size: a full-size 30 s dump is 11 GB, and the game stood still so long
+    # writing it that tri lost the test, EX5-SEA round 2 job 14)
+    "sea_still_30s": dict(view="coastline_sunset", keys=[(0, 0, 0, 0, 0, 0, 0)], hold=30.0, rec=2),
+    # canopy shadows at high sun (EX6-CANOPY, POSEIDON_XP_CANOPY_HIGHSUN): Eden at 12:30 from 150 m up
+    # (noon_vista), turned 25 degrees left (heading 263) toward the forest that stands about 400 m out
+    # and 36 degrees left of the view; a 20 s flight at 30 m/s, constant speed, from 450 m behind the
+    # view to 150 m past it, descending from 40 m above the view's eye to it and pitching down 9
+    # degrees, so the forest edge comes in from beyond the shadow maps' far fade (the canopy's
+    # range) through the fade into the near cascades
+    "noon_forest_flight": dict(view="noon_vista", keys=[(0, 446.6, 40, 54.9, -25, 0, 0),
+                                                        (20, -148.9, 0, -18.3, -25, -9, 0)], hold=0.5),
+    # near ground cover (EX7-GRASS, POSEIDON_XP_GRASS): the noon field (Abel 12:30, heading 150, the
+    # soldier 8 m ahead and 2 m left, the Jeep 13 m ahead and 3 m right) walked 10 m forward at walking
+    # speed (1 m/s, eased), looking 4 degrees further down and panning 6 degrees right, so the grass
+    # from the feet to 45 m and the soldier's boots are in frame throughout
+    "noon_fields_walk": dict(view="noon_fields", keys=[(0, 0, 0, 0, 0, -4, 0), (10, 5.0, 0, -8.66, 6, -4, 1)], hold=0.5),
+    # forest floor (EX7-GRASS): the pine wood at 17:30 (woods_pine2_evening, heading 240, sun patches on
+    # the floor, the soldier 9 m ahead and 2 m left), walked 6 m forward in 8 s (eased), looking 5
+    # degrees further down, so the floor from about 3 m to the 25 m reach of the ground cover is in frame
+    "woods_floor_walk": dict(view="woods_pine2_evening", keys=[(0, 0, 0, 0, 0, -5, 0), (8, -5.2, 0, -3.0, 0, -5, 1)],
+                             hold=0.5),
+    # rain (EX4-RAIN round 2): the grey rain day seen from 40 m up, the camera coming down at 6 m/s
+    # (40 m to 4 m in 6 s, not eased) while it turns 45 degrees right and lifts its nose, then settling to
+    # the view (eased): rain must still fall on screen while the camera sinks nearly as fast as the drops
+    "rain_turn_descend": dict(view="rain_day", keys=[(0, 0, 40, 0, -35, -14, 0), (6, 0, 4, 0, 10, -4, 0),
+                                                     (9.5, 0, 0, 0, 25, 0, 1)], hold=0.5),
+    "night_drive_rain": dict(view="road_flat_drive_moonless",
+                             keys=[(0, 0, 0, 0, 0, 0, 0), (10, 65.6, 0, 24.4, 0, 0, 0)], hold=0.5,
+                             over="night_drive_rain"),
+    # real 3D clouds (EX8-CLOUDS, POSEIDON_XP_CLOUDS): a 30 s time-lapse of the broken sky (overcast_broken,
+    # 14:30, heading 288) with the camera held, pitched 10 degrees up so sky and meadow share the frame; the
+    # job sets POSEIDON_XP_CLOUDS_TIMELAPSE on both sides, which turns the sky (painted or volumetric) and
+    # the cloud shadows about 9 degrees per 6 units of its rate over the clip
+    "clouds_timelapse": dict(view="overcast_broken", keys=[(0, 0, 0, 0, 0, 10, 0)], hold=30.0),
+    # real 3D clouds (EX8-CLOUDS): a fast pan under the low sun's broken sky (coast_oc_up, 18:35, pitch 14):
+    # held 1 s, 70 degrees right in 2 s (eased), held 1.5 s, back 70 degrees left in 1.5 s, held 1.5 s, so the
+    # temporal reprojection's ghosting and smear show in both directions
+    "clouds_fast_pan": dict(view="coast_oc_up", keys=[(0, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0),
+                                                      (3, 0, 0, 0, 70, 0, 1), (4.5, 0, 0, 0, 70, 0, 0),
+                                                      (6, 0, 0, 0, 0, 0, 1)], hold=1.5),
+    # shore surf at sunset (SHORE-FOAM, Shore Water): the Abel beach at 18:35 (coastline_sunset, heading 278,
+    # eye 3 m), pitched 2 degrees further down and held 5 s so the surf and its drift show with nothing else
+    # moving, then turned 60 degrees right in 10 s (eased) while rising 1 m, so the waterline runs along
+    # the frame from the sun's side to the north, as shore_north_sunset sees it
+    "shore_sunset_turn": dict(view="coastline_sunset", keys=[(0, 0, 0, 0, 0, -2, 0), (5, 0, 0, 0, 0, -2, 0),
+                                                            (15, 0, 1, 0, 60, -2, 1)], hold=0.5),
 }
+# Per-clip changes to the clip's view (CLIPS[...]["over"] names one), merged over gv.view's copy.
+ONCOMING_JEEP = ['capJeep2 = [["Jeep"], 95, -3, 180, "veh"] call capSpawn;',
+                 'capDrv2 = objNull;',
+                 'if (not (isNull capJeep2)) then { capJeep2 lock false; "SoldierWB" createUnit [[capOX, capOZ, 0], '
+                 'capGrpW, "capDrv2 = this", 0.6, "PRIVATE"]; capDrv2 setCaptive true; capDrv2 allowDamage false; '
+                 'capDrv2 moveInDriver capJeep2; capDrv2 disableAI "MOVE"; capDrv2 setBehaviour "SAFE" };',
+                 'format ["view=%1;event=jeep2;jeep=%2;driver=%3", capView, capJeep2, driver capJeep2] call capLog;']
+
+
+def _view_overrides():
+    import views  # the capture rig's view tables (gatelib puts the rig folder on sys.path)
+    return {"night_drive_rain": dict(rain=1, overcast=0.9, props=list(views.NIGHT_JEEP) + ONCOMING_JEEP,
+                                     cleanup='call { if (not (isNull capDrv)) then { deleteVehicle capDrv; capDrv = objNull }; '
+                                     'if (not (isNull capDrv2)) then { deleteVehicle capDrv2; capDrv2 = objNull } }')}
+
+
+def clip_view(c):
+    v = gv.view(c["view"])
+    if c.get("over"):
+        v.update(_view_overrides()[c["over"]])
+    return v
 DEFAULT_CLIPS = ["valley_foliage_pan"]
 # OVERLAY-1 timing pass: ring reads every TIMING_CHUNK frames (both rings hold 256), and TIMING_TAIL
 # frames past the clip so the GPU ring (read back kGpuFrames = 4 frames late) reaches its last frame
@@ -144,7 +241,7 @@ def clip_block(name, c, v, mode, o):
     if o.timing_pass == "before":
         out += prep + timing_lines(c, lab) + ["[] call capPin"]
     out += prep
-    out.append(f'call {{ capPathRes = triCamPath {path_expr(c)}; capRecRes = triRecord ["motion/{lab}.raw", {n}, 0]; '
+    out.append(f'call {{ capPathRes = triCamPath {path_expr(c)}; capRecRes = triRecord ["motion/{lab}.raw", {n}, {int(c.get("rec", 0))}]; '
                f'format ["view=%1;event=motion_start;clip={lab};frames={n};path=%2;rec=%3", capView, capPathRes, capRecRes] call capLog }}')
     out.append("triRecordState")
     out.append(f'call {{ capRecSt = triRecordState; capPathRes = triCamPath []; '
@@ -184,7 +281,7 @@ def main():
         by_world.setdefault(gv.world_of(CLIPS[n]["view"]), []).append(n)
     # dry clips first, rain clips last in each island session, as gen_golden orders its views (P0-17)
     for w in by_world:
-        by_world[w].sort(key=lambda n: gv.is_rain(CLIPS[n]["view"]))
+        by_world[w].sort(key=lambda n: gv.is_rain(CLIPS[n]["view"]) or clip_view(CLIPS[n]).get("rain", 0) > 0)
     plan = dict(set="motion", clips={n: dict(CLIPS[n], frames=clip_frames(CLIPS[n]), world=gv.world_of(CLIPS[n]["view"]))
                                      for n in names},
                 modes=modes, labels={n: {m: label_of(n, m) for m in modes} for n in names}, fps=FPS, step=STEP,
@@ -214,7 +311,7 @@ def main():
         frames = 0
         for name in clips:
             c = CLIPS[name]
-            v = gv.view(c["view"])
+            v = clip_view(c)
             lines.append(f"\n// ==== {name} ({v['name']})")
             lines += capgen.begin(v, name, sim_time=t)
             lines.append("triSimFrames 150")
