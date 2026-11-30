@@ -670,4 +670,92 @@ inline float ClampDamage(float total, float ceiling)
     return total > ceiling ? ceiling : total;
 }
 
+// ---------------------------------------------------------------- the beam's fire
+
+// What one ignition point of a kaiju's beam (kj\beam\fns.sqf KJ_beam_fnIgnite,
+// kjBeamFire) asks of the native fire lane (World/Simulation/FireSpreadWorld.hpp)
+// while it is on. Why it burns:
+//   Trail  the line the beam burns into the ground, where it meets the ground;
+//   Razed  the ground under a building or tree it has brought down;
+//   Heat   its heat on a building it is about to bring down (before the fall:
+//          the lane never lights a building that is already destroyed);
+//   Wreck  a vehicle it wrecked, which asks nothing: the lane lights a wreck
+//          from its own fuel (firespread::NotifyWreck).
+// The lane then decides everything else by its own rules: which cells carry
+// fuel, how the fire spreads and burns out, whether a building catches.
+enum class BeamFireWhy : int
+{
+    Trail = 0,
+    Wreck = 1,
+    Razed = 2,
+    Heat = 3,
+};
+
+// The fuel cells within cellRadiusM (firespread::NotifyIgniteArea) and the
+// buildings within buildingRadiusM (a fireball's pass, firespread::
+// NotifyBuildingHeat); 0 asks nothing.
+struct BeamFirePlan
+{
+    float cellRadiusM = 0.0f;
+    float buildingRadiusM = 0.0f;
+};
+
+// The ground a touch lights: 2 m plus 6 m at full strength, the footprint the
+// beam's scripted after-fire has always used.
+constexpr float kBeamCellBaseM = 2.0f;
+constexpr float kBeamCellPerStrengthM = 6.0f;
+
+inline BeamFirePlan PlanBeamFire(BeamFireWhy why, float strength, float burnRadiusM)
+{
+    BeamFirePlan p;
+    const float s = Clamp01(strength);
+    switch (why)
+    {
+        case BeamFireWhy::Trail:
+        case BeamFireWhy::Razed:
+            p.cellRadiusM = kBeamCellBaseM + kBeamCellPerStrengthM * s;
+            break;
+        case BeamFireWhy::Heat:
+            p.buildingRadiusM = burnRadiusM > 0.0f ? burnRadiusM : 0.0f;
+            break;
+        case BeamFireWhy::Wreck:
+            break;
+    }
+    return p;
+}
+
+// "trail", "wreck", "razed" or "heat" (the script's words); false otherwise.
+inline bool ParseBeamFireWhy(const char* word, BeamFireWhy& why)
+{
+    if (!word)
+    {
+        return false;
+    }
+    struct Name
+    {
+        const char* name;
+        BeamFireWhy why;
+    };
+    static const Name kNames[] = {{"trail", BeamFireWhy::Trail},
+                                  {"wreck", BeamFireWhy::Wreck},
+                                  {"razed", BeamFireWhy::Razed},
+                                  {"heat", BeamFireWhy::Heat}};
+    for (const Name& n : kNames)
+    {
+        const char* a = n.name;
+        const char* b = word;
+        while (*a && *a == *b)
+        {
+            ++a;
+            ++b;
+        }
+        if (*a == 0 && *b == 0)
+        {
+            why = n.why;
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace Poseidon::Kaiju

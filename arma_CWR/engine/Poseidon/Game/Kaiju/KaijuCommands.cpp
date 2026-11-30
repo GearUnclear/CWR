@@ -14,6 +14,7 @@
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Foundation/Modules/Modules.hpp>
 #include <Poseidon/Foundation/platform.hpp>
 
@@ -34,8 +35,9 @@ namespace
 // 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave); 4 = the glow band
 // look 3 (traits glowLook, glowShade) and the aim layer (kjAim, kjAimBones,
 // kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
-// glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay.
-constexpr float kApiVersion = 5.0f;
+// glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay;
+// 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire).
+constexpr float kApiVersion = 6.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -434,6 +436,51 @@ GameValue Ground(const GameState* state, GameValuePar oper)
     return value;
 }
 
+// kjFireLane -> true while the native fire lane is on (POSEIDON_XP_FIRESPREAD,
+// World/Simulation/FireSpreadWorld.hpp): the beam then lights its fires
+// through kjBeamFire and spawns none of its own.
+GameValue FireLane(const GameState*)
+{
+    return firespread::Enabled();
+}
+
+// kjBeamFire [x, y, why, strength, burnRadius] -> the fuel cells the native
+// fire lane lit (0 or more), or -1 while the lane is off or on a malformed
+// argument (the caller then keeps its own fire). why is "trail", "razed",
+// "heat" or "wreck" (KaijuMath.hpp PlanBeamFire): the lane is asked to light
+// its fuel cells round (x, y) and to pass a fireball's heat over its buildings
+// there; whether anything catches, spreads and burns out is the lane's.
+GameValue BeamFire(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!firespread::Enabled() || !GLandscape || a.Size() < 5 || !IsNum(a[0]) || !IsNum(a[1]) || !IsStr(a[2]) ||
+        !IsNum(a[3]) || !IsNum(a[4]))
+    {
+        return -1.0f;
+    }
+    const RString word = GameStringType(a[2]);
+    BeamFireWhy why = BeamFireWhy::Trail;
+    if (!ParseBeamFireWhy((const char*)word, why))
+    {
+        return -1.0f;
+    }
+    const float x = (float)a[0], z = (float)a[1];
+    const Vector3 pos(x, GLandscape->SurfaceY(x, z), z);
+    const BeamFirePlan plan = PlanBeamFire(why, (float)a[3], (float)a[4]);
+    int cells = 0;
+    if (plan.cellRadiusM > 0.0f)
+    {
+        cells = firespread::NotifyIgniteArea(pos, plan.cellRadiusM);
+    }
+    if (plan.buildingRadiusM > 0.0f)
+    {
+        firespread::NotifyBuildingHeat(pos, plan.buildingRadiusM);
+    }
+    LOG_INFO(Script, "KJBEAM fire lane: why={} x={:.1f} z={:.1f} cellR={:.1f} bldR={:.1f} cells={}", (const char*)word,
+             x, z, plan.cellRadiusM, plan.buildingRadiusM, cells);
+    return (float)cells;
+}
+
 // kjSteps unit -> [count, last was left foot, position of the last footfall]
 GameValue Steps(const GameState* state, GameValuePar oper)
 {
@@ -785,4 +832,6 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameBool, "kjAim", Aim, GameArray));
     GGameState.NewFunction(GameFunction(GameScalar, "kjAimBones", AimBonesCmd, GameArray));
     GGameState.NewFunction(GameFunction(GameArray, "kjAimGet", AimGet, GameObject));
+    GGameState.NewNularOp(GameNular(GameBool, "kjFireLane", FireLane));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjBeamFire", BeamFire, GameArray));
 }

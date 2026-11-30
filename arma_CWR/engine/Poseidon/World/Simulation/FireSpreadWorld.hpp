@@ -172,6 +172,13 @@ void NotifyBurning(Vector3Par pos, float deltaT, float strength);
 // one's (radiusM over kFireballBigM) heat reaches out to 2 radii.
 constexpr float kFireballBigM = 15.0f;
 void NotifyBuildingHeat(Vector3Par pos, float radiusM);
+// (kaiju) A flame's touch on the ground from outside the lane (a kaiju's
+// beam: Game/Kaiju KaijuCommands.cpp kjBeamFire): the fuel cells within
+// radiusM of pos catch as fireSpreadIgnite's area does (FireGrid::IgniteArea:
+// its own fuel, bare, burnt and replica checks decide); their spread, burning
+// and burn-out are the grid's. The cells lit; 0 and nothing done while the
+// fire lane is off.
+int NotifyIgniteArea(Vector3Par pos, float radiusM);
 
 // The plume's puffs (Smokes.hpp PlumePuff; FirePlume.hpp): the fire's 10 m
 // wind (world m/s, x east and z north), and the light the flames below throw

@@ -160,33 +160,118 @@ KJ_beam_fnSite = {
     KJ_beamFires = KJ_beamFires + 1;
 };
 
+// [from, to] (points above sea level: where the beam leaves the mouth or the chest, and its aim) call
+// KJ_beam_fnGroundHit : [x, y] where the drawn beam first meets the ground. The beam is drawn from `from`
+// through `to` and on for 5 m (KJ_beam_fnDraw), so it is walked out that far in 10 m steps, then narrowed
+// to about 0.3 m. A beam that never reaches the ground (one that ends on a wall) gives `to`'s own [x, y].
+KJ_beam_fnGroundHit = {
+    private ["_c", "_a", "_dx", "_dy", "_dz", "_l", "_ext", "_s", "_lo", "_hi", "_m", "_i", "_px", "_py", "_pz", "_r"];
+    _c = _this select 0;
+    _a = _this select 1;
+    _r = [_a select 0, _a select 1];
+    _dx = (_a select 0) - (_c select 0);
+    _dy = (_a select 1) - (_c select 1);
+    _dz = (_a select 2) - (_c select 2);
+    _l = sqrt (_dx * _dx + _dy * _dy + _dz * _dz);
+    if (_l >= 1) then {
+        _dx = _dx / _l;
+        _dy = _dy / _l;
+        _dz = _dz / _l;
+        _ext = _l + 5;
+        _lo = 0;
+        _hi = -1;
+        _s = 10;
+        while { _hi < 0 && _lo < _ext } do {
+            if (_s > _ext) then { _s = _ext };
+            _px = (_c select 0) + _dx * _s;
+            _py = (_c select 1) + _dy * _s;
+            _pz = (_c select 2) + _dz * _s;
+            if (_pz <= ([_px, _py] call KJ_beam_fnGround)) then { _hi = _s } else { _lo = _s; _s = _s + 10 };
+        };
+        if (_hi >= 0) then {
+            _i = 0;
+            while { _i < 5 } do {
+                _m = (_lo + _hi) / 2;
+                _px = (_c select 0) + _dx * _m;
+                _py = (_c select 1) + _dy * _m;
+                _pz = (_c select 2) + _dz * _m;
+                if (_pz <= ([_px, _py] call KJ_beam_fnGround)) then { _hi = _m } else { _lo = _m };
+                _i = _i + 1;
+            };
+            _r = [(_c select 0) + _dx * _hi, (_c select 1) + _dy * _hi];
+        };
+    };
+    _r
+};
+
+// call KJ_beam_fnFireLane : true while the engine's native fire lane is on (POSEIDON_XP_FIRESPREAD,
+// kjFireLane, kjVersion 6). Asked once and kept in KJ_beamFireLane. Then the beam's fire is the lane's.
+KJ_beam_fnFireLane = {
+    if (isNil "KJ_beamFireLane") then {
+        KJ_beamFireLane = false;
+        if (isNil "KJ_engineVersion") then { KJ_engineVersion = 0 };
+        if (isNil "KJ_native") then { KJ_native = false };
+        if (KJ_native and (KJ_engineVersion >= 6)) then { KJ_beamFireLane = call compile "kjFireLane" };
+        logInfo format ["KJBEAM fire lane: %1 (engine version %2)", KJ_beamFireLane, KJ_engineVersion];
+    };
+    KJ_beamFireLane
+};
+
+// object call KJ_beam_fnTakesHeat : true for a thing with a class that stands on the map (a house, a shed,
+// a wall), whose fire the lane may decide. Never a man, a vehicle, a tree or a forest block (a map object
+// with no class) or one of the beam's own parts.
+KJ_beam_fnTakesHeat = {
+    private ["_o", "_t", "_ok"];
+    _o = _this;
+    _ok = false;
+    if (!(isNull _o)) then {
+        _t = typeOf _o;
+        if ((_t != "") and (!(_t in KJ_beamOwnTypes))) then {
+            _ok = (("Man" countType [_o]) == 0) and (("AllVehicles" countType [_o]) == 0) and (("Static" countType [_o]) > 0)
+        }
+    };
+    _ok
+};
+
 // ======================= THE ONE PLACE A FIRE IS STARTED =======================
-// [[x, y], strength 0..1, why]: every ignition point of the beam goes through here
-// and nowhere else. why is "trail" (the line burnt into the ground), "wreck" (a
-// vehicle) or "razed" (a building or tree that fell). Each one is recorded in
-// KJ_beamIgnitions as [x, y, strength, time].
+// [[x, y] or [x, y, z], strength 0..1, why, (a trail point) where the beam leaves from]: every ignition
+// point of the beam goes through here and nowhere else. why is "trail" (the line burnt into the ground),
+// "wreck" (a vehicle), "razed" (the ground under a building or tree that fell) or "heat" (the beam's
+// heat on a building it is about to bring down). Each one but "heat" is recorded in KJ_beamIgnitions as
+// [x, y, strength, time].
 //
-// Today it lights the scripted after-fire (KJ_beam_fnSite: Fire-class objects from
-// the kjbeam addon, with a budget and a least gap). When the native fire-spread
-// simulation is in the engine, the mission sets KJ_fireSpreadNative = true and this
-// hands the point to it: fireSpreadIgnite [x, y, radius] lights the fuel cells in
-// that radius and returns how many it lit. The command is compiled from a string
-// so a stock binary, which does not know it, never parses it. Where the native
-// fire finds nothing to burn (sand, a road) the scripted fire is lit as before.
+// With the engine's native fire lane on (KJ_beam_fnFireLane) every point goes to the lane
+// (kjBeamFire, Game/Kaiju KaijuMath.hpp PlanBeamFire): it lights its own fuel cells round a trail or
+// razed point and passes the heat over its buildings for "heat" (before the fall: the lane never lights
+// a building that is already destroyed); a wreck burns from its own fuel there, so it asks nothing. The
+// lane decides by its own rules what catches, spreads and burns out, and the beam lights none of its own
+// fires (KJ_beam_fnSite), so nothing burns twice. KJ_beamLaneCells counts the cells the lane lit.
+// With the lane off, or on an older engine, the scripted after-fire (KJ_beam_fnSite: Fire-class objects
+// from the kjbeam addon, with a budget and a least gap) is lit as before, and "heat" does nothing.
+//
+// A trail point given with the point the beam leaves from is moved to where the drawn beam meets the
+// ground (KJ_beam_fnGroundHit). A point at [0, 0] (the position of an object already gone) is never lit.
 KJ_beam_fnIgnite = {
     private ["_p", "_s", "_why", "_lit", "_go"];
     _p = _this select 0;
     _s = _this select 1;
     _why = _this select 2;
     _go = true;
-    if (_why == "trail") then {
+    if (((_p select 0) == 0) and ((_p select 1) == 0)) then { _go = false; logInfo format ["KJBEAM ignite refused at [0, 0] (%1)", _why] };
+    if (_go and (_why == "trail")) then {
         if ((((KJ_beamLastIgn select 0) - (_p select 0)) ^ 2 + ((KJ_beamLastIgn select 1) - (_p select 1)) ^ 2) < (KJ_beamT_igniteGap * KJ_beamT_igniteGap)) then { _go = false } else { KJ_beamLastIgn = [_p select 0, _p select 1] };
+        if (_go and ((count _this) > 3) and ((count _p) > 2)) then { _p = [_this select 3, _p] call KJ_beam_fnGroundHit };
     };
     if (_go) then {
-        KJ_beamIgnitions = KJ_beamIgnitions + [[_p select 0, _p select 1, _s, time]];
-        _lit = 0;
-        if (KJ_fireSpreadNative) then { _lit = call compile format ["fireSpreadIgnite [%1, %2, %3]", _p select 0, _p select 1, 2 + 6 * _s] };
-        if (_lit < 1) then { [_p, _s > 0.8] call KJ_beam_fnSite };
+        if (isNil "KJ_beamLaneCells") then { KJ_beamLaneCells = 0 };
+        if (_why != "heat") then { KJ_beamIgnitions = KJ_beamIgnitions + [[_p select 0, _p select 1, _s, time]] };
+        _lit = -1;
+        if (call KJ_beam_fnFireLane) then { _lit = call compile format ["kjBeamFire [%1, %2, ""%3"", %4, %5]", _p select 0, _p select 1, _why, _s, KJ_beamT_burnRadius] };
+        if (_lit >= 0) then {
+            KJ_beamLaneCells = KJ_beamLaneCells + _lit;
+        } else {
+            if (_why != "heat") then { [_p, _s > 0.8] call KJ_beam_fnSite };
+        };
     };
 };
 // ================================================================================
@@ -218,10 +303,16 @@ KJ_beam_fnTouch = {
             };
         };
     };
-    // A building, a tree, a wall: it stands a beat longer, then it goes.
+    // A building, a tree, a wall: it stands a beat longer, then it goes. Its place is kept now (the
+    // object can be gone by the time it falls). With the native fire lane on, a thing with a class (a
+    // house, a shed, a wall) takes the beam's heat now, while it still stands (KJ_beam_fnIgnite "heat").
     if (_h < KJ_beamT_reachUp) then {
         KJ_beamBurnt = KJ_beamBurnt + [_o];
-        if ((damage _o) < 1) then { KJ_beamQueue = KJ_beamQueue + [[_o, time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread]] };
+        if ((damage _o) < 1) then {
+            _p = getPos _o;
+            KJ_beamQueue = KJ_beamQueue + [[_o, time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread, [_p select 0, _p select 1]]];
+            if (call KJ_beam_fnFireLane) then { if (_o call KJ_beam_fnTakesHeat) then { [[_p select 0, _p select 1], 1, "heat"] call KJ_beam_fnIgnite } };
+        };
     };
 };
 
@@ -272,7 +363,8 @@ KJ_beam_fnBurn = {
     } forEach KJ_beamAir;
 };
 
-// Brings down whatever is due to fall, and lights what it leaves.
+// Brings down whatever is due to fall, and lights what it leaves: at the place kept when the beam
+// touched it (an object that is gone by now is dropped, never lit at [0, 0]).
 KJ_beam_fnDue = {
     private ["_keep", "_o", "_p", "_big"];
     if ((count KJ_beamQueue) > 0) then {
@@ -280,11 +372,13 @@ KJ_beam_fnDue = {
         {
             if ((_x select 1) <= time) then {
                 _o = _x select 0;
-                if ((damage _o) < 1) then {
+                _p = [0, 0];
+                if ((count _x) > 2) then { _p = _x select 2 };
+                if (!(isNull _o)) then { if (((_p select 0) == 0) and ((_p select 1) == 0)) then { _p = getPos _o } };
+                if ((!(isNull _o)) and ((damage _o) < 1)) then {
                     [_o, KJ_beamOwner] call KJ_fnKill;
                     if ((damage _o) >= 1) then {
                         KJ_beamRazed = KJ_beamRazed + 1;
-                        _p = getPos _o;
                         _big = 0.6; if ((KJ_beamRazed mod 3) == 0) then { _big = 1 }; [[_p select 0, _p select 1], _big, "razed"] call KJ_beam_fnIgnite;
                         // [garagon, fix round 2] a building the breath brought down leans over as it goes
                         if (isNil "KJ_beamSpine") then { KJ_beamSpine = false };
@@ -548,7 +642,7 @@ KJ_beam_fnStreet = {
 // wrecked; a fire is left where it stood. KJ_beamStrikes counts them; KJ_beamStrikeLog has
 // [time, type, damage after].
 KJ_beam_fnStrike = {
-    private ["_p", "_o", "_g", "_i", "_v", "_a", "_s", "_big"];
+    private ["_p", "_o", "_g", "_i", "_v", "_a", "_s", "_big", "_hp", "_why"];
     _p = _this select 0;
     _o = _this select 1;
     _big = 1;
@@ -593,6 +687,16 @@ KJ_beam_fnStrike = {
     [_p, 1.3, 1.2, 0.5 * KJ_heightM, 6 * KJ_heightM, 0] call KJ_fnShake;
     // [fix round 2] the hit kicks back up the breath into him
     if ((!(isNil "KJ_beamT_recoil")) and KJ_beamAimNative) then { _g = KJ_beamT_recoil select 2; [_g select 0, _g select 1, _g select 2, _g select 3] call KJ_beam_fnKick };
+    // the place it hit: the object's own (kept before it goes), or the strike's
+    _hp = [_p select 0, _p select 1];
+    _why = "razed";
+    if (!(isNull _o)) then {
+        _hp = [(getPos _o) select 0, (getPos _o) select 1];
+        if ((("AllVehicles" countType [_o]) > 0) and (("Man" countType [_o]) == 0)) then { _why = "wreck" };
+        // with the native fire lane on, a building takes the breath's heat while it still stands (once: one
+        // the burn walk already touched has had it)
+        if (((getDammage _o) < 1) and (!(_o in KJ_beamBurnt)) and (call KJ_beam_fnFireLane)) then { if (_o call KJ_beam_fnTakesHeat) then { [_hp, 1, "heat"] call KJ_beam_fnIgnite } };
+    };
     if (!(isNull _o)) then {
         if ((getDammage _o) < 1) then {
             [_o, KJ_beamOwner] call KJ_fnKill;
@@ -608,7 +712,7 @@ KJ_beam_fnStrike = {
         KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]]
     };
     KJ_beamStrikes = KJ_beamStrikes + 1;
-    [[_p select 0, _p select 1], 1, "razed"] call KJ_beam_fnIgnite;
+    [_hp, 1, _why] call KJ_beam_fnIgnite;
 };
 
 // [a, b] call KJ_beam_fnDist3 : metres between two [x, y, z] points.
@@ -687,7 +791,7 @@ KJ_beam_fnSpineFx = {
         // share of the way along the breath (the ground under it and his body)
         if (KJ_native and (!(isNil "KJ_beamT_lights"))) then { [_k, _c, _d, _a] call KJ_beam_fnLights };
         if (!(isNil "KJ_beamT_groundGlow")) then { [_k, _c, _a] call KJ_beam_fnGroundGlow };
-        [[_a select 0, _a select 1], 0.4, "trail"] call KJ_beam_fnIgnite
+        [_a, 0.4, "trail", _c] call KJ_beam_fnIgnite
     };
 };
 

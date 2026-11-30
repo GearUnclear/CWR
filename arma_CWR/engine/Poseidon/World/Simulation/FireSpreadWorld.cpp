@@ -16942,6 +16942,15 @@ void NotifyBuildingHeat(Vector3Par pos, float radiusM)
     FireWorld::Get().BuildingHeat(pos.X(), pos.Z(), radiusM);
 }
 
+int NotifyIgniteArea(Vector3Par pos, float radiusM)
+{
+    if (!Enabled() || !GLandscape || !(radiusM > 0.0f))
+        return 0;
+    const int n = FireWorld::Get().Ensure().IgniteArea(pos.X(), pos.Z(), radiusM);
+    LOG_INFO(Script, "UDFIRE;event=ignite_ext;x={:.1f};z={:.1f};r={:.1f};cells={}", pos.X(), pos.Z(), radiusM, n);
+    return n;
+}
+
 void NotifyBurning(Vector3Par pos, float deltaT, float strength)
 {
     if (!Enabled() || !GLandscape || strength <= 0.05f)

@@ -43,7 +43,7 @@ triSimFrames 6
 triScreenshot "00_warmup_discard"
 
 // -- the API is there --------------------------------------------------------
-[(format ["%1", kjVersion]) == (format ["%1", 5]), format ["L43 kjVersion == 5 (got %1; 5 since Garagon's glow look 5 and rim light)", kjVersion]] call kjChk
+[(format ["%1", kjVersion]) == (format ["%1", 6]), format ["L43 kjVersion == 6 (got %1; 6 since the beam's fire through the native fire lane)", kjVersion]] call kjChk
 [(format ["%1", kjGet [ded, "farDraw"]]) == (format ["%1", 0]), format ["L44 kjGet [ded, 'farDraw'] == 0 (got %1)", kjGet [ded, "farDraw"]]] call kjChk
 [(format ["%1", kjShakeGain]) == (format ["%1", 0]), format ["L45 kjShakeGain == 0 (got %1)", kjShakeGain]] call kjChk
 [!(kjSet [ded, "noSuchTrait", 1]), "L46 !(kjSet [ded, 'noSuchTrait', 1])"] call kjChk

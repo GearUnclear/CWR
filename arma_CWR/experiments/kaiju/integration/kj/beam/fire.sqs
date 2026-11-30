@@ -13,6 +13,7 @@
 ;   KJ_beamSpentUntil  mission time until which he is spent (a call before then is refused)
 ;   KJ_beamAbort       set it true to cut the sequence short
 ;   KJ_beamKills, KJ_beamWrecks, KJ_beamAirKills, KJ_beamRazed, KJ_beamFires   running counts
+;   KJ_beamLaneCells   fuel cells the native fire lane lit for the beam (while the lane is on)
 ;   KJ_beamIgnitions   the line of fire the last beam left: [x, y, strength, time] per point
 ; Needs the kjbeam addon (in tmp\@kj_dedushka) named in the mission's addOns[].
 ; Nothing here fires a weapon: every death is scripted damage.
@@ -289,8 +290,10 @@ KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJ
 ? isNil "KJ_beamFires" : KJ_beamFires = 0
 ? isNil "KJ_beamShots" : KJ_beamShots = 0
 ? isNil "KJ_beamAfterRunning" : KJ_beamAfterRunning = false
-; True only in a mission whose engine has the native fire-spread commands (see fns.sqf, KJ_beam_fnIgnite).
-? isNil "KJ_fireSpreadNative" : KJ_fireSpreadNative = false
+; The engine's native fire lane (POSEIDON_XP_FIRESPREAD, kjFireLane, kjVersion 6): asked once (fns.sqf
+; KJ_beam_fnFireLane); while it is on every fire of the beam is the lane's (fns.sqf KJ_beam_fnIgnite).
+; KJ_beamLaneCells counts the fuel cells it lit for the beam.
+? isNil "KJ_beamLaneCells" : KJ_beamLaneCells = 0
 ; Every ignition point of this beam: [x, y, strength, time].
 KJ_beamIgnitions = []
 KJ_beamLastIgn = [-100000, -100000]
@@ -636,7 +639,7 @@ _ip = [_ax, _ay, (_a select 2) + 1.5]
 [_ip, 5, 1.5, 9, 7] call KJ_beam_fnSparks
 [_ip, 3, 12, 4, 0.15, 0.5, 5] call KJ_beam_fnPuff
 _hit setPosASL [_ax, _ay, (_a select 2) + 4]
-[[_ax, _ay], 0.4, "trail"] call KJ_beam_fnIgnite
+[_a, 0.4, "trail", _c] call KJ_beam_fnIgnite
 [_c, 4] call KJ_beam_fnLight
 #fireNext
 ? _p < 1 : goto "fire"
@@ -702,7 +705,7 @@ _g = KJ_beamT_glowFire * (0.85 + random 0.3)
 #beamoff
 ; [garagon] the spine breath is cut and he roars first (below), then comes back here
 ? KJ_beamSpine and (KJ_beamCutAt < 0) : goto "spineCut"
-logInfo format ["KJBEAM out at %1: kills %2 wrecks %3 air %4 razed %5 queued %6 fires %7", time, KJ_beamKills, KJ_beamWrecks, KJ_beamAirKills, KJ_beamRazed, count KJ_beamQueue, KJ_beamFires]
+logInfo format ["KJBEAM out at %1: kills %2 wrecks %3 air %4 razed %5 queued %6 fires %7 lane cells %8", time, KJ_beamKills, KJ_beamWrecks, KJ_beamAirKills, KJ_beamRazed, count KJ_beamQueue, KJ_beamFires, KJ_beamLaneCells]
 { deleteVehicle _x } forEach _segs
 ? not (isNull _hit) : deleteVehicle _hit
 KJ_beamSegs = []

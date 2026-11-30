@@ -510,6 +510,27 @@ Use from a script, inside a block the stock binary never parses:
 if (kjVersion >= 5) then { kjSet [_g, "glowLook", 2]; kjSet [_g, "rimLight", 1] } else { if (kjVersion >= 4) then { kjSet [_g, "glowLook", 1] } }
 ```
 
+## Version 6 (2026-11-30): the beam's fire through the native fire lane
+
+`kjVersion` is 6 on occupier-graphics since the fire-spread merge. Two commands let the beam hand its
+fires to the engine's native fire lane (`World/Simulation/FireSpreadWorld.hpp`, on only with the
+environment variable `POSEIDON_XP_FIRESPREAD` set):
+
+- `kjFireLane` (nular) is true while the fire lane is on.
+- `kjBeamFire [x, y, why, strength, burnRadius]` hands one ignition point to the lane and returns the
+  number of fuel cells it lit (0 or more), or -1 while the lane is off or on a malformed argument (the
+  caller then lights its own fire). `why` is `"trail"` (the line burnt into the ground: its cells within
+  2 m plus 6 m at full strength), `"razed"` (the ground under a building or tree that fell: the same
+  cells), `"heat"` (the beam's heat on a building about to fall: a fireball's pass over the buildings
+  within `burnRadius`, before the fall, since the lane never lights a destroyed building) or `"wreck"`
+  (nothing: the lane lights a wreck from its own fuel). The plan is `Game/Kaiju/KaijuMath.hpp`
+  `PlanBeamFire`; the lane's entry points are `firespread::NotifyIgniteArea` (added for this) and
+  `firespread::NotifyBuildingHeat`. Whether anything catches, spreads and burns out is the lane's.
+
+The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while `kjFireLane` is true
+(asked once, `KJ_beam_fnFireLane`), and then spawns none of its own fire objects (`KJBeamFlame`,
+`KJBeamFlameBig`, `KJBeamSmoke`). `KJ_beamLaneCells` counts the cells the lane lit.
+
 ## Not built
 
 - A beam primitive, a line damage query, burning objects, heat haze, looping sounds, object scale.

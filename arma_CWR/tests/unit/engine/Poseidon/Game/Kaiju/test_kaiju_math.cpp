@@ -3,6 +3,7 @@
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/Game/Kaiju/KaijuAim.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <cmath>
 
 using namespace Poseidon::Kaiju;
@@ -754,4 +755,60 @@ TEST_CASE("Kaiju rim light: only with the sun behind, on the edges, toward the s
     REQUIRE(RimTerm(1.0f, 1.0f, 0.1f, 0.5f, 0.9f) > RimTerm(1.0f, 0.0f, 0.1f, 0.5f, 0.9f));
     // scales with the strength
     REQUIRE(RimTerm(2.0f, 0.5f, 0.1f, 0.0f, 0.9f) == Catch::Approx(2.0f * edge));
+}
+// ---- The beam's fire through the native fire lane (kjBeamFire, kjVersion 6) ----
+
+TEST_CASE("Kaiju beam fire plan asks the fire lane for cells, a building pass or nothing", "[kaiju][beamfire]")
+{
+    // the trail and a razed spot light the ground round the point, by strength,
+    // with the footprint the scripted after-fire used (2 m plus 6 m at full)
+    BeamFirePlan p = PlanBeamFire(BeamFireWhy::Trail, 0.4f, 10.0f);
+    REQUIRE(p.cellRadiusM == Catch::Approx(2.0f + 6.0f * 0.4f));
+    REQUIRE(p.buildingRadiusM == 0.0f);
+    p = PlanBeamFire(BeamFireWhy::Razed, 1.0f, 17.0f);
+    REQUIRE(p.cellRadiusM == Catch::Approx(8.0f));
+    REQUIRE(p.buildingRadiusM == 0.0f);
+    // strength is clamped, so a bad value never asks for a huge area
+    REQUIRE(PlanBeamFire(BeamFireWhy::Trail, 7.0f, 10.0f).cellRadiusM == Catch::Approx(8.0f));
+    REQUIRE(PlanBeamFire(BeamFireWhy::Trail, -3.0f, 10.0f).cellRadiusM == Catch::Approx(2.0f));
+    // the heat on a building before it falls: a fireball's pass over the beam's
+    // own burn radius, no ground cells (the lane never lights a destroyed one)
+    p = PlanBeamFire(BeamFireWhy::Heat, 0.6f, 17.0f);
+    REQUIRE(p.cellRadiusM == 0.0f);
+    REQUIRE(p.buildingRadiusM == Catch::Approx(17.0f));
+    REQUIRE(PlanBeamFire(BeamFireWhy::Heat, 1.0f, -5.0f).buildingRadiusM == 0.0f);
+    // a wreck asks nothing: the lane lights it from its own fuel (NotifyWreck)
+    p = PlanBeamFire(BeamFireWhy::Wreck, 0.7f, 10.0f);
+    REQUIRE(p.cellRadiusM == 0.0f);
+    REQUIRE(p.buildingRadiusM == 0.0f);
+}
+
+TEST_CASE("Kaiju beam fire words are the script's, and nothing else parses", "[kaiju][beamfire]")
+{
+    BeamFireWhy w = BeamFireWhy::Wreck;
+    REQUIRE(ParseBeamFireWhy("trail", w));
+    REQUIRE(w == BeamFireWhy::Trail);
+    REQUIRE(ParseBeamFireWhy("razed", w));
+    REQUIRE(w == BeamFireWhy::Razed);
+    REQUIRE(ParseBeamFireWhy("heat", w));
+    REQUIRE(w == BeamFireWhy::Heat);
+    REQUIRE(ParseBeamFireWhy("wreck", w));
+    REQUIRE(w == BeamFireWhy::Wreck);
+    REQUIRE_FALSE(ParseBeamFireWhy("Trail", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("trai", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("trails", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("", w));
+    REQUIRE_FALSE(ParseBeamFireWhy(nullptr, w));
+}
+
+TEST_CASE("The fire lane's outside ignition does nothing while the lane is off", "[kaiju][beamfire][firespread]")
+{
+    // The unit suites run without POSEIDON_XP_FIRESPREAD: the lane is off, so
+    // the beam's call lights nothing and the script keeps its own fire.
+    if (Poseidon::firespread::Enabled())
+    {
+        SKIP("POSEIDON_XP_FIRESPREAD is set for this run");
+    }
+    REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 8.0f) == 0);
+    REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 0.0f) == 0);
 }
