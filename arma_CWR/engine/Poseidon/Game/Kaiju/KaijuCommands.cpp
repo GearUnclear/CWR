@@ -7,6 +7,7 @@
 
 #include <Poseidon/Game/Kaiju/KaijuService.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
+#include <Poseidon/Game/Kaiju/KaijuBeam.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
@@ -37,6 +38,8 @@ namespace
 // kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
 // glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay;
 // 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire).
+// (kjBeamTouch, what the drawn beam touches, is asked for by its own nular
+// kjBeamTouchVersion, not by this number: it lands on more than one branch.)
 constexpr float kApiVersion = 6.0f;
 
 bool IsNum(GameValuePar v)
@@ -834,4 +837,6 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameArray, "kjAimGet", AimGet, GameObject));
     GGameState.NewNularOp(GameNular(GameBool, "kjFireLane", FireLane));
     GGameState.NewFunction(GameFunction(GameScalar, "kjBeamFire", BeamFire, GameArray));
+    GGameState.NewNularOp(GameNular(GameScalar, "kjBeamTouchVersion", Poseidon::Kaiju::BeamTouchVersion));
+    GGameState.NewFunction(GameFunction(GameArray, "kjBeamTouch", Poseidon::Kaiju::BeamTouch, GameArray));
 }
