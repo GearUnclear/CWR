@@ -19,6 +19,19 @@ A creature is a DATA ENTRY. For each one the config gets:
     `class Kaiju` trait block (features\engine\API.md).
 Everything that depends on a model (height, reach, wading depth, furnace, footfall phases) is
 read from that model's own build, so a new or changed model is one build command.
+
+[garagon] Optional per-creature fields of plan.json (creatures.json), all absent for a, d and proxy,
+whose config is written exactly as before:
+  addon        the addon (CfgPatches class, pbo name, path prefix) the creature lives in; default
+               "uddedushka". --addon writes the config of one addon only (default: uddedushka).
+  cfg          {entry: value} extra entries of its CfgVehicles class (a string value is quoted).
+               With kjWeakPoint in it, the weak spot's rest-pose metres (kjWeakRight, kjWeakFwd,
+               kjWeakUp) are worked out from the joint file's "throat" point, and kjBreathFwd /
+               kjBreathUp from its "breath" point, when the joint file has them.
+  kaiju        {trait: value or null} changes to its `class Kaiju` block (null leaves a trait out:
+               Garagon has no "glow" there, his fins are stone until the script lights them).
+  movesExtra   an hpp fragment of extra states (GarTailSweep) put into its moves class before the
+               beam states; its clip paths are written \uddedushka\anim\<file>.rtm like the shared ones.
 """
 import argparse
 import json
@@ -177,12 +190,79 @@ def expand(text, defs):
     return body
 
 
+def cfg_value(v):
+    if isinstance(v, str):
+        return '"%s"' % v.replace('"', '""')
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    return fmt(float(v))
+
+
+def garagon_entries(c, rest):
+    """[garagon] the extra CfgVehicles entries of a creature (its cfg), as text; "" for a, d, proxy."""
+    cfg = c.get("cfg") or {}
+    if not cfg:
+        return ""
+    lines = ["// ---- [garagon] this creature's own data (creatures.json \"cfg\"; kj\\init.sqf KJ_fnSetup reads it)"]
+    for k, v in cfg.items():
+        lines.append("%s = %s;" % (k, cfg_value(v)))
+    pts = rest.get("points") or {}
+    # joint-file space: X left, Y up, Z back -> [right, forward, up]
+    cb = (json.load(open(c["export"], encoding="utf-8")).get("combat") or {}) if c.get("export") else {}
+    if "kjWeakPoint" in cfg and "kjWeakR" not in cfg:
+        # the model's own throat region (the finished model's export summary), never under 3.5 m; else a tenth of its height
+        r = float(cb["throat_r_m"]) if "throat_r_m" in cb else 0.1 * float(json.load(open(c["export"], encoding="utf-8"))["bounds"]["max"][2])
+        lines.append("kjWeakR = %s;                // metres round the weak spot's point that count as the weak spot" % fmt(max(3.5, r)))
+    if "kjWeakPoint" in cfg and "throat" in pts:
+        x, y, z = (float(t) for t in pts["throat"])
+        lines.append("kjWeakRight = %s;              // the weak spot's point in the rest pose, metres (joint file \"throat\")" % fmt(0.0 - x + 0.0))
+        lines.append("kjWeakFwd = %s;" % fmt(-z))
+        lines.append("kjWeakUp = %s;" % fmt(y))
+    if "breath" in pts:
+        x, y, z = (float(t) for t in pts["breath"])
+        lines.append("kjBreathFwd = %s;               // where the breath leaves, rest pose (joint file \"breath\")" % fmt(-z))
+        lines.append("kjBreathUp = %s;" % fmt(y))
+    return "".join("        " + ln + chr(10) for ln in lines)
+
+
+def kaiju_block(text, changes):
+    """[garagon] applies {trait: value or None} to the `class Kaiju` block of one vehicle's text."""
+    for name, val in (changes or {}).items():
+        pat = re.compile(r"^(\s*)%s = [^;]*;([^\n]*)\n" % re.escape(name), re.M)
+        if val is None:
+            text = pat.sub("", text, count=1)
+        elif pat.search(text):
+            text = pat.sub(lambda m: "%s%s = %s;%s\n" % (m.group(1), name, cfg_value(val), m.group(2)), text, count=1)
+        else:
+            text = text.replace("            plantBlend = 1;", "            plantBlend = 1;\n            %s = %s;" % (name, cfg_value(val)), 1)
+    return text
+
+
+def extra_states(body, frag_body):
+    """[garagon] puts the extra states of a fragment into a moves class body: before the beam states,
+    and each one into DedDying's interpolateFrom so he can die out of it."""
+    names = re.findall(r"^\s*class (\w+)\s*:", frag_body, re.M)
+    marker = "        // ---- the beam: rise, hold until played out, lower"
+    if marker not in body:
+        raise SystemExit("moves_dedushka.hpp: no beam states marker to put the extra states before")
+    body = body.replace(marker, frag_body.rstrip() + "\n\n" + marker, 1)
+    dying = re.search(r"(class DedDying : DedBase\s*\{.*?interpolateFrom\[\] = \{)(.*?)(\};)", body, re.S)
+    if dying and names:
+        add = "".join(', "%s", 0.1' % n for n in names)
+        body = body[:dying.start(2)] + dying.group(2) + add + body[dying.end(2):]
+    return body, names
+
+
 def creature_numbers(c):
     timing = json.load(open(os.path.join(c["anim"], "ded_anim_timing.json"), encoding="utf-8"))
     export = json.load(open(c["export"], encoding="utf-8"))
     rest = json.load(open(c["rest"], encoding="utf-8"))
     bmin, bmax = export["bounds"]["min"], export["bounds"]["max"]
     height = float(bmax[2])
+    # [garagon] the height from a joint-file point (Garagon: the crown, head_top; his fins stand 5 m above it)
+    hp = c.get("heightPoint")
+    if hp and hp in (rest.get("points") or {}):
+        height = float(rest["points"][hp][1])
     reach = max(math.hypot(x, y) for x in (bmin[0], bmax[0]) for y in (bmin[1], bmax[1]))
     grid = 0 if reach <= 24 else math.ceil(reach + 2)
     pts = rest.get("points") or {}
@@ -232,6 +312,7 @@ def creature_numbers(c):
         if "furnace_r_m" in cb:
             lines.append("kjFurnaceR = %s;               // metres round the furnace point that is furnace" % fmt(cb["furnace_r_m"]))
         regions = "".join("        " + ln + chr(10) for ln in lines)
+    regions += garagon_entries(c, rest)
     return dict(height=height, reach=reach, grid=grid, fpt=fpt, f_fwd=f_fwd, f_up=f_up, mouth_up=mouth_up, edges=edges,
                 regions=regions, source=str(export.get("blend") or export.get("obj") or c["export"]))
 
@@ -241,9 +322,14 @@ def main():
     ap.add_argument("--plan", required=True)
     ap.add_argument("--moves", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--addon", default="uddedushka")
     a = ap.parse_args()
     plan = json.load(open(a.plan, encoding="utf-8-sig"))
-    creatures = plan["creatures"]
+    # [garagon] one addon's creatures (an entry without "addon" is in uddedushka, as before)
+    creatures = [c for c in plan["creatures"] if (c.get("addon") or "uddedushka") == a.addon]
+    if not creatures:
+        raise SystemExit("no creature of the plan is in the addon %s" % a.addon)
+    addon = a.addon
     moves_src = open(a.moves, encoding="utf-8").read()
     marker = "class CfgMovesDedushka : CfgMovesMC"
     cut = moves_src.index(marker)
@@ -255,19 +341,30 @@ def main():
         n = creature_numbers(c)
         gen = open(os.path.join(c["anim"], "ded_anim_gen.hpp"), encoding="utf-8").read()
         defs = dict(shared_defs)
+        # [garagon] the extra states' own defaults, then the clip generator's numbers over them
+        frag = ""
+        if c.get("movesExtra"):
+            frag = open(c["movesExtra"], encoding="utf-8").read()
+            defs.update(parse_defines(frag))
         defs.update(parse_defines(gen))
         defs.update(n["edges"])
-        body = expand(moves_body, defs)
+        body = moves_body
+        extra = []
+        if frag:
+            body, extra = extra_states(body, "\n".join(l for l in frag.split("\n") if not re.match(r"\s*#define\b", l)))
+        body = expand(body, defs)
         body = body.replace(marker, "class %s : CfgMovesMC" % c["moves"])
-        body = body.replace("\\uddedushka\\anim\\", "\\uddedushka\\anim_%s\\" % c["key"])
-        moves_out.append("// ==== %s: the moves class of %s (%s). Clips: \\uddedushka\\anim_%s\\ ====\n%s"
-                         % (c["moves"], c["class"], c["displayName"], c["key"], body.rstrip()))
+        body = body.replace("\\uddedushka\\anim\\", "\\%s\\anim_%s\\" % (addon, c["key"]))
+        moves_out.append("// ==== %s: the moves class of %s (%s). Clips: \\%s\\anim_%s\\ ====\n%s"
+                         % (c["moves"], c["class"], c["displayName"], addon, c["key"], body.rstrip()))
         # its own voice: kjSnd_<shared class without KJ_> = "<its class>"
         sounds = "".join('        kjSnd_%s = "%s";%s// its own take of %s\n' % (k[3:], v, " " * max(1, 22 - len(k) - len(v)), k)
                          for k, v in sorted((c.get("sounds") or {}).items()))
         units.append('"%s"' % c["class"])
         models.append("    class %s : Man {};\n" % c["model"])
-        vehicles.append(VEHICLE.replace("@CLASS@", c["class"]).replace("@DISPLAY@", c["displayName"])
+        veh = VEHICLE.replace('model = "\\uddedushka\\@MODEL@";', 'model = "\\%s\\@MODEL@";' % addon)
+        veh = kaiju_block(veh, c.get("kaiju"))
+        vehicles.append(veh.replace("@CLASS@", c["class"]).replace("@DISPLAY@", c["displayName"])
                         .replace("@KEY@", c["key"]).replace("@SOURCE@", n["source"].replace("\\", "/"))
                         .replace("@MODEL@", c["model"]).replace("@MOVES@", c["moves"])
                         .replace("@HEIGHT@", fmt(n["height"])).replace("@REACH@", fmt(n["reach"]))
@@ -280,8 +377,15 @@ def main():
         print("%-6s %-18s height %s m, reach %s m, gridRadius %s, furnace %s fwd %s up %s, mouth up %s, sounds %s"
               % (c["key"], c["class"], fmt(n["height"]), fmt(n["reach"]), fmt(n["grid"]), n["fpt"], fmt(n["f_fwd"]),
                  fmt(n["f_up"]), fmt(n["mouth_up"]), c.get("sounds") or {}))
+        if extra or c.get("cfg") or c.get("kaiju"):
+            print("%-6s %-18s addon %s, extra states %s, cfg %s, kaiju changes %s"
+                  % (c["key"], c["class"], addon, extra, sorted((c.get("cfg") or {}).keys()), c.get("kaiju") or {}))
 
-    text = (HEAD.replace("@UNITS@", ", ".join(units)).replace("@MODELS@", "".join(models))
+    head = HEAD
+    if addon != "uddedushka":
+        head = head.replace("// uddedushka: the giant creatures", "// %s: the giant creatures" % addon, 1)
+        head = head.replace("    class uddedushka\n", "    class %s\n" % addon, 1)
+    text = (head.replace("@UNITS@", ", ".join(units)).replace("@MODELS@", "".join(models))
             + "\n" + "\n\n".join(moves_out) + "\n\n"
             + "class CfgVehicles\n{\n    class All {};\n    class AllVehicles : All {};\n    class Land : AllVehicles {};\n"
             + "    class Man : Land {};\n    class Civilian : Man {};\n" + "".join(vehicles) + "};\n")

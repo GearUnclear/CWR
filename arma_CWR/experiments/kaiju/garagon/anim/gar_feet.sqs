@@ -1,0 +1,12 @@
+; garagon\anim\gar_feet.sqs: logs where his feet are, from the engine's own pose, for walk_feet.py.
+;   [unit] exec "gar_feet.sqs"     (the walk test starts it beside ded_watch.sqs; it stops on DEDW_QUIT)
+; kjPoint (kaiju binary) gives the world position of a memory point in the pose on screen, so a planted
+; foot's slide is read without the camera: stopaL / stopaP (the fore feet) and ded_heel_l / ded_heel_r.
+; One GARP line every 0.05 s: time, move, heading, then the four points as [east, north, height ASL].
+_k = _this select 0
+#loop
+~0.05
+? isNull _k : exit
+? DEDW_QUIT : exit
+logInfo format ["GARP %1 %2 %3 %4 %5 %6 %7 %8", time, getMove _k, getDir _k, kjPoint [_k, "stopaL"], kjPoint [_k, "stopaP"], kjPoint [_k, "ded_heel_l"], kjPoint [_k, "ded_heel_r"], getPosASL _k]
+goto "loop"

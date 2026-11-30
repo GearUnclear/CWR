@@ -1,0 +1,12 @@
+# Garagon engine lane, kjVersion 5: glow look 5 and the rim light on Garagon's real model UDGaragon
+# (mount @udgaragon, read only), in the review clip's light. Written by gen_look5_tests.py.
+# Needs a kjVersion 5 binary (dist\gar-rwdi5). Run:
+#   run-tri.ps1 -Test experiments/kaiju/garagon/engine/tests/gar_look5_real.test.sqf -Tag garlook5real
+#       -GameDir <dist dir> -OutDir <notes>\runs\...
+# Quiet: nobody is armed, nobody fires, --nosound.
+tags = ["kaiju", "experiment", "garagon", "engine"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
+timeout = 1500
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

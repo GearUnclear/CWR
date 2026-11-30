@@ -1,3 +1,4 @@
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOldCommon.hpp>
 #include <Poseidon/Core/Application.hpp>
 #include <Poseidon/Input/InputSubsystem.hpp>
@@ -991,6 +992,26 @@ void Man::Animate(int level)
                     if (index >= 0 && index < matrix.Size() && (*set)[bi].factor > 0)
                     {
                         matrix[index] = LeanBoneMatrix(index, aimingSel, legsSel) * matrix[index];
+                    }
+                }
+            }
+        }
+        // aim layer (Game/Kaiju, kjAim): head, neck and upper body turned on
+        // top of the clip, every LOD alike (skin, geometry, memory)
+        if (Kaiju::GAimCount && matrix.Size() <= Kaiju::kAimMaxBones && Kaiju::AimMayMove(this))
+        {
+            Matrix4 moves[Kaiju::kAimMaxBones];
+            bool moved[Kaiju::kAimMaxBones];
+            auto posed = [](const void* ctx, int bone) -> Matrix4 { return static_cast<const Matrix4*>(ctx)[bone]; };
+            const int nBones = matrix.Size();
+            if (Kaiju::AimMoves(this, type->GetSkeleton(), type->GetWeights(), _shape, posed, matrix.Data(), moves,
+                                moved, nBones))
+            {
+                for (int k = 0; k < nBones; k++)
+                {
+                    if (moved[k])
+                    {
+                        matrix[k] = moves[k] * matrix[k];
                     }
                 }
             }

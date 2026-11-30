@@ -10,7 +10,23 @@
     "               dedushka_export.json and stage/uddedushka/*.paa",
     "  sounds       its own voice: shared sound class -> the class this creature uses instead. A class the mounted",
     "               sound set does not have falls back to the shared one (KJ_Hurt, the cry at a hard hit, to silence)",
-    "  voicePbo     optional: a pbo with more sound classes for it, copied into the mount when the file exists"
+    "  voicePbo     optional: a pbo with more sound classes for it, copied into the mount when the file exists",
+    "[garagon] optional fields; an entry without them builds exactly as before:",
+    "  addon        its addon (CfgPatches class, pbo name, texture and clip prefix), default uddedushka",
+    "  mount        the mod folder under <git root>\\tmp it is installed into, default @kj_dedushka. A build with",
+    "               no -Creatures builds only the entries of @kj_dedushka; -Creatures g builds g into its own mount",
+    "  outDir       where its build output goes (default kaiju-notes\\integration\\build)",
+    "  animGen      its clip generator (same CLI as gen_ded_anim.py: --rest <joint file> --out <dir>), a path",
+    "               relative to experiments\\kaiju; default integration\\addon\\gen_ded_anim.py",
+    "  animFrom     a finished clip folder to use instead of running a generator",
+    "  standinClips {clip: clip} a clip the generator did not make is copied from another (stand-in only)",
+    "  tailStandin  true: a stand-in tail path is added to its timing table when the clips have none",
+    "  movesExtra   extra states for its moves class (relative to experiments\\kaiju); a clip folder with",
+    "               its own gar_moves_extra.hpp replaces it",
+    "  cfg          extra entries of its CfgVehicles class, read by the kj script set (kj\\init.sqf)",
+    "  kaiju        changes to its `class Kaiju` trait block (null leaves a trait out)",
+    "  heightPoint  a joint-file point whose height is its kjHeight (default: the top of its bounds)",
+    "  (Garagon stand-in, before the model existed: build = kaiju-notes/garagon/integration/standin/g, animGen = \"\")"
   ],
   "creatures": [
     {
@@ -55,6 +71,39 @@
         "KJ_HurtFar": "KJ_RoarBear3Far"
       },
       "voicePbo": ""
+    },
+    {
+      "key": "g",
+      "class": "UDGaragon",
+      "displayName": "Garagon",
+      "model": "garagon",
+      "moves": "CfgMovesGaragon",
+      "heightPoint": "head_top",
+      "addon": "udgaragon",
+      "mount": "@udgaragon",
+      "outDir": "D:/Arma_CWA_worktrees/kaiju-notes/garagon/integration/build",
+      "build": "D:/Arma_CWA_worktrees/kaiju-notes/garagon/model/build/g",
+      "animGen": "garagon/anim/gen_gar_anim.py",
+      "standinClips": { "gar_tailsweep.rtm": "ded_stomp.rtm" },
+      "tailStandin": true,
+      "movesExtra": "garagon/addon/moves_garagon_extra.hpp",
+      "sounds": {
+        "KJ_Hurt": "KJ_RoarBear3",
+        "KJ_HurtFar": "KJ_RoarBear3Far"
+      },
+      "voicePbo": "",
+      "cfg": {
+        "kjBreath": "spine",
+        "kjFx": "kj\\fx\\fins.sqs",
+        "kjBreathPoint": "gar_breath",
+        "kjWeakPoint": "gar_throat",
+        "kjGlowBands": 7,
+        "kjGlowR": 0.7,
+        "kjGlowG": 0.85,
+        "kjGlowB": 1.0,
+        "kjTail": 1
+      },
+      "kaiju": { "glow": null }
     }
   ]
 }

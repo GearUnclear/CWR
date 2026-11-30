@@ -43,13 +43,98 @@ triSimFrames 6
 triScreenshot "00_warmup_discard"
 
 // -- the API is there --------------------------------------------------------
-[(format ["%1", kjVersion]) == (format ["%1", 2]), format ["L43 kjVersion == 2 (got %1; 2 since the finishing round)", kjVersion]] call kjChk
+[(format ["%1", kjVersion]) == (format ["%1", 5]), format ["L43 kjVersion == 5 (got %1; 5 since Garagon's glow look 5 and rim light)", kjVersion]] call kjChk
 [(format ["%1", kjGet [ded, "farDraw"]]) == (format ["%1", 0]), format ["L44 kjGet [ded, 'farDraw'] == 0 (got %1)", kjGet [ded, "farDraw"]]] call kjChk
 [(format ["%1", kjShakeGain]) == (format ["%1", 0]), format ["L45 kjShakeGain == 0 (got %1)", kjShakeGain]] call kjChk
 [!(kjSet [ded, "noSuchTrait", 1]), "L46 !(kjSet [ded, 'noSuchTrait', 1])"] call kjChk
 
 // the detection idiom of API.md (on the stock binary both sides print the same)
 [(format ["%1", kjVersion]) != (format ["%1", KJ_noSuchVariable_]), "detection idiom says native"] call kjChk
+
+// -- glow bands (version 3): the command forms, on a model with no band ------
+// What a band looks like is proven on a banded model (garagon\engine\tests\gar_glow).
+[!(kjGlowSel [ded]), "kjGlowSel with a short argument answers false"] call kjChk
+[!(kjGlowSel [ded, "kj_test", "x"]), "kjGlowSel with a bad strength answers false"] call kjChk
+[kjGlowSel [ded, "kj_test", 1, 2], "kjGlowSel names a band the model lacks"] call kjChk
+triSimFrames 3
+kjGb = kjGlowSelGet [ded, "kj_test"]
+logInfo format ["KJENGINE glow band on a model without it: %1", kjGb]
+[(count kjGb) == 5, "kjGlowSelGet reads the band back"] call kjChk
+[((kjGb select 1) == 1) && ((kjGb select 0) < 1), "the band ramps toward 1"] call kjChk
+[(kjGb select 4) == 0, "the band has no vertex on this model"] call kjChk
+[(count (kjGlowSelGet [ded, "kj_glow1"])) == 0, "no band is made for a model without kj_glow selections"] call kjChk
+[(kjGlowWave [ded, ["kj_w1", "kj_w2"], 1.5, 0.3, 0.4, 0.2, 0.6]) == 2, "kjGlowWave queues two bands"] call kjChk
+[((kjGlowSelGet [ded, "kj_w2"]) select 3) == 2, "each wave band holds its two ramps"] call kjChk
+
+// -- version 4: glow look 3 traits and the aim layer ---------------------------
+[(kjGet [ded, "glowLook"]) == 0, format ["glowLook is 0 (look 2) by default (got %1)", kjGet [ded, "glowLook"]]] call kjChk
+[kjSet [ded, "glowLook", 1], "kjSet glowLook 1"] call kjChk
+[(kjGet [ded, "glowLook"]) == 1, "glowLook reads back 1"] call kjChk
+[kjSet [ded, "glowShade", 0.7], "kjSet glowShade 0.7"] call kjChk
+[abs ((kjGet [ded, "glowShade"]) - 0.7) < 0.001, "glowShade reads back 0.7"] call kjChk
+kjSet [ded, "glowLook", 0]
+kjSet [ded, "glowShade", 0.55]
+// -- version 5: glow look 5 and the rim light (traits only; the look is proven on Garagon, gar_look5_real) --
+[(kjGet [ded, "rimLight"]) == 0, format ["rimLight is 0 (off) by default (got %1)", kjGet [ded, "rimLight"]]] call kjChk
+[abs ((kjGet [ded, "glowColB"]) - 1) < 0.001 && abs ((kjGet [ded, "glowColR"]) - 0.2) < 0.001, format ["glowCol defaults to 0.2 0.5 1 (got %1 %2 %3)", kjGet [ded, "glowColR"], kjGet [ded, "glowColG"], kjGet [ded, "glowColB"]]] call kjChk
+[kjSet [ded, "glowLook", 2], "kjSet glowLook 2 (look 5)"] call kjChk
+[(kjGet [ded, "glowLook"]) == 2, "glowLook reads back 2"] call kjChk
+[kjSet [ded, "glowHotG", 0.8], "kjSet glowHotG 0.8"] call kjChk
+[abs ((kjGet [ded, "glowHotG"]) - 0.8) < 0.001, "glowHotG reads back 0.8"] call kjChk
+kjSet [ded, "glowGain", 5]
+[abs ((kjGet [ded, "glowGain"]) - 2) < 0.001, format ["glowGain is held to 2 (got %1)", kjGet [ded, "glowGain"]]] call kjChk
+kjSet [ded, "glowTex", -1]
+[(kjGet [ded, "glowTex"]) == 0, "glowTex is held to 0"] call kjChk
+[kjSet [ded, "rimLight", 1.2], "kjSet rimLight 1.2"] call kjChk
+[abs ((kjGet [ded, "rimLight"]) - 1.2) < 0.001, "rimLight reads back 1.2"] call kjChk
+[kjSet [ded, "rimWidth", 0.3], "kjSet rimWidth 0.3"] call kjChk
+triSimFrames 4
+triScreenshot "v5_rim_on"
+kjSet [ded, "rimLight", 0]
+triSimFrames 4
+triScreenshot "v5_rim_off"
+kjSet [ded, "glowLook", 0]
+kjSet [ded, "glowHotG", 0.92]
+kjSet [ded, "glowGain", 1]
+kjSet [ded, "glowTex", 0.45]
+kjSet [ded, "rimWidth", 0.5]
+[(count (kjAimGet ded)) == 0, "no aim layer before kjAim"] call kjChk
+[!(kjAim [ded]), "kjAim with a short argument answers false"] call kjChk
+[!(kjAim [ded, "x", 0, 1]), "kjAim with a bad yaw answers false"] call kjChk
+[(kjAimBones [ded, [["hlava"]]]) == 0, "kjAimBones with an entry missing its share answers 0"] call kjChk
+[(kjAimBones [ded, "hlava"]) == 0, "kjAimBones with no list answers 0"] call kjChk
+// a memory point in the head: ded_mouth on the final models, else the stock eye point pilot
+kjMp = "ded_mouth"
+if ((count (kjPoint [ded, kjMp])) != 3) then { kjMp = "pilot" }
+kjMouth0 = kjPoint [ded, kjMp]
+kjHead0 = kjPoint [ded, [0, 2, 30]]
+[kjAim [ded, 30, 0, 1], "kjAim [ded, 30, 0, 1] (default bones)"] call kjChk
+kjAg = kjAimGet ded
+logInfo format ["KJENGINE aim just set: %1", kjAg]
+[(count kjAg) == 6, "kjAimGet answers six elements"] call kjChk
+[((kjAg select 2) == 30) && ((kjAg select 3) == 0), "the target is yaw 30, pitch 0"] call kjChk
+[(count (kjAg select 5)) == 4, "four default aim bones"] call kjChk
+[({ ((_x select 2) >= 0) && ((_x select 4) > 0) } count (kjAg select 5)) == 4, format ["every default bone is in the skeleton and has a pivot (%1)", kjAg select 5]] call kjChk
+if (true) then { kjT0 = time }
+triSimUntil { time > kjT0 + 1.5 }
+kjAg = kjAimGet ded
+kjMouth1 = kjPoint [ded, kjMp]
+logInfo format ["KJENGINE aim after the ramp: %1; head point %4 %2 -> %3", kjAg, kjMouth0, kjMouth1, kjMp]
+[abs ((kjAg select 0) - 30) < 0.01, "after the ramp the yaw is 30"] call kjChk
+[(count kjMouth1) == 3, format ["%1 is a memory point of this model", kjMp]] call kjChk
+if ((count kjMouth0) == 3 && (count kjMouth1) == 3) then { kjMouthMove = sqrt (((kjMouth1 select 0) - (kjMouth0 select 0)) ^ 2 + ((kjMouth1 select 1) - (kjMouth0 select 1)) ^ 2) } else { kjMouthMove = 0 }
+[kjMouthMove > 0.3, format ["the head point turned with the head (%1 m; the eye point pilot sits near the turn axis)", kjMouthMove]] call kjChk
+[(kjAimBones [ded, [["hrudnik", 0.5], ["hlava", 0.5, [0, 0, 34], "hrudnik"]]]) == 2, "kjAimBones takes a share, a pivot and a parent"] call kjChk
+kjAg = kjAimGet ded
+logInfo format ["KJENGINE aim with two bones: %1", kjAg]
+[((((kjAg select 5) select 1) select 4) == 1), "the given pivot is used"] call kjChk
+[kjAim [ded, 0, 0, 0], "kjAim back to 0 at once"] call kjChk
+triSimFrames 3
+kjMouth2 = kjPoint [ded, kjMp]
+if ((count kjMouth0) == 3 && (count kjMouth2) == 3) then { kjMouthBack = sqrt (((kjMouth2 select 0) - (kjMouth0 select 0)) ^ 2 + ((kjMouth2 select 1) - (kjMouth0 select 1)) ^ 2) } else { kjMouthBack = 99 }
+[kjMouthBack < 0.5, format ["at 0 the head point is back where the clip has it (%1 m)", kjMouthBack]] call kjChk
+[(kjAimBones [ded, []]) == 0, "an empty list removes the aim layer"] call kjChk
+[(count ((kjAimGet ded) select 5)) == 0, "no aim bone left"] call kjChk
 
 // -- lamp commands on something that is not a lamp ---------------------------
 // Stock: lightIsOn of a soldier answered "OFF", switchLight wrote lamp state

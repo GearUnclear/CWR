@@ -1,0 +1,41 @@
+; garagon\anim\gar_turner.sqs (fix round 2): plays turn-on-the-spot cycles and turns the body by setDir
+; only in the clip's turn window, at its constant rate, as the brain is asked to (KJ_animGarTurn).
+;   [unit, "DedTurnL", "dedturnl", seconds, degrees (+ = left), window start s, window end s, cycles] exec "gar_turner.sqs"
+_k = _this select 0
+_mv = _this select 1
+_lc = _this select 2
+_secs = _this select 3
+_deg = _this select 4
+_w0 = _this select 5
+_w1 = _this select 6
+_n = _this select 7
+_i = 0
+#q
+_k playMove _mv
+_i = _i + 1
+? _i < _n : goto "q"
+_tw = time + 15
+@ ((getMove _k) == _lc) or (time > _tw)
+_t0 = time
+_d0 = getDir _k
+_prev = time
+logInfo format ["DEDA turn start %1 %2 dir %3", _t0, _mv, _d0]
+#loop
+~0.02
+; lead by one loop: the heading set now is drawn with the pose of the next frame (without it the planted
+; foot trails the body by one frame of the turn: 0.15 m at 21 deg/s, gait-1126-184157)
+_lead = time - _prev
+_prev = time
+_tt = time - _t0 + _lead
+_c = (_tt - (_tt mod _secs)) / _secs
+_ph = _tt mod _secs
+_f = (_ph - _w0) / (_w1 - _w0)
+? _f < 0 : _f = 0
+? _f > 1 : _f = 1
+? _c >= _n : goto "done"
+_k setDir (_d0 - _deg * (_c + _f))
+? _tt < (_n * _secs) : goto "loop"
+#done
+_k setDir (_d0 - _deg * _n)
+logInfo format ["DEDA turn end %1 %2 dir %3 move %4", time, _mv, getDir _k, getMove _k]
+exit

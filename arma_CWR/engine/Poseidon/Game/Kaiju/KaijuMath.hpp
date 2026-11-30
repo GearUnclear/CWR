@@ -145,6 +145,423 @@ inline void GlowSplit(float glow, float& scale, float& heat)
     heat = Clamp01(glow - 1.0f);
 }
 
+// ------------------------------------------------------------ glow bands
+
+// Default colour of a glow band: pale blue-white (Garagon's fins).
+constexpr float kGlowBandR = 0.70f, kGlowBandG = 0.85f, kGlowBandB = 1.0f;
+// Ramps a band keeps waiting at most.
+constexpr int kGlowRampQueue = 16;
+
+struct GlowKey
+{
+    float start = 0;  // game time the ramp starts
+    float dur = 0;    // seconds it takes
+    float target = 0; // strength it ends at (0..2)
+    float rgb[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+};
+
+// The strength and colour of one band over time: one running ramp, eased in
+// and out, plus ramps queued to start later. Each ramp starts from whatever
+// the band shows at its start time, so a queued wave never jumps.
+struct GlowRamp
+{
+    float from = 0, to = 0, t0 = 0, t1 = 0;
+    float cFrom[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    float cTo[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    GlowKey queue[kGlowRampQueue];
+    int nQueued = 0; // sorted by start, earliest first
+
+    float Phase(float t) const
+    {
+        if (t1 <= t0 || t >= t1)
+        {
+            return 1.0f;
+        }
+        return t <= t0 ? 0.0f : Smooth01((t - t0) / (t1 - t0));
+    }
+    // Strength of the running ramp at time t (call Advance first).
+    float ValueAt(float t) const { return from + (to - from) * Phase(t); }
+    void ColorAt(float t, float out[3]) const
+    {
+        const float p = Phase(t);
+        for (int i = 0; i < 3; i++)
+        {
+            out[i] = cFrom[i] + (cTo[i] - cFrom[i]) * p;
+        }
+    }
+    // Starts every queued ramp that is due by `now`, in order.
+    void Advance(float now)
+    {
+        while (nQueued > 0 && queue[0].start <= now)
+        {
+            const GlowKey k = queue[0];
+            for (int i = 1; i < nQueued; i++)
+            {
+                queue[i - 1] = queue[i];
+            }
+            nQueued--;
+            Begin(k);
+        }
+    }
+    // Drops the queue and ramps from the present value to `k` (k.start = now).
+    void SetNow(const GlowKey& k)
+    {
+        Advance(k.start);
+        nQueued = 0;
+        Begin(k);
+    }
+    // Queues a ramp; when the queue is full the earliest waiting one is dropped.
+    void Queue(const GlowKey& k)
+    {
+        if (nQueued >= kGlowRampQueue)
+        {
+            for (int i = 1; i < nQueued; i++)
+            {
+                queue[i - 1] = queue[i];
+            }
+            nQueued--;
+        }
+        int at = nQueued;
+        while (at > 0 && queue[at - 1].start > k.start)
+        {
+            queue[at] = queue[at - 1];
+            at--;
+        }
+        queue[at] = k;
+        nQueued++;
+    }
+    // True while the band can still change.
+    bool Busy(float now) const { return nQueued > 0 || now < t1; }
+
+  private:
+    void Begin(const GlowKey& k)
+    {
+        float c[3];
+        ColorAt(k.start, c);
+        from = ValueAt(k.start);
+        for (int i = 0; i < 3; i++)
+        {
+            cFrom[i] = c[i];
+            cTo[i] = Clamp01(k.rgb[i]);
+        }
+        to = k.target < 0.0f ? 0.0f : (k.target > 2.0f ? 2.0f : k.target);
+        t0 = k.start;
+        t1 = k.start + (k.dur > 0.0f ? k.dur : 0.0f);
+    }
+};
+
+// How a band of strength s (0..2) is drawn, night 0 (day) .. 1 (night).
+struct GlowBandLook
+{
+    float emit = 0;    // share of the way the lit colour is drawn to the band colour (self-lit, 0..1)
+    float sheen = 0;   // share of the band colour added on top of the texture, so it reads in sunlight
+    float heat = 0;    // white added on top of the texture above strength 1 (0..1)
+    float fogLift = 0; // share of the fog taken off the band (light carries through haze)
+};
+
+inline GlowBandLook GlowBandLookAt(float strength, float night)
+{
+    GlowBandLook l;
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    l.emit = s < 1.0f ? s : 1.0f;
+    l.heat = Clamp01(s - 1.0f);
+    l.sheen = 0.5f * l.emit;
+    l.fogLift = l.emit * (0.45f + 0.4f * Clamp01(night));
+    return l;
+}
+
+// The colour (0..1 a channel) added on top of the texture for one channel of
+// the band colour: the sheen in the band colour, then white for the heat.
+inline float GlowBandTop(float channel, const GlowBandLook& l)
+{
+    const float hot = channel + (1.0f - channel) * 0.6f;
+    return Clamp01(channel * l.sheen + hot * 0.8f * l.heat);
+}
+
+// Fog visibility (1 = clear) of a band vertex once the band's light is let
+// through: never lower than the stock visibility.
+inline float GlowLiftVisibility(float visibility, float lift)
+{
+    visibility = Clamp01(visibility);
+    return visibility + (1.0f - visibility) * Clamp01(lift);
+}
+
+// ---- look 3 (trait glowLook 1, kjVersion 4): shaded icy blue, below white.
+// Look 2 (above) draws a band at strength 1 self-lit and unshaded and adds
+// white above 1, so a pale fin turns into a flat white cut-out. Look 3 keeps
+// the facets: every band vertex gets a facet term from the main light against
+// its normal (half Lambert, so faces turned away still differ), the colour is
+// pushed toward a more saturated icy blue as the strength rises, and what is
+// added on top of the texture is scaled once per band so that the brightest
+// facet of a pale texture stays under kGlow3Ceiling: no channel reaches 255
+// over a whole fin, and the darker facets keep their share.
+
+// Brightest texture colour the cap assumes, per channel (0..1): a pale warm stone fin
+// (Garagon's fin sheets peak near 0.70 0.65 0.53). A paler or bluer fin texture can clip
+// on its brightest facet at the top strengths.
+constexpr float kGlow3TexMax[3] = {0.72f, 0.68f, 0.60f};
+// Highest output a channel is allowed to reach on that texture (0..1).
+constexpr float kGlow3Ceiling = 0.95f;
+// Default share of the facet shading kept on a lit band (trait glowShade).
+constexpr float kGlow3Shade = 0.55f;
+
+// The band colour pushed away from its own grey toward a saturated hue as the
+// strength rises, renormalised so its strongest channel is 1.
+inline void GlowIcyTint(const float c[3], float strength, float out[3])
+{
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    const float e = s < 1.0f ? s : 1.0f;
+    const float h = Clamp01(s - 1.0f);
+    const float k = 1.0f + 0.3f * e + 0.5f * h;
+    const float lum = 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+    float top = 0.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        float v = lum + (c[i] - lum) * k;
+        v = v < 0.0f ? 0.0f : (v > 2.0f ? 2.0f : v);
+        out[i] = v;
+        top = v > top ? v : top;
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = top > 1e-4f ? out[i] / top : 0.0f;
+    }
+}
+
+// Facet term (0..1) of a vertex: cosFi is its normal against the main light
+// (the engine's own sign: > 0 lit), half Lambert.
+inline float GlowFacet(float cosFi)
+{
+    return Clamp01(cosFi * 0.5f + 0.5f);
+}
+
+struct GlowLook3
+{
+    float tint[3] = {1, 1, 1}; // the saturated band colour
+    float mix = 0;             // share of the way the lit colour goes to the glow colour
+    float floor = 0;           // facet term of the darkest face (1 - shade, rising a little with heat)
+    float top = 0;             // how much of the glow colour is added on top of the texture (after the cap)
+    float fogLift = 0;         // as GlowBandLook::fogLift
+};
+
+// The look of a band of strength s (0..2) and colour c. litMax: the brightest
+// the main light can make a face this frame (0..1, ambient plus full diffuse),
+// so the cap holds for the face that faces the sun. shade: glowShade (0..1).
+inline GlowLook3 GlowLook3At(float strength, const float c[3], float litMax, float shade, float night)
+{
+    GlowLook3 l;
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    const float e = s < 1.0f ? s : 1.0f;
+    const float h = Clamp01(s - 1.0f);
+    shade = Clamp01(shade);
+    litMax = Clamp01(litMax);
+    GlowIcyTint(c, s, l.tint);
+    l.floor = (1.0f - shade) + shade * 0.3f * h;
+    l.mix = 0.8f * e;
+    const float top = 0.32f * e + 0.30f * h;
+    // the cap: the brightest facet (term 1) of the palest texture on the face that faces the light
+    float f = 1.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        const float col = litMax * (1.0f - l.mix) + l.mix * l.tint[i];
+        const float room = kGlow3Ceiling - kGlow3TexMax[i] * col;
+        const float add = l.tint[i] * top;
+        if (add > 1e-6f)
+        {
+            const float g = (room > 0.0f ? room : 0.0f) / add;
+            f = g < f ? g : f;
+        }
+    }
+    l.top = top * f;
+    l.fogLift = e * (0.45f + 0.4f * Clamp01(night));
+    return l;
+}
+
+// One band vertex: lit (0..1 a channel, the engine's lit colour) and the
+// vertex's facet term (GlowFacet) to the colour that multiplies the texture
+// and the colour added on top of it (both 0..1 a channel). weight: the
+// selection weight (0..1).
+inline void GlowLook3Vertex(const GlowLook3& l, const float lit[3], float facet, float weight, float col[3],
+                            float add[3])
+{
+    const float fac = l.floor + (1.0f - l.floor) * Clamp01(facet);
+    const float m = l.mix * Clamp01(weight);
+    for (int i = 0; i < 3; i++)
+    {
+        col[i] = lit[i] * (1.0f - m) + m * l.tint[i] * (0.55f + 0.45f * fac);
+        add[i] = l.tint[i] * fac * l.top * Clamp01(weight);
+    }
+}
+
+// ---- look 5 (trait glowLook 2, kjVersion 5): a saturated emissive glow.
+// Look 3 stays near the stone's own lit colour, so a pale fin against a pale
+// dusk sky reads as pale ice. Look 5 is a light source: the band's colour is
+// a saturated colour trait times the strength (0..1), not lit by the sun, and
+// from strength 1 to 2 it moves toward a hot colour trait (the leading edge of
+// a wave). The stone's own lit colour fades out faster than the glow comes in\n// ((1 - s) squared), so a dim band is a
+// darker blue, not a grey mix of tan\n// and blue (seen at 0.3 on the real model, run garlook5real-1). The fin texture
+// only shades it: per channel the texel is divided by the texture's average, so a pale or a dark, a warm or a cold fin
+// sheet gives the same colour, and only its light and dark facets show.
+
+// Default trait values of look 5.
+constexpr float kGlow5Col[3] = {0.20f, 0.50f, 1.00f}; // saturated fin blue (glowColR/G/B)
+constexpr float kGlow5Hot[3] = {0.60f, 0.85f, 1.00f}; // white-blue hot edge (glowHotR/G/B)
+constexpr float kGlow5Tex = 0.45f;                    // share of the colour the texture shades (glowTex)
+constexpr float kGlow5Facet = 0.25f;                  // darkening of faces seen side-on (glowFacet)
+constexpr float kGlow5Gain = 1.0f;                    // emissive scale (glowGain)
+// Texture average assumed when a band's texture tells none.
+constexpr float kGlow5TexAvgFallback = 0.6f;
+
+struct GlowLook5
+{
+    float mix = 0;      // weight of the glow (= strength up to 1)
+    float stone = 1;    // weight of the stone's lit colour ((1 - strength) squared, 0 from 1 up)
+    float glow[3] = {}; // the emissive colour (0..2 a channel before the output clamp)
+    float fogLift = 0;  // as GlowBandLook::fogLift
+};
+
+// The look of a band of strength s (0..2): col and hot are the colour traits,
+// gain the emissive scale.
+inline GlowLook5 GlowLook5At(float strength, const float col[3], const float hot[3], float gain, float night)
+{
+    GlowLook5 l;
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    const float e = s < 1.0f ? s : 1.0f;
+    const float h = Clamp01(s - 1.0f);
+    gain = gain < 0.0f ? 0.0f : (gain > 2.0f ? 2.0f : gain);
+    l.mix = e;
+    l.stone = (1.0f - e) * (1.0f - e);
+    for (int i = 0; i < 3; i++)
+    {
+        l.glow[i] = gain * (Clamp01(col[i]) * (1.0f - h) + Clamp01(hot[i]) * h);
+    }
+    // a hot edge carries further through the haze than the body
+    l.fogLift = e * (0.55f + 0.35f * Clamp01(night)) + 0.1f * h;
+    l.fogLift = Clamp01(l.fogLift);
+    return l;
+}
+
+// Facet term of look 5 (0..1): 1 for a face seen square on, 1 - facetShare
+// for one seen edge on. cosView: the face normal against the direction to the
+// camera (either sign: a fin is seen from both sides).
+inline float Glow5Facet(float cosView, float facetShare)
+{
+    const float a = cosView < 0.0f ? -cosView : cosView;
+    return 1.0f - Clamp01(facetShare) * (1.0f - Clamp01(a));
+}
+
+// One band vertex in look 5. lit / litSpec: the engine's lit colour (the one
+// that multiplies the texture) and the colour it adds on top (0..1 a channel).
+// texAvg: the band texture's average colour (0..1 a channel). texShare: glowTex.
+// facet: Glow5Facet. weight: the selection weight (0..1). Out: the colour that
+// multiplies the texture and the colour added on top, so that on average the
+// pixel is lit * stone * texture + m * glow * facet, with the texture's
+// relative light and dark only.
+inline void GlowLook5Vertex(const GlowLook5& l, const float lit[3], const float litSpec[3], const float texAvg[3],
+                            float texShare, float facet, float weight, float col[3], float add[3])
+{
+    const float m = l.mix * Clamp01(weight);
+    const float st = 1.0f - Clamp01(weight) * (1.0f - l.stone);
+    const float w = Clamp01(texShare);
+    const float f = Clamp01(facet);
+    for (int i = 0; i < 3; i++)
+    {
+        const float g = l.glow[i] * f;
+        const float avg = texAvg[i] > 0.05f ? texAvg[i] : 0.05f;
+        // the textured share: texel / average * g * w, as a colour that multiplies the texel
+        float mul = g * w / avg;
+        float spill = 0.0f;
+        if (mul > 1.0f)
+        {
+            // the vertex colour cannot pass 1: the rest is added flat, at the texture's average
+            spill = (mul - 1.0f) * avg;
+            mul = 1.0f;
+        }
+        col[i] = Clamp01(lit[i] * st + mul * m);
+        add[i] = Clamp01(litSpec[i] * st + (g * (1.0f - w) + spill) * m);
+    }
+}
+
+// ---------------------------------------------------------------- rim light
+// A warm rim from a sun behind the unit (traits rimLight, rimWidth;
+// kjVersion 5). Directions are in one space; normal is the engine's vertex
+// normal (its sign: normal * lightDir > 0 on a lit face), lightDir the main
+// light's Direction() (the way the light travels), toCam the unit vector from
+// the vertex to the camera. Returns the rim strength (0..strength).
+// Share of the rim added on top of the texture (the rest lights the texture).
+constexpr float kRimTop = 0.3f;
+
+inline float RimTerm(float strength, float width, float normalDotLight, float normalDotCam, float lightDotCam)
+{
+    if (strength <= 0.0f)
+    {
+        return 0.0f;
+    }
+    // the sun behind him: the light travels toward the camera
+    const float back = Clamp01(lightDotCam);
+    if (back <= 0.0f)
+    {
+        return 0.0f;
+    }
+    // seen edge on (either sign of the normal)
+    const float a = normalDotCam < 0.0f ? -normalDotCam : normalDotCam;
+    const float edge = 1.0f - Clamp01(a);
+    // width 0 a thin line (power 8) .. 1 a broad band (power 1.5)
+    const float p = 8.0f - 6.5f * Clamp01(width);
+    const float e = std::pow(edge, p);
+    // the edge on the sun's side (lit or nearly): a face turned away from the sun gets less
+    const float side = Smooth01(normalDotLight * 1.5f + 0.6f);
+    return strength * back * e * side;
+}
+
+// ------------------------------------------------------------ aim layer
+
+// Yaw and pitch of a unit's aim layer over time (kjAim): one eased ramp from
+// the value shown when it was set, in game time. Degrees.
+struct AimRamp
+{
+    float from[2] = {0, 0};
+    float to[2] = {0, 0};
+    float t0 = 0, t1 = 0;
+
+    float Phase(float t) const
+    {
+        if (t1 <= t0 || t >= t1)
+        {
+            return 1.0f;
+        }
+        return t <= t0 ? 0.0f : Smooth01((t - t0) / (t1 - t0));
+    }
+    void ValueAt(float t, float out[2]) const
+    {
+        const float p = Phase(t);
+        out[0] = from[0] + (to[0] - from[0]) * p;
+        out[1] = from[1] + (to[1] - from[1]) * p;
+    }
+    // Ramps from the value shown at `now` to (yaw, pitch) over `seconds`.
+    void Set(float now, float yaw, float pitch, float seconds)
+    {
+        float cur[2];
+        ValueAt(now, cur);
+        from[0] = cur[0];
+        from[1] = cur[1];
+        to[0] = yaw;
+        to[1] = pitch;
+        t0 = now;
+        t1 = now + (seconds > 0.0f ? seconds : 0.0f);
+    }
+    float SecondsLeft(float now) const { return now < t1 ? t1 - now : 0.0f; }
+};
+
+// Largest turn the aim layer takes, degrees (yaw either way, pitch either way).
+constexpr float kAimMaxYaw = 90.0f;
+constexpr float kAimMaxPitch = 60.0f;
+
+inline float ClampAim(float v, float limit)
+{
+    return v < -limit ? -limit : (v > limit ? limit : v);
+}
+
 // ------------------------------------------------------------ planted blend
 
 // Share of a walk's step the body takes in one frame while the walk blends in

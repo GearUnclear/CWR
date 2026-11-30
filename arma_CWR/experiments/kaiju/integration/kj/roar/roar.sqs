@@ -32,12 +32,30 @@
 ;                      metres from him, seconds after the roar], ...]
 ;    KJ_panicLog     see panic.sqs
 ;  A second roar asked for within KJR_ROAR_LEN seconds of the last is dropped.
+;
+;  [garagon] [kaiju, move, delay] exec "kj\roar\roar.sqs": the roar plays that
+;  clip instead of DedRoar (the brain's beat before the breath, GarBeat) and is
+;  heard that many seconds after the clip starts (when its mouth opens later
+;  than DedRoar's). A beat asked for while the last roar is still loud plays
+;  its clip without a second roar. [garagon] fix round 2: the move "" plays no
+;  clip (the brain has queued the beat clip itself and calls this when it plays).
 ; ============================================================================
 _k = _this select 0
+_mv = "DedRoar"
+_late = 0
+? (count _this) > 1 : _mv = _this select 1
+? (count _this) > 2 : _late = _this select 2
 ? isNil "KJR_ready" : call compile preprocessFile "kj\roar\init.sqf"
 ? isNil "KJR_sized" : [_k] call KJR_fnSize
 ? not alive _k : exit
+? (time < KJ_roarBusyUntil) and ((count _this) > 1) and KJR_PLAY_ANIM and (_mv != "") : _k playMove _mv
 ? time < KJ_roarBusyUntil : exit
+? KJR_PLAY_ANIM and (_mv != "") : _k playMove _mv
+? _late <= 0.02 : goto "heard"
+KJ_roarBusyUntil = time + _late + KJR_ROAR_LEN
+~_late
+? not alive _k : exit
+#heard
 _t0 = time
 KJ_roarBusyUntil = _t0 + KJR_ROAR_LEN
 KJ_roarCount = KJ_roarCount + 1
@@ -45,7 +63,6 @@ KJ_roarTime = _t0
 KJ_roaring = true
 _n = KJ_roarCount
 ? (count KJ_roarLog) > 400 : KJ_roarLog = []
-? KJR_PLAY_ANIM : _k playMove "DedRoar"
 
 ; ---- the sound, and what it does to the listener -----------------------------------
 [_k, "KJ_Roar", "KJ_RoarFar", 0, KJR_MOUTH_H] exec "kj\roar\snd.sqs"

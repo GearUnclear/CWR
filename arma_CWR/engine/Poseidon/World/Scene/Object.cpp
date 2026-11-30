@@ -2152,11 +2152,28 @@ void Object::DoTransform(TLVertexTable& dst, const Shape& src, const Matrix4& po
     dst.DoTransformPoints(src, posView, from, to);
 }
 
+// The stock body of Object::DoLight, also called by the glow bands (Game/Kaiju)
+// for the vertices of a unit that belong to no band.
+static void StockDoLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                         const LightList& lights, int spec, int material, int from, int to);
+
 void Object::DoLight(TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, const LightList& lights,
                      int spec, int material, int from, int to) const
 {
+    // glow bands (Game/Kaiju): only a unit with a kaiju record whose model has bands
+    if (Kaiju::GTraitCount &&
+        Kaiju::DoBandLight(*this, dst, src, worldToModel, lights, spec, material, from, to, StockDoLight))
+    {
+        return;
+    }
+    StockDoLight(*this, dst, src, worldToModel, lights, spec, material, from, to);
+}
+
+static void StockDoLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                         const LightList& lights, int spec, int material, int from, int to)
+{
     TLMaterial mat;
-    GetMaterial(mat, material);
+    obj.GetMaterial(mat, material);
     mat.specFlags = spec;
 
 #if USE_QUADS
@@ -2176,7 +2193,7 @@ void Object::DoLight(TLVertexTable& dst, const Shape& src, const Matrix4& worldT
     if (Kaiju::GTraitCount && Kaiju::IsShiningMaterial(material))
     {
         float scale = 1, heat = 0;
-        if (Kaiju::GetGlow(this, scale, heat) && heat > 0)
+        if (Kaiju::GetGlow(&obj, scale, heat) && heat > 0)
         {
             const int r = toInt(190.0f * heat), g = toInt(150.0f * heat), b = toInt(95.0f * heat);
             TLVertex* v = dst.VertexData();

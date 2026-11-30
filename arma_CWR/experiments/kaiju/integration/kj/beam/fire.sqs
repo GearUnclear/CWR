@@ -76,6 +76,9 @@ KJ_beamT_fireGap = 16
 KJ_beamT_igniteGap = 8
 KJ_beamT_fireTime = 170
 KJ_beamT_smokeTime = 300
+; one fire in this many gets a standing smoke column (0 = none). The spine breath: one in four, so the
+; smoke does not bury the street it has just cut (fix round).
+KJ_beamT_smokeEvery = 2
 ; Afterwards: seconds he is spent, seconds the smoke pours from the chest.
 KJ_beamT_spent = 90
 KJ_beamT_spentSmoke = 50
@@ -102,6 +105,149 @@ KJ_beamT_beamSnd = 4.4
 KJ_beamT_loopSnd = 2.95
 ; The tremor: strength while it charges (start, end), at the ignition, and while it burns.
 KJ_beamT_shake = [0.2, 0.8, 1.7, 0.65]
+; [garagon] The look of the breath: its colours ([r, g, b]), its 50 m piece and its stock-binary
+; lights. These are Dedushka's furnace colours; a spine creature changes them below.
+; The charge glow runs from the first colour to the second.
+KJ_beamC_chargeA = [1, 0.42, 0.08]
+KJ_beamC_chargeB = [1, 0.95, 0.85]
+KJ_beamC_fire = [1, 0.97, 0.9]
+KJ_beamC_impact = [1, 0.86, 0.56]
+KJ_beamC_spent = [0.75, 0.1, 0.03]
+KJ_beamC_sparks = [[1, 0.85, 0.5, 1], [1, 0.4, 0.05, 0.8], [0.8, 0.15, 0.02, 0]]
+KJ_beamC_seg = "KJBeamSeg"
+KJ_beamC_lights = ["KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD"]
+KJ_beamC_hit = "KJBeamGlowHit"
+KJ_beamC_dim = "KJBeamGlowRed"
+; [garagon] THE SPINE BREATH (the creature's class says kjBreath = "spine": Garagon). Classic Toho:
+; the fins light in waves from the tail to the head while he charges (kj\fx\fins.sqs reads
+; KJ_beamCharge), then a THICK, slow, theatrical beam leaves his mouth: the fat blue-white
+; KJBreathSeg with its soft wide sheath, a longer charge to hold three waves, a slower sweep, a
+; wider burn. The glow colour is pale blue-white (0.70, 0.85, 1.0): see garagon\NOTES.md.
+_bk = format ["%1", (typeOf (_this select 0)) GetVehicleParam "kjBreath"]
+? _bk == "spine" : KJ_beamT_still = 2; KJ_beamT_charge = 10.5; KJ_beamT_hold = 1.6; KJ_beamT_arc = 50; KJ_beamT_sweepRate = 2.2; KJ_beamT_sweepMin = 10
+; with clips that say when his chest heaves (the fin waves start on them, kj\fx\fins.sqf), the charge
+; lasts the breath-charge clip and a held beat after the thrust into the fire pose
+? (_bk == "spine") and (not (isNil "KJ_animGarWaves")) and (not (isNil "KJ_animBeamRiseSecs")) : KJ_beamT_charge = KJ_animBeamRiseSecs + 1.5
+? _bk == "spine" : KJ_beamT_reachUp = 20; KJ_beamT_reachVeh = 10; KJ_beamT_reachMan = 7; KJ_beamT_burnRadius = 17; KJ_beamT_manRadius = 9; KJ_beamT_airRadius = 18
+? _bk == "spine" : KJ_beamT_glowMin = 6; KJ_beamT_glowMax = 20; KJ_beamT_glowFire = 28; KJ_beamT_shake = [0.25, 1, 2, 0.8]
+? _bk == "spine" : KJ_beamC_chargeA = [0.45, 0.6, 1]; KJ_beamC_chargeB = [0.85, 0.93, 1]; KJ_beamC_fire = [0.9, 0.96, 1]; KJ_beamC_impact = [0.75, 0.88, 1]; KJ_beamC_spent = [0.25, 0.38, 0.7]
+? _bk == "spine" : KJ_beamC_sparks = [[0.85, 0.93, 1, 1], [0.5, 0.7, 1, 0.8], [0.2, 0.3, 0.7, 0]]; KJ_beamC_seg = "KJBreathSeg"; KJ_beamC_lights = ["KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD"]; KJ_beamC_hit = "KJBreathGlowHit"; KJ_beamC_dim = "KJBreathGlowDim"
+; [garagon, fix round 2026-11-23] THE SPINE BREATH LANDS. The breath travels out of his mouth to its first
+; target in a few frames (after the one-frame ignition flash), the target goes up (flash, fire, debris,
+; smoke, the building collapses), the breath sweeps along a line of buildings (a street) beside it and
+; takes each one, is cut (it draws back into the mouth, the fins drain), and he roars. The head drives
+; it: the breath leaves the real mouth along the head's line (gar_breath, gar_breath_dir), and the head
+; turns to each aim (the engine's aim layer, kjVersion 4, or the hold clips). The look: a thin hot core
+; (KJBreathSeg) in soft particle glow (fns.sqf KJ_beam_fnHalo). A mission may stage the path:
+; KJ_beamPath = [target, target, ...] (objects or [x, y] places), used by the next breath and then
+; cleared (KJ_beamPathKeep = true keeps it).
+KJ_beamSpine = (_bk == "spine")
+; seconds the breath takes from the mouth to the first target; the ignition flash [metres across at
+; birth, at death, seconds]
+KJ_beamT_travel = 0.3
+KJ_beamT_flash = [70, 18, 0.25]
+; seconds the breath rests on the first target, and on every later one
+KJ_beamT_dwell0 = 1.4
+KJ_beamT_dwell = 0.6
+; between two targets: degrees a second, least and most seconds
+KJ_beamT_hop = [9, 0.8, 2.4]
+; the least seconds the breath burns from the first hit to the cut: a short path sweeps slower to fill it
+KJ_beamT_spineMin = 9
+; the path (fns.sqf KJ_beam_fnStreet): [most buildings, how far from the target to look, street half
+; width, least gap, widest arc in degrees, least mass of a building in kg, how far from a target place
+; its building may be]
+KJ_beamT_street = [6, 230, 15, 16, 50, 10000, 45]
+; metres above the ground the breath aims at a building (its walls), and at the ground between them
+KJ_beamT_aimUp = 5
+KJ_beamT_aimLow = 0.5
+; the cut: seconds it takes to draw back into the mouth; then seconds before the roar
+KJ_beamT_cut = 0.4
+KJ_beamT_roarWait = 0.4
+; the roar after the cut: "move" plays the roar clip (needs a move from the beam hold to DedRoar and a
+; brain that leaves him out of the hold; see BREATH NOTES.md), "sound" roars with the beam pose held,
+; "none" skips it, "auto" (lead, fix round) is "move" with GarRoarEnd when the moves class has it, else "sound". Seconds the roar holds the breath sequence open in "sound" mode.
+KJ_beamT_endRoar = "auto"
+KJ_beamT_roarHold = 3.2
+; the head: seconds the aim layer eases to a new aim, degrees off his facing that pick a side hold clip
+KJ_beamT_aimEase = 0.6
+KJ_beamT_holdSide = 9
+; seconds of one hold clip cycle (it is queued again as it runs out)
+KJ_beamT_holdCycle = 2.3
+; the aim layer is steered by the mouth's own line every this many seconds, and turns at most [yaw, pitch]
+; degrees off the clip's pose
+KJ_beamT_aimStep = 0.1
+KJ_beamT_aimMax = [35, 25]
+; the bones the aim layer turns and their shares (kjAimBones): the lower spine, chest, neck and head lean into it
+KJ_beamT_aimBones = [["zebra", 0.2], ["hrudnik", 0.3], ["krk", 0.25], ["hlava", 0.25]]
+; the mouth: the glow on it while it charges [metres at the start, at the end, metres ahead of the mouth],
+; and while it burns [metres across, metres ahead]
+KJ_beamT_mouthCharge = [1.5, 6.5, 2.5]
+KJ_beamT_mouthFire = [8, 4]
+; the breath's light (kaiju binary): ahead of the mouth (metres: KJ_beamT_lightAhead), [r, g, b] (its strength
+; inside its reach) and brightness (its reach: 1 = 50 m); and the light where it lands
+KJ_beamT_light = [[0.2, 0.26, 0.4], 1.0]
+KJ_beamT_lightAhead = 14
+; seconds between two puffs of the particle glow (each lives KJ_beamH_life)
+KJ_beamT_haloTick = 0.07
+? KJ_beamSpine : KJ_beamT_spentSmoke = 12
+? KJ_beamSpine : KJ_beamT_smokeEvery = 4
+; ---- [garagon, fix round 2, 2026-11-26] FIX2-BRIEF items 4, 5 and 9 (the spine breath only) ----
+; ITEM 4, the wind-up. The ignition comes on ANIM's head thrust: KJ_animGarThrust seconds (the timing table) after
+; the rise clip (KJB_mRise, else DedBeamRise) is seen to start, less KJ_beamT_ignLead; without the thrust in the
+; table, the old charge length. The charge waits KJ_beamT_riseWait seconds to see the clip start, then counts
+; from the start of the charge. KJ_beamRiseAt and KJ_beamIgnAt (mission time) are what the fins time their
+; pulses by (kj\fx\fins.sqf).
+KJ_beamT_ignLead = 0
+KJ_beamT_riseWait = 3
+; the inhale over the last pulse: [seconds before the ignition it starts, motes drawn into the mouth a tick at
+; its height, [nearest, farthest] metres they start from, seconds one takes to reach the mouth, [size at the
+; start, at the mouth]]
+KJ_beamT_inhale = [1.4, 6, [7, 15], 0.5, [1.6, 0.5]]
+; the recoil through the aim layer (kjAim): [ignition kick [yaw, pitch up, seconds up, seconds back], shoves
+; while it burns [least, most seconds between, least, most degrees up, degrees either side, seconds up,
+; seconds back], kick at each strike [yaw, pitch, seconds up, seconds back]]
+KJ_beamT_recoil = [[0, 8, 0.12, 1.0], [0.5, 1.0, 1.2, 2.6, 1.4, 0.09, 0.45], [0, 2.2, 0.08, 0.5]]
+; ITEM 5, the beam. Colours: the hot core is the piece (KJBreathSeg, white with a little blue); the glow round
+; it (KJ_beamH_layers) goes from a hot pale blue next to the core to the saturated fin blue (KJ_beamC_halo) to
+; a faint wide haze; narrower out of the mouth, widening over its first metres, flaring before it lands, its
+; width flickering (KJ_beamH_shape [share of the width at the mouth, metres to full width, metres of flare
+; before the far end, flare factor, flicker share]).
+? KJ_beamSpine : KJ_beamC_halo = [0.2, 0.5, 1]; KJ_beamC_fire = [0.82, 0.92, 1]; KJ_beamC_impact = [0.82, 0.92, 1]; KJ_beamC_sparks = [[0.9, 0.96, 1, 1], [0.42, 0.66, 1, 0.85], [0.15, 0.3, 0.9, 0]]
+? KJ_beamSpine : KJ_beamH_layers = [[2, 3.2, 12, 14, [0.55, 0.78, 1], 0.6, 0.7, 1.4, 25], [3, 6.5, 24, 30, [0.2, 0.48, 1], 0.42, 1.6, 2.6, 22], [6, 14, 44, 56, [0.12, 0.3, 0.95], 0.1, 3, 3.5, 16]]; KJ_beamH_life = 0.2
+? KJ_beamSpine : KJ_beamH_shape = [0.3, 24, 16, 1.6, 0.12]
+; the splash where it lands: [metres across at birth, at death, alpha] in the fin blue, round the hot flare
+KJ_beamT_splash = [26, 34, 0.5]
+; grey of the steam puff where it lands (round 1: 0.15, a dark trail that cut the breath into beads)
+KJ_beamT_impactSteam = 0.62
+; the strike's smoke starts [metres up, rise m/s, share of its size and life] (round 1: [0, 2, 1]; a full share
+; buried the row in one brown cloud for 20 s)
+KJ_beamT_strikeSmoke = [8, 5, 0.6]
+; the breath's lights in the fin colour (kaiju binary, kjLight; a light reaches 50 m times its brightness at full
+; strength, then fades with the square of the distance): [[metres ahead of the mouth along the breath, metres
+; below the mouth, [r, g, b], brightness], ...]: one at his face, one in front of his arms and chest, both small and
+; saturated so the light falls on the FRONT of him from the breath's side (the v3 take's 45% light and strong
+; colour washed his whole hide flat grey). The engine also adds 0.15 of every light's colour to ALL his vertices as an
+; ambient that ignores distance and facing (KaijuService.cpp SetAmbient), so one moderate light only: more colour or a
+; second light turns the whole hide purple (gar_breath runs r2gb10v3, r2gb11v3 lightday frames). The impact light is
+; the KJBreathGlowHit class (kjbeam config.cpp).
+KJ_beamT_lights = [[5, 4, [0.1, 0.35, 1.0], 0.2], [0, 0, [0, 0, 0], 0]]
+; the engine scales every point light by its night effect, 0 while the sun is over 5 deg (the clip's 18:27): the
+; ENGINE's trait "lightDay" (kjVersion 5) lays his own lights on his mesh again for that share. Sent at the ignition,
+; taken back at the cut. This is the value the v3 reshoot uses (VIDEO needs no override).
+KJ_beamT_lightDay = 0.6
+; [lead, round 2b] ENGINE build 5-05 trait "lightAmb" (0..1, stock 1): 0 drops the flat ambient share of his own
+; lights on his mesh, so the breath light tints his front rather than the whole hide. Refused harmlessly on 5-04.
+KJ_beamT_lightAmb = 0
+; the breath's light on the ground (the engine lights only his mesh by day): faint fin-blue glow sprites sunk into
+; the ground under the first stretch of the breath and round where it lands (fns.sqf KJ_beam_fnGroundGlow):
+; [[from, to metres from his feet, sprites], metres across, alpha, seconds, share sunk, [sprites at the impact,
+; metres round it, metres across]]
+KJ_beamT_groundGlow = [[8, 60, 5], 16, 0.3, 0.35, 0.3, [3, 12, 22]]
+; ITEM 9, destruction. The fires are the round 1 fires as they were, and the burn reaches as it did (owner,
+; 2026-11-26: how fires look, move, spread and burn is the fire-spread branch's, GearUnclear/CWR#228 and #229).
+; a building it destroys leans over (kj\beam\break.sqs): [least, most degrees, seconds, least mass kg, degrees
+; either side of straight away from him]
+KJ_beamT_break = [20, 30, 1.3, 10000, 35]
 ; A caller may change any of the above for one run: KJ_beamOverride = { KJ_beamT_still = 1 }.
 ? not (isNil "KJ_beamOverride") : call KJ_beamOverride
 ; [integration] wounded, the furnace is slower to come up (a quarter longer per wound stage)
@@ -133,7 +279,7 @@ KJ_beamBurnt = []
 KJ_beamAir = []
 KJ_beamSegs = []
 KJ_beamLights = []
-KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD", "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke"]
+KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD", "KJBeamGlowHit", "KJBeamGlowRed", "KJBeamFlame", "KJBeamFlameBig", "KJBeamSmoke", "KJBreathSeg", "KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD", "KJBreathGlowHit", "KJBreathGlowDim"]
 ? isNil "KJ_beamQueue" : KJ_beamQueue = []
 ? isNil "KJ_beamSites" : KJ_beamSites = []
 ? isNil "KJ_beamKills" : KJ_beamKills = 0
@@ -154,10 +300,56 @@ KJ_beamLastIgn = [-100000, -100000]
 ? isNull KJ_unit : _k call KJ_fnSetup
 KJ_beamT_chestFwd = KJ_furnaceOfs select 1
 KJ_beamT_chestUp = KJ_furnaceOfs select 2
+; [garagon] where the breath leaves: the furnace (Dedushka), or the creature's own breath point (Garagon's mouth)
+KJ_beamPoint = KJ_furnacePoint
+? not (isNil "KJ_breathPoint") : KJ_beamPoint = KJ_breathPoint
+? not (isNil "KJ_breathOfs") : if (KJ_beamPoint != KJ_furnacePoint) then { KJ_beamT_chestFwd = KJ_breathOfs select 1; KJ_beamT_chestUp = KJ_breathOfs select 2 }
 ? isNil "KJR_ready" : call compile preprocessFile "kj\roar\init.sqf"
 ? isNil "KJR_sized" : [_k] call KJR_fnSize
 ? isNil "KJ_brainOn" : KJ_brainOn = false
 ? isNil "KJ_furnaceOn" : KJ_furnaceOn = false
+; [garagon] the spine breath's own state (Dedushka: KJ_beamClamp false, the rest unused)
+KJ_beamClamp = false
+? isNil "KJ_beamStrikes" : KJ_beamStrikes = 0
+KJ_beamStrikeLog = []
+KJ_beamAimLog = []
+KJ_beamAimNow = [0, 0]
+KJ_beamHoldNow = ""
+KJ_beamHoldAt = 0
+KJ_beamPathNow = []
+KJ_beamCutAt = -1
+KJ_beamRoarAt = -1
+KJ_beamFrontLog = []
+? isNil "KJ_beamPath" : KJ_beamPath = []
+? isNil "KJ_beamPathKeep" : KJ_beamPathKeep = false
+KJ_beamDirPoint = ""
+KJ_beamAimNative = false
+KJ_beamAimNext = 0
+KJ_beamAimCmd = [0, 0, 0, 0]
+? isNil "KJ_beamHolds" : KJ_beamHolds = []
+KJ_beamT_aimFrom = KJ_beamT_chestUp
+? KJ_beamSpine and KJ_native : if ((count (kjPoint [_k, "gar_breath_dir"])) == 3) then { KJ_beamDirPoint = "gar_breath_dir" }
+? KJ_beamSpine and KJ_native and (KJ_beamDirPoint == "") : if ((count (kjPoint [_k, "ded_furnace_dir"])) == 3) then { KJ_beamDirPoint = "ded_furnace_dir" }
+; the engine's aim layer (kjVersion 4): his head, neck and upper body turn to the aim
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 4) : KJ_beamAimNative = true
+? KJ_beamAimNative : call compile format ["kjAimBones [_k, %1]", KJ_beamT_aimBones]
+? KJ_beamSpine and (not KJ_beamAimNative) and (isNil "KJ_beamHoldsAsked") : goto "askHolds"
+goto "holdsKnown"
+#askHolds
+; without the aim layer: does his moves class have the hold clips? (asked once of a second body far off,
+; as the brain asks: a switchMove on HIM would queue every tested move behind the next one)
+KJ_beamHoldsAsked = true
+KJ_beamProbeMan = objNull
+(typeOf _k) createUnit [[80, 80, 0], group _k, "KJ_beamProbeMan = this", 0.5, "PRIVATE"]
+~0.2
+? isNull KJ_beamProbeMan : goto "holdsKnown"
+KJ_beamProbeMan allowDammage false
+_hl = []
+{ KJ_beamProbeMan switchMove _x; if ((getMove KJ_beamProbeMan) == _x) then { _hl = _hl + [_x] } } forEach ["GarBeamHoldL", "GarBeamHoldC", "GarBeamHoldR"]
+deleteVehicle KJ_beamProbeMan
+? (count _hl) == 3 : KJ_beamHolds = _hl
+#holdsKnown
+? KJ_beamSpine : logInfo format ["KJBEAM spine: mouth %1 direction point %2, aim layer %3 (engine version %4), hold clips %5", KJ_beamPoint, KJ_beamDirPoint, KJ_beamAimNative, KJ_engineVersion, KJ_beamHolds]
 KJ_beamCharge = 0
 KJ_beamSnd = []
 _hgt = KJ_heightM
@@ -168,6 +360,8 @@ _shakeAt = 0
 _off = 0
 _hit = objNull
 _red = objNull
+; [garagon] (the spine breath's particle clock; read by the shared sky phase)
+_haloAt = 0
 _lights = []
 _segs = []
 
@@ -184,7 +378,7 @@ KJ_beamProbeOfs = ((getPosASL KJ_beamProbeObj) select 2) - (_kp select 2)
 ; class: "ded_furnace" on the final models, "zamerny" on the stand-in) reports
 ; where it died: the only way a script can read a model point on the stock engine.
 KJ_beamProbeHit = []
-drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 0.05, KJ_furnacePoint, [0, 0, 0], 0, 1.275, 1, 0, [0.01], [[0, 0, 0, 0]], [0], 1, 0, "", "kj\beam\probe.sqs", _k]
+drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 0.05, KJ_beamPoint, [0, 0, 0], 0, 1.275, 1, 0, [0.01], [[0, 0, 0, 0]], [0], 1, 0, "", "kj\beam\probe.sqs", _k]
 _t0 = time
 #waitprobe
 ~0.02
@@ -263,6 +457,29 @@ _path = (abs _sweep) * 0.01745 * (_rS + _rE) / 2
 KJ_beamSiteGap = _path / (KJ_beamT_fireMax * 0.6)
 if (KJ_beamSiteGap < KJ_beamT_fireGap) then { KJ_beamSiteGap = KJ_beamT_fireGap }
 logInfo format ["KJBEAM plan: target %1 air %2 az %3 sweep %4 range %5 to %6 duration %7 path %8", _tp, _tAir, _azS, _sweep, _rS, _rE, _dur, _path]
+; [garagon] the spine breath's path: the mission's (KJ_beamPath), the two targets it was given, or the
+; target and the line of buildings beside it (fns.sqf KJ_beam_fnStreet)
+? not KJ_beamSpine : goto "facePlan"
+_to = objNull
+? not _isArr : _to = _tgt
+_path = []
+? (count KJ_beamPath) > 0 : goto "pathGiven"
+? _has2 : _path = [[_tp select 0, _tp select 1, _to]]; if (_isArr2) then { _path = _path + [[_tp2 select 0, _tp2 select 1, objNull]] } else { _path = _path + [[_tp2 select 0, _tp2 select 1, _t2]] }; goto "pathMade"
+_path = [[_kx, _ky], [_tp select 0, _tp select 1], _to] call KJ_beam_fnStreet
+goto "pathMade"
+#pathGiven
+{ if ((substr [format ["%1", _x], 0, 1]) == "[") then { _path = _path + [[_x select 0, _x select 1, objNull]] } else { _path = _path + [[(getPos _x) select 0, (getPos _x) select 1, _x]] } } forEach KJ_beamPath
+? not KJ_beamPathKeep : KJ_beamPath = []
+#pathMade
+KJ_beamPathNow = _path
+_dx = ((_path select 0) select 0) - _kx
+_dy = ((_path select 0) select 1) - _ky
+_azS = _dx atan2 _dy
+_dx = ((_path select ((count _path) - 1)) select 0) - _kx
+_dy = ((_path select ((count _path) - 1)) select 1) - _ky
+_sweep = [_azS, _dx atan2 _dy] call KJ_beam_fnTurn
+logInfo format ["KJBEAM spine plan: %1 stops %2, from bearing %3 sweep %4 (mission path %5)", count _path, _path, _azS, _sweep, KJ_beamPathKeep]
+#facePlan
 
 ; ---- 1. he stops. He turns to the cut, and then nothing moves ----
 _k stop true
@@ -294,15 +511,15 @@ logInfo format ["KJBEAM charge at %1", time]
 _c = _k call KJ_beam_fnChest
 ; [integration] on the kaiju binary the furnace light is kj\fx\furnace.sqs (one smooth light on
 ; the furnace point); these four Fire-class lights are the stock binary's steps
-? _useFire : { _lights = _lights + [_x createVehicle [_kx, _ky, 0]] } forEach ["KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD"]
+? _useFire : { _lights = _lights + [_x createVehicle [_kx, _ky, 0]] } forEach KJ_beamC_lights
 KJ_beamLights = _lights
 ? not KJ_brainOn : _k playMove "DedBeamRise"
-_red = "KJBeamGlowRed" createVehicle [_kx, _ky, 0]
+_red = KJ_beamC_dim createVehicle [_kx, _ky, 0]
 _red setPosASL _c
 _red inflame false
 _i = 0
 #mkseg
-_s = "KJBeamSeg" createVehicle [_kx, _ky, 0]
+_s = KJ_beamC_seg createVehicle [_kx, _ky, 0]
 _s setPosASL [_kx, _ky, -400]
 _segs = _segs + [_s]
 _i = _i + 1
@@ -311,11 +528,24 @@ KJ_beamSegs = _segs
 _t0 = time
 _tick = 0
 _n = 0
+; [garagon, fix round 2] the spine breath ignites on the head thrust of the rise clip (see KJ_beamT_ignLead)
+_riseMv = "DedBeamRise"
+? not (isNil "KJB_mRise") : if (KJB_mRise != "") then { _riseMv = KJB_mRise }
+_riseSeen = -1
+_thr = -1
+? KJ_beamSpine and (not (isNil "KJ_animGarThrust")) : _thr = KJ_animGarThrust - KJ_beamT_ignLead
+KJ_beamRiseAt = _t0
+? _thr > 0 : KJ_beamT_charge = _thr
+KJ_beamIgnAt = _t0 + KJ_beamT_charge
+? KJ_beamSpine : logInfo format ["KJBEAM spine charge: ignition planned %1 s after the rise clip %2 starts (thrust %3 in the table)", KJ_beamT_charge, _riseMv, _thr]
 _sndAt = _t0 + KJ_beamT_charge - KJ_beamT_chargeSnd
 _shakeAt = _t0
 #charge
 ~0.01
 ? (not (alive _k)) or KJ_beamAbort : goto "abort"
+; [garagon, fix round 2] the clock starts when the rise clip is seen to play (the brain may still be finishing its beat)
+? KJ_beamSpine and (_riseSeen < 0) and ((getMove _k) == _riseMv) : _riseSeen = time; KJ_beamRiseAt = time; if (_thr > 0) then { KJ_beamT_charge = time + _thr - _t0 } else { KJ_beamT_charge = KJ_beamT_charge + time - _t0 }; KJ_beamIgnAt = _t0 + KJ_beamT_charge; if (_sndAt >= 0) then { _sndAt = KJ_beamIgnAt - KJ_beamT_chargeSnd }; logInfo format ["KJBEAM spine charge: the rise clip %1 started at %2 (%3 s into the charge), ignition at %4", _riseMv, time, time - _t0, KJ_beamIgnAt]
+? KJ_beamSpine and (_riseSeen < 0) and (time > _t0 + KJ_beamT_riseWait) : _riseSeen = _t0; logInfo format ["KJBEAM spine charge: the rise clip %1 not seen in %2 s (move %3), ignition at %4", _riseMv, KJ_beamT_riseWait, getMove _k, KJ_beamIgnAt]
 _p = (time - _t0) / KJ_beamT_charge
 if (_p > 1) then { _p = 1 }
 KJ_beamCharge = _p
@@ -326,8 +556,10 @@ KJ_beamCharge = _p
 _tick = time + KJ_beamT_fxTick
 _n = _n + 1
 _c = _k call KJ_beam_fnChest
+; [garagon] the spine breath charges in the mouth: a small cold glow just ahead of it, a few sparks, no haze
+? KJ_beamSpine : goto "chargeSpine"
 _g = (KJ_beamT_glowMin + (KJ_beamT_glowMax - KJ_beamT_glowMin) * _p * _p) * (0.85 + random 0.3)
-[_c, _g, _g * 0.8, 0.24, [1, 0.42 + 0.53 * _p, 0.08 + 0.77 * _p], 0.55 + 0.45 * _p] call KJ_beam_fnGlow
+[_c, _g, _g * 0.8, 0.24, [(KJ_beamC_chargeA select 0) + ((KJ_beamC_chargeB select 0) - (KJ_beamC_chargeA select 0)) * _p, (KJ_beamC_chargeA select 1) + ((KJ_beamC_chargeB select 1) - (KJ_beamC_chargeA select 1)) * _p, (KJ_beamC_chargeA select 2) + ((KJ_beamC_chargeB select 2) - (KJ_beamC_chargeA select 2)) * _p], 0.55 + 0.45 * _p] call KJ_beam_fnGlow
 [_c, 1 + 3 * _p, 3.5, 5 + 7 * _p, 2 + 2 * _p] call KJ_beam_fnSparks
 ? (_n mod 2) == 0 : [[_c select 0, _c select 1, (_c select 2) + 4], 6, 17, 3.2, 0.78, 0.09 + 0.09 * _p, 4 + 3 * _p] call KJ_beam_fnPuff
 _lv = 1
@@ -335,8 +567,20 @@ if (_p > 0.3) then { _lv = 2 }
 if (_p > 0.6) then { _lv = 3 }
 if (_p > 0.88) then { _lv = 4 }
 ? _lv != KJ_beamLightLevel : [_c, _lv] call KJ_beam_fnLight
+goto "chargeNext"
+#chargeSpine
+_mo = _k call KJ_beam_fnMouth
+_d = _mo select 1
+_g = ((KJ_beamT_mouthCharge select 0) + ((KJ_beamT_mouthCharge select 1) - (KJ_beamT_mouthCharge select 0)) * _p * _p) * (0.85 + random 0.3)
+_f = KJ_beamT_mouthCharge select 2
+[[(_c select 0) + (_d select 0) * _f, (_c select 1) + (_d select 1) * _f, (_c select 2) + (_d select 2) * _f], _g, _g * 0.8, 0.24, [(KJ_beamC_chargeA select 0) + ((KJ_beamC_chargeB select 0) - (KJ_beamC_chargeA select 0)) * _p, (KJ_beamC_chargeA select 1) + ((KJ_beamC_chargeB select 1) - (KJ_beamC_chargeA select 1)) * _p, (KJ_beamC_chargeA select 2) + ((KJ_beamC_chargeB select 2) - (KJ_beamC_chargeA select 2)) * _p], 0.5 + 0.4 * _p] call KJ_beam_fnGlow
+? (_n mod 2) == 0 : [[(_c select 0) + (_d select 0) * _f, (_c select 1) + (_d select 1) * _f, (_c select 2) + (_d select 2) * _f], 1 + 2 * _p, 1.5, 2 + 3 * _p, 1 + _p] call KJ_beam_fnSparks
+; [fix round 2] the inhale: over the last pulse cold motes are drawn in from the air ahead of him into the open mouth
+? time > (KJ_beamIgnAt - (KJ_beamT_inhale select 0)) : [_c, _d, 1 - (KJ_beamIgnAt - time) / (KJ_beamT_inhale select 0)] call KJ_beam_fnInhale
 #chargeNext
 ? _p < 1 : goto "charge"
+; [garagon] the spine breath lands (its own section, below)
+? KJ_beamSpine : goto "spineFire"
 
 ; ---- 3. fire: the line, held, then drawn slowly across the ground ----
 KJ_beamPhase = "fire"
@@ -350,9 +594,9 @@ _loopAt = time + KJ_beamT_beamSnd
 [getPos _k, KJ_beamT_shake select 2, 1.6, 2.5 * _hgt, 18 * _hgt, 0] call KJ_fnShake
 _shakeAt = time + 1
 _c = _k call KJ_beam_fnChest
-[_c, 48, 22, 0.5, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+[_c, 48 * KJ_beamT_glowFire / 17, 22 * KJ_beamT_glowFire / 17, 0.5, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 4] call KJ_beam_fnLight
-_hit = "KJBeamGlowHit" createVehicle [_kx, _ky, 0]
+_hit = KJ_beamC_hit createVehicle [_kx, _ky, 0]
 _hit inflame true
 KJ_beamAir = nearestObjects [[_kx, _ky, 0], ["Air"], KJ_beamT_skyRange]
 ? not KJ_beamAfterRunning : [] exec "kj\beam\after.sqs"
@@ -385,10 +629,10 @@ _c = _k call KJ_beam_fnChest
 _tick = time + KJ_beamT_fxTick
 [_c, KJ_beamDir, KJ_beamLen, true] call KJ_beam_fnBurn
 _g = KJ_beamT_glowFire * (0.85 + random 0.3)
-[_c, _g, _g * 0.7, 0.22, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+[_c, _g, _g * 0.7, 0.22, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 2, 3, 9, 4] call KJ_beam_fnSparks
 _ip = [_ax, _ay, (_a select 2) + 1.5]
-[_ip, 9 + random 5, 5, 0.25, [1, 0.86, 0.56], 1] call KJ_beam_fnGlow
+[_ip, (9 + random 5) * KJ_beamT_burnRadius / 10, 5 * KJ_beamT_burnRadius / 10, 0.25, KJ_beamC_impact, 1] call KJ_beam_fnGlow
 [_ip, 5, 1.5, 9, 7] call KJ_beam_fnSparks
 [_ip, 3, 12, 4, 0.15, 0.5, 5] call KJ_beam_fnPuff
 _hit setPosASL [_ax, _ay, (_a select 2) + 4]
@@ -440,11 +684,15 @@ _off = [getDir _k, _az] call KJ_beam_fnTurn
 _c = _k call KJ_beam_fnChest
 _a = [(_c select 0) + 1000 * (cos _el) * (sin _az), (_c select 1) + 1000 * (cos _el) * (cos _az), (_c select 2) + 1000 * (sin _el)]
 [_c, _a, KJ_beamT_segs * KJ_beamSegLen] call KJ_beam_fnDraw
+; [garagon] the spine breath: the head follows the prey, the glow is particles
+? KJ_beamSpine : [_k, _a] call KJ_beam_fnAim
+? KJ_beamSpine and (time >= _haloAt) : _haloAt = time + KJ_beamT_haloTick; [_c, _a, KJ_beamT_segs * KJ_beamSegLen, 1] call KJ_beam_fnHalo
 ? time < _tick : goto "skyNext"
 _tick = time + KJ_beamT_fxTick
 [_c, KJ_beamDir, KJ_beamLen, false] call KJ_beam_fnBurn
 _g = KJ_beamT_glowFire * (0.85 + random 0.3)
-[_c, _g, _g * 0.7, 0.22, [1, 0.97, 0.9], 1] call KJ_beam_fnGlow
+? KJ_beamSpine : _g = (KJ_beamT_mouthFire select 0) * (0.85 + random 0.3)
+[_c, _g, _g * 0.7, 0.22, KJ_beamC_fire, 1] call KJ_beam_fnGlow
 [_c, 2, 3, 9, 4] call KJ_beam_fnSparks
 [_c, 4] call KJ_beam_fnLight
 #skyNext
@@ -452,6 +700,8 @@ _g = KJ_beamT_glowFire * (0.85 + random 0.3)
 
 ; ---- 5. out. The furnace sinks to a dull red, smoke pours from it, he is spent ----
 #beamoff
+; [garagon] the spine breath is cut and he roars first (below), then comes back here
+? KJ_beamSpine and (KJ_beamCutAt < 0) : goto "spineCut"
 logInfo format ["KJBEAM out at %1: kills %2 wrecks %3 air %4 razed %5 queued %6 fires %7", time, KJ_beamKills, KJ_beamWrecks, KJ_beamAirKills, KJ_beamRazed, count KJ_beamQueue, KJ_beamFires]
 { deleteVehicle _x } forEach _segs
 ? not (isNull _hit) : deleteVehicle _hit
@@ -472,6 +722,7 @@ KJ_beamSnd = KJ_beamSnd + [["KJ_Exhale", time]]
 [_k, "KJ_Exhale", "", 8, 0.6] exec "kj\roar\snd.sqs"
 ? not KJ_brainOn : _k playMove "DedBeamLower"
 _k stop false
+KJ_beamClamp = false
 _t0 = time
 #spent
 ~0.25
@@ -480,9 +731,13 @@ _t0 = time
 _c = _k call KJ_beam_fnChest
 _red setPosASL _c
 _q = 1 - (time - _t0) / KJ_beamT_spentSmoke
-? _q > 0 : [[_c select 0, _c select 1, (_c select 2) + 1], 4, 15, 5 + random 2, 0.1, 0.12 + 0.5 * _q, 3 + 2 * _q] call KJ_beam_fnPuff
-? _q > 0.4 : [[_c select 0, _c select 1, (_c select 2) - 2], 3, 12, 4 + random 2, 0.14, 0.5 * _q, 4] call KJ_beam_fnPuff
-[_c, 5.5, 4.5, 0.5, [0.75, 0.1, 0.03], 0.45] call KJ_beam_fnGlow
+? (_q > 0) and (not KJ_beamSpine) : [[_c select 0, _c select 1, (_c select 2) + 1], 4, 15, 5 + random 2, 0.1, 0.12 + 0.5 * _q, 3 + 2 * _q] call KJ_beam_fnPuff
+? (_q > 0.4) and (not KJ_beamSpine) : [[_c select 0, _c select 1, (_c select 2) - 2], 3, 12, 4 + random 2, 0.14, 0.5 * _q, 4] call KJ_beam_fnPuff
+; [garagon] the spine breath: only a thin pale steam out of the mouth for a few seconds (no dark column over his head)
+? (_q > 0.5) and KJ_beamSpine : [[_c select 0, _c select 1, _c select 2], 2, 8, 2.5 + random 1, 0.6, 0.3 * _q, 1.5] call KJ_beam_fnPuff
+? not KJ_beamSpine : [_c, 5.5, 4.5, 0.5, KJ_beamC_spent, 0.45] call KJ_beam_fnGlow
+; [garagon] the spine breath: only a small cold glow left in the mouth, fading with the smoke
+? KJ_beamSpine and (_q > 0) : [_c, 1 + 1.5 * _q, 1 + _q, 0.5, KJ_beamC_spent, 0.4 * _q] call KJ_beam_fnGlow
 ? time < KJ_beamSpentUntil : goto "spent"
 #spentEnd
 ? not (isNull _red) : deleteVehicle _red
@@ -492,6 +747,12 @@ exit
 
 #abort
 logInfo format ["KJBEAM aborted at %1 in phase %2", time, KJ_beamPhase]
+KJ_beamClamp = false
+? KJ_beamSpine and KJ_native : kjLight [_k, "breath", "gar_breath_dir", [0, 0, 0], 0]
+? KJ_beamSpine and KJ_native : [_k] call KJ_beam_fnLightsOff
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 5) : call compile "kjSet [_k, ""lightDay"", 0]"
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 5) : call compile "kjSet [_k, ""lightAmb"", 1]"
+? KJ_beamSpine and KJ_beamAimNative : call compile "kjAim [_k, 0, 0, 0.8]"
 { deleteVehicle _x } forEach _segs
 { deleteVehicle _x } forEach _lights
 ? not (isNull _hit) : deleteVehicle _hit
@@ -505,3 +766,242 @@ KJ_beamCharge = 0
 ? (alive _k) and (not KJ_brainOn) : _k playMove "DedBeamLower"
 ? alive _k : _k stop false
 exit
+
+; ===================== [garagon] THE SPINE BREATH LANDS (fix round 2026-11-23) =====================
+; Reached from the end of the charge when the creature's breath is the spine breath (KJ_beamSpine). The
+; breath leaves the real mouth along the head's line (KJ_beam_fnMouth), the head drives it to each aim
+; (KJ_beam_fnAim), it travels out to the first target in KJ_beamT_travel seconds, lands (KJ_beam_fnStrike),
+; then sweeps the path (KJ_beamPathNow: the target and the line of buildings beside it) stop by stop,
+; is cut (it draws back into the mouth) and he roars. Then the shared ending at "beamoff".
+#spineFire
+KJ_beamPhase = "fire"
+KJ_beamShots = KJ_beamShots + 1
+KJ_beamCharge = 1
+KJ_beamClamp = true
+logInfo format ["KJBEAM fire at %1 (spine: travel %2 s, %3 stops, roar %4)", time, KJ_beamT_travel, count KJ_beamPathNow, KJ_beamT_endRoar]
+KJ_beamSnd = KJ_beamSnd + [["KJ_Beam", time]]
+[_k, "KJ_Beam", "", 4, 0.6] exec "kj\roar\snd.sqs"
+_loopAt = time + KJ_beamT_beamSnd
+[getPos _k, KJ_beamT_shake select 2, 1.6, 2.5 * _hgt, 18 * _hgt, 0] call KJ_fnShake
+_shakeAt = time + 1
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_d = _mo select 1
+; the ignition: one strong flash just ahead of the mouth, gone in a quarter second
+[[(_c select 0) + 3 * (_d select 0), (_c select 1) + 3 * (_d select 1), (_c select 2) + 3 * (_d select 2)], KJ_beamT_flash select 0, KJ_beamT_flash select 1, KJ_beamT_flash select 2, KJ_beamC_fire, 1] call KJ_beam_fnGlow
+; (the breath's light hangs KJ_beamT_lightAhead metres ahead of the mouth, so its flare does not sit on it)
+_lp = [KJ_breathOfs select 0, (KJ_breathOfs select 1) + KJ_beamT_lightAhead, (KJ_breathOfs select 2) - 1]
+? KJ_native : kjLight [_k, "breath", _lp, KJ_beamT_light select 0, KJ_beamT_light select 1]
+; [fix round 2] the recoil: one kick of his head and chest at the ignition, then shoves while it burns (fns.sqf
+; KJ_beam_fnSpineFx) and a kick at each strike (KJ_beam_fnStrike), all laid on the aim layer by KJ_beam_fnAim
+KJ_beamRecoil = []
+KJ_beamKickLog = []
+KJ_bsShoveAt = time + 0.9
+? KJ_beamAimNative : _e = KJ_beamT_recoil select 0; [_e select 0, _e select 1, _e select 2, _e select 3] call KJ_beam_fnKick
+KJ_beamFireAt = time
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 5) : call compile format ["kjSet [_k, ""lightDay"", %1]", KJ_beamT_lightDay]
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 5) : call compile format ["kjSet [_k, ""lightAmb"", %1]", KJ_beamT_lightAmb]
+_hit = KJ_beamC_hit createVehicle [_kx, _ky, 0]
+_hit inflame false
+KJ_beamAir = nearestObjects [[_kx, _ky, 0], ["Air"], KJ_beamT_skyRange]
+? not KJ_beamAfterRunning : [] exec "kj\beam\after.sqs"
+_si = 0
+_A = (KJ_beamPathNow select 0) call KJ_beam_fnStopAim
+; (a short path sweeps slower: the hops share what is missing to KJ_beamT_spineMin)
+_hopAdd = 0
+_tot = KJ_beamT_dwell0
+_i = 1
+#sPlan
+? _i >= (count KJ_beamPathNow) : goto "sPlanned"
+_A0 = (KJ_beamPathNow select (_i - 1)) call KJ_beam_fnStopAim
+_B = (KJ_beamPathNow select _i) call KJ_beam_fnStopAim
+_hop = (abs ([((_A0 select 0) - _kx) atan2 ((_A0 select 1) - _ky), ((_B select 0) - _kx) atan2 ((_B select 1) - _ky)] call KJ_beam_fnTurn)) / (KJ_beamT_hop select 0)
+if (_hop < (KJ_beamT_hop select 1)) then { _hop = KJ_beamT_hop select 1 }
+if (_hop > (KJ_beamT_hop select 2)) then { _hop = KJ_beamT_hop select 2 }
+_tot = _tot + _hop + KJ_beamT_dwell
+_i = _i + 1
+goto "sPlan"
+#sPlanned
+? ((count KJ_beamPathNow) > 1) and (_tot < KJ_beamT_spineMin) : _hopAdd = (KJ_beamT_spineMin - _tot) / ((count KJ_beamPathNow) - 1)
+? ((count KJ_beamPathNow) <= 1) and (_tot < KJ_beamT_spineMin) : KJ_beamT_dwell0 = KJ_beamT_spineMin
+logInfo format ["KJBEAM spine: the path burns %1 s as planned, each hop %2 s slower", _tot, _hopAdd]
+_t0 = time
+_tick = 0
+_haloAt = 0
+_len = 0
+; (the every-frame part of the burn, fns.sqf KJ_beam_fnSpineFx, keeps its clocks here)
+KJ_bsLoopAt = _loopAt
+KJ_bsShakeAt = _shakeAt
+KJ_bsHaloAt = 0
+KJ_bsTick = 0
+KJ_bsHit = _hit
+KJ_bsHgt = _hgt
+KJ_bsAimPrev = []
+; ---- the breath travels out of the mouth to the first target ----
+#sTravel
+~0.01
+? (not (alive _k)) or KJ_beamAbort : goto "abort"
+_q = (time - _t0) / KJ_beamT_travel
+if (_q > 1) then { _q = 1 }
+[_k, _A] call KJ_beam_fnAim
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_L = [_c, _A] call KJ_beam_fnDist3
+_len = _L * _q
+[_c, _A, _len] call KJ_beam_fnDraw
+? time >= _haloAt : _haloAt = time + 0.5 * KJ_beamT_haloTick; [_c, _A, _len, 1] call KJ_beam_fnHalo
+; its front: a hot head running out ahead of the glow
+_u = KJ_beamDir
+[[(_c select 0) + (_u select 0) * _len, (_c select 1) + (_u select 1) * _len, (_c select 2) + (_u select 2) * _len], 14, 9, 0.07, KJ_beamC_fire, 1] call KJ_beam_fnGlow
+KJ_beamFrontLog = KJ_beamFrontLog + [[time, _len, _L]]
+? _q < 1 : goto "sTravel"
+logInfo format ["KJBEAM spine: the breath reached %1 m out in %2 s (%3 front steps)", _L, time - _t0, count KJ_beamFrontLog]
+[_A, (KJ_beamPathNow select 0) select 2] call KJ_beam_fnStrike
+_hit setPosASL [_A select 0, _A select 1, (_A select 2) + 3]
+_hit inflame true
+_until = time + KJ_beamT_dwell0
+; ---- it rests on a target ----
+#sDwell
+~0.01
+? (not (alive _k)) or KJ_beamAbort : goto "abort"
+_A = (KJ_beamPathNow select _si) call KJ_beam_fnStopAim
+[_k, _A] call KJ_beam_fnAim
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_d = _mo select 1
+[_c, _A, 0] call KJ_beam_fnDraw
+[_k, _c, _d, _A] call KJ_beam_fnSpineFx
+? time < _until : goto "sDwell"
+_si = _si + 1
+? _si >= (count KJ_beamPathNow) : goto "sDone"
+; ---- it sweeps to the next one (along the ground between them) ----
+_A0 = _A
+_B = (KJ_beamPathNow select _si) call KJ_beam_fnStopAim
+_h0 = (_A0 select 2) - ([_A0 select 0, _A0 select 1] call KJ_beam_fnGround)
+_h1 = (_B select 2) - ([_B select 0, _B select 1] call KJ_beam_fnGround)
+_hop = (abs ([((_A0 select 0) - _kx) atan2 ((_A0 select 1) - _ky), ((_B select 0) - _kx) atan2 ((_B select 1) - _ky)] call KJ_beam_fnTurn)) / (KJ_beamT_hop select 0)
+if (_hop < (KJ_beamT_hop select 1)) then { _hop = KJ_beamT_hop select 1 }
+if (_hop > (KJ_beamT_hop select 2)) then { _hop = KJ_beamT_hop select 2 }
+_hop = _hop + _hopAdd
+_t0 = time
+#sHop
+~0.01
+? (not (alive _k)) or KJ_beamAbort : goto "abort"
+_e = (time - _t0) / _hop
+if (_e > 1) then { _e = 1 }
+_e = _e * _e * (3 - 2 * _e)
+_ax = (_A0 select 0) + ((_B select 0) - (_A0 select 0)) * _e
+_ay = (_A0 select 1) + ((_B select 1) - (_A0 select 1)) * _e
+_f = sin (180 * _e)
+_h = (_h0 + (_h1 - _h0) * _e) * (1 - _f) + KJ_beamT_aimLow * _f
+_A = [_ax, _ay, ([_ax, _ay] call KJ_beam_fnGround) + _h]
+[_k, _A] call KJ_beam_fnAim
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_d = _mo select 1
+[_c, _A, 0] call KJ_beam_fnDraw
+[_k, _c, _d, _A] call KJ_beam_fnSpineFx
+? _e < 1 : goto "sHop"
+[_B, (KJ_beamPathNow select _si) select 2] call KJ_beam_fnStrike
+_until = time + KJ_beamT_dwell
+goto "sDwell"
+
+; ---- the path is done: aircraft up? the head turns to the sky (the shared sky phase) ----
+#sDone
+KJ_beamAir = nearestObjects [[_kx, _ky, 0], ["Air"], KJ_beamT_skyRange]
+_prey = objNull
+{ if (isNull _prey) then { if (alive _x) then { if (((getPos _x) select 2) > KJ_beamT_skyMinAlt) then { _prey = _x } } } } forEach KJ_beamAir
+? isNull _prey : goto "spineCut"
+KJ_beamPhase = "sky"
+logInfo format ["KJBEAM sky at %1: %2 aircraft in range, first prey %3", time, count KJ_beamAir, typeOf _prey]
+_hit inflame false
+_az = (KJ_beamDir select 0) atan2 (KJ_beamDir select 1)
+_el = (KJ_beamDir select 2) atan2 (sqrt (((KJ_beamDir select 0) ^ 2) + ((KJ_beamDir select 1) ^ 2)))
+_tEnd = time + KJ_beamT_skyMax
+_last = time
+_tick = 0
+goto "sky"
+
+; ---- the cut: the breath draws back into the mouth, the fins drain (kj\fx\fins.sqs) ----
+#spineCut
+KJ_beamCutAt = time
+KJ_beamPhase = "cutoff"
+logInfo format ["KJBEAM spine: cut at %1 after %2 strikes %3", time, KJ_beamStrikes, KJ_beamStrikeLog]
+? not (isNull _hit) : _hit inflame false
+_L = KJ_beamLen
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_Acut = [(_c select 0) + (KJ_beamDir select 0) * _L, (_c select 1) + (KJ_beamDir select 1) * _L, (_c select 2) + (KJ_beamDir select 2) * _L]
+_t0 = time
+#sCut
+~0.01
+? not (alive _k) : goto "abort"
+_q = (time - _t0) / KJ_beamT_cut
+if (_q > 1) then { _q = 1 }
+_mo = _k call KJ_beam_fnMouth
+_c = _mo select 0
+_d = _mo select 1
+_len = _L * (1 - _q * _q)
+? _len > 1 : [_c, _Acut, _len] call KJ_beam_fnDraw
+? _len <= 1 : call KJ_beam_fnHide
+? (time >= _haloAt) and (_len > 1) : _haloAt = time + 0.5 * KJ_beamT_haloTick; [_c, _Acut, _len, 1 - 0.7 * _q] call KJ_beam_fnHalo
+? _q < 1 : goto "sCut"
+{ deleteVehicle _x } forEach _segs
+_segs = []
+KJ_beamSegs = []
+KJ_beamDrawn = 0
+KJ_beamLen = 0
+? not (isNull _hit) : deleteVehicle _hit
+_hit = objNull
+KJ_bsHit = objNull
+? KJ_native : kjLight [_k, "breath", _lp, [0, 0, 0], 0]
+? KJ_native : [_k] call KJ_beam_fnLightsOff
+? KJ_native and (KJ_engineVersion >= 5) : call compile "kjSet [_k, ""lightDay"", 0]"
+? KJ_beamSpine and KJ_native and (KJ_engineVersion >= 5) : call compile "kjSet [_k, ""lightAmb"", 1]"
+; the last of it: a puff of cold light out of the mouth, fading
+[[(_c select 0) + 2 * (_d select 0), (_c select 1) + 2 * (_d select 1), (_c select 2) + 2 * (_d select 2)], 7, 2, 0.7, KJ_beamC_fire, 0.7] call KJ_beam_fnGlow
+[[(_c select 0) + 3 * (_d select 0), (_c select 1) + 3 * (_d select 1), (_c select 2) + 3 * (_d select 2)], 4, 14, 3, 0.75, 0.25, 2] call KJ_beam_fnPuff
+
+; ---- the roar ----
+KJ_beamPhase = "roar"
+_t0 = time + KJ_beamT_roarWait
+#sRoarWait
+~0.05
+? not (alive _k) : goto "sRoarDone"
+? time < _t0 : goto "sRoarWait"
+KJ_beamRoarAt = time
+; "auto" (the spine default): the roar clip straight out of the hold when the brain found GarRoarEnd, else "sound"
+_er = KJ_beamT_endRoar
+_rm = "DedRoar"
+? _er == "auto" : _er = "sound"
+? (KJ_beamT_endRoar == "auto") and not (isNil "KJB_mRoarEnd") : _rm = KJB_mRoarEnd
+? (KJ_beamT_endRoar == "auto") and (_rm == "GarRoarEnd") : _er = "move"
+? _er == "none" : goto "sRoarDone"
+? _er == "move" : goto "sRoarMove"
+; "sound": the roar's voice, its fear and its shake, the beam pose held (no clip), the head thrown up
+_pa = KJR_PLAY_ANIM
+KJR_PLAY_ANIM = false
+KJ_roarBusyUntil = 0
+[_k] exec "kj\roar\roar.sqs"
+? KJ_beamAimNative : [_k, [(_c select 0) + 100 * (_d select 0), (_c select 1) + 100 * (_d select 1), (_c select 2) + 100 * (_d select 2) + 40]] call KJ_beam_fnAim
+~0.2
+KJR_PLAY_ANIM = _pa
+_t0 = time + KJ_beamT_roarHold
+goto "sRoarHold"
+#sRoarMove
+; the clip: the aim layer lets go (the roar throws the head up on its own), the brain plays no lower after it
+? KJ_beamAimNative : call compile format ["kjAim [_k, 0, 0, %1]", KJ_beamT_aimEase]
+KJ_beamOwnEnd = true
+KJ_roarBusyUntil = 0
+[_k, _rm] exec "kj\roar\roar.sqs"
+_t0 = time + 6.6
+? not (isNil "KJ_animRoarEnd") : _t0 = time + KJ_animRoarEnd
+#sRoarHold
+~0.1
+? not (alive _k) : goto "sRoarDone"
+? time < _t0 : goto "sRoarHold"
+#sRoarDone
+? KJ_beamAimNative : call compile format ["kjAim [_k, 0, 0, %1]", KJ_beamT_aimEase]
+KJ_beamHoldNow = ""
+logInfo format ["KJBEAM spine: roar at %1 (%2), aims %3", KJ_beamRoarAt, KJ_beamT_endRoar, KJ_beamAimLog]
+goto "beamoff"

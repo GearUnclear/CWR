@@ -1,0 +1,102 @@
+; ============================================================================
+;  kj\brain\feet.sqs  -  [garagon] a recorder for tests (the brain does not
+;  need it): where his feet are and how far a planted foot slides.
+;      KJF_on = true; [kaiju] exec "kj\brain\feet.sqs"      ends when KJF_on is false
+;
+;  Kaiju binary only (kjPoint, kjGround). Every 0.05 s it reads the fore-foot
+;  points stopaL / stopaP (and the heels ded_heel_l / ded_heel_r) off the pose
+;  on screen. A foot is down while its fore-foot point is within 0.15 m of the
+;  ground under it (the point sits 0.05 m above the sole), as the anim lane's
+;  walk_feet.py reads it.
+;    GARP lines: time, move, heading, the four points [east, north, height ASL]
+;                (the anim lane's gar_feet.sqs format: walk_feet.py reads them)
+;    GARS lines: time, kjShakeGain (the camera tremor felt now)
+;    KJF_spells  every planted spell of 1 s or more, at its end:
+;                [foot "L" | "R", time down, time up, metres the fore-foot
+;                 point slid (largest distance from where it landed), metres
+;                 the heel slid, degrees his heading turned meanwhile, the
+;                 moves played meanwhile]
+;    KJF_gain    [[time, kjShakeGain], ...] (the last 400)
+;    KJF_moves   [[time, move, heading], ...] every change of the move he plays
+;    KJF_beam    [[time, beam phase, brain phase], ...] every change of either
+;  [garagon] fix round 2: KJF_cut = time cuts every planted spell there (a
+;  foot that is down ends its spell at once, kept when 0.2 s or longer, and
+;  starts a new one where it stands), so a test can judge a stretch of time
+;  on its own (a turn on the spot, a stop).
+; ============================================================================
+_k = _this select 0
+? not KJ_native : exit
+KJF_spells = []
+KJF_gain = []
+KJF_moves = []
+KJF_beam = []
+_lm = ""
+_lb = ""
+_bp = ""
+_down = [false, false]
+_p0 = [[0, 0, 0], [0, 0, 0]]
+_h0 = [[0, 0, 0], [0, 0, 0]]
+_t0 = [0, 0]
+_d0 = [0, 0]
+_mx = [0, 0]
+_hx = [0, 0]
+_mv = [[], []]
+_names = ["L", "R"]
+? isNil "KJF_cut" : KJF_cut = -1
+_lc = KJF_cut
+_cut = false
+_fp = ["stopaL", "stopaP"]
+_hp = ["ded_heel_l", "ded_heel_r"]
+#tick
+~0.05
+? not KJF_on : exit
+? isNull _k : exit
+? not (alive _k) : exit
+_m = getMove _k
+_dir = getDir _k
+_f = [kjPoint [_k, "stopaL"], kjPoint [_k, "stopaP"]]
+_h = [kjPoint [_k, "ded_heel_l"], kjPoint [_k, "ded_heel_r"]]
+_g = kjShakeGain
+logInfo format ["GARP %1 %2 %3 %4 %5 %6 %7", time, _m, _dir, _f select 0, _f select 1, _h select 0, _h select 1]
+logInfo format ["GARS %1 %2", time, _g]
+? (count KJF_gain) > 400 : KJF_gain = []
+KJF_gain = KJF_gain + [[time, _g]]
+? _m != _lm : _lm = _m; KJF_moves = KJF_moves + [[time, _m, _dir]]
+_bp = ""
+? not (isNil "KJ_beamPhase") : _bp = KJ_beamPhase
+? (format ["%1 %2", _bp, KJ_brainPhase]) != _lb : _lb = format ["%1 %2", _bp, KJ_brainPhase]; KJF_beam = KJF_beam + [[time, _bp, KJ_brainPhase]]
+_cut = false
+? KJF_cut != _lc : _lc = KJF_cut; _cut = true
+_i = 0
+#foot
+_p = _f select _i
+_q = _h select _i
+? (count _p) != 3 : goto "nextFoot"
+? (count _q) != 3 : _q = _p
+_gz = kjGround [_p select 0, _p select 1]
+_z = 0
+? (count _gz) == 2 : _z = _gz select 0
+_isDown = ((_p select 2) - _z) < 0.15
+? _isDown and (not (_down select _i)) : _p0 set [_i, _p]; _h0 set [_i, _q]; _t0 set [_i, time]; _d0 set [_i, _dir]; _mx set [_i, 0]; _hx set [_i, 0]; _mv set [_i, [_m]]
+? not _isDown : goto "up"
+_s = sqrt (((_p select 0) - ((_p0 select _i) select 0)) ^ 2 + ((_p select 1) - ((_p0 select _i) select 1)) ^ 2)
+? _s > (_mx select _i) : _mx set [_i, _s]
+_s = sqrt (((_q select 0) - ((_h0 select _i) select 0)) ^ 2 + ((_q select 1) - ((_h0 select _i) select 1)) ^ 2)
+? _s > (_hx select _i) : _hx set [_i, _s]
+? not (_m in (_mv select _i)) : _mv set [_i, (_mv select _i) + [_m]]
+? not _cut : goto "keep"
+; the cut: the spell ends here and a new one begins where the foot stands
+_tt = ([_dir, _d0 select _i] call KJB_fnAng)
+? (time - (_t0 select _i)) >= 0.2 : KJF_spells = KJF_spells + [[_names select _i, _t0 select _i, time, _mx select _i, _hx select _i, _tt, _mv select _i]]
+_p0 set [_i, _p]; _h0 set [_i, _q]; _t0 set [_i, time]; _d0 set [_i, _dir]; _mx set [_i, 0]; _hx set [_i, 0]; _mv set [_i, [_m]]
+goto "keep"
+#up
+? not (_down select _i) : goto "keep"
+_tt = ([_dir, _d0 select _i] call KJB_fnAng)
+? (time - (_t0 select _i)) >= 1 : KJF_spells = KJF_spells + [[_names select _i, _t0 select _i, time, _mx select _i, _hx select _i, _tt, _mv select _i]]
+#keep
+_down set [_i, _isDown]
+#nextFoot
+_i = _i + 1
+? _i < 2 : goto "foot"
+goto "tick"

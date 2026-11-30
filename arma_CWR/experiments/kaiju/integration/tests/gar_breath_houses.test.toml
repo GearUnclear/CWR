@@ -1,0 +1,9 @@
+# [garagon] Fix round 2 probe: which houses the breath leaves standing, what lights the field fires (v2 staging).
+# Experiment, kept out of tests/integration. Needs the mount tmp/@udgaragon. Quiet: nobody fires.
+#   integration/run-kj.ps1 -Name gar_breath_houses -Params garagon -Mount @gar_fx
+tags = ["kaiju", "experiment", "integration", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 900
+assert_timeout = 200
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]
