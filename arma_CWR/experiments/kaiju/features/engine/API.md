@@ -531,9 +531,23 @@ The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while
 (asked once, `KJ_beam_fnFireLane`), and then spawns none of its own fire objects (`KJBeamFlame`,
 `KJBeamFlameBig`, `KJBeamSmoke`). `KJ_beamLaneCells` counts the cells the lane lit.
 
+## What the beam touches (kjBeamTouch)
+
+- `kjBeamTouchVersion` (nular, 1) tells a script the command is there. It is asked for by itself, not by
+  `kjVersion`, because it lands on more than one branch.
+- `kjBeamTouch [owner, mouth, dir, drawnLen, coreR, splashR, prev, airOnly]` returns
+  `[visible length, [x, y, z] where the core first meets the ground or [], [[object, [x, y, z] its point
+  nearest the beam, gap m], ...]]` (or `[]` on a malformed argument). mouth, dir, drawnLen are the beam
+  `kj\beam\fns.sqf` `KJ_beam_fnDraw` laid this frame (`KJ_beamGeo`); the drawn core is cut at its first
+  terrain or sea contact (the visible beam); an object is touched when its own box (geometry level, in its
+  own frame) comes within `coreR` of the visible core, or within `splashR` of the ground contact; `prev`
+  (`[]` or the last pass's `[mouth, dir, drawnLen]`) sweeps the lines between two passes; `airOnly` tests
+  aircraft only. The owner is never listed. The maths is `Game/Kaiju/KaijuBeamMath.hpp` (unit test
+  `test_kaiju_beam.cpp`); `KJ_beam_fnBurn` and `KJ_beam_fnStrike` take nothing else.
+
 ## Not built
 
-- A beam primitive, a line damage query, burning objects, heat haze, looping sounds, object scale.
+- A beam primitive, burning objects, heat haze, looping sounds, object scale.
 - A detail texture layer for the creature (the texture study's wish). Not built, and it is larger
   than the study's 8 lines for him: a skinned Man is drawn through the software T&L path (measured
   here: a state trace in the mesh draw call printed nothing for him while his 17 sections were
