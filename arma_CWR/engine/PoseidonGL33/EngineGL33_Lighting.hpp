@@ -25,6 +25,43 @@ const char* RemasterVertexSource(int vs);
 // means the pixel shader reuses its classic source (PSFlat, PSShadow).
 const char* RemasterFragmentCommon();
 const char* RemasterFragmentMain(int ps);
+// Experiment xp-particles (EngineGL33_XpParticles.cpp): the switches read
+// once from the environment, kXpSoftParticles (POSEIDON_XP_SOFT_PARTICLES=1)
+// and kXpLitSmoke (POSEIDON_XP_LIT_SMOKE=1). Zero (the default) leaves every
+// source, upload and draw as before; RemasterFragmentMain(PSNormal) then
+// returns the shipped main unchanged.
+constexpr int kXpSoftParticles = 1;
+constexpr int kXpLitSmoke = 2;
+int XpParticleFlags();
+// The object main with the xp-particles code woven in when a switch is on;
+// `shipped` itself otherwise.
+const char* XpNormalMain(const char* shipped);
+// The same for given switches (empty when `flags` is 0 or the anchor moved);
+// the unit tests compile it.
+std::string XpBuildNormalMain(const char* shipped, int flags);
+
+// Experimental foliage switches (lane xp-foliage, default off). Each set
+// POSEIDON_XP_* variable adds one `#define XP_<NAME> <value>` line after the
+// #version line of RemasterFragmentCommon(); with none set the prelude is the
+// plain join of its pieces. `all` returns every line at its default value (the
+// shader compile test). Variables: POSEIDON_XP_LEAF_TRANSMIT (backlit leaf
+// transmission on tree crowns; a value other than 1 is the strength, default
+// 0.15) and POSEIDON_XP_ALPHA_MIPCOV (alpha-tested cutouts keep their coverage
+// in the texture's smaller mips; a value other than 1 is the gain per mip
+// level, default 0.25) and POSEIDON_XP_FOLIAGE_WIND (crowns and bushes sway
+// and flutter in the landscape's wind in VSTransform; a value other than 1
+// scales the amplitude). The same lines go after the #version line of the
+// remastered VSTransform.
+std::string XpFoliageDefines(bool all);
+// POSEIDON_XP_FOLIAGE_WIND is set (read once): the VS constants then carry the
+// wind clock, the camera's world xz, the wind and the foliage flag.
+bool XpFoliageWindOn();
+// `src` with `defines` inserted after its first line (the #version line).
+std::string WithXpDefines(const char* src, const std::string& defines);
+
+// xp-gpuprofile (POSEIDON_XP_EARLYZ): a fragment source with the early depth
+// test layout after its "#version 330 core" line; empty if it has no such line.
+std::string XpEarlyZFragmentSource(const std::string& src);
 
 // XP sea mirror (Graphics/Remaster/SeaMirror.hpp, EngineGL33_XpSeaMirror.cpp):
 // the water program's main and the reflection trace's source with the
@@ -247,6 +284,11 @@ enum class PostShader : int
     // EX9-WEAK (Q-4, POSEIDON_XP_RENDERSCALE): the TAA resolve from a world
     // drawn below the window into a window-sized history (the Temporal stage).
     TaaUp,
+    // Experimental switches (EngineGL33_XpPost.hpp), off by default: never
+    // run unless their environment variable is set.
+    XpCas,       // POSEIDON_XP_CAS: the TAA sharpen, contrast-adaptive, brightness only
+    XpBloomDown, // POSEIDON_XP_BLOOM: 13-tap downsample, Karis average on the first level
+    XpBloomUp,   // POSEIDON_XP_BLOOM: the upsample with a weight (the glow's extra tail)
     Count,
 };
 // The override file stem (vsPost, psPostAo, ...) and the assembled source.
@@ -326,6 +368,15 @@ constexpr int kXpCloudsUnit = 17;
 // binds 18 to 20 around its own draw); a black stand-in from init on, the
 // atlas once the fire has burnt.
 constexpr int kBurnMapUnit = 21;
+// Experiment xp-particles: the opaque world's depth for the soft particles,
+// read by the object program only when POSEIDON_XP_SOFT_PARTICLES=1 built
+// it with the sampler. On 22, a unit nothing else binds (17 is the volumetric
+// clouds', 18 to 20 the flame draw's, 21 the burn map's); within GL 3.3's 48
+// combined units. With the switch on the object program declares one sampler
+// past the 16 a fragment stage is guaranteed (fine on the target cards, which
+// have 32; an experiment, not a shipped path); with it off (the default) the
+// sampler is not declared and the program stays within 16.
+constexpr int kXpSceneDepthUnit = 22;
 // The volumetric fog's floor map (the lowest ground nearby) shares
 // the ground field's unit: only the fog's injection pass samples it, binds it
 // itself (no world program declares it) and unbinds it at its end; the world

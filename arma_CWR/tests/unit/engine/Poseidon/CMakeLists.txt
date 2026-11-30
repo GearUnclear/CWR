@@ -167,6 +167,7 @@ set(POSEIDON_TEST_SOURCES
     Graphics/test_shader_named_outputs.cpp
     Graphics/test_remaster_lighting.cpp
     Graphics/test_feature_switches.cpp
+    Graphics/test_quality_scale.cpp
     Graphics/test_gpu_timings.cpp
     Graphics/test_perf_counters.cpp
     Graphics/test_ubo_mirror.cpp
@@ -321,6 +322,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     Graphics/Rendering/test_render_frame_runtime_checks.cpp
     Graphics/Rendering/test_cloudlet_depth_contract.cpp
     Graphics/Rendering/test_decal_batch_rules.cpp
+    Graphics/Rendering/test_impostor.cpp
 
     # Rendering tests (batch-07)
     Graphics/Rendering/test_colors_materials.cpp
@@ -437,6 +439,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     # Scene/Camera tests (batch-17)
     World/Scene/test_camera_enums.cpp
     World/Scene/test_draw_list_sort.cpp
+    World/Scene/test_xp_cputhreads_bench.cpp
 
     # Game tests
     Game/test_game_state_ext.cpp
@@ -549,6 +552,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     World/Scene/test_terrain_occlusion.cpp
     World/Scene/test_streetlamp_casting.cpp
     World/Scene/test_occlusion_range.cpp
+    World/Scene/test_xp_viewdist.cpp
 
     # Core subsystem tests
     UI/Locale/test_stringtable_system.cpp

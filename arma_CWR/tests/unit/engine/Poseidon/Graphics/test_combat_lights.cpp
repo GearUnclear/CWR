@@ -1172,10 +1172,12 @@ TEST_CASE("Combat lights: with the combat light on, the classic lights of its so
     CHECK(decal.find("(kind == lighting::FrameLightKind::Combat || kind == lighting::FrameLightKind::Fire)") !=
           std::string::npos);
     // A fireball's glowing puff takes no detonation light; a wildfire plume's
-    // puff takes no fire light (its own, PlumePuff::PlumeLight).
-    CHECK(decal.find(
-              "CombatLitParticle(colorI, pos.Position(), albedo, flameEmit, fireball, plume ? plumeFire : nullptr);") !=
-          std::string::npos);
+    // puff takes no fire light (its own, PlumePuff::PlumeLight). The xp-particles
+    // lit smoke (POSEIDON_XP_LIT_SMOKE) adds its direction last, and never for a
+    // plume puff (xpLit is false for one).
+    CHECK(decal.find("CombatLitParticle(colorI, pos.Position(), albedo, flameEmit, fireball,") != std::string::npos);
+    CHECK(decal.find("plume ? plumeFire : nullptr, xpLit ? xpFire : nullptr);") != std::string::npos);
+    CHECK(decal.find("const bool xpLit = !fireball && !plume &&") != std::string::npos);
     // A puff's colour comes under one by its peak (no
     // clipped white column) and the light past it goes to the decal's glow.
     CHECK(decal.find("lighting::KeepHueUnderOne(rgb);") != std::string::npos);

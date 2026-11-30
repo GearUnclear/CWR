@@ -27,6 +27,7 @@
 #include <PoseidonGL33/EngineGL33.hpp>
 #include <PoseidonGL33/EngineGL33_Lighting.hpp>
 #include <PoseidonGL33/EngineGL33_PostPass.hpp>
+#include <PoseidonGL33/EngineGL33_XpPost.hpp>
 #include <Poseidon/Graphics/Core/GLClear.hpp>
 #include <Poseidon/Graphics/Core/GLDepthStencilState.hpp>
 #include <Poseidon/Core/Global.hpp>
@@ -103,6 +104,9 @@ void EngineGL33::SetTaaJitterState(rm::TaaOffset ndc, float bias)
 
 void EngineGL33::BeginTranslucentObjects()
 {
+    // Experiment xp-particles: the opaque depth for the soft particles (a
+    // no-op unless POSEIDON_XP_SOFT_PARTICLES=1).
+    XpCopySceneDepth();
     CopyOpaqueForTaa();
     // The fire spread's flame sheets (POSEIDON_XP_FIRESPREAD) are the first
     // translucent draw: after the TAA's copy, so its particle mask sees them
@@ -232,12 +236,26 @@ void EngineGL33::PostSharpen(const PostFrame& f)
         Poseidon::render::depthstencil::Disabled(/*hasStencil*/ false); // the fullscreen stages' state again
     }
     const float strength = _lighting.taaSharpen;
-    // The resolved frame (the history the resolve just wrote) into every
-    // sample of the frame target.
-    glUseProgram(p.progTaaSharpen);
-    SetInt(p.progTaaSharpen, "srcTex", 0);
-    BindTex(0, p.histTex[_taa.historyIdx]);
-    Set4(p.progTaaSharpen, "sharpen", strength, static_cast<float>(sw), static_cast<float>(sh), 0.0f);
+    if (p.progXpCas && Poseidon::gl33xp::PostXpSwitches().cas)
+    {
+        // POSEIDON_XP_CAS (EngineGL33_XpPost.hpp): the contrast-adaptive
+        // sharpen in place of the stock one, at the same knob, into the same
+        // target at the history's size (the window's under Render Scale).
+        glUseProgram(p.progXpCas);
+        SetInt(p.progXpCas, "srcTex", 0);
+        BindTex(0, p.histTex[_taa.historyIdx]);
+        Set4(p.progXpCas, "sharpen", std::clamp(strength, 0.0f, 1.5f), static_cast<float>(sw), static_cast<float>(sh),
+             Poseidon::gl33xp::PostXpSwitches().casFar);
+    }
+    else
+    {
+        // The resolved frame (the history the resolve just wrote) into every
+        // sample of the frame target.
+        glUseProgram(p.progTaaSharpen);
+        SetInt(p.progTaaSharpen, "srcTex", 0);
+        BindTex(0, p.histTex[_taa.historyIdx]);
+        Set4(p.progTaaSharpen, "sharpen", strength, static_cast<float>(sw), static_cast<float>(sh), 0.0f);
+    }
     DrawTo(up ? _xpDispFbo : _ssaaFbo, sw, sh);
     if (up)
     {

@@ -9,11 +9,14 @@
 #include <Poseidon/World/Simulation/FrameInv.hpp>
 #include <Poseidon/Graphics/Rendering/Primitives/Poly.hpp>
 #include <Poseidon/Graphics/Shadow/ShadowMath.hpp>
+#include <Poseidon/Graphics/Remaster/QualityScale.hpp>
 #include <Poseidon/Graphics/Shadow/ShadowXp.hpp>
 #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
 #include <Poseidon/World/Scene/LodPop.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Scene/XpCpuThreads.hpp>
+#include <Poseidon/Core/TaskPool.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -113,10 +116,14 @@ float Scene::ShadowMapCasterFar() const
 {
     const Engine::ShadowMapTuning tune = GEngine->GetShadowMapTuning();
     // POSEIDON_XP_SHADOWBAND: the maps reach the band further, so shadows keep
-    // full strength out to the shadow distance and fade out past it.
-    const float mapFar = Poseidon::shadow::xp::MapFar(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ,
-                                                      ENGINE_CONFIG.objectsZ, tune.reach) +
-                         Poseidon::shadow::xp::RadialFadeBand();
+    // full strength out to the shadow distance and fade out past it. XP-presets
+    // picks the sun-shadow reach first (shadowsZ when off or at High), as the
+    // depth pass's smMapFar does.
+    const float reach =
+        remaster::ActiveShadowReach(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ, ENGINE_CONFIG.objectsZ);
+    const float mapFar =
+        Poseidon::shadow::xp::MapFar(reach, ENGINE_CONFIG.tacticalZ, ENGINE_CONFIG.objectsZ, tune.reach) +
+        Poseidon::shadow::xp::RadialFadeBand();
     const float nearD = _camera ? _camera->ClipNear() : 0.0f;
     return nearD + tune.distanceCoef * (mapFar - nearD);
 }
@@ -265,10 +272,16 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
     const bool xpCull = xpTune.casterCull;
     // Shadow-map far distance: the shadow distance as today, or (XP reach) the
     // view distance's OFP share up to the reach cap and the object distance.
+    // XP-presets (QualityScale.hpp) first picks the active quality level's
+    // sun-shadow reach (ENGINE_CONFIG.shadowsZ itself when off or at High);
+    // XP-shadows then widens that. Keep this expression in step with the
+    // occlusion range in SceneDraw.cpp and with ShadowMapCasterFar above.
     // (+ POSEIDON_XP_SHADOWBAND: full strength to the shadow distance, the fade past it.)
-    const float smMapFar = Poseidon::shadow::xp::MapFar(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ,
-                                                        ENGINE_CONFIG.objectsZ, xpTune.reach) +
-                           Poseidon::shadow::xp::RadialFadeBand();
+    const float smReach =
+        remaster::ActiveShadowReach(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ, ENGINE_CONFIG.objectsZ);
+    const float smMapFar =
+        Poseidon::shadow::xp::MapFar(smReach, ENGINE_CONFIG.tacticalZ, ENGINE_CONFIG.objectsZ, xpTune.reach) +
+        Poseidon::shadow::xp::RadialFadeBand();
     // POSEIDON_XP_SHADOWFADE (LodPop.hpp): the dissolve's length, this frame's
     // step of it, and a frame counter that tells "cast last frame" apart.
     static const float smFadeSeconds = LodPop::EnvMilliseconds("POSEIDON_XP_SHADOWFADE");
@@ -284,9 +297,11 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
     const bool casterBand = s_casterBand > 0.0f && _shadowKeep.on;
     // POSEIDON_XP_SHADOWKEEP adds the casters outside the screen: room for them.
     const bool keepOn = _shadowKeep.on;
-    const size_t smCacheCap = keepOn ? std::max<size_t>(Poseidon::shadow::xp::CasterCacheCap(smMapFar), 6144)
-                              : xpTune.reach > 0.0f ? Poseidon::shadow::xp::CasterCacheCap(smMapFar)
-                                                    : kStaticCasterCacheCap;
+    // (An XP-presets reach past shadowsZ, Ultra, sizes the cache as a reach does.)
+    const bool longReach = xpTune.reach > 0.0f || smReach > ENGINE_CONFIG.shadowsZ;
+    const size_t smCacheCap = keepOn      ? std::max<size_t>(Poseidon::shadow::xp::CasterCacheCap(smMapFar), 6144)
+                              : longReach ? Poseidon::shadow::xp::CasterCacheCap(smMapFar)
+                                          : kStaticCasterCacheCap;
     if (s_staticCasterCache.size() > smCacheCap)
     {
         s_staticCasterCache.clear();
@@ -571,18 +586,73 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
         }
     };
     const float camX = camPos.X(), camY = camPos.Y(), camZ = camPos.Z();
+    // XP-cputhreads (shadow part): a cached static caster's copies are reserved
+    // in place (the buffers grow exactly as below) and recorded; they run on the
+    // pool once the walk is done, before the alpha buckets are flattened. Every
+    // float is the same subtraction of the same values, so the buffers end up
+    // byte for byte as the serial copies leave them. Only finished cache
+    // entries are deferred: the entry is built (burnt crown, walkSkipLeaves,
+    // included) on this thread first, and a dissolving caster (SHADOWFADE,
+    // LODBAND) goes in live, never through the cache, so both are unchanged.
+    struct DeferredCopy
+    {
+        const float* src;
+        std::vector<float>* dst;
+        size_t dstFloat; // first float in dst
+        int verts;
+        int stride; // 3 (xyz) or 5 (xyz then uv, copied)
+    };
+    static std::vector<DeferredCopy> s_deferred;
+    s_deferred.clear();
+    XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::ShadowCollect);
+    TaskPool* const xpPool = XpCpuThreads::Pool(XpCpuThreads::kShadow);
+    auto runDeferred = [&](const DeferredCopy& d, float* dst)
+    {
+        const float* src = d.src;
+        if (d.stride == 3)
+        {
+            const size_t nf = static_cast<size_t>(d.verts) * 3;
+            for (size_t i = 0; i < nf; i += 3)
+            {
+                dst[i] = src[i] - camX;
+                dst[i + 1] = src[i + 1] - camY;
+                dst[i + 2] = src[i + 2] - camZ;
+            }
+            return;
+        }
+        for (int i = 0; i < d.verts; i++, src += 5, dst += 5)
+        {
+            dst[0] = src[0] - camX;
+            dst[1] = src[1] - camY;
+            dst[2] = src[2] - camZ;
+            dst[3] = src[3];
+            dst[4] = src[4];
+        }
+    };
     auto emitCachedEntry = [&](const StaticCasterCache& e)
     {
         const size_t base = smVerts.size();
         smVerts.resize(base + e.solidWorld.size());
-        const float* src = e.solidWorld.data();
-        float* dst = smVerts.data() + base;
-        for (size_t i = 0; i < e.solidWorld.size(); i += 3)
+        if (xpPool)
         {
-            dst[i] = src[i] - camX;
-            dst[i + 1] = src[i + 1] - camY;
-            dst[i + 2] = src[i + 2] - camZ;
+            if (!e.solidWorld.empty())
+            {
+                s_deferred.push_back(
+                    {e.solidWorld.data(), &smVerts, base, static_cast<int>(e.solidWorld.size() / 3), 3});
+            }
         }
+        else
+        {
+            const float* src = e.solidWorld.data();
+            float* dst = smVerts.data() + base;
+            for (size_t i = 0; i < e.solidWorld.size(); i += 3)
+            {
+                dst[i] = src[i] - camX;
+                dst[i + 1] = src[i + 1] - camY;
+                dst[i + 2] = src[i + 2] - camZ;
+            }
+        }
+        // XP-shadows casterCull bookkeeping, copies deferred or not.
         if (xpCull && e.hasBounds)
         {
             xpGrow(e.bmin[0] - camX, e.bmin[1] - camY, e.bmin[2] - camZ);
@@ -597,6 +667,12 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
                 xpAlphaRun(chunk.tex, static_cast<int>(b2 / 5), chunk.count);
             }
             buf.resize(b2 + static_cast<size_t>(chunk.count) * 5);
+            if (xpPool)
+            {
+                s_deferred.push_back(
+                    {e.alphaWorld.data() + static_cast<size_t>(chunk.first) * 5, &buf, b2, chunk.count, 5});
+                continue;
+            }
             const float* asrc = e.alphaWorld.data() + static_cast<size_t>(chunk.first) * 5;
             float* adst = buf.data() + b2;
             for (int i = 0; i < chunk.count; i++, asrc += 5, adst += 5)
@@ -856,6 +932,43 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
         }
     }
     gSmDepthCachedCasters = censusCached;
+    if (xpPool && !s_deferred.empty())
+    {
+        size_t floats = 0;
+        for (const DeferredCopy& d : s_deferred)
+        {
+            floats += static_cast<size_t>(d.verts) * d.stride;
+        }
+        auto runRange = [&](uint32_t s, uint32_t e)
+        {
+            for (uint32_t i = s; i < e; ++i)
+            {
+                const DeferredCopy& d = s_deferred[i];
+                runDeferred(d, d.dst->data() + d.dstFloat);
+            }
+        };
+        if (floats >= 49152)
+        {
+            xpPool->ParallelFor(static_cast<uint32_t>(s_deferred.size()), runRange);
+        }
+        else
+        {
+            runRange(0, static_cast<uint32_t>(s_deferred.size()));
+        }
+        if (XpCpuThreads::VerifyOn())
+        {
+            static std::vector<float> s_check;
+            int bad = 0;
+            for (const DeferredCopy& d : s_deferred)
+            {
+                s_check.resize(static_cast<size_t>(d.verts) * d.stride);
+                runDeferred(d, s_check.data());
+                bad += std::memcmp(s_check.data(), d.dst->data() + d.dstFloat, s_check.size() * sizeof(float)) != 0 ? 1
+                                                                                                                    : 0;
+            }
+            XpCpuThreads::AddMismatches(XpCpuThreads::Stage::ShadowCollect, bad);
+        }
+    }
     // Flatten the per-texture alpha buckets into one buffer + batch ranges.
     for (auto& kv : s_alphaByTex)
     {
@@ -893,12 +1006,16 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
         smDissolveVerts.insert(smDissolveVerts.end(), kv.second.begin(), kv.second.end());
         smDissolveBatches.push_back(batch);
     }
+    xpTimer.Stop();
+    XpCpuThreads::StageTimer xpGlTimer(XpCpuThreads::Stage::ShadowRender);
     // Cascaded shadow maps fit in camera-relative space, snapped to a world grid
     // (ShadowMath::BuildShadowCascadesTiered, proven by [ShadowMath] unit tests), so
     // the shadow stays world-anchored (no crawl/jump) while the casters stay
     // camera-relative.
     const Engine::ShadowMapTuning tune = GEngine->GetShadowMapTuning();
-    const int smRes = tune.resolution;
+    // XP-presets: the active quality level's map size (none set: the tuning's).
+    const remaster::QualityProfile* xpq = remaster::ActiveQualityChange();
+    const int smRes = (xpq && xpq->shadowResolution > 0) ? xpq->shadowResolution : tune.resolution;
     const Camera* cam = GetCamera();
     Vector3Val cF = cam->Direction();
     Vector3Val cR = cam->DirectionAside();

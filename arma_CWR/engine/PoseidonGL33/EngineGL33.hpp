@@ -275,6 +275,24 @@ class EngineGL33 : public Engine
     RString _pendingScreenshotPath;
     // The next decal's light past its colour (SetDecalGlow), cleared by it.
     PackedColor _decalGlow = PackedColor(0u);
+    // Experiment xp-particles (EngineGL33_XpParticles.cpp): the next decal's
+    // puff radius and dominant light (SetDecalXp), cleared by it; the frame
+    // whose opaque depth sits on kXpSceneDepthUnit (0xffffffff: none yet); the
+    // rig's key fraction and the world direction toward the key for lit
+    // particles, for the frame it names.
+    float _decalXpRadius = 0.0f;
+    float _decalXpLight[3] = {0.0f, 0.0f, 1.0f};
+    float _decalXpShare = 0.0f;
+    std::uint32_t _xpDepthFrame = 0xffffffffu;
+    float _particleKeyFraction = 0.0f;
+    float _particleKeyToward[3] = {0.0f, 1.0f, 0.0f};
+    std::uint32_t _particleKeyFrame = 0xffffffffu;
+    // Copies the opaque world's depth for the soft particles (from
+    // BeginTranslucentObjects), when that switch is on.
+    void XpCopySceneDepth();
+    // The decal's xp codes for its second texture coordinate: `u` is added to
+    // the layer (0 to 0.4: the soft radius), the return value is v (0: none).
+    float XpDecalCode(bool depthTested, float& u);
 
     void DrawDecal(Vector3Par screen, float rhw, float sizeX, float sizeY, PackedColor color,
                    const Poseidon::MipInfo& mip, int specFlags) override;
@@ -784,7 +802,9 @@ class EngineGL33 : public Engine
     // --- Remastered lighting (EngineGL33_Lighting.cpp, EngineGL33_LightingShaders.cpp,
     // EngineGL33_PostFX.cpp) ---
     void SetLightingTuning(const Poseidon::remaster::LightingTuning& tuning) override;
-    Poseidon::remaster::LightingTuning GetLightingTuning() const override { return _lighting; }
+    // The tuning as last set (before the XP-presets quality caps), so a get then
+    // set round trip never makes a cap stick after the level changes.
+    Poseidon::remaster::LightingTuning GetLightingTuning() const override { return _lightingSet; }
     bool LightingRemasterActive() const override { return _lightingActive; }
     void PinCloudDrift(bool pinned, float x, float z) override;
     bool GetCloudDrift(float& x, float& z) const override;
@@ -802,6 +822,15 @@ class EngineGL33 : public Engine
     void SetRainXpFrame(const Poseidon::remaster::RainXpFrame& rain) override;
     bool CombatLightsActive() const override { return _combat.active; }
     void SetDecalGlow(PackedColor glow) override { _decalGlow = glow; }
+    void SetDecalXp(float radius, const float lightCam[3], float share) override
+    {
+        _decalXpRadius = radius;
+        for (int i = 0; i < 3; ++i)
+            _decalXpLight[i] = lightCam[i];
+        _decalXpShare = share;
+    }
+    bool XpLitSmoke() const override;
+    float ParticleKeyLight(float toward[3]) const override;
     void RequestShaderReload() override { _shaderReloadPending = true; }
     void MarkWorldOverlay() override
     {
@@ -864,6 +893,7 @@ class EngineGL33 : public Engine
     std::string RemasterCanopyCheck(int texels) override;
 
     Poseidon::remaster::LightingTuning _lighting;
+    Poseidon::remaster::LightingTuning _lightingSet; // as set, before the XP-presets caps
     // Remastered programs built and the setting asks for them: DoSelectPixelShader
     // picks _shaderProgramRemaster.
     bool _lightingActive = false;
@@ -1296,14 +1326,17 @@ class EngineGL33 : public Engine
     struct PostTargets
     {
         static constexpr int kBloomLevels = 5;
+        // POSEIDON_XP_BLOOM (EngineGL33_XpPost.hpp): two more levels for the
+        // glow's tail, allocated always, drawn only with the switch.
+        static constexpr int kBloomMaxLevels = 7;
         int w = 0, h = 0;
         unsigned int colorTex = 0, colorFbo = 0;
         unsigned int depthTex = 0, depthFbo = 0;
         unsigned int aoTex[2] = {}, aoFbo[2] = {};
         unsigned int shaftTex = 0, shaftFbo = 0;
         unsigned int linDepthTex = 0, linDepthFbo = 0; // R32F half res: view depth in metres
-        unsigned int bloomTex[kBloomLevels] = {}, bloomFbo[kBloomLevels] = {};
-        int bloomW[kBloomLevels] = {}, bloomH[kBloomLevels] = {};
+        unsigned int bloomTex[kBloomMaxLevels] = {}, bloomFbo[kBloomMaxLevels] = {};
+        int bloomW[kBloomMaxLevels] = {}, bloomH[kBloomMaxLevels] = {};
         unsigned int whiteTex = 0, blackTex = 0; // 1x1 stand-ins for skipped passes
         unsigned int vao = 0;
         unsigned int progAo = 0, progAoBlur = 0, progBloomDown = 0, progBloomUp = 0, progShafts = 0, progComposite = 0;
@@ -1342,6 +1375,9 @@ class EngineGL33 : public Engine
         // The photoreal camera's meter (EngineGL33_Camera.cpp): kMeterWidth x
         // kMeterHeight RGBA16F, read back through _camera's ring.
         unsigned int meterTex = 0, meterFbo = 0, progMeter = 0;
+        // The experimental switches' programs (EngineGL33_XpPost.hpp); a
+        // switch whose program failed stays off.
+        unsigned int progXpCas = 0, progXpBloomDown = 0, progXpBloomUp = 0;
         // Sun glare (the Graphics page's Sun Glare option, first the experiment
         // POSEIDON_XP_SUNGLARE; EngineGL33_XpAtmosphere.cpp): the disc's visible
         // share, 1x1 RGBA16F ping-pong, and its program (built on first use,
@@ -1573,6 +1609,8 @@ class EngineGL33 : public Engine
     void PostSurfaceAccumulate(const PostFrame& f); // the surfaces' occlusion over TAA frames
     void PostAir(const PostFrame& f);               // EngineGL33_PostAir.cpp
     void PostBloom(const PostFrame& f);
+    // POSEIDON_XP_BLOOM (EngineGL33_XpPost.hpp).
+    void PostXpBloomChain(const PostFrame& f, float tail);
     void PostShafts(const PostFrame& f);
     void PostComposite(const PostFrame& f);
     // Sun glare (the Graphics page's Sun Glare option, first the experiment
@@ -2045,6 +2083,14 @@ class EngineGL33 : public Engine
     bool EnsureDecalArray(int array, int capacity, int growFrom);
     void DestroyDecalArrays();
     void ResetDecalBatchPrograms() { _decalModeLoc.clear(); }
+
+    // XP-impostor (EngineGL33_Impostor.cpp; render/Impostor.hpp): far trees and
+    // bushes as baked billboards, POSEIDON_XP_IMPOSTOR=1.
+    bool ImpostorsAvailable() const override;
+    int ImpostorSlot(Poseidon::LODShape* shape, int& stateSection, int& level) override;
+    void DrawImpostors(const void* instances, int n) override;
+    void DestroyImpostors();
+    void RestoreAfterImpostor();
     int LitSkyMode() const; // litSkyFwd.w: the RemasterSky of the draws that follow, 0 = the world's
 
     void PrepareTriangle(const Poseidon::MipInfo& absMip, int specFlags) override;
@@ -2165,6 +2211,13 @@ class EngineGL33 : public Engine
         DoSelectPixelShader(ps, _pixelShaderModeSel, _pixelShaderSpecularSel);
     }
     void DoSelectPixelShader(PixelShaderID ps, PixelShaderMode mode, PixelShaderSpecular spec);
+    // xp-gpuprofile (POSEIDON_XP_EARLYZ=1): bind the early-depth twin of the
+    // selected program when the draw cannot discard (EngineGL33_Shaders.cpp).
+    void XpEarlyZBeforeDraw();
+    // Bind the selected program itself (a draw that sets its own uniforms).
+    void XpEarlyZUseLogical();
+    // The early-depth twin of a world program, 0 when none.
+    unsigned int XpEarlyTwin(unsigned int prog) const;
 
     void InitVertexShaders();
     void DeinitVertexShaders();

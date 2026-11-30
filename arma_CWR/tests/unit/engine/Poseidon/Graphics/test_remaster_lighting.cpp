@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -1091,6 +1092,30 @@ std::vector<std::string> AssembledPrograms()
 }
 } // namespace
 
+TEST_CASE("xp early-Z twins of the object and terrain programs compile under glslang", "[Graphics][Shaders][remaster]")
+{
+    // xp-gpuprofile (POSEIDON_XP_EARLYZ): the same source with the early depth
+    // test layout, for the draws that cannot discard (PSNormal 0, PSDetail 1).
+    GlslangInit init;
+    const std::string common = gl::RemasterFragmentCommon();
+    for (int ps : {0, 1})
+    {
+        const char* main = gl::RemasterFragmentMain(ps);
+        REQUIRE(main);
+        const std::string src = gl::XpEarlyZFragmentSource(common + main);
+        REQUIRE_FALSE(src.empty());
+        CHECK(src.find("layout(early_fragment_tests) in;") != std::string::npos);
+        // The twin writes no depth itself (that would defeat the early test).
+        CHECK(src.find("gl_FragDepth") == std::string::npos);
+        CAPTURE(ps);
+        std::string log;
+        const bool ok = Compiles(src, EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
+    }
+    CHECK(gl::XpEarlyZFragmentSource("void main() {}").empty());
+}
+
 TEST_CASE("Remaster shaders compile under glslang and their varyings match", "[Graphics][Shaders][remaster]")
 {
     GlslangInit init;
@@ -1156,9 +1181,61 @@ TEST_CASE("Remaster shaders compile under glslang and their varyings match", "[G
     // its blur, the surfaces' horizon occlusion and its accumulation
     // over frames, the photoreal camera's meter, and the volumetric fog's
     // injection, integration, near field, apply, horizon ring and night glow,
-    // the far slice's depth put-back (a far-drawn unit's frames)
-    // and the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE)
-    CHECK(post == 37);
+    // the far slice's depth put-back (a far-drawn unit's frames),
+    // the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE)
+    // and the xp-post switches' three (CAS, bloom down and up)
+    CHECK(post == 40);
+}
+
+TEST_CASE("xp-foliage: the experimental switches compile and leave the prelude alone while off",
+          "[Graphics][Shaders][remaster][xp-foliage]")
+{
+    GlslangInit init;
+    const std::string all = gl::XpFoliageDefines(true);
+    CHECK(all.find("#define XP_LEAF_TRANSMIT 0.15\n") != std::string::npos);
+    CHECK(all.find("#define XP_ALPHA_MIPCOV 0.25\n") != std::string::npos);
+    // Unset, the prelude is the plain join of its pieces (the tip's text).
+    if (!std::getenv("POSEIDON_XP_LEAF_TRANSMIT") && !std::getenv("POSEIDON_XP_ALPHA_MIPCOV") &&
+        !std::getenv("POSEIDON_XP_FOLIAGE_WIND"))
+    {
+        std::string joined;
+        for (int i = 0; i < static_cast<int>(gl::FragmentPiece::Count); ++i)
+            joined += Piece(static_cast<gl::FragmentPiece>(i));
+        CHECK(std::string(gl::RemasterFragmentCommon()) == joined);
+    }
+    CHECK(gl::WithXpDefines("#version 330 core\nvoid main() {}\n", "") == "#version 330 core\nvoid main() {}\n");
+    CHECK(gl::WithXpDefines("#version 330 core\nx\n", "#define A 1\n") == "#version 330 core\n#define A 1\nx\n");
+    // Every switch on: the prelude with each main still compiles.
+    const std::string common = gl::WithXpDefines(gl::RemasterFragmentCommon(), all);
+    int fragment = 0;
+    for (int ps = 0; ps < kShaderIds; ++ps)
+    {
+        const char* main = gl::RemasterFragmentMain(ps);
+        if (!main)
+            continue;
+        CAPTURE(ps);
+        std::string log;
+        const bool ok = Compiles(common + main, EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
+        ++fragment;
+    }
+    CHECK(fragment == 4);
+    CHECK(all.find("#define XP_FOLIAGE_WIND 1.0\n") != std::string::npos);
+    int vertex = 0;
+    for (int vs = 0; vs < kShaderIds; ++vs)
+    {
+        const char* src = gl::RemasterVertexSource(vs);
+        if (!src)
+            continue;
+        CAPTURE(vs);
+        std::string log;
+        const bool ok = Compiles(gl::WithXpDefines(src, all), EShLangVertex, log);
+        CAPTURE(log);
+        CHECK(ok);
+        ++vertex;
+    }
+    CHECK(vertex == 3);
 }
 
 TEST_CASE("Every raw GLSL string of the lighting and post sources reaches a compiled program",
@@ -3042,4 +3119,38 @@ TEST_CASE("Fire spread: the sparks' shaders compile, only add light and draw wit
     CHECK(flames.find("DeinitFireSparks();") != std::string::npos);
     const std::string draw = ReadTextFile(Gl33Dir() / "EngineGL33_FireSparks.cpp");
     CHECK(draw.find("glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);") != std::string::npos);
+}
+
+TEST_CASE("xp-particles object mains compile and leave the shipped main alone", "[Graphics][Shaders][remaster][xp]")
+{
+    // Experiment xp-particles (EngineGL33_XpParticles.cpp): off (the default,
+    // and the tests' environment) the object main is the shipped one; each
+    // switch's main compiles under glslang.
+    GlslangInit init;
+    const std::string common = gl::RemasterFragmentCommon();
+    const char* shipped = gl::RemasterFragmentMain(0); // PSNormal
+    REQUIRE(shipped);
+    CHECK(gl::XpParticleFlags() == 0);
+    CHECK(std::string(shipped).find("xpParticle") == std::string::npos);
+    CHECK(gl::XpBuildNormalMain(shipped, 0).empty());
+    for (int flags : {gl::kXpSoftParticles, gl::kXpLitSmoke, gl::kXpSoftParticles | gl::kXpLitSmoke})
+    {
+        CAPTURE(flags);
+        const std::string xp = gl::XpBuildNormalMain(shipped, flags);
+        REQUIRE_FALSE(xp.empty());
+        CHECK(xp.find("xpParticle(r0);") != std::string::npos);
+        CHECK((xp.find("#define XP_SOFT 1") != std::string::npos) == ((flags & gl::kXpSoftParticles) != 0));
+        CHECK((xp.find("#define XP_LIT 1") != std::string::npos) == ((flags & gl::kXpLitSmoke) != 0));
+        std::string log;
+        const bool ok = Compiles(common + xp, EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
+    }
+    // Its depth sits on a unit of its own, apart from the volumetric clouds'
+    // (17), the flame draw's (18 to 20) and the burn map's (21).
+    CHECK(gl::kXpSceneDepthUnit > gl::kBurnMapUnit);
+    CHECK(gl::kXpSceneDepthUnit != gl::kXpCloudsUnit);
+    CHECK(gl::kXpSceneDepthUnit != gl::kFlameBookUnit);
+    CHECK(gl::kXpSceneDepthUnit != gl::kFlameDepthUnit);
+    CHECK(gl::kXpSceneDepthUnit != gl::kFlameFarUnit);
 }

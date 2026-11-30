@@ -21,6 +21,7 @@
 #include <Poseidon/Graphics/Remaster/Canopy.hpp>
 #include <Poseidon/Graphics/Remaster/CloudNoise.hpp>
 #include <Poseidon/Graphics/Remaster/NightLights.hpp>
+#include <Poseidon/Graphics/Remaster/QualityScale.hpp>
 #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
 #include <Poseidon/Graphics/Remaster/SurfaceLight.hpp>
 #include <Poseidon/Graphics/Remaster/TerrainDetail.hpp>
@@ -846,7 +847,13 @@ void EngineGL33::DeinitLightingResources()
 void EngineGL33::SetLightingTuning(const rm::LightingTuning& tuning)
 {
     const bool wasActive = _lightingActive;
+    _lightingSet = tuning;
     _lighting = tuning;
+    // XP-presets (QualityScale.hpp): the active quality level's lighting caps
+    // (fog grid, AO, features a lower level drops), applied on every set so a
+    // triSetLighting reset keeps them. Nothing when off or at High.
+    if (const rm::QualityProfile* xpq = rm::ActiveQualityChange())
+        rm::ApplyQualityToTuning(*xpq, _lighting);
     // A lighting change: the camera's exposure snaps to the next meter.
     _camera.snap = true;
     _camera.snapFrame = GetFrameCounter();
@@ -1344,6 +1351,18 @@ void EngineGL33::UploadLitFrameConstants()
             _xpRain.rigExposure = _combat.exposure;
             _xpRain.localScale = _lighting.localLights * localGain;
             _xpRain.lightFrame = GetFrameCounter();
+        }
+        // Experiment xp-particles (lit smoke): the key light's share of that
+        // light (ParticleRigIrradiance without the sky's term over with it).
+        if (XpParticleFlags() & kXpLitSmoke)
+        {
+            const rm::Rgb direct = rm::ParticleRigIrradiance(rig, key, 0.0f);
+            auto lum = [](const rm::Rgb& c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; };
+            const float all = lum(irr);
+            _particleKeyFraction = all > 1e-9f ? std::min(std::max(lum(direct) / all, 0.0f), 1.0f) : 0.0f;
+            for (int i = 0; i < 3; ++i)
+                _particleKeyToward[i] = key.toward[i];
+            _particleKeyFrame = GetFrameCounter();
         }
     }
     SetSlot(LitConst::Zenith, rig.skyZenith.r, rig.skyZenith.g, rig.skyZenith.b, _combat.exposure);

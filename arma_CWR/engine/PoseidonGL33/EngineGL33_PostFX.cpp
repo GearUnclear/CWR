@@ -56,6 +56,7 @@
 #include <PoseidonGL33/EngineGL33.hpp>
 #include <PoseidonGL33/EngineGL33_Lighting.hpp>
 #include <PoseidonGL33/EngineGL33_PostPass.hpp>
+#include <PoseidonGL33/EngineGL33_XpPost.hpp>
 #include <PoseidonGL33/GL33BindCache.hpp>
 #include <Poseidon/Graphics/Core/GLBlendState.hpp>
 #include <Poseidon/Graphics/Core/GLDepthStencilState.hpp>
@@ -67,6 +68,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 namespace
@@ -78,6 +80,76 @@ constexpr float kAoFadeStart = 120.0f; // metres: AO fades out with distance
 constexpr float kAoFadeEnd = 250.0f;
 constexpr float kBloomThreshold = 0.82f; // linear peak where bloom starts
 constexpr float kBloomKnee = 0.12f;
+
+// Experiment switches of the occlusion lane (graphics-experimental, xp-ambientocc), read once
+// from the environment, all off by default (the frame then is the tip's):
+//   POSEIDON_XP_AO_FAR=1   the horizon occlusion reaches past 300 m: it fades out from
+//                          farFadeStart to farFadeEnd, and its world radius grows with the
+//                          depth (farRadiusPerM), so a house's foot, a tree's base and a
+//                          hedge at 300 to 900 m keep their contact darkening;
+//   POSEIDON_XP_CONTACT=1  the contact shadows march farther (a near-constant length on screen,
+//                          up to contactLenCap metres) with more steps, out to
+//                          contactMaxZ, so small casters the far cascades miss (a wheel, a
+//                          bush, a fence post, a soldier at 60 to 150 m) keep a sun shadow;
+//   POSEIDON_XP_AO_VIEW=1  diagnostic: the composite shows the occlusion times the contact
+//                          shadow (the surfaces path's debug view 4) whatever the knob says.
+// The numbers below are the defaults; POSEIDON_XP_AO_FAR_FADE0, _FADE1, _RPM and
+// POSEIDON_XP_CONTACT_MAXZ, _FADE0, _CAP override them (metres; for tuning runs without a rebuild).
+struct XpAoSwitches
+{
+    bool aoFar = false;
+    bool contact = false;
+    bool aoView = false;
+    float farFadeStart = 450.0f;    // metres of view depth
+    float farFadeEnd = 900.0f;      // metres
+    float farRadiusPerM = 0.012f;   // world radius per metre of depth (4 m from 333 m on)
+    float contactMaxZ = 150.0f;     // metres: no contact march past this ...
+    float contactFadeStart = 90.0f; // ... faded out from here
+    float contactLenCap = 4.0f;     // metres: the march's longest reach
+};
+
+bool XpEnvOn(const char* name)
+{
+    const char* v = std::getenv(name);
+    return v && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0');
+}
+
+void XpEnvFloat(const char* name, float& value, float lo, float hi)
+{
+    const char* v = std::getenv(name);
+    if (!v || !v[0])
+        return;
+    char* end = nullptr;
+    const float f = std::strtof(v, &end);
+    if (end != v && std::isfinite(f))
+        value = std::clamp(f, lo, hi);
+}
+
+const XpAoSwitches& XpAo()
+{
+    static const XpAoSwitches s = []
+    {
+        XpAoSwitches r;
+        r.aoFar = XpEnvOn("POSEIDON_XP_AO_FAR");
+        r.contact = XpEnvOn("POSEIDON_XP_CONTACT");
+        r.aoView = XpEnvOn("POSEIDON_XP_AO_VIEW");
+        XpEnvFloat("POSEIDON_XP_AO_FAR_FADE0", r.farFadeStart, 50.0f, 5000.0f);
+        XpEnvFloat("POSEIDON_XP_AO_FAR_FADE1", r.farFadeEnd, 60.0f, 6000.0f);
+        r.farFadeEnd = std::max(r.farFadeEnd, r.farFadeStart + 10.0f);
+        XpEnvFloat("POSEIDON_XP_AO_FAR_RPM", r.farRadiusPerM, 0.0f, 0.1f);
+        XpEnvFloat("POSEIDON_XP_CONTACT_MAXZ", r.contactMaxZ, 10.0f, 1000.0f);
+        XpEnvFloat("POSEIDON_XP_CONTACT_FADE0", r.contactFadeStart, 5.0f, 1000.0f);
+        r.contactFadeStart = std::min(r.contactFadeStart, r.contactMaxZ - 1.0f);
+        XpEnvFloat("POSEIDON_XP_CONTACT_CAP", r.contactLenCap, 0.12f, 20.0f);
+        LOG_INFO(Graphics,
+                 "GL33 post: xp occlusion switches ao_far={} ({}..{} m, {} m/m) contact={} ({}..{} m, cap {} m) "
+                 "ao_view={}",
+                 r.aoFar ? 1 : 0, r.farFadeStart, r.farFadeEnd, r.farRadiusPerM, r.contact ? 1 : 0, r.contactFadeStart,
+                 r.contactMaxZ, r.contactLenCap, r.aoView ? 1 : 0);
+        return r;
+    }();
+    return s;
+}
 
 GLuint CompilePostShader(GLenum type, const char* src, const char* name)
 {
@@ -199,7 +271,7 @@ void EngineGL33::DestroyPostTargets()
     delFbo(p.meterFbo);
     delTex(p.meterTex);
     DestroyCamera();
-    for (int i = 0; i < PostTargets::kBloomLevels; ++i)
+    for (int i = 0; i < PostTargets::kBloomMaxLevels; ++i)
     {
         delFbo(p.bloomFbo[i]);
         delTex(p.bloomTex[i]);
@@ -235,6 +307,13 @@ void EngineGL33::DestroyPostPrograms()
           &p.progLinearDepth, &p.progDebugDepth, &p.progTaa, &p.progTaaSharpen, &p.progLumaSharpen, &p.progAirMarch,
           &p.progAirBlur, &p.progAirMean, &p.progAirApply, &p.progGtao, &p.progGtaoAccum, &p.progMeter,
           &p.progTaaUp, &_farSlice.prog})
+    {
+        if (*prog)
+            glDeleteProgram(*prog);
+        *prog = 0;
+    }
+    // The experimental switches' programs (EngineGL33_XpPost.hpp).
+    for (unsigned int* prog : {&p.progXpCas, &p.progXpBloomDown, &p.progXpBloomUp})
     {
         if (*prog)
             glDeleteProgram(*prog);
@@ -301,6 +380,19 @@ bool EngineGL33::EnsurePostResources(int w, int h)
         p.progTaaUp = link(PostShader::TaaUp);
         if (!p.progTaaUp)
             LOG_ERROR(Graphics, "GL33 post: the TAA upsample failed to build; the window blit stretches the frame");
+        // The experimental switches' programs, only when a switch asks for
+        // them (EngineGL33_XpPost.hpp); a failed one leaves its switch off.
+        const Poseidon::gl33xp::PostXp& xp = Poseidon::gl33xp::PostXpSwitches();
+        if (xp.cas)
+            p.progXpCas = link(PostShader::XpCas);
+        if (xp.bloomTail > 0.0f)
+        {
+            p.progXpBloomDown = link(PostShader::XpBloomDown);
+            p.progXpBloomUp = link(PostShader::XpBloomUp);
+        }
+        if (xp.cas || xp.bloomTail > 0.0f)
+            LOG_INFO(Graphics, "GL33 post: experimental switches cas {} (program {}), bloom tail {} (programs {} {})",
+                     xp.cas ? 1 : 0, p.progXpCas, xp.bloomTail, p.progXpBloomDown, p.progXpBloomUp);
         if (vs)
             glDeleteShader(vs);
         // The march and the apply read the rig (LitConstants, binding 3).
@@ -377,7 +469,7 @@ bool EngineGL33::EnsurePostResources(int w, int h)
     _surfAoHist = SurfAoHistory{};
     p.meterTex = MakeTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, rm::kMeterWidth, rm::kMeterHeight, false);
     int bw = hw, bh = hh;
-    for (int i = 0; i < PostTargets::kBloomLevels; ++i)
+    for (int i = 0; i < PostTargets::kBloomMaxLevels; ++i)
     {
         p.bloomW[i] = bw = bw > 1 ? bw : 1;
         p.bloomH[i] = bh = bh > 1 ? bh : 1;
@@ -441,7 +533,7 @@ bool EngineGL33::EnsurePostResources(int w, int h)
     }
     p.meterFbo = MakeFbo(GL_COLOR_ATTACHMENT0, p.meterTex);
     check();
-    for (int i = 0; i < PostTargets::kBloomLevels; ++i)
+    for (int i = 0; i < PostTargets::kBloomMaxLevels; ++i)
     {
         p.bloomFbo[i] = MakeFbo(GL_COLOR_ATTACHMENT0, p.bloomTex[i]);
         check();
@@ -823,8 +915,11 @@ void EngineGL33::PostAo(const PostFrame& f)
         Set4(prog, "depthMap", f.depthScale, f.depthBias, 0.0f, 0.0f);
         // A vehicle interior: a crew compartment's reach, not the world's.
         const float radius = f.surfaceInterior ? rm::kGtaoInteriorRadius : std::max(_lighting.surfAoRadius, 0.1f);
-        Set4(prog, "aoParams", radius, f.surfaceInterior ? 1.0f : rm::kGtaoStaticRadiusScale, rm::kGtaoFadeStart,
-             rm::kGtaoFadeEnd);
+        // XP (POSEIDON_XP_AO_FAR): farther fade, radius growing with the depth.
+        const bool xpFar = XpAo().aoFar && !f.surfaceInterior;
+        Set4(prog, "aoParams", radius, f.surfaceInterior ? 1.0f : rm::kGtaoStaticRadiusScale,
+             xpFar ? XpAo().farFadeStart : rm::kGtaoFadeStart, xpFar ? XpAo().farFadeEnd : rm::kGtaoFadeEnd);
+        Set4(prog, "xpAo", xpFar ? XpAo().farRadiusPerM : 0.0f, 0.0f, 0.0f, 0.0f);
         SetInt(prog, "surfTex", 1);
         BindTex(1, p.surfTex);
         Set4(prog, "screen", static_cast<float>(f.w), static_cast<float>(f.h), 1.0f / f.w, 1.0f / f.h);
@@ -925,6 +1020,14 @@ void EngineGL33::PostSurfaceAccumulate(const PostFrame& f)
 void EngineGL33::PostBloom(const PostFrame& f)
 {
     const PostTargets& p = _post;
+    // The experimental bloom chain (EngineGL33_XpPost.hpp), when its switch
+    // is set.
+    const float xpTail = Poseidon::gl33xp::PostXpSwitches().bloomTail;
+    if (xpTail > 0.0f && p.progXpBloomDown && p.progXpBloomUp)
+    {
+        PostXpBloomChain(f, xpTail);
+        return;
+    }
     glUseProgram(p.progBloomDown);
     SetInt(p.progBloomDown, "srcTex", 0);
     for (int i = 0; i < PostTargets::kBloomLevels; ++i)
@@ -952,6 +1055,45 @@ void EngineGL33::PostBloom(const PostFrame& f)
     {
         BindTex(0, p.bloomTex[i]);
         Set2(p.progBloomUp, "srcTexel", 1.0f / p.bloomW[i], 1.0f / p.bloomH[i]);
+        DrawTo(p.bloomFbo[i - 1], p.bloomW[i - 1], p.bloomH[i - 1]);
+    }
+    Poseidon::render::blend::Opaque();
+}
+
+void EngineGL33::PostXpBloomChain(const PostFrame& f, float tail)
+{
+    // POSEIDON_XP_BLOOM: the 13-tap downsample at every level (Karis average
+    // on the first), and two more levels whose glow is added onto level 4 at
+    // the switch's weight.
+    const PostTargets& p = _post;
+    const int levels = PostTargets::kBloomMaxLevels;
+    glUseProgram(p.progXpBloomDown);
+    SetInt(p.progXpBloomDown, "srcTex", 0);
+    for (int i = 0; i < levels; ++i)
+    {
+        const bool first = i == 0;
+        const GLuint src = first ? PostSceneTex(f) : p.bloomTex[i - 1];
+        const int sw = first ? f.w : p.bloomW[i - 1];
+        const int sh = first ? f.h : p.bloomH[i - 1];
+        BindTex(0, src);
+        Set2(p.progXpBloomDown, "srcTexel", 1.0f / sw, 1.0f / sh);
+        if (f.camera)
+            Set4(p.progXpBloomDown, "bloomParams", rm::kCameraBloomThreshold, rm::kCameraBloomKnee, first ? 1.0f : 0.0f,
+                 0.0f);
+        else
+            Set4(p.progXpBloomDown, "bloomParams", kBloomThreshold, kBloomKnee, first ? 1.0f : 0.0f, 0.0f);
+        Set4(p.progXpBloomDown, "camParams", f.camera ? 1.0f : 0.0f, f.exposure, 0.0f, 0.0f);
+        DrawTo(p.bloomFbo[i], p.bloomW[i], p.bloomH[i]);
+    }
+    glUseProgram(p.progXpBloomUp);
+    SetInt(p.progXpBloomUp, "srcTex", 0);
+    Poseidon::render::blend::Additive(); // (SRC_ALPHA, ONE) with alpha 1 = add
+    for (int i = levels - 1; i > 0; --i)
+    {
+        // The tail (levels 5 and 6) reaches level 4 at the switch's weight.
+        const float weight = i == PostTargets::kBloomLevels ? tail : 1.0f;
+        BindTex(0, p.bloomTex[i]);
+        Set4(p.progXpBloomUp, "upParams", 1.0f / p.bloomW[i], 1.0f / p.bloomH[i], weight, 0.0f);
         DrawTo(p.bloomFbo[i - 1], p.bloomW[i - 1], p.bloomH[i - 1]);
     }
     Poseidon::render::blend::Opaque();
@@ -1024,7 +1166,10 @@ void EngineGL33::PostComposite(const PostFrame& f)
     const float scatterLength = Poseidon::remaster::ShaftScatterLength(GScene ? GScene->GetFogMaxRange() : 0.0f);
     Set4(p.progComposite, "depthMap", f.depthScale, f.depthBias, 1.0f / scatterLength, 0.0f);
     Set4(p.progComposite, "worldRect", f.rect[0], f.rect[1], f.rect[2], f.rect[3]);
-    Set4(p.progComposite, "debugView", _lighting.debugView == 4 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    Set4(p.progComposite, "debugView", (_lighting.debugView == 4 || XpAo().aoView) ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    // XP (POSEIDON_XP_CONTACT): the longer contact march (0 = the shipped one).
+    Set4(p.progComposite, "xpContact", XpAo().contact ? 1.0f : 0.0f, XpAo().contactMaxZ, XpAo().contactFadeStart,
+         XpAo().contactLenCap);
     // The combat lights' scattering in the air (none without them).
     SetCombatScatterUniforms(p.progComposite, f.combatScatter ? _combat.exposure : 0.0f);
     // Surface light: the resolved surface target on unit 6's 2D target
