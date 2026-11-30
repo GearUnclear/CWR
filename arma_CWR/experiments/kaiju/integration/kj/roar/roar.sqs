@@ -37,7 +37,8 @@
 ;  clip instead of DedRoar (the brain's beat before the breath, GarBeat) and is
 ;  heard that many seconds after the clip starts (when its mouth opens later
 ;  than DedRoar's). A beat asked for while the last roar is still loud plays
-;  its clip without a second roar.
+;  its clip without a second roar. [garagon] fix round 2: the move "" plays no
+;  clip (the brain has queued the beat clip itself and calls this when it plays).
 ; ============================================================================
 _k = _this select 0
 _mv = "DedRoar"
@@ -47,9 +48,9 @@ _late = 0
 ? isNil "KJR_ready" : call compile preprocessFile "kj\roar\init.sqf"
 ? isNil "KJR_sized" : [_k] call KJR_fnSize
 ? not alive _k : exit
-? (time < KJ_roarBusyUntil) and ((count _this) > 1) and KJR_PLAY_ANIM : _k playMove _mv
+? (time < KJ_roarBusyUntil) and ((count _this) > 1) and KJR_PLAY_ANIM and (_mv != "") : _k playMove _mv
 ? time < KJ_roarBusyUntil : exit
-? KJR_PLAY_ANIM : _k playMove _mv
+? KJR_PLAY_ANIM and (_mv != "") : _k playMove _mv
 ? _late <= 0.02 : goto "heard"
 KJ_roarBusyUntil = time + _late + KJR_ROAR_LEN
 ~_late

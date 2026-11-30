@@ -8,5 +8,5 @@ _k = _this select 0
 ~0.05
 ? isNull _k : exit
 ? DEDW_QUIT : exit
-logInfo format ["GARP %1 %2 %3 %4 %5 %6 %7", time, getMove _k, getDir _k, kjPoint [_k, "stopaL"], kjPoint [_k, "stopaP"], kjPoint [_k, "ded_heel_l"], kjPoint [_k, "ded_heel_r"]]
+logInfo format ["GARP %1 %2 %3 %4 %5 %6 %7 %8", time, getMove _k, getDir _k, kjPoint [_k, "stopaL"], kjPoint [_k, "stopaP"], kjPoint [_k, "ded_heel_l"], kjPoint [_k, "ded_heel_r"], getPosASL _k]
 goto "loop"

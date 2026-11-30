@@ -2,13 +2,17 @@
 //  [garagon] The beat before Garagon's breath (no dead time). WRITTEN BY
 //  gen_gar_beat.py: edit that, not this. Three breaths, each cut short once it
 //  burns:
-//    1. walking, the target dead ahead: he plants at the end of the stride,
-//       goes straight into the beat (the beat clip, else the roar clip, with
-//       the roar's sound and fear) and the charge follows the beat with no
-//       stand between. Frames every 0.4 s from the plant.
+//    1. walking, the target dead ahead: he plants at the end of the stride he
+//       is in (fix round 2: the stride is decided late, so the order costs
+//       only the rest of it), the beat clip follows the walk clip straight on
+//       (no idle between), the rise clip follows the beat, and the charge
+//       begins with the rise. Frames every 0.4 s from the plant.
 //    2. standing, the target 40 degrees to his right: the turn clip plays the
-//       turn, then the beat. Frames every 0.5 s from the order.
-//    3. the order "beamnow": no beat, the charge within a few seconds.
+//       turn (fix round 2: in whole clip cycles, 51 degrees; the aim layer
+//       takes the rest), then the beat. Frames every 0.5 s from the order.
+//    3. the order "beamnow": no beat, the charge within a few seconds; the
+//       breath runs to its own end (the roar clip GarRoarEnd), then the
+//       closing hold follows it (when the moves class has one), no lower.
 //  Times read from kj\brain\feet.sqs (moves and phases as they change). Soft
 //  checks, asserted once at the end (KJBT lines). Quiet: nobody fires. Afternoon (frames to be read).
 //  The creature class is KJD_class (default UDGaragon).
@@ -68,7 +72,7 @@ if (true) then { KJ_brainOrder = ["drawn", [5150, 4004, 0]] }
 triSimUntil { KJB_mv == "walk" }
 if (true) then { kjbW = time }
 triSimUntil { time > kjbW + 9 }
-if (true) then { kjbR0 = KJ_roarCount; kjbT = time; KJ_brainOrder = ["beam", [5200, 4010, 0]] }
+if (true) then { kjbR0 = KJ_roarCount; kjbT = time; kjbPh = ((([KJB_legStart, getPos kaiju] call KJB_fnDist) + KJB_legLoss) / KJB_stride) - KJB_cyc + 1; kjbCycS = KJB_stride / 1.6; KJ_brainOrder = ["beam", [5200, 4010, 0]] }
 triSimUntil { (KJB_mv != "walk") || (time > kjbT + 15) }
 if (true) then { kjbP = time; kjbAim = [((getPos kaiju) select 0) + 30, ((getPos kaiju) select 1) + 120, 18, 18] call kjbView }
 triSimUntil { time > kjbP + 0.00 }
@@ -210,16 +214,22 @@ triScreenshot "b1_z_the_breath"
 triSimUntil { time > kjbF + 3 }
 if (true) then { KJ_beamAbort = true }
 triSimUntil { (KJ_state == "spent") || (time > kjbF + 30) }
-if (true) then { kjbWalkEnd = -1; { if ((kjbWalkEnd < 0) && ((_x select 0) >= kjbT) && (!((format ["%1", _x select 1]) in ["dedstride", "dedwalk"]))) then { kjbWalkEnd = _x select 0 } } forEach KJF_moves; kjbB1 = [] + KJ_brainBeat; kjbClip1 = [kjbT, kjbBeatMv] call kjbMoveAt; kjbClipEnd1 = kjbClip1 call kjbNextAfter; kjbRise1 = [kjbT, "dedbeamrise"] call kjbMoveAt; kjbStill1 = [kjbT, "still"] call kjbPhaseAt; kjbC1 = [kjbT, "charge"] call kjbPhaseAt }
+if (true) then { kjbStrideEnd = -1; { if ((kjbStrideEnd < 0) && ((_x select 0) >= kjbT) && (!((format ["%1", _x select 1]) in ["dedstride", "dedwalk"]))) then { kjbStrideEnd = _x select 0 } } forEach KJF_moves; kjbWalkEnd = -1; { if ((kjbWalkEnd < 0) && ((_x select 0) >= kjbT) && (!((format ["%1", _x select 1]) in ["dedstride", "dedwalk", "garwalkstop"]))) then { kjbWalkEnd = _x select 0 } } forEach KJF_moves; kjbB1 = [] + KJ_brainBeat; kjbClip1 = [kjbT, kjbBeatMv] call kjbMoveAt; kjbClipEnd1 = kjbClip1 call kjbNextAfter; kjbRise1 = [kjbT, "dedbeamrise"] call kjbMoveAt; kjbStill1 = [kjbT, "still"] call kjbPhaseAt; kjbC1 = [kjbT, "charge"] call kjbPhaseAt }
 logInfo format ["KJBT beat 1: order %1, walk clip let go %2, beat clip %3 to %4, brain beat %5, still %6, charge %7, rise clip %8, fire %9", kjbT, kjbWalkEnd, kjbClip1, kjbClipEnd1, kjbB1, kjbStill1, kjbC1, kjbRise1, kjbF]
 logInfo format ["KJBT beat 1 moves from the order [s, move]: %1", kjbT call kjbMovesFrom]
 logInfo format ["KJBT beat 1 phases from the order [s, beam, brain]: %1", kjbT call kjbPhasesFrom]
 [(kjbB1 select 0) > 0, "beat 1: the beat played"] call kjChk
 [(KJ_roarCount - kjbR0) >= 1, "beat 1: he roared (the roar's sound and fear)"] call kjChk
 [(abs (kjbB1 select 2)) < 0.01, "beat 1: facing the target already, he did not turn first"] call kjChk
-[(kjbClip1 >= 0) && ((kjbClip1 - kjbWalkEnd) < 0.6), "beat 1: the beat clip began as the walk clip let go (under 0.6 s between)"] call kjChk
-[(kjbRise1 >= 0) && (kjbClipEnd1 >= 0) && ((kjbRise1 - kjbClipEnd1) < 0.8), "beat 1: the rise clip (the chest heaves) followed the beat clip (under 0.8 s between)"] call kjChk
-[(kjbC1 >= 0) && ((abs (kjbRise1 - kjbC1)) < 1), "beat 1: the charge began with the rise clip (within 1 s)"] call kjChk
+// (with the stop clip GarWalkStop, a connectFrom edge, getMove names it at the end of the order's stride and it plays
+// after one more stride: that stride is the one already under way when the order came, see anim NOTES fix round 2)
+if (true) then { kjbWant1 = (1 - kjbPh) * kjbCycS; if (kjbPh > (1 - KJB_decideLeft)) then { kjbWant1 = kjbWant1 + kjbCycS }; kjbIdle1 = false; { if (((_x select 0) > (kjbT + 0.01)) && ((kjbRise1 < 0) || ((_x select 0) < kjbRise1)) && ((format ["%1", _x select 1]) == "dedidle")) then { kjbIdle1 = true } } forEach KJF_moves }
+logInfo format ["KJBT beat 1: the order came at %1 of the stride (decided at %2), the stride let go %3 s after it (the rest of the stride %4 s), the stop clip %5 played %6 s", kjbPh, 1 - KJB_decideLeft, kjbStrideEnd - kjbT, kjbWant1, KJB_mStop, kjbWalkEnd - kjbStrideEnd]
+[(kjbStrideEnd >= 0) && ((kjbStrideEnd - kjbT) < (kjbWant1 + 0.8)), "beat 1: he planted at the end of the stride the order came in (or the next one when it came after the decision)"] call kjChk
+[(kjbClip1 >= 0) && ((kjbClip1 - kjbWalkEnd) < 0.3), "beat 1: the beat clip followed the walk (its stop clip when there is one) straight on (under 0.3 s between)"] call kjChk
+[!kjbIdle1, "beat 1: no idle between the walk, the beat and the rise"] call kjChk
+[(kjbRise1 >= 0) && (kjbClipEnd1 >= 0) && ((kjbRise1 - kjbClipEnd1) < 0.3), "beat 1: the rise clip (the chest heaves) followed the beat clip straight on (under 0.3 s between)"] call kjChk
+[(kjbC1 >= 0) && (kjbC1 < (kjbRise1 + 0.3)) && (kjbC1 > (kjbRise1 - 1.6)), "beat 1: the charge began with the rise clip or a little before it (the breath times its ignition from the rise clip)"] call kjChk
 triSimUntil { (KJB_mv == "stand") && (KJ_state == "spent") }
 if (true) then { KJ_brainOrder = ["idle"]; KJ_beamIgnoreSpent = true }
 triSimFrames 60
@@ -399,7 +409,7 @@ triScreenshot "b2_z_the_breath"
 triSimUntil { time > kjbF + 3 }
 if (true) then { KJ_beamAbort = true }
 triSimUntil { (KJ_state == "spent") || (time > kjbF + 30) }
-if (true) then { kjbB2 = [] + KJ_brainBeat; kjbTurn2 = [kjbT, "dedturnr"] call kjbMoveAt; kjbTurnEnd2 = kjbTurn2 call kjbNextAfter; kjbClip2 = [kjbT, kjbBeatMv] call kjbMoveAt; kjbClipEnd2 = kjbClip2 call kjbNextAfter; kjbRise2 = [kjbT, "dedbeamrise"] call kjbMoveAt; kjbC2 = [kjbT, "charge"] call kjbPhaseAt; kjbD2 = getDir kaiju; kjbOff2 = [[getPos kaiju, kjbTg] call KJB_fnBear, kjbD2] call KJB_fnAng }
+if (true) then { kjbB2 = [] + KJ_brainBeat; kjbTurn2 = [kjbT, "dedturnr"] call kjbMoveAt; kjbTurnEnd2 = -1; { if ((kjbTurnEnd2 < 0) && (kjbTurn2 >= 0) && ((_x select 0) > (kjbTurn2 + 0.01)) && (!((format ["%1", _x select 1]) in ["dedturnr", "garturnr", "dedturnl", "garturnl"]))) then { kjbTurnEnd2 = _x select 0 } } forEach KJF_moves; kjbClip2 = [kjbT, kjbBeatMv] call kjbMoveAt; kjbClipEnd2 = kjbClip2 call kjbNextAfter; kjbRise2 = [kjbT, "dedbeamrise"] call kjbMoveAt; kjbC2 = [kjbT, "charge"] call kjbPhaseAt; kjbD2 = getDir kaiju; kjbOff2 = [[getPos kaiju, kjbTg] call KJB_fnBear, kjbD2] call KJB_fnAng }
 logInfo format ["KJBT beat 2: order %1, turn clip %2 to %3, beat clip %4 to %5, rise %6, charge %7, brain beat %8, heading %9", kjbT, kjbTurn2, kjbTurnEnd2, kjbClip2, kjbClipEnd2, kjbRise2, kjbC2, kjbB2, [kjbD0, kjbD2, kjbOff2]]
 logInfo format ["KJBT beat 2 moves from the order [s, move]: %1", kjbT call kjbMovesFrom]
 logInfo format ["KJBT beat 2 phases from the order [s, beam, brain]: %1", kjbT call kjbPhasesFrom]
@@ -408,10 +418,13 @@ if (true) then { kjbHeadAtTurn2 = -1000; { if ((kjbHeadAtTurn2 < -999) && ((_x s
 logInfo format ["KJBT beat 2: heading %1 when the order came, %2 when the turn clip began (%3 s after the order)", kjbD0, kjbHeadAtTurn2, kjbTurn2 - kjbT]
 [kjbTurn2 >= 0, "beat 2: the turn clip played the turn (DedTurnR)"] call kjChk
 [(abs ([kjbHeadAtTurn2, kjbD0] call KJB_fnAng)) < 2, "beat 2: the body did not turn before the turn clip began (under 2 deg)"] call kjChk
-[(kjbClip2 >= 0) && (kjbTurnEnd2 >= 0) && ((kjbClip2 - kjbTurnEnd2) < 0.8), "beat 2: then the beat clip (under 0.8 s after the turn)"] call kjChk
-[(abs kjbOff2) < 8, "beat 2: he faces the target"] call kjChk
+[(kjbClip2 >= 0) && (kjbTurnEnd2 >= 0) && ((kjbClip2 - kjbTurnEnd2) < 1.6), "beat 2: then the beat clip (under 1.6 s after the last turn step let go)"] call kjChk
+if (true) then { kjbPlan2 = 0; if ((count KJ_brainTurns) > 0) then { kjbPlan2 = (KJ_brainTurns select ((count KJ_brainTurns) - 1)) select 3 } }
+logInfo format ["KJBT beat 2: the turn [time, asked, turned, planned, steps]: %1; within %2 deg he does not turn", KJ_brainTurns, KJB_turnHalf]
+[(abs kjbOff2) < (KJB_turnHalf + 2), "beat 2: he faces the target within half his smallest turn step (the aim layer takes the rest)"] call kjChk
+[(abs (([kjbD2, kjbD0] call KJB_fnAng) - kjbPlan2)) < 3, "beat 2: he turned exactly his planned whole steps (so no planted foot slid)"] call kjChk
 [(KJ_roarCount - kjbR0) >= 1, "beat 2: he roared"] call kjChk
-[(kjbRise2 >= 0) && (kjbClipEnd2 >= 0) && ((kjbRise2 - kjbClipEnd2) < 0.8) && (kjbC2 >= 0) && ((abs (kjbRise2 - kjbC2)) < 1), "beat 2: the rise clip and the charge followed the beat with no wait"] call kjChk
+[(kjbRise2 >= 0) && (kjbClipEnd2 >= 0) && ((kjbRise2 - kjbClipEnd2) < 0.3) && (kjbC2 >= 0) && (kjbC2 < (kjbRise2 + 0.3)) && (kjbC2 > (kjbRise2 - 1.6)), "beat 2: the rise clip and the charge followed the beat with no wait"] call kjChk
 triSimUntil { (KJB_mv == "stand") && (KJ_state == "spent") }
 if (true) then { KJ_brainOrder = ["idle"] }
 triSimFrames 60
@@ -426,9 +439,14 @@ logInfo format ["KJBT beamnow: order %1, charge %2 (%3 s later), roars %4, phase
 [(kjbC - kjbT) < 4, "beamnow: the charge began within 4 s of the order"] call kjChk
 [(KJ_roarCount - kjbR0) == 0, "beamnow: no beat, no roar"] call kjChk
 triSimUntil { (KJ_beamPhase == "fire") || (time > kjbC + 20) }
-triSimUntil { time > kjbC + 3 }
-if (true) then { KJ_beamAbort = true }
-triSimUntil { (KJ_state == "spent") || (time > kjbC + 40) }
+triSimUntil { (KJ_beamPhase == "roar") || (time > kjbC + 60) }
+if (true) then { kjbRoar3 = time }
+triSimUntil { (KJ_state == "spent") || (time > kjbRoar3 + 30) }
+triSimUntil { time > kjbRoar3 + 14 }
+if (true) then { kjbRE3 = [kjbT, "garroarend"] call kjbMoveAt; kjbLow3 = [kjbT, "dedbeamlower"] call kjbMoveAt; kjbHold3 = -1; if (KJB_mHold != "") then { kjbHold3 = [kjbT, KJB_mHold] call kjbMoveAt }; kjbIdle3 = [kjbT, "dedidle"] call kjbMoveAt }
+logInfo format ["KJBT beat 3 end: roar phase %1, GarRoarEnd %2, lower %3, closing hold '%4' %5, idle %6, moves %7", kjbRoar3, kjbRE3, kjbLow3, KJB_mHold, kjbHold3, kjbIdle3, kjbT call kjbMovesFrom]
+[(kjbRE3 >= 0) && (kjbLow3 < 0), "beat 3: the breath ended on the roar clip, no lower after it"] call kjChk
+if (KJB_mHold != "") then { [(kjbHold3 >= 0) && ((kjbIdle3 < 0) || (kjbIdle3 > kjbHold3)), "beat 3: the closing hold followed the roar clip with no idle between"] call kjChk }
 logInfo format ["KJBT end: states %1, moves %2, jumps %3", KJT_states, KJT_moves, KJT_jumps]
 logInfo format ["KJBT brain log: %1", KJ_brainLog]
 logInfo format ["KJBT RESULT: %1 checks failed: %2", count kjFails, kjFails]

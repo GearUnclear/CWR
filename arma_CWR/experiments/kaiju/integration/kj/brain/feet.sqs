@@ -19,6 +19,10 @@
 ;    KJF_gain    [[time, kjShakeGain], ...] (the last 400)
 ;    KJF_moves   [[time, move, heading], ...] every change of the move he plays
 ;    KJF_beam    [[time, beam phase, brain phase], ...] every change of either
+;  [garagon] fix round 2: KJF_cut = time cuts every planted spell there (a
+;  foot that is down ends its spell at once, kept when 0.2 s or longer, and
+;  starts a new one where it stands), so a test can judge a stretch of time
+;  on its own (a turn on the spot, a stop).
 ; ============================================================================
 _k = _this select 0
 ? not KJ_native : exit
@@ -38,6 +42,9 @@ _mx = [0, 0]
 _hx = [0, 0]
 _mv = [[], []]
 _names = ["L", "R"]
+? isNil "KJF_cut" : KJF_cut = -1
+_lc = KJF_cut
+_cut = false
 _fp = ["stopaL", "stopaP"]
 _hp = ["ded_heel_l", "ded_heel_r"]
 #tick
@@ -58,6 +65,8 @@ KJF_gain = KJF_gain + [[time, _g]]
 _bp = ""
 ? not (isNil "KJ_beamPhase") : _bp = KJ_beamPhase
 ? (format ["%1 %2", _bp, KJ_brainPhase]) != _lb : _lb = format ["%1 %2", _bp, KJ_brainPhase]; KJF_beam = KJF_beam + [[time, _bp, KJ_brainPhase]]
+_cut = false
+? KJF_cut != _lc : _lc = KJF_cut; _cut = true
 _i = 0
 #foot
 _p = _f select _i
@@ -75,6 +84,11 @@ _s = sqrt (((_p select 0) - ((_p0 select _i) select 0)) ^ 2 + ((_p select 1) - (
 _s = sqrt (((_q select 0) - ((_h0 select _i) select 0)) ^ 2 + ((_q select 1) - ((_h0 select _i) select 1)) ^ 2)
 ? _s > (_hx select _i) : _hx set [_i, _s]
 ? not (_m in (_mv select _i)) : _mv set [_i, (_mv select _i) + [_m]]
+? not _cut : goto "keep"
+; the cut: the spell ends here and a new one begins where the foot stands
+_tt = ([_dir, _d0 select _i] call KJB_fnAng)
+? (time - (_t0 select _i)) >= 0.2 : KJF_spells = KJF_spells + [[_names select _i, _t0 select _i, time, _mx select _i, _hx select _i, _tt, _mv select _i]]
+_p0 set [_i, _p]; _h0 set [_i, _q]; _t0 set [_i, time]; _d0 set [_i, _dir]; _mx set [_i, 0]; _hx set [_i, 0]; _mv set [_i, [_m]]
 goto "keep"
 #up
 ? not (_down select _i) : goto "keep"

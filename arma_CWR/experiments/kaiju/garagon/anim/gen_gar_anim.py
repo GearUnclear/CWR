@@ -46,6 +46,20 @@ from ded_rig import add, mix, pulse, ramp, smooth, smoother  # noqa: E402
 TAU = 2.0 * math.pi
 SIDES = R.SIDES
 
+# Fix round 2 (2026-11-26): clip families live in their own modules beside this file, so two people
+# can work at once. Each may define defaults(rig) -> {tuning}, clips(ctx) -> [clip dicts] (a clip
+# with an existing move name replaces it), hpp_defines(timing, prefix) -> [lines],
+# hpp_states(timing, prefix) -> {move: [lines]} (replaces this file's block for that move or adds
+# one), sqf_lines(timing, prof, holds) -> [lines], and check(ctx, clip, keys, report, failures).
+sys.path.insert(0, HERE)
+import gar_gait  # noqa: E402  (walk, turns, walk start and stop: the feet)
+import gar_acts  # noqa: E402  (idle, beat, wind-up, holds, the end roar and the closing hold)
+MODULES = (gar_gait, gar_acts)
+
+
+def _mod(name):
+    return [getattr(m, name) for m in MODULES if hasattr(m, name)]
+
 
 # ===========================================================================
 # The rig: Dedushka's, with Garagon's contract points.
@@ -424,7 +438,7 @@ def clip_dormant(rig, prof, n):
         pose["root.y"] = d["root.y"] + 0.0006 * leg * br
         return pose
     return {"move": "DedDormant", "file": "ded_dormant", "secs": prof["dormant_secs"], "looped": True,
-            "keys": 24, "fn": fn, "events": []}
+            "keys": 14, "fn": fn, "events": []}
 
 
 def tail_follow(rig, pose, tip_x):
@@ -664,7 +678,7 @@ def clip_roar(rig, prof, n):
               "lrameno.roll": -4.0, "prameno.roll": 4.0}
     throw = {"zebra.pitch": 5.0, "hrudnik.pitch": 9.0, "krk.pitch": 14.0, "hlava.pitch": 20.0,
              "root.z": -0.04 * leg, "root.y": 0.006 * leg, "root.pitch": -3.0,
-             "ded_jaw.pitch": -32.0,
+             "ded_jaw.pitch": -47.0,          # fix round 2: jaw_rest is now +12 (shut)
              "lrameno.roll": -8.0, "prameno.roll": 8.0, "lrameno.yaw": 6.0, "prameno.yaw": -6.0,
              "larm.out": 56.0, "parm.out": 56.0, "larm.swing": 40.0, "parm.swing": 40.0,
              "lloket.pitch": 58.0, "ploket.pitch": 58.0, "lruka.pitch": -20.0, "pruka.pitch": -20.0,
@@ -686,7 +700,7 @@ def clip_roar(rig, prof, n):
                           "lruka.pitch": 3.0 * math.sin(TAU * 2.4 * t), "pruka.pitch": 3.0 * math.sin(TAU * 2.4 * t + 2.0),
                           "ded_tail3.yaw": 8.0 * math.sin(TAU * 0.5 * (t - 3.0))}, shake)
         return pose
-    return {"move": "DedRoar", "file": "ded_roar", "secs": secs, "looped": False, "keys": 70, "fn": fn,
+    return {"move": "DedRoar", "file": "ded_roar", "secs": secs, "looped": False, "keys": 44, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("head_down", 2.0 * sc / secs, "mouth"), ("roar_start", 3.0 * sc / secs, "mouth"),
                        ("roar_full", 3.9 * sc / secs, "mouth"), ("roar_end", 6.6 * sc / secs, "mouth")]}
@@ -772,7 +786,7 @@ def clip_beam_lower(rig, prof, n, fire):
                           "hlava.roll": 3.0 * math.sin(TAU * 1.05 * (t - 1.2)),
                           "ded_jaw.pitch": -4.0 * abs(math.sin(TAU * 1.05 * (t - 1.0)))}, sh)
         return pose
-    return {"move": "DedBeamLower", "file": "ded_beamlower", "secs": secs, "looped": False, "keys": 52, "fn": fn,
+    return {"move": "DedBeamLower", "file": "ded_beamlower", "secs": secs, "looped": False, "keys": 40, "fn": fn,
             "key_step_max": prof["key_step_max"],
             # ribs_closed: Dedushka's name for the first beat of the lower (the shared tests read it)
             "events": [("jaw_shut", 1.4 * sc / secs, "mouth"), ("ribs_closed", 1.4 * sc / secs, "mouth"),
@@ -841,7 +855,7 @@ def clip_stomp(rig, prof, n):
         pose = add(pose, {"hrudnik.roll": 0.5 * math.sin(TAU * 2.0 * t), k + ".roll": 1.0 * math.sin(TAU * 2.0 * t)}, strain)
         return pose
     en = {"l": "l", "p": "r"}[s]
-    return {"move": "DedStomp", "file": "ded_stomp", "secs": secs, "looped": False, "keys": 96, "fn": fn,
+    return {"move": "DedStomp", "file": "ded_stomp", "secs": secs, "looped": False, "keys": 56, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("foot_%s_up" % en, 1.7 * sc / secs, "foot_" + s), ("foot_top", t_top * sc / secs, "foot_" + s),
                        ("impact", t_hit * sc / secs, "foot_" + s), ("foot_%s_home" % en, 7.0 * sc / secs, "foot_" + s)],
@@ -895,7 +909,7 @@ def clip_swat(rig, prof, n):
         return pose
     hand = "hand_" + s
     scan = [("sweep_%02d" % i, (t0 + (t1 - t0) * i / 8.0) * sc / secs, hand) for i in range(9)]
-    return {"move": "DedSwat", "file": "ded_swat", "secs": secs, "looped": False, "keys": 72, "fn": fn,
+    return {"move": "DedSwat", "file": "ded_swat", "secs": secs, "looped": False, "keys": 48, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("arm_raised", t_up * sc / secs, hand)] + scan + [("arm_down", 7.2 * sc / secs, hand)],
             "sweep": (t0 * sc, t1 * sc)}
@@ -935,7 +949,7 @@ def clip_tailsweep(rig, prof, n):
         pose = add(pose, {"ded_tail3.yaw": d * 6.0, "hlava.pitch": -2.0, "ded_jaw.pitch": -8.0}, hit)
         return pose
     scan = [("tail_%02d" % i, (t0 - 0.2 + (t1 + 0.55 - t0) * i / 10.0) * sc / secs, "tail_tip") for i in range(11)]
-    return {"move": "GarTailSweep", "file": "gar_tailsweep", "secs": secs, "looped": False, "keys": 72, "fn": fn,
+    return {"move": "GarTailSweep", "file": "gar_tailsweep", "secs": secs, "looped": False, "keys": 44, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("tail_wound", t_w * sc / secs, "tail_tip")] + scan + [("tail_home", 7.3 * sc / secs, "tail_tip")],
             "sweep": (t0 * sc, (t1 + 0.35) * sc)}
@@ -1014,7 +1028,7 @@ def clip_flinch(rig, prof, n):
                        "root.z": 0.05 * leg, "root.y": -0.02 * leg,
                        "larm.out": 16.0, "parm.out": 16.0, "larm.swing": 18.0, "parm.swing": 18.0,
                        "lloket.pitch": 18.0, "ploket.pitch": 18.0, "lruka.pitch": -14.0, "pruka.pitch": -14.0,
-                       "lrameno.roll": -4.0, "prameno.roll": 4.0, "ded_jaw.pitch": -22.0,
+                       "lrameno.roll": -4.0, "prameno.roll": 4.0, "ded_jaw.pitch": -32.0,
                        "ded_tail1.pitch": -6.0}, hit)
         # the stagger: the foot goes back (lands 1.15 s), the body settles back over it, then it steps home (lands 3.0 s)
         out_ = ramp(t, 0.25, 1.15)
@@ -1030,7 +1044,7 @@ def clip_flinch(rig, prof, n):
                           "lruka.pitch": 3.0 * w, "pruka.pitch": -3.0 * w, "ded_tail2.yaw": 5.0 * w, "ded_tail3.yaw": 7.0 * w}, ring)
         return pose
     en = {"l": "l", "p": "r"}[s]
-    return {"move": "DedFlinch", "file": "ded_flinch", "secs": secs, "looped": False, "keys": 64, "fn": fn,
+    return {"move": "DedFlinch", "file": "ded_flinch", "secs": secs, "looped": False, "keys": 38, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [("deepest", 0.4 * sc / secs, "head_top"), ("foot_%s_down" % en, 1.15 * sc / secs, "foot_" + s),
                        ("foot_%s_home" % en, 3.0 * sc / secs, "foot_" + s)]}
@@ -1236,7 +1250,7 @@ def build_fall(rig, prof, n):
     dead.update({
         "root.yaw": -sx * 14.0, "zebra.yaw": -sx * 8.0, "hrudnik.yaw": -sx * 8.0, "zebra.pitch": n["zebra.pitch"] + 6.0,
         "hrudnik.pitch": n["hrudnik.pitch"] + 6.0, "krk.pitch": 8.0, "hlava.pitch": 6.0,
-        "ded_jaw.pitch": -26.0, "root.y": -0.30 * leg,
+        "ded_jaw.pitch": -38.0, "root.y": -0.30 * leg,
         s + "arm.swing": 70.0, s + "arm.out": 20.0, s + "loket.pitch": 30.0,
         o + "arm.swing": 75.0, o + "arm.out": -25.0, o + "loket.pitch": 25.0,
         s + "foot.z": -0.12 * leg, s + "foot.y": 0.06 * leg,
@@ -1448,6 +1462,8 @@ def main():
         MESH = MeshBody(model, rig)
         print("ground contact by the mesh: %s (LOD %.3g, %d points)" % (model, MESH.resolution, len(MESH.pts)))
     prof = default_profile(rig)
+    for fn_ in _mod("defaults"):
+        prof.update(fn_(rig))
     for k, v in (rig.rest.get("anim") or {}).items():
         if k not in prof:
             raise SystemExit("joint file: unknown anim setting %r" % k)
@@ -1479,10 +1495,21 @@ def main():
         clip_beam_hold(rig, prof, fire_l, "GarBeamHoldL", "gar_beamhold_l", +aim),
         clip_beam_hold(rig, prof, fire_r, "GarBeamHoldR", "gar_beamhold_r", -aim),
     ]
-    clips = [wrap(c, prof, rig) for c in clips]
     by_move = {c["move"]: c for c in clips}
     by_move["DedBeamRise"]["end_ref"] = f_mats
     by_move["DedBeamLower"]["start_ref"] = f_mats
+    # the clip modules (fix round 2): replace clips by move name or add new ones
+    ctx = argparse.Namespace(rig=rig, prof=prof, n=n, chg=chg, fire=fire, fire_l=fire_l, fire_r=fire_r,
+                             n_mats=n_mats, f_mats=f_mats, A=sys.modules[__name__],
+                             evaluate=lambda pose: _eval(rig, prof, pose))
+    for fn_ in _mod("clips"):
+        for c in fn_(ctx):
+            if c["move"] in by_move:
+                clips[clips.index(by_move[c["move"]])] = c
+            else:
+                clips.append(c)
+            by_move[c["move"]] = c
+    clips = [wrap(c, prof, rig) for c in clips]
 
     report = ["Garagon animation set (suit-actor clips), offline checks", "joint file: %s" % os.path.abspath(args.rest),
               "height %.1f m, leg %.2f m, rest spine lean %.1f deg" % (rig.height, rig.leg_len, rig.spine_lean_deg()),
@@ -1526,7 +1553,10 @@ def main():
         if "gait" in clip:
             entry["speed_m_s"] = round(-step[2] / clip["secs"], 4)
             entry["slowest"] = prof["walk_slowest"]
+        entry.update(clip.get("timing_extra") or {})
         timing["clips"].append(entry)
+        for fn_ in _mod("check"):
+            fn_(ctx, clip, keys, report, failures)
         tl = tail_low(rig, keys)
         report.append("%s  (%s, %.1f s, %s)" % (clip["move"], desc, clip["secs"], "loop" if clip["looped"] else "one shot"))
         if clip["move"] in ("DedBeamHold", "GarBeamHoldL", "GarBeamHoldR"):
@@ -1545,7 +1575,7 @@ def main():
                 failures.append("%s: the mouth wanders %.2f m" % (clip["move"], wob))
             if jaw < 34.0:
                 failures.append("%s: the jaw is open only %.0f deg" % (clip["move"], jaw))
-        if clip["move"] in ("DedWalk", "DedTurnL"):
+        if clip["move"] in ("DedWalk", "DedTurnL") and (clip.get("gait") or clip.get("turn")):
             gait_report(rig, clip, keys, n_mats, report)
         if chk.get("keys_added"):
             report.append("    %d keys added where a bone turned more than %.1f deg between two keys (%d keys written, uneven times)"
@@ -1703,6 +1733,8 @@ def append_sqf(path, timing, prof, holds):
         "KJ_animGarAim = %s;" % _arr([[mv if mv != "DedBeamHold" else "GarBeamHoldC", round(h["yaw"], 2), h["mouth"], round(h["pitch"], 2)]
                                       for mv, h in sorted(holds.items(), key=lambda kv: -kv[1]["yaw"])]),
         ""]
+    for fn_ in _mod("sqf_lines"):
+        lines += list(fn_(timing, prof, holds)) + [""]
     text = open(path, encoding="utf-8").read()
     marker = "KJ_animLoaded = true;"
     if marker not in text:
@@ -1740,7 +1772,7 @@ def write_extra_hpp(path, timing, prefix):
                 "            interpolateFrom[] = {\"DedBeamHold\", DED_COST, \"DedBeamRise\", DED_COST};",
                 "            interpolateTo[] = {%s};" % to,
                 "        };"]
-    lines = [
+    defines = [
         "// Garagon's extra moves, written by gen_gar_anim.py (garagon\\anim). Do not edit: rerun the generator.",
         "// gen_config.py puts these states into CfgMovesGaragon >> States before the beam states and adds each",
         "// to DedDying's interpolateFrom[] (he can die out of any of them).",
@@ -1752,35 +1784,51 @@ def write_extra_hpp(path, timing, prefix):
         "#define GAR_RTM_HOLDL \"%sgar_beamhold_l.rtm\"" % prefix,
         "#define GAR_RTM_HOLDR \"%sgar_beamhold_r.rtm\"" % prefix,
         "#define GAR_BLEND_AIM %s" % AIM_BLEND,
-        "        // the tail sweep: an act (in from any loop, out to the idle)",
-        "        class GarTailSweep : DedAct",
-        "        {",
-        "            file = GAR_RTM_TAILSWEEP;",
-        "            speed = GAR_SPD_TAILSWEEP;",
-        "        };",
-        "        // the beat before the breath: an act that may run straight on into DedBeamRise (it ends on the",
-        "        // normal carriage, where the rise starts), or back to the idle",
-        "        class GarBeat : DedAct",
-        "        {",
-        "            file = GAR_RTM_BEAT;",
-        "            speed = GAR_SPD_BEAT;",
-        "            interpolateTo[] = {\"DedBeamRise\", DED_COST, \"DedIdle\", DED_COST};",
-        "        };",
-        "        // the roar after the breath is cut off (lead, fix round): DedRoar's clip as an act that may also",
-        "        // start straight out of the beam hold and the aim holds, then back to the idle, so the breath can",
-        "        // end on a roar without playing DedBeamLower first",
-        "        class GarRoarEnd : DedAct",
-        "        {",
-        "            file = DED_RTM_ROAR;",
-        "            speed = DED_SPD_ROAR;",
-        "            interpolateFrom[] = {\"DedIdle\", DED_COST_ACT, \"DedWalk\", DED_COST_ACT, \"DedStride\", DED_COST_ACT, "
-        "\"DedTurnL\", DED_COST_ACT, \"DedTurnR\", DED_COST_ACT, \"DedBeamHold\", DED_COST, \"GarBeamHoldL\", DED_COST, "
-        "\"GarBeamHoldC\", DED_COST, \"GarBeamHoldR\", DED_COST};",
-        "        };",
-        "        // the aim holds: the breath held turned left / centre / right, loops of DedBeamHold's length. They",
-        "        // blend into one another over 1 / GAR_BLEND_AIM seconds. A script keeps one going by queuing its",
-        "        // cycles (playMove, like the walk); left alone after a cycle he falls back to DedBeamHold (centre).",
-    ] + hold("GarBeamHoldL", "GAR_RTM_HOLDL") + hold("GarBeamHoldC", "DED_RTM_HOLD") + hold("GarBeamHoldR", "GAR_RTM_HOLDR") + [""]
+    ]
+    for fn_ in _mod("hpp_defines"):
+        defines += list(fn_(timing, prefix))
+    blocks = {
+        "GarTailSweep": [
+            "        // the tail sweep: an act (in from any loop, out to the idle)",
+            "        class GarTailSweep : DedAct",
+            "        {",
+            "            file = GAR_RTM_TAILSWEEP;",
+            "            speed = GAR_SPD_TAILSWEEP;",
+            "        };"],
+        "GarBeat": [
+            "        // the beat before the breath: an act that may run straight on into DedBeamRise (it ends on the",
+            "        // normal carriage, where the rise starts), or back to the idle",
+            "        class GarBeat : DedAct",
+            "        {",
+            "            file = GAR_RTM_BEAT;",
+            "            speed = GAR_SPD_BEAT;",
+            "            interpolateTo[] = {\"DedBeamRise\", DED_COST, \"DedIdle\", DED_COST};",
+            "        };"],
+        "GarRoarEnd": [
+            "        // the roar after the breath is cut off (lead, fix round): DedRoar's clip as an act that may also",
+            "        // start straight out of the beam hold and the aim holds, then back to the idle, so the breath can",
+            "        // end on a roar without playing DedBeamLower first",
+            "        class GarRoarEnd : DedAct",
+            "        {",
+            "            file = DED_RTM_ROAR;",
+            "            speed = DED_SPD_ROAR;",
+            "            interpolateFrom[] = {\"DedIdle\", DED_COST_ACT, \"DedWalk\", DED_COST_ACT, \"DedStride\", DED_COST_ACT, "
+            "\"DedTurnL\", DED_COST_ACT, \"DedTurnR\", DED_COST_ACT, \"DedBeamHold\", DED_COST, \"GarBeamHoldL\", DED_COST, "
+            "\"GarBeamHoldC\", DED_COST, \"GarBeamHoldR\", DED_COST};",
+            "        };"],
+        "GarBeamHoldL": ["        // the aim holds: the breath held turned left / centre / right, loops of DedBeamHold's length. They",
+                         "        // blend into one another over 1 / GAR_BLEND_AIM seconds. A script keeps one going by queuing its",
+                         "        // cycles (playMove, like the walk); left alone after a cycle he falls back to DedBeamHold (centre)."]
+                        + hold("GarBeamHoldL", "GAR_RTM_HOLDL"),
+        "GarBeamHoldC": hold("GarBeamHoldC", "DED_RTM_HOLD"),
+        "GarBeamHoldR": hold("GarBeamHoldR", "GAR_RTM_HOLDR"),
+    }
+    for fn_ in _mod("hpp_states"):
+        blocks.update(fn_(timing, prefix))
+    lines = list(defines)
+    for name, block in blocks.items():
+        lines += list(block)
+    lines.append("")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
 

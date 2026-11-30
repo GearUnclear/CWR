@@ -11,8 +11,8 @@ Writes into <out_dir>:
                     impact flash, sparks). The engine wants exactly one face in a billboard.
   kjbeam_null.p3d   a model with nothing to see (one hair-thin face) and the memory point
                     "kjfire": the body of the light, fire and probe classes.
-  kjbeam_breath.p3d [garagon] one 50 m piece of Garagon's breath: only its hot CORE now, a thin
-                    white-blue eight sided prism (radius 1.1 m), opaque and fullbright. The glow
+  kjbeam_breath.p3d [garagon] one 50 m piece of Garagon's breath: only its hot CORE now, a
+                    white-blue eight sided prism (radius 1.6 m since fix round 2), opaque and fullbright. The glow
                     round it is drawn by the script as soft particles (kjeamns.sqf,
                     KJ_beam_fnHalo, sprites kjbeam_soft.p3d), not by crossed alpha planes (see the
                     note at build_breath).
@@ -66,7 +66,9 @@ BREATH_HALO_PLANES = 4
 BREATH_SHEATH_WIDTH = 30.0
 BREATH_SHEATH_PLANES = 4
 # Fix round (2026-11-23): only a thin hot core; the glow is particles (no self-hiding planes).
-BREATH_CORE2_RADIUS = 1.1
+# Fix round 2 (2026-11-26): the core 1.6 m (was 1.1) inside a wider particle glow, so the breath reads 2 to 3
+# times thicker than v2 (the glow does most of it: fire.sqs KJ_beamH_layers).
+BREATH_CORE2_RADIUS = 1.6
 
 
 def tex(name):
@@ -144,7 +146,7 @@ def build_breath_round3(path, core=True, halo=True, sheath=True):
 
 
 def build_breath(path):
-    """[garagon] the breath piece of the fix round: only the hot core, a thin opaque white-blue prism.
+    """[garagon] the breath piece of the fix round: only the hot core, an opaque white-blue prism.
 
     Why no glow planes any more: the round 3 piece drew a dark stair-stepped sliver along one edge.
     The engine draws a face with an alpha texture blended, with an alpha test at 1/255 and WITH depth

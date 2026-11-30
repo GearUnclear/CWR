@@ -26,6 +26,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "features", "anim")))
 import gen_ded_anim_tests as T  # noqa: E402
 
@@ -136,7 +137,14 @@ def beat_lines(timing):
 def clips_test(timing):
     L = T.clips_test(timing)
     at = next(i for i, ln in enumerate(L) if ln.startswith("// ---- death"))
-    L = L[:at] + tail_sweep_lines(timing) + beat_lines(timing) + L[at:]
+    # fix round 2: the acts module's test lines (gar_acts_tests.act_lines) replace beat_lines when present
+    acts = beat_lines
+    try:
+        import gar_acts_tests
+        acts = getattr(gar_acts_tests, "act_lines", beat_lines)
+    except ImportError:
+        pass
+    L = L[:at] + tail_sweep_lines(timing) + acts(timing) + L[at:]
     return garagonize(L, "Garagon clips: every move played on the creature and photographed at its key moments")
 
 
@@ -259,7 +267,14 @@ def main():
         return
     timing = json.load(open(args.timing, encoding="utf-8"))
     os.makedirs(args.out, exist_ok=True)
-    for name, lines in (("gar_anim_clips", clips_test(timing)), ("gar_anim_walk", walk_test(timing)), ("gar_anim_film", film_test(timing))):
+    tests = [("gar_anim_clips", clips_test(timing)), ("gar_anim_walk", walk_test(timing)), ("gar_anim_film", film_test(timing))]
+    # fix round 2: the feet test (gar_gait_tests.gait_test: start, strides, stop, turns, filmed close)
+    try:
+        import gar_gait_tests
+        tests.append(("gar_anim_gait", gar_gait_tests.gait_test(timing)))
+    except ImportError:
+        pass
+    for name, lines in tests:
         with open(os.path.join(args.out, name + ".test.sqf"), "w", encoding="ascii", newline="\n") as fh:
             fh.write("\n".join(lines) + "\n")
         print("%s: %d lines, %d screenshots" % (name, len(lines), sum(1 for l in lines if l.startswith("triScreenshot"))))

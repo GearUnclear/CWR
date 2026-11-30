@@ -98,12 +98,16 @@ def lerp(a, b, t):
 # and shortened front to back (the snout read long). PH() applies it to a head point after P(). Every
 # head number below (head primitives, cuts, eyes, tusks, teeth, brows, cheek spikes, the mouth points)
 # goes through PH, so the head stays one piece.
-HEAD_SHIFT = (0.0, 2.2, 0.0)     # metres (x, y = back, z = up)
-HEAD_YSC = 0.90                   # front-to-back scale of the head about HEAD_PIVOT_Y
+# Round 5 (fix round 2): the head is bigger and heavier (HEAD_SCALE about the moved head joint), shorter
+# front to back (HEAD_YSC, so the snout is short), and further back over the chest (HEAD_SHIFT), so it
+# no longer sits forward in profile.
+HEAD_SHIFT = (0.0, 4.2, 0.5)     # metres (x, y = back, z = up); round 4 (0, 2.2, 0)
+HEAD_YSC = 0.80                   # front-to-back scale of the head about HEAD_PIVOT_Y; round 4 0.90
 HEAD_PIVOT_Y = -9.8
+HEAD_SCALE = 1.20                 # round 5: the whole head bigger about its joint; round 4 1.0
 
 
-HEAD_PITCH = 9.0                  # degrees nose down about the moved head joint (the face looked up)
+HEAD_PITCH = 13.0                 # degrees nose down about the moved head joint (the face looked up)
 
 
 def _ph_move(p, w):
@@ -112,10 +116,16 @@ def _ph_move(p, w):
     return (float(q[0] + w * HEAD_SHIFT[0]), float(q[1] + w * (y - q[1] + HEAD_SHIFT[1])), float(q[2] + w * HEAD_SHIFT[2]))
 
 
+def head_scale(w=1.0):
+    return 1.0 + w * (HEAD_SCALE - 1.0)
+
+
 def PH(p, w=1.0):
-    """A head point (design numbers) into build space: P(), then the head move and pitch, weight w (0..1)."""
+    """A head point (design numbers) into build space: P(), then the head move, scale and pitch, weight w (0..1)."""
     q = _ph_move(p, w)
     piv = _ph_move((0.0, -6.2, 33.0), 1.0)          # the hlava joint, moved
+    sc = head_scale(w)
+    q = (piv[0] + sc * (q[0] - piv[0]), piv[1] + sc * (q[1] - piv[1]), piv[2] + sc * (q[2] - piv[2]))
     a = math.radians(HEAD_PITCH * w)
     dy, dz = q[1] - piv[1], q[2] - piv[2]
     return (q[0], float(piv[1] + dy * math.cos(a) - dz * math.sin(a)), float(piv[2] + dy * math.sin(a) + dz * math.cos(a)))
@@ -143,7 +153,7 @@ BODY = [
     ("neckhead", ("cone", (0.0, -3.0, 31.4), (0.0, -5.6, 33.2), 5.0, 3.6), 2.0, "krk", "C"),
     ("throat", ("cone", (0.0, -4.0, 26.4), (0.0, -7.6, 29.4), 5.2, 3.3), 2.0, "krk", "C"),
     ("cranium", ("ell", (0.0, -9.8, 35.6), (4.3, 3.9, 3.1), None), 1.6, "hlava", "C"),
-    ("browshelf", ("ell", (0.0, -12.5, 36.7), (3.9, 1.3, 0.95), None), 0.7, "hlava", "C"),
+    ("browshelf", ("ell", (0.0, -12.5, 36.7), (4.2, 1.6, 1.25), None), 0.7, "hlava", "C"),
     ("nose", ("ell", (0.0, -14.4, 34.7), (2.0, 1.3, 1.15), None), 0.7, "hlava", "C"),
     ("snout", ("ell", (0.0, -12.1, 33.8), (4.0, 2.6, 2.1), None), 1.2, "hlava", "C"),
     ("bridge", ("cone", (0.0, -12.0, 36.4), (0.0, -14.2, 35.0), 1.4, 1.3), 0.8, "hlava", "C"),
@@ -190,9 +200,15 @@ for dx, fan in ((-2.1, -11.0), (0.0, 0.0), (2.1, 11.0)):
 # distances from both groups where it is full and where it has faded out (m). 0 half width = no gap.
 LIMB_GAP = (0.55, 1.6, 3.0)
 
+MOUTH_CZ = 32.7          # mouth cut centre height (design m); round 4 32.1
+MOUTH_HZ = 0.85          # mouth cut half height (design m); round 4 1.45
+TEETH_LO_Z = 31.6        # lower teeth row probe height (design m); round 4 31.05
+
 # subtractions: (name, prim, k)
 CUTS = [
-    ("mouth", ("ell", (0.0, -12.9, 32.1), (3.3, 4.1, 1.45), (9.0, 0.0, 0.0)), 0.4),
+    # round 5: a smaller gape at rest (the upper lip where it was, the lower lip 1.2 m higher), so the jaw
+    # closes with a small turn in walk and idle (round 4: centre z 32.1, half height 1.45)
+    ("mouth", ("ell", (0.0, -12.9, MOUTH_CZ), (3.3, 4.1, MOUTH_HZ), (9.0, 0.0, 0.0)), 0.4),
     ("eye_l", ("ell", (2.45, -12.25, 36.0), (0.8, 0.72, 0.66), None), 0.3),
     ("eye_r", ("ell", (-2.45, -12.25, 36.0), (0.8, 0.72, 0.66), None), 0.3),
     ("nostril_l", ("ell", (0.8, -15.6, 34.6), (0.38, 0.45, 0.32), None), 0.12),
@@ -218,12 +234,13 @@ EYES_L = [((2.45, -12.0, 35.95), 0.5)]       # eyeball centre, radius
 # round 4 head parts (garagon_parts.head_parts)
 TUSK_SCALE = 0.76        # tusk length / round 3
 TUSK_R = 0.82            # tusk radii / round 3
+TUSK_X = (3.9, 4.6, 4.2)  # round 5: tusk base, bend and tip x (design m), out at the jaw corners
 BROW_IN = (0.6, 36.35)  # inner end of the brow plate (x, z), traced onto the face from the front
 BROW_OUT = (3.1, 36.85)   # outer end (x, z)
 BROW_LIFT = 0.3         # the outer end lifted off the trace (m): the scowl angle
-BROW_H = 0.85            # plate height scale (m)
-BROW_THICK = 0.6        # half thickness (m)
-BROW_OUT_M = 0.35         # how far the plate stands off the face (m)
+BROW_H = 1.30            # plate height scale (m); round 4 0.85 (round 5: heavier brows)
+BROW_THICK = 0.75        # half thickness (m); round 4 0.6
+BROW_OUT_M = 0.45         # how far the plate stands off the face (m); round 4 0.35
 # cheek spikes: (up, length m, back), roots in a short row down the cheek
 CHEEK_SPIKES = ((1.6, 3.4, 0.3), (1.2, 4.4, 0.42), (0.8, 5.3, 0.55), (0.4, 5.9, 0.66), (0.0, 6.0, 0.72),
                 (-0.35, 5.5, 0.7), (-0.65, 4.6, 0.6), (-0.9, 3.6, 0.5))
@@ -256,7 +273,7 @@ def fin_height(s):
 
 
 FIN_COUNT = 13           # main row, on the midline
-FIN_BASE = 0.95          # base length / spacing (a little over 1 overlaps the bases)
+FIN_BASE = 1.15          # base length / spacing (over 1 overlaps the bases; round 4 0.95)
 FIN_FLANK = (1, 2)    # main fins (by order from the neck) that get a smaller fin each side
 FIN_FLANK_H = 0.78      # flank fin height / its main fin
 FIN_UP_S = (0.0, 0.12, 0.28, 0.45, 0.62, 1.0)   # where along the line, and how far (degrees) a tooth
@@ -264,6 +281,15 @@ FIN_UP_DEG = (0.0, 8.0, 32.0, 30.0, 12.0, 0.0)  # turns up toward the head off s
 FIN_FLANK_TILT = 28.0    # degrees each flank fin leans out from the midline
 FIN_FLANK_OUT = 2.4      # metres each flank fin stands off the midline
 N_BANDS = 7
+# round 5: jagged rock slabs instead of round 4's thick tapering teeth (they read as smooth cones in game)
+FIN_JAG = 0.06           # ledge size on the front edge / slab height
+FIN_JAG2 = 0.07          # how far the second, lower peak on the back edge stands out / slab height
+FIN_THICK = (0.10, 0.03, 0.30)   # half thickness = a * base length + b * height + c (round 4 0.2, 0.05, 0.2)
+FIN_INNER = 0.78         # inner ring scale: the flat side faces (round 4 0.6: a pyramid)
+FIN_TAPER = 0.4          # thickness lost toward the tip (round 4 0.65)
+FIN_JITTER = 0.2         # unevenness of the facets (round 4 0.12)
+# the crown (garagon_parts.crown_spikes): (design y on the skull, height m, base length m), front to back
+CROWN = ((-10.6, 2.1, 2.3), (-9.3, 3.0, 2.9), (-7.9, 4.0, 3.4))   # v2: taller (v1 1.5 / 2.2 / 3.0 read small beside the cheek fans)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -291,8 +317,9 @@ def _lift_prim(prim, head=False):
     if prim[0] == "ell":
         r = prim[2]
         rot = prim[3] if prim[3] is not None else (0.0, 0.0, 0.0)
-        return ("ell", PH(prim[1]), (r[0], r[1] * HEAD_YSC, r[2]), (rot[0] + HEAD_PITCH, rot[1], rot[2]))
-    return ("cone", PH(prim[1]), PH(prim[2]), prim[3], prim[4])
+        S = HEAD_SCALE
+        return ("ell", PH(prim[1]), (r[0] * S, r[1] * HEAD_YSC * S, r[2] * S), (rot[0] + HEAD_PITCH, rot[1], rot[2]))
+    return ("cone", PH(prim[1]), PH(prim[2]), prim[3] * HEAD_SCALE, prim[4] * HEAD_SCALE)
 
 
 def cuts():
@@ -304,7 +331,7 @@ def paint_volumes(name):
 
 
 def eyes_l():
-    return [(PH(c), r) for c, r in EYES_L]
+    return [(PH(c), r * HEAD_SCALE) for c, r in EYES_L]
 
 
 def spine():

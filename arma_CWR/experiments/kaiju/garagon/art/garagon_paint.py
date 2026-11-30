@@ -258,22 +258,33 @@ def bake_pass(obj, mats, sizes, what, log, scale=1.0, samples=1):
 # ---------------------------------------------------------------------------------------------------
 # paint recipes (sRGB values written straight to the sheet)
 # ---------------------------------------------------------------------------------------------------
-# round 4: charcoal-brown hide (red over green over blue, as the sheet samples: about 0.40 0.345 0.33
-# in its studio light), warm rust speckle; round 3 was grey-lavender (blue over red) and read blue at dusk
-HIDE_DARK = srgb((0.115, 0.094, 0.084))
-HIDE_MID = srgb((0.27, 0.243, 0.234))
-HIDE_HI = srgb((0.45, 0.41, 0.39))
-HIDE_BROWN = srgb((0.43, 0.295, 0.19))
-HIDE_SPECK = srgb((0.56, 0.38, 0.22))
-CREVICE = srgb((0.058, 0.046, 0.04))
-SAND = srgb((0.65, 0.545, 0.42))
+# round 5 (owner change): back to the sheet's dark grey-purple with brown dirt, near round 3's grey (round 4's
+# charcoal-brown read red-brown under the clip's low warm dusk sun). Blue a touch over red so the warm sun
+# lands it on grey-purple; the brown is dirt in the crevices and low on the legs, not on the pebble tops.
+# v5 (2026-11-26 23:00, main session via the lead: v4/v4b read saturated indigo/violet by day, no dirt):
+# a near-neutral warm grey with a slight purple cast and big earthy dirt patches; by day first, dusk dark.
+# v4b: green lowered (purple = low green, not more blue), so the clip's light, which cuts blue a little more
+# than green, still leaves blue over green at dusk (v4 read dark red-brown there: 46 33 32).
+# v4 (2026-11-26 21:30, the lead after the v3 clip: v3 read light pink-brown mauve at 18:27 with the rim
+# light): hue halfway between v2 and v3, about 15 percent darker, darker dirt; dark grey-mauve at dusk.
+# v3 (2026-11-26 19:15, main session via the lead: v2 read navy by day): a neutral, warm-leaning grey-purple
+# (R a touch over B, G lowest) and patchy brown dirt that shows by day; dusk goes a little warmer again.
+# v2 (after photo run 6: at 18:27 v1 still read red-brown, the light there is about R 0.86 G 0.70 B 0.64 of
+# the texture against R 0.88 G 0.93 B 1.07 by day): bluer again and less dirt, a cool slate by day.
+HIDE_DARK = srgb((0.085, 0.078, 0.094))
+HIDE_MID = srgb((0.225, 0.210, 0.243))
+HIDE_HI = srgb((0.38, 0.365, 0.40))
+HIDE_BROWN = srgb((0.34, 0.25, 0.16))
+HIDE_SPECK = srgb((0.40, 0.35, 0.30))
+CREVICE = srgb((0.040, 0.036, 0.040))
+SAND = srgb((0.63, 0.555, 0.45))     # round 5 v2: a touch cooler (it read orange at 18:27)
 SAND_HI = srgb((0.82, 0.71, 0.55))
 SAND_DARK = srgb((0.38, 0.29, 0.20))
 MOUTH = srgb((0.58, 0.22, 0.22))
 MOUTH_DARK = srgb((0.24, 0.07, 0.08))
 IVORY = srgb((0.88, 0.82, 0.68))
 IVORY_BASE = srgb((0.55, 0.45, 0.33))
-STONE = srgb((0.80, 0.72, 0.61))
+STONE = srgb((0.75, 0.71, 0.65))     # round 5: greyer stone (round 4 0.80 0.72 0.61; it read orange at dusk)
 STONE_DARK = srgb((0.40, 0.34, 0.27))
 EYE_WHITE = srgb((0.78, 0.74, 0.64))
 LID = srgb((0.16, 0.145, 0.16))
@@ -312,13 +323,18 @@ def paint_hide(P, N, ao):
     col = mix(HIDE_DARK, HIDE_MID, np.clip(v * 1.5, 0, 1))
     col = mix(col, HIDE_HI, np.clip((dome - 0.55) * 1.6 * (0.6 + 0.4 * cid), 0, 1) * 0.55)
     brown = gsdf.smoothstep(0.1, 0.5, NOISE.value(P / 0.55 + 3.0) + 0.4 * blotch)
-    col = mix(col, HIDE_BROWN, brown * 0.28 * (0.4 + 0.6 * dome))
-    # warm speckle: small rust flecks on the pebble tops (the sheet's brown-orange grit)
+    # round 5: brown dirt settles between the pebbles and in patches, more low on the body
+    # v3: patchy, so it shows by day as brown dirt rather than an overall tint (and heavier low on the legs)
+    dirt_low = 0.4 + 0.6 * (1.0 - gsdf.smoothstep(3.0, 15.0, P[:, 2]))
+    # v5: bigger, more contrasty earth patches that read by day (the sheet's brown dirt)
+    patch = gsdf.smoothstep(0.38, 0.7, NOISE.value(P / 2.4 + 9.0) + 0.3 * blotch)
+    col = mix(col, HIDE_BROWN, np.clip(brown * 0.25 + patch * 0.75, 0.0, 0.85) * (0.5 + 0.5 * (1.0 - dome)) * dirt_low)
+    # a little grit on the pebble tops (fewer and paler than round 4's rust flecks)
     s1, s2, sid = gsdf.cellular(P, 0.16, seed=29)
-    speck = gsdf.smoothstep(0.62, 0.9, sid) * (1.0 - gsdf.smoothstep(0.05, 0.11, s1))
-    col = mix(col, HIDE_SPECK, speck * (0.22 + 0.32 * dome))
+    speck = gsdf.smoothstep(0.66, 0.92, sid) * (1.0 - gsdf.smoothstep(0.05, 0.11, s1))
+    col = mix(col, HIDE_SPECK, speck * (0.12 + 0.2 * dome))
     col = col * relief[:, None]
-    col = mix(col, CREVICE, np.maximum(crev * 0.6, big_crev * 0.4))
+    col = mix(col, mix(CREVICE[None, :].repeat(n, 0), HIDE_BROWN * 0.5, np.clip(0.35 + 0.5 * brown, 0, 1)), np.maximum(crev * 0.6, big_crev * 0.4))
     # earth on the feet
     low = 1.0 - gsdf.smoothstep(0.5, 3.5, P[:, 2])
     col = mix(col, EARTH, low * 0.35 * (0.5 + 0.5 * gsdf.smoothstep(-0.2, 0.4, NOISE.value(P / 0.8))))
@@ -370,9 +386,12 @@ def paint_fin(P, N, ao):
     p1, p2, pid = gsdf.cellular(P, 0.3, seed=21)
     pits = gsdf.smoothstep(0.8, 0.97, pid) * (1.0 - gsdf.smoothstep(0.03, 0.08, p1))
     grain = NOISE.value(P / 0.05)
-    facet = 0.82 + 0.14 * cid + 0.05 * grain + 0.06 * (strata - 0.5)
+    # round 5: rock slabs for the unlit look (the glow look 5 uses this sheet only for facet shading):
+    # stronger broad tone patches and bedding strata, and a few dark split seams between the big cells
+    facet = 0.78 + 0.22 * cid + 0.05 * grain + 0.12 * (strata - 0.5)
     col = STONE[None, :] * facet[:, None]
-    col = mix(col, STONE_DARK, speck * 0.32 + pits * 0.55)
+    seam = 1.0 - gsdf.smoothstep(0.0, 0.06, f2 - f1)
+    col = mix(col, STONE_DARK, np.maximum(speck * 0.32 + pits * 0.55, seam * 0.45))
     base = 1.0 - gsdf.smoothstep(0.35, 0.8, ao)
     col = mix(col, HIDE_BROWN * 0.8, base * 0.55)
     return np.clip(col, 0, 1)

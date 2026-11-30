@@ -55,6 +55,17 @@ STAGES = {
                start=[4837.5, 4128.2], dir0=181.3, plant=[4836.6, 4088.2], recFrom=10, stopEarly=12,
                tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
                cam=[4940, 4070, 2, 4821.2, 4053.3, 24], fov=0.75, skipRoar=False, still=None, shake=True, smokeEvery=0),
+    # v3 (fix round 2, 2026-11-26): v2's camera family (Morton, camera (4940, 4070) looking WSW, profile walk right
+    # to left, sun low just right of and behind him). BRAIN's recipe (brain NOTES "For VIDEO"): he starts from a
+    # stand 18.6 m behind the plant (GarWalkStart 1.88 m + one stride of 9.29 m + ANIM's stop clip v2, a walk cycle
+    # coming to rest, 7.41 m), the beam order goes out early in stride 1 (3 m of progress, in the pre-roll), the take
+    # starts at 8.9 m (take 2, 2026-11-26 late; take 1 used the old 1.73 s stop clip: 23.2 m, order 6.2, from 11.3). The walk is moved
+    # south off v2's slope onto the plateau. Rim light from the engine (kjVersion 5 traits rimLight / rimWidth).
+    'v3': dict(hour=18.45, day=10, month=6, oc=0, fog=0, vd=2500,
+               start=[4837.0, 4110.6], dir0=181.2, plant=[4836.6, 4092.0], recFrom=8.9, stopEarly=15.6,
+               tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
+               cam=[4940, 4070, 8, 4821.2, 4053.3, 27], fov=0.75, skipRoar=False, still=None, shake=True, smokeEvery=0,
+               rim=0.9, rimW=0.25),
 }
 
 HEAD = r'''// ============================================================================
@@ -89,10 +100,13 @@ kjgAt = [GV_start select 0, GV_start select 1, 0]
 "UDGaragon" createUnit [kjgAt, kjgG, "kaiju = this", 0.5, "PRIVATE"]
 triSimFrames 5
 triAssert [!(isNull kaiju)]
-gvOverride = { if (!GV_shake) then { KJ_beamT_shake = [0, 0, 0, 0] }; if (!(isNil "GV_still")) then { KJ_beamT_still = GV_still }; if (!(isNil "GV_smokeEvery")) then { KJ_beamT_smokeEvery = GV_smokeEvery } }
+gvOverride = { if (!GV_shake) then { KJ_beamT_shake = [0, 0, 0, 0] }; if (!(isNil "GV_still")) then { KJ_beamT_still = GV_still }; if (!(isNil "GV_smokeEvery")) then { KJ_beamT_smokeEvery = GV_smokeEvery }; if (!(isNil "GV_lightDay")) then { KJ_beamT_lightDay = GV_lightDay } }
 if (true) then { kaiju setDir GV_dir0; kaiju setPos kjgAt; kaiju setCaptive true; KJ_brainAuto = false; KJ_ready = false; KJT_on = true; KJ_beamOverride = gvOverride; [kaiju, "idle"] exec "kj\start.sqs" }
 triSimUntil { KJ_ready }
 triSimFrames 120
+// [v3] the engine's rim light (kjVersion 5): a warm rim from the sun behind him, narrow so the hide stays grey-purple
+if ((!(isNil "GV_rim")) && KJ_native && (KJ_engineVersion >= 5)) then { call compile format ["kjSet [kaiju, ""rimLight"", %1]; kjSet [kaiju, ""rimWidth"", %2]", GV_rim, GV_rimW] }
+if (!(isNil "GV_rim")) then { logInfo format ["GV rim: %1 width %2 (engine %3)", GV_rim, GV_rimW, KJ_engineVersion] }
 [kaiju] exec "kj\brain\watch.sqs"
 // the eye's accommodation starts from the mission's 11:00 and needs most of a minute of game time to settle
 if (isNil "GV_settle") then { GV_settle = 60 }
@@ -103,6 +117,7 @@ gvGnd = { gvProbe setPos [_this select 0, _this select 1, 0]; (getPosASL gvProbe
 gvHouseAt = { private ["_b", "_m", "_d", "_p"]; _b = objNull; _m = 9999; { if (((getMass _x) >= 10000) and (("Forest" countType [_x]) == 0) and (("AllVehicles" countType [_x]) == 0)) then { _p = getPos _x; _d = (((_p select 0) - (_this select 0)) * ((_p select 0) - (_this select 0))) + (((_p select 1) - (_this select 1)) * ((_p select 1) - (_this select 1))); if (_d < _m) then { _b = _x; _m = _d } } } forEach (nearestObjects [[_this select 0, _this select 1, 0], [], 9]); _b }
 if (true) then { gvPathObjs = []; { private ["_h"]; _h = _x call gvHouseAt; if (isNull _h) then { gvPathObjs = gvPathObjs + [[_x select 0, _x select 1]] } else { gvPathObjs = gvPathObjs + [_h] } } forEach GV_path }
 logInfo format ["GV path: %1 -> %2", GV_path, gvPathObjs]
+@PROBE@
 gvCam = "camera" camCreate [GV_cam select 0, GV_cam select 1, 30]
 gvCam cameraEffect ["internal", "back"]
 showCinemaBorder false
@@ -120,10 +135,14 @@ logInfo format ["GV start: creature %1, native %2 (version %3), hour %4, at %5, 
 triSetView gvView
 triSimFrames 8
 triScreenshot "0000_warmup_discard"
-// ---- he walks: the order is given at normal speed, the take starts once he is under way
+@RIMSHOTS@// ---- he walks: the order is given at normal speed, the take starts once he is under way
 gvOrdered = false
 if (true) then { KJ_brainOrder = ["drawn", gvGoal] }
 if (true) then { gvT0 = time }
+// [v3] the beam order may fall in the pre-roll (BRAIN's recipe: in stride 1, before the take starts in stride 2)
+if (true) then { gvPre = GV_recFrom; if ((gvL - GV_stopEarly) < gvPre) then { gvPre = gvL - GV_stopEarly } }
+triSimUntil { ((call gvProg) > gvPre) || (time > gvT0 + 90) }
+@ORDERPRE@
 triSimUntil { ((call gvProg) > GV_recFrom) || (time > gvT0 + 90) }
 logInfo format ["GV under way: %1 m after %2 s, at %3, move %4, state %5", call gvProg, time - gvT0, getPos kaiju, getMove kaiju, KJ_state]
 triSetView gvView
@@ -139,12 +158,30 @@ if (isNil "GV_dt") then { GV_dt = 0.033 }
 gvW = @W@
 gvTopUps = 0
 gvWait = { private ["_n"]; _n = gvW; while { _n > 0 } do { if (_n > 600) then { triWaitFrames 600 } else { triWaitFrames _n }; _n = _n - 600 } }
-gvStep = { private ["_goal", "_i"]; gvK = gvK + 1; _goal = gvClock + gvK * GV_dt; _i = 0; while { ((_goal - time) > 0.0005) && (_i < 12) } do { call gvWait; setAccTime ((_goal - time) / 0.3); triSimFrames 1; setAccTime 0; _i = _i + 1; if ((_goal - time) > 0.0005) then { gvW = gvW * 2; if (gvW > 6000) then { gvW = 6000 }; gvTopUps = gvTopUps + 1 } }; if (_i == 1) then { gvW = gvW * 0.98; if (gvW < 200) then { gvW = 200 } } }
+gvStep = { private ["_goal", "_i"]; gvK = gvK + 1; _goal = gvClock + gvK * GV_dt; _i = 0; while { ((_goal - time) > 0.0005) && (_i < 12) } do { call gvWait; setAccTime ((_goal - time) / 0.3); triSimFrames 1; setAccTime 0; _i = _i + 1; if ((_goal - time) > 0.0005) then { gvW = gvW * 2; if (gvW > 6000) then { gvW = 6000 }; gvTopUps = gvTopUps + 1 } }; if (_i == 1) then { gvW = gvW * 0.98; if (gvW < 30) then { gvW = 30 } } }
 gvClock = time
 gvK = 0
 '''
 
 STEP = 'call gvStep'
+
+# --probe: ground heights (ASL, 0.1 m) on a 4 m grid round the walk and on the line from the camera to him
+PROBE = r'''if (true) then { gvPy = 4140; while { gvPy >= 4036 } do { gvRow = ""; gvPx = 4796; while { gvPx <= 4884 } do { gvH = [gvPx, gvPy] call gvGnd; gvRow = gvRow + format [" %1", (gvH * 10 - ((gvH * 10) mod 1)) / 10]; gvPx = gvPx + 4 }; logInfo format ["GVH %1 from x 4796 step 4:%2", gvPy, gvRow]; gvPy = gvPy - 4 } }
+if (true) then { gvI = 0; gvRow = ""; while { gvI <= 40 } do { gvPx = (GV_cam select 0) + ((GV_plant select 0) - (GV_cam select 0)) * gvI / 40; gvPy = (GV_cam select 1) + ((GV_plant select 1) + 8 - (GV_cam select 1)) * gvI / 40; gvH = [gvPx, gvPy] call gvGnd; gvRow = gvRow + format [" %1", (gvH * 10 - ((gvH * 10) mod 1)) / 10]; gvI = gvI + 1 }; logInfo format ["GVL cam to plant+8 north, 41 samples:%1", gvRow] }
+if (true) then { { gvP = getPos _x; logInfo format ["GVO %1 %2 %3 | %4", gvP select 0, gvP select 1, gvP select 2, _x] } forEach (nearestObjects [[((GV_cam select 0) + (GV_plant select 0)) / 2, ((GV_cam select 1) + (GV_plant select 1)) / 2, 0], [], 80]) }
+'''
+RIMSHOTS = r'''if ((!(isNil "GV_rim")) && (KJ_engineVersion >= 5)) then { call compile "kjSet [kaiju, ""rimLight"", 0]" }
+triSimFrames 6
+triScreenshot "0001_rim_off"
+if ((!(isNil "GV_rim")) && (KJ_engineVersion >= 5)) then { call compile format ["kjSet [kaiju, ""rimLight"", %1]", GV_rim] }
+triSimFrames 6
+triScreenshot "0002_rim_on"
+if ((!(isNil "GV_rim")) && (KJ_engineVersion >= 5)) then { call compile "kjSet [kaiju, ""rimLight"", 1.4]; kjSet [kaiju, ""rimWidth"", 0.25]" }
+triSimFrames 6
+triScreenshot "0003_rim_14"
+if ((!(isNil "GV_rim")) && (KJ_engineVersion >= 5)) then { call compile format ["kjSet [kaiju, ""rimLight"", %1]; kjSet [kaiju, ""rimWidth"", %2]", GV_rim, GV_rimW] }
+triSimFrames 2
+'''
 
 
 def waits(w):
@@ -197,20 +234,29 @@ def defaults(s):
         out.append('if (isNil "GV_smokeEvery") then { GV_smokeEvery = %s }' % sqf(s['smokeEvery']))
     if s.get('still') is not None:
         out.append('if (isNil "GV_still") then { GV_still = %s }' % sqf(s['still']))
+    if s.get('lightDay') is not None:
+        out.append('if (isNil "GV_lightDay") then { GV_lightDay = %s }' % sqf(s['lightDay']))
+    if s.get('rim') is not None:
+        out.append('if (isNil "GV_rim") then { GV_rim = %s }' % sqf(s['rim']))
+        out.append('if (isNil "GV_rimW") then { GV_rimW = %s }' % sqf(s.get('rimW', 0.5)))
     return '\n'.join(out)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--stage', default='v2', choices=sorted(STAGES))
+    ap.add_argument('--stage', default='v3', choices=sorted(STAGES))
     ap.add_argument('--frames', type=int, default=2150)
     ap.add_argument('--wait', type=int, default=3000)
     ap.add_argument('--name', default='gv_clip', help='test name (a short low-res check: --name gv_cliptest --frames 900 --res 960x540)')
     ap.add_argument('--res', default='1920x1080')
+    ap.add_argument('--probe', action='store_true', help='log the ground height grid round the walk (GVH lines) and along the sight line (GVL), and take two stills before the walk: rim light off and on')
     ap.add_argument('--preview', type=float, default=0, help='a path check, not a take: the game runs at normal speed and one frame is taken every PREVIEW s of game time (stepped capture needs the real time between ticks to pass the 0.3 s AppIdle cap: at 960x540 with --wait 15 a step was 0.002 s, not 0.033)')
     a = ap.parse_args()
     rw, rh = a.res.split('x')
     head = HEAD.replace('@STAGE@', a.stage).replace('@DEFAULTS@', defaults(STAGES[a.stage])).replace('@W@', str(a.wait))
+    head = head.replace('@ORDERPRE@', ORDER.format(k='pre'))
+    head = head.replace('@PROBE@', PROBE if a.probe else '')
+    head = head.replace('@RIMSHOTS@', RIMSHOTS if a.probe else '')
     if a.preview > 0:
         head = head.replace('call { gvNop = 0; setAccTime 0 }', 'gvTp = time')
     lines = [head.rstrip('\n')]

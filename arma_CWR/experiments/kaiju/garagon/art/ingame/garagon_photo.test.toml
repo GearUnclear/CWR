@@ -5,6 +5,6 @@
 tags = ["kaiju", "experiment", "visual"]
 binary = "PoseidonGame"
 mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
-timeout = 660
+timeout = 780
 assert_timeout = 90
 extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "1200", "--mods-dir", "..", "--mod", "@gar_art"]

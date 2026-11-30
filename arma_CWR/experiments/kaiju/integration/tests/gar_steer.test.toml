@@ -1,6 +1,6 @@
-# [garagon] Garagon's brain walks and steers him (planted feet read off the pose) and his thud footfalls.
-# Written with gen_gar_steer.py. Experiment, kept out of tests/integration. Needs the mount
-# tmp/@udgaragon. Quiet: nobody fires.
+# [garagon] Garagon's brain walks, steers, stops and turns him (planted feet read off the pose) and his thud
+# footfalls at the v2 clip's dusk. Written with gen_gar_steer.py. Experiment, kept out of tests/integration.
+# Needs the mount tmp/@udgaragon (or -Mount). Quiet: nobody fires.
 #   integration/run-kj.ps1 -Name gar_steer -Params garagon
 tags = ["kaiju", "experiment", "integration", "garagon"]
 binary = "PoseidonGame"

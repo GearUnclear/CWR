@@ -105,6 +105,13 @@ KJB_has = { KJB_clone switchMove _this; (getMove KJB_clone) == _this }
 ? KJB_BEAT_MOVE call KJB_has : KJB_mBeat = KJB_BEAT_MOVE
 ; [garagon] the roar after the breath, out of the beam hold with no lower first (gar_moves_extra.hpp)
 ? "GarRoarEnd" call KJB_has : KJB_mRoarEnd = "GarRoarEnd"
+; [garagon] fix round 2: the stop clip after the last stride, the closing hold after the breath's own roar
+? (KJB_STOP_MOVE != "") and (KJB_STOP_MOVE call KJB_has) : KJB_mStop = KJB_STOP_MOVE
+? (KJB_HOLD_MOVE != "") and (KJB_HOLD_MOVE call KJB_has) : KJB_mHold = KJB_HOLD_MOVE
+? (KJB_START_MOVE != "") and (KJB_START_MOVE call KJB_has) : KJB_mStart = KJB_START_MOVE
+; the anim lane's turn steps (KJ_animGarTurn): only the ones the moves class has
+KJB_gTurnHas = []
+? not (isNil "KJ_animGarTurn") : { if ((_x select 0) call KJB_has) then { KJB_gTurnHas = KJB_gTurnHas + [_x] } } forEach KJ_animGarTurn
 deleteVehicle KJB_clone
 #moved
 ? KJB_mTurnR == "" : KJB_mTurnL = ""
@@ -151,6 +158,25 @@ KJB_wide = false
 ? (KJB_stanceHalf / KJB_H) >= KJB_WIDE_AT : KJB_wide = true
 ? KJB_WIDE_STEER == "off" : KJB_wide = false
 ? KJB_WIDE_STEER == "on" : KJB_wide = true
+; ---- [garagon] fix round 2: the late stride decision and the wide turn (on for the wide stance), the closing hold
+KJB_decideLeft = 0.45
+? KJB_wide and ((format ["%1", KJB_DECIDE_LATE]) == "auto") : KJB_decideLeft = KJB_DECIDE_LEFT
+? (format ["%1", KJB_DECIDE_LATE]) == "true" : KJB_decideLeft = KJB_DECIDE_LEFT
+KJB_turnMatch = KJB_wide and (KJB_mTurnL != "")
+? (format ["%1", KJB_TURN_MATCH]) == "true" : KJB_turnMatch = (KJB_mTurnL != "")
+? (format ["%1", KJB_TURN_MATCH]) == "false" : KJB_turnMatch = false
+? not (isNil "KJ_animWalkBlend") : if (KJ_animWalkBlend > 0.05) then { KJB_turnBlend = 1 / KJ_animWalkBlend }
+? KJB_mHold != "" : KJB_holdSecs = (KJB_mHold call KJB_fnClipInfo) select 0; KJB_holdLoop = (KJB_mHold call KJB_fnClipInfo) select 1
+; the start and stop clips: how far they move him and how long they last (the timing table)
+? (KJB_mStart != "") and (not (isNil "KJ_animGarWalkStart")) : KJB_startSecs = KJ_animGarWalkStart select 1; KJB_startDist = KJ_animGarWalkStart select 2
+? (KJB_mStart != "") and (isNil "KJ_animGarWalkStart") : KJB_mStart = ""
+? (KJB_mStop != "") and (not (isNil "KJ_animGarWalkStop")) : KJB_stopDist = KJ_animGarWalkStop select 2
+; the turn steps, for a wide stance only (A and D keep their turn); within half the smallest step he does not turn
+KJB_gTurn = []
+? isNil "KJB_gTurnHas" : KJB_gTurnHas = []
+? KJB_turnMatch and ((count KJB_gTurnHas) >= 2) : KJB_gTurn = KJB_gTurnHas
+KJB_turnHalf = KJB_turnDeg / 2
+? (count KJB_gTurn) > 0 : KJB_turnHalf = 1000; { if (((abs (_x select 2)) / 2) < KJB_turnHalf) then { KJB_turnHalf = (abs (_x select 2)) / 2 } } forEach KJB_gTurn
 
 ; ---- [garagon] the beat before the breath: on for the spine breath (kjBreath "spine") or a creature with the beat clip
 KJB_beatOn = (KJ_breath == "spine") or (KJB_mBeat != "")
@@ -169,6 +195,8 @@ _bm = KJB_mBeat
 ; the roar sound is set to the roar clip's mouth opening: in the beat it is heard that much later
 ? (KJB_beatRoar > 0) and (not (isNil "KJ_animRoarStart")) : KJB_beatRoar = KJB_beatRoar - KJ_animRoarStart
 ? KJB_beatRoar < 0 : KJB_beatRoar = 0
+? KJB_wide or KJB_beatOn : ["start", format ["[garagon] fix round 2: decide %1 of the cycle before its end, wide turn %2 (%3 deg a cycle, steps %4, within %5 deg no turn)", KJB_decideLeft, KJB_turnMatch, KJB_turnDeg, KJB_gTurn, KJB_turnHalf]] call KJB_fnLog
+? KJB_wide or KJB_beatOn : ["start", format ["[garagon] fix round 2: start clip %1 (%2 m, %3 s), stop clip %4 (%5 m), closing hold %6 (%7 s, looped %8)", KJB_mStart, KJB_startDist, KJB_startSecs, KJB_mStop, KJB_stopDist, KJB_mHold, KJB_holdSecs, KJB_holdLoop]] call KJB_fnLog
 ? KJB_wide or KJB_beatOn : ["start", format ["[garagon] wide stance %1 (feet %2 m out, %3 of his height; steer budget %4 m a planted foot), beat %5 (clip %6, %7 s, roar heard %8 s in)", KJB_wide, KJB_stanceHalf, KJB_stanceHalf / KJB_H, KJB_STEER_SLIDE, KJB_beatOn, KJB_mBeat, KJB_beatSecs, KJB_beatRoar]] call KJB_fnLog
 
 ; ---- the ground probe (dry land or sea)

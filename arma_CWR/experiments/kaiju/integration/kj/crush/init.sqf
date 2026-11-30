@@ -97,6 +97,7 @@ KJ_revived = 0;
 KJ_crushStats = [0, 0, 0, 0, 0];                              // buildings, small things, vehicles, men dead, men thrown
 KJ_crushLog = [];                                             // [object, time marked, time felled, forward m when marked]
 KJ_stomping = false;
+KJC_spare = objNull;                                          // [garagon] fix round 2: the stomp's target, spared by the footfalls of the turn before the stomp (set by the brain)
 KJ_stompCount = 0;
 KJ_stompResult = "";
 KJ_stompPos = [0, 0, 0];
@@ -496,7 +497,9 @@ KJC_fnFootfall = {
     _rf = _this select 2;
     _rn = _this select 3;
     {
-        if ((_x != _k) and (alive _x)) then {
+        // [garagon] fix round 2: the stomp's target (KJC_spare, set by the brain from the stomp decision to the stomp)
+        // is left for the stomp: a turn on the spot that sets the stomping foot down beside it must not flatten it first
+        if ((_x != _k) and (alive _x) and (!((!(isNull KJC_spare)) and (_x == KJC_spare)))) then {
             _d = [getPos _x, _c] call KJC_fnDist2;
             _kind = _x call KJC_fnKind;
             if (_d <= _rf) then {

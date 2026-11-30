@@ -1,9 +1,10 @@
-# [garagon] Garagon's glowing-spine breath: the fin waves, the throat, the thick beam, the cooling.
+# [garagon] Garagon's glowing-spine breath (fix round 2: v3 staging, three pulses, thrust ignition, recoil,
+# the thick beam and its light, every house breaks, the closing dim; fires are the fire-spread branch's).
 # Experiment, kept out of tests/integration. Needs the mount tmp/@udgaragon. Quiet: nobody fires.
 #   integration/run-kj.ps1 -Name gar_breath -Params garagon
 tags = ["kaiju", "experiment", "integration", "garagon"]
 binary = "PoseidonGame"
 mission = "experiments/kaiju/integration/DedushkaLab.Eden"
-timeout = 900
+timeout = 1500
 assert_timeout = 200
 extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

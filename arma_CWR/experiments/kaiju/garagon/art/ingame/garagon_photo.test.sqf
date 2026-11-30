@@ -74,6 +74,29 @@ setDate [1985, 6, 10, 12, 0]
 triSimFrames 200
 ["m01_noon_q3", [130, 75, 6, 20]] call dpShot
 ["m02_noon_side", [90, 95, 4, 20]] call dpShot
+// -- the v2 clip's light (round 5): 10 June 18:27, clear sky, the sun low at about bearing 292. He faces
+// south as in the clip; the camera stands where the clip's did relative to him (bearing about 120 from
+// him, looking into the sun past his right side), fov 0.75. The hide must read dark grey-purple here.
+setDate [1985, 6, 10, 18, 27]
+0 setOvercast 0
+triSimFrames 200
+0.75 call dpFov
+["e01_clip1827_120m", [120, 120, 2, 22]] call dpShot
+["e02_clip1827_70m", [120, 70, 2, 22]] call dpShot
+["e03_clip1827_side_95m", [90, 95, 4, 20]] call dpShot
+["e04_clip1827_head", [125, 28, 33, 35]] call dpShot
+["e05_clip1827_front_70m", [180, 70, 1.7, 20]] call dpShot
+["e06_clip1827_sunside_q3", [250, 75, 6, 20]] call dpShot
+// v4: the clip's camera height (eye 8 m) and its rim light (kjVersion 5: rimLight 0.9, rimWidth 0.25), then off
+if (kjVersion >= 5) then { kjSet [ded, "rimLight", 0.9]; kjSet [ded, "rimWidth", 0.25] }
+triSimFrames 10
+["e10_clip1827_rim_120m_eye8", [120, 120, 8, 22]] call dpShot
+["e11_clip1827_rim_70m_eye8", [120, 70, 8, 22]] call dpShot
+if (kjVersion >= 5) then { kjSet [ded, "rimLight", 0] }
+triSimFrames 10
+["e12_clip1827_norim_70m_eye8", [120, 70, 8, 22]] call dpShot
+0.7 call dpFov
+0 setOvercast 0.2
 // -- dusk (round 4: the hide colour must hold in the game's dusk light) -----------
 // 19:10 is the demo mission's dusk (play-demo -Time dusk); 19:40 is gar_breath's; 20:15 is late dusk.
 setDate [1985, 6, 10, 19, 10]
@@ -112,5 +135,14 @@ logInfo format ["GARPHOTO fins lit: %1 bands", dpLit]
 setDate [1985, 6, 10, 15, 30]
 triSimFrames 200
 ["d10_day_fins_lit_q3", [130, 75, 6, 20]] call dpShot
+// round 5: the crown spikes are in band 7, so they light with the neck fins (look 1 here; the engine's
+// glow look 5 is the ENGINE lane's)
+setDate [1985, 6, 10, 18, 27]
+0 setOvercast 0
+triSimFrames 200
+0.75 call dpFov
+["e07_clip1827_fins_lit_head", [125, 28, 33, 35]] call dpShot
+["e08_clip1827_fins_lit_120m", [120, 120, 2, 22]] call dpShot
+["e09_clip1827_fins_lit_crown_side", [90, 30, 38, 37]] call dpShot
 triAssert [alive ded]
 triEndTest

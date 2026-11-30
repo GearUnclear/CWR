@@ -15,7 +15,7 @@
 # the mount's. Tests come from gen_gar_anim_tests.py and the mount's timing table.
 # Output: kaiju-notes\garagon\anim\runs\<test>-<stamp>\ (game_stdout.log, frames, analysis.txt, sheets).
 param(
-    [Parameter(Mandatory)][ValidateSet('clips', 'walk', 'film')][string]$Test,
+    [Parameter(Mandatory)][ValidateSet('clips', 'walk', 'film', 'gait')][string]$Test,
     [string]$Mount = '@gar_anim',
     [string]$Timing = '',
     [switch]$Keep,
@@ -57,6 +57,8 @@ foreach ($f in @('mission.sqm', 'description.ext', 'ded_watch.sqs')) { Copy-Item
 Copy-Item -LiteralPath (Join-Path $here 'footfalls.sqs') -Destination (Join-Path $copy 'kj\anim\footfalls.sqs')
 # the foot logger of the walk test (kjPoint; walk_feet.py reads its GARP lines)
 Copy-Item -LiteralPath (Join-Path $here 'gar_feet.sqs') -Destination $copy
+# fix round 2: the turn driver of the gait test (setDir only in a turn clip's window)
+Copy-Item -LiteralPath (Join-Path $here 'gar_turner.sqs') -Destination $copy
 Copy-Item -LiteralPath $timingSqf -Destination (Join-Path $copy 'kj\anim\ded_anim_timing.sqf')
 $sqm = Join-Path $copy 'mission.sqm'
 $names = ($pbos | ForEach-Object { "`t`t`"$_`"" }) -join ",`r`n"
@@ -65,8 +67,8 @@ $s = [regex]::Replace($s, '(?s)(addOns(?:Auto)?\[\]=\s*\{)[^}]*(\})', { param($m
 [IO.File]::WriteAllText($sqm, $s, $utf8)
 & $Python (Join-Path $here 'gen_gar_anim_tests.py') $Timing --out $copyRoot | ForEach-Object { Write-Host "  $_" }
 if ($LASTEXITCODE -ne 0) { throw "gen_gar_anim_tests.py failed" }
-$size = @{ clips = @(1280, 960); walk = @(1280, 720); film = @(1280, 720) }[$Test]
-$timeout = @{ clips = 900; walk = 900; film = 600 }[$Test]
+$size = @{ clips = @(1280, 960); walk = @(1280, 720); film = @(1280, 720); gait = @(1280, 720) }[$Test]
+$timeout = @{ clips = 900; walk = 900; film = 600; gait = 900 }[$Test]
 $relMission = ($copy.Substring($work.Length + 1)) -replace '\\', '/'
 $toml = @(
     "# Garagon anim test ($Test), written by garagon/anim/run-gar-anim.ps1 for one run. Mount $Mount.",
@@ -92,7 +94,10 @@ Copy-Item -LiteralPath $Timing -Destination (Join-Path $out 'timing.json') -Erro
 # ---- the reading --------------------------------------------------------------------------------------
 $an = 0
 $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-if ($Test -eq 'film') {
+if ($Test -eq 'gait') {
+    & $Python (Join-Path $here 'gar_gait_tests.py') --read $out $Timing | ForEach-Object { Write-Host "  $_" }
+    $an = $LASTEXITCODE
+} elseif ($Test -eq 'film') {
     & $Python (Join-Path $here 'gen_gar_anim_tests.py') --sheet $out --prefix fs_ --cols 8 | ForEach-Object { Write-Host "  $_" }
     & $Python (Join-Path $here 'gen_gar_anim_tests.py') --sheet $out --prefix ff_ --cols 8 | ForEach-Object { Write-Host "  $_" }
     & $Python (Join-Path $here 'read_film.py') $out $Timing | ForEach-Object { Write-Host "  $_" }

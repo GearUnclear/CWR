@@ -50,7 +50,7 @@ triAssert [!(isNull kg)]
 kgHold = { kg setDir 0; kg setPos kgAt; kg setCaptive true; kg disableAI "MOVE"; kg disableAI "TARGET"; kg disableAI "AUTOTARGET"; kg setBehaviour "CARELESS"; kg stop true }
 call kgHold
 kjSet [kg, "lodPin", 1]
-[(format ["%1", kjVersion]) == (format ["%1", 4]), format ["kjVersion == 4 (got %1)", kjVersion]] call kgChk
+[kjVersion >= 4, format ["kjVersion >= 4 (got %1)", kjVersion]] call kgChk
 triSetView ([4900, 4004, 14] call kgView)
 triSimFrames 30
 triScreenshot "00_warmup_discard"

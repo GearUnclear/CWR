@@ -1,4 +1,4 @@
-"""Garagon's settings for the finishing exporter (finish_garagon.py). Started from
+﻿"""Garagon's settings for the finishing exporter (finish_garagon.py). Started from
 integration\\addon\\models\\creature_cfg.py (Dedushka A and the Hound, which stay as they are).
 
 File space in every number given as a point: x = his left, y = up, z = back, metres (the joint
@@ -80,7 +80,7 @@ GEO_RADIUS = 21.32
 # Body (far_lod.py, run on a copy of LOD0 without the fins):
 # (resolution as a share of the height, voxel size m, triangles, hide sheet px, glow sheet px (unused),
 #  smallest piece kept m). The last LOD is also the shadow LOD: at most 512 faces in all, fins included.
-FAR = [(0.50, 0.30, 2400, 1024, 64, 0.9), (0.80, 0.50, 900, 512, 64, 1.6), (1.15, 0.80, 360, 256, 64, 2.4)]
+FAR = [(0.50, 0.30, 2400, 1024, 64, 0.9), (0.80, 0.50, 900, 512, 64, 1.6), (1.15, 0.80, 300, 256, 64, 2.4)]   # round 5: 300 (was 360), the rock-slab fins need more of the 512 shadow LOD faces
 # Fins: kept as their own pieces with their LOD0 UVs, gar_fin<n> textures and kj_glow<n> selections,
 # reduced to this share of their LOD0 triangles per far LOD. A band is never dropped.
 FAR_FINS = [0.50, 0.25, 0.09]

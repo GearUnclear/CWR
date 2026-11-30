@@ -376,14 +376,15 @@ class CfgVehicles
             position = "kjfire";
         };
     };
+    // [fix round 2] the saturated fin blue and less reach (round 1: pale and 0.7, it washed the ground white)
     class KJBreathGlowHit : KJBreathGlowA
     {
         displayName = "Garagon breath impact light";
         class Light
         {
-            color[] = {0.80, 0.90, 1.0, 1};
-            ambient[] = {0.22, 0.26, 0.32, 1};
-            brightness = 0.7;
+            color[] = {0.35, 0.62, 1.2, 1};
+            ambient[] = {0.06, 0.11, 0.22, 1};
+            brightness = 0.45;
             shape = "koulesvetlo";
             size = 0.5;
             position = "kjfire";
