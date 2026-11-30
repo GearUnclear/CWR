@@ -1,7 +1,12 @@
-; Lebanon80 promo shoot: the roadblock bar swings open round its post. [bar, post [x, y], arm metres, dir closed,
-; dir open, seconds] exec "rbswing.sqs". The bar model's long axis is its local x (east at setDir 0; overhead
-; probe still), the post at its +x end; each frame the bar is turned and placed so the post stays put. Logs the
-; start and end with the clip's frame count.
+; Lebanon80 promo shoot: a prop swings flat round a fixed hinge. [prop, hinge [x, y], arm metres, dir closed,
+; dir open, seconds] exec "rbswing.sqs". Each frame the prop is turned and placed so that the point at local
+; x = +arm from its setPos point stays on the hinge. So the prop's long axis must be its local x, and the arm must
+; be MEASURED from the setPos point (an overhead still of the prop at setDir 0), never guessed from the prop's
+; length or worked out from getPos: a model's origin is not its bounding-box centre, and getPos does not read back
+; the setPos point (MAP_Barrier: post at +2.27 m, getPos 1.00 m along -x; stock WireFence: end post at +3.54 m).
+; A wrong arm makes the hinge orbit the real post, so the whole prop slides (c54: 4.6 for MAP_Barrier slid it
+; 3 m). MAP_Barrier opens with its own animation instead (rbopen.sqs, RB_LIFT). Logs the start and end with the
+; clip's frame count.
 _b = _this select 0
 _p = _this select 1
 _r = _this select 2

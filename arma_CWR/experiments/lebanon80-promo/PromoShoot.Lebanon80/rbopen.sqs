@@ -1,10 +1,35 @@
-; Lebanon80 promo shoot: the IDF open the roadblock for Dedushka. After RB_DELAY seconds the bar swings open
-; round its post (rbswing.sqs) and the two soldiers at the bar walk off to the shoulders (RB_STEP1, RB_STEP2).
+; Lebanon80 promo shoot: the IDF open the roadblock for Dedushka. After RB_DELAY seconds the two soldiers at the
+; bar walk off to the shoulders (RB_STEP1, RB_STEP2) and the bar opens.
 ; [] exec "rbopen.sqs"
+; RB_LIFT true (the default): MAP_Barrier lifts its arm with its own model animation ("barrieranim", 2 s, the
+; one its Open_Barrier action plays), so the prop itself never moves. The arm and its counterweight sweep the
+; bar's vertical plane. The soldier at the post (rU select 1) is posted 1.4 m past that plane on the camera side
+; (roadblock_stage) and walks away from it, so the lift starts as he steps off; as a guard it waits until he is
+; 1.2 m past the plane (5 s at most; RB_LIFT_CLEAR is his distance past it). Posted behind the plane, he walked
+; through the rising arm and block, and 0.9 m past it the dropping block crossed his trailing leg (verify
+; passes, 2026-11-30).
+; RB_LIFT false: the scripted flat swing (rbswing.sqs) round the post at RB_ARM from the setPos point. RB_ARM
+; was 4.6 until 2026-11-30, but the post is 2.27 m out, so the post and its block slid 3 m along the road beside
+; the walking soldier (clip c54).
 ~RB_DELAY
 logInfo format ["PROMO roadblock opens at %1 clip %2 frame %3", time, PC_CLIP, PC_FN]
-[rBar, rbP, RB_ARM, rbH, rbH + 80, 3] exec "rbswing.sqs"
+? !RB_LIFT : [rBar, rbP, RB_ARM, rbH, rbH + 80, 3] exec "rbswing.sqs"
 { _x enableAI "MOVE"; _x stop false } forEach [rU select 0, rU select 1]
 kjSteer [rU select 0, RB_STEP1, "walk", 1, PS_WALKRATE]
 kjSteer [rU select 1, RB_STEP2, "walk", 1, PS_WALKRATE]
+? !RB_LIFT : exit
+_t0 = time
+#clear
+~0.1
+_q = getPos (rU select 1)
+RB_LIFT_CLEAR = ((_q select 0) - (rbR select 0)) * (sin rbH) + ((_q select 1) - (rbR select 1)) * (cos rbH)
+? (RB_LIFT_CLEAR < 1.2) && (time < _t0 + 5) : goto "clear"
+RB_LIFT_T = time
+rBar animate ["barrieranim", 1]
+logInfo format ["PROMO bar lift starts at %1, the post soldier %2 m past the bar plane, clip %3 frame %4", time, RB_LIFT_CLEAR, PC_CLIP, PC_FN]
+_t0 = time
+#lift
+~0.1
+? ((rBar animationPhase "barrieranim") < 1) && (time < _t0 + 5) : goto "lift"
+logInfo format ["PROMO bar open at %1 phase %2 clip %3 frame %4", time, rBar animationPhase "barrieranim", PC_CLIP, PC_FN]
 exit

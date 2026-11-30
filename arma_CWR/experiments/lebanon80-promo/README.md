@@ -150,7 +150,12 @@ Each rule came from footage that failed it. A take that breaks one is shot again
 7. **Head props from the road, not by eye.** `psRoadHeading` takes the two nearest `nearestRoads`
    segment centres and logs the heading between them. A barrier's long axis is its local x (east at
    `setDir 0`), so `setDir` of the road heading puts the bar across the carriageway. Check it with an
-   overhead still in the same run.
+   overhead still in the same run. A prop that opens keeps still: open it with its own model animation
+   where it has one (`MAP_Barrier`: `animate ["barrieranim", 1]`, as `rbopen.sqs` does). A scripted swing
+   (`rbswing.sqs`) needs the hinge measured from the setPos point on an overhead still, never guessed from
+   the prop's length or taken from `getPos` (which does not read back the setPos point). In c54 a guessed
+   arm (4.6; the post is at 2.27) slid the post 3 m beside the walking soldier. `gen_promo.py rbgate`
+   writes its gate (`promo_rbgate`, no recording): the post must stay within 0.15 m while the bar opens.
 8. **True night only.** A night clip is shot on a new-moon date with the sun at least 12 degrees down
    (`NIGHT_DATE` is 16 June 1985, 20:00 on Lebanon80; check other dates and islands with `sun.py`).
    Anything between sunset and 12 degrees down is dusk and is named and cut as dusk. Lighting is

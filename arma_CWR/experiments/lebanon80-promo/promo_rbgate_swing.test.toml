@@ -1,0 +1,9 @@
+# Lebanon80 promo: roadblock gate, the barrier post stays put while the bar opens (swing) (experiment, kept out of tests/integration so a sweep never runs it).
+# Written by gen_promo.py (edit that, not this file). Run it through run-promo.ps1 -Name promo_rbgate_swing.
+# One game, hidden desktop, --nosound. Needs the shoot shadow (run-promo.ps1 -DataDir, see README.md).
+tags = ["experiment", "video", "lebanon80"]
+binary = "PoseidonGame"
+mission = "experiments/lebanon80-promo/PromoShoot.Lebanon80"
+timeout = 900
+assert_timeout = 900
+extra_args = ["--nosound", "--no-strict", "--width", "2560", "--height", "1440", "--mods-dir", ".", "--mod", "@LoBo"]

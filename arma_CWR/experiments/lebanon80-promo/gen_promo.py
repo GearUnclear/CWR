@@ -483,6 +483,32 @@ def order(t, word, arg=None):
     t.c('KJ_brainOrder = ["%s"%s]' % (word, (', ' + arg) if arg else ''))
 
 
+# MAP_Barrier (@LoBo MAP_MilObj-Pack): its post stands 2.27 m along local +x from the setPos point (overhead
+# still at setDir 0, 2026-11-18 rbprobe and 2026-11-30 roadblock fix), and getPos reads back 1.00 m along -x of
+# the setPos point, so the post is 3.27 m from the getPos point. The old 4.6 (half the bar's 9.43 m length) made
+# rbswing.sqs orbit the post round a point on the road: in c54 the post and its block slid 3 m beside the walking
+# soldier. The bar opens with its own model animation now (RB_LIFT), which never moves the prop.
+RB_POST_ARM = 2.27
+RB_POST_GETPOS = 3.27
+
+
+def roadblock_stage(t, lift=True, arm=RB_POST_ARM):
+    """The IDF roadblock across the coast highway at x 10900, laid out from the road net (psRoadHeading): the bar
+    across the track (its setDir is the road heading), sandbags on both shoulders running along it, the M113
+    pulled off on the north shoulder covering the approach, two soldiers at the bar and one at the sandbags.
+    rbA faces the oncoming kaiju (west); the bar's post is at its south end (its local +x), rbP on it. The
+    soldier at the post (rU select 1) stands 1.4 m on the camera side of the bar's plane (0.9 m still let
+    the dropping counterweight cross his trailing leg), so his walk to RB_STEP2
+    never crosses the plane the lifting arm and counterweight sweep and the lift can start as he steps off
+    (behind the plane, the arm hit him or the lift had to wait until the end of c54).
+    rbopen.sqs opens it: lift=True lifts the arm (the model's "barrieranim"), lift=False swings the whole prop
+    flat round rbP (rbswing.sqs, arm metres from the setPos point)."""
+    t.c('rbRH = [10900, 8307, 0] call psRoadHeading; rbR = [(rbRH select 1) select 0, (rbRH select 1) select 1, 0]; rbH = rbRH select 0; rbA = rbH + 180; RB_LIFT = %s; RB_ARM = %g; rbP = [rbR, rbH, 0, RB_ARM] call psOff' % ('true' if lift else 'false', arm))
+    t.c('rBar = ["MAP_Barrier", rbR, rbH] call psProp; rSb1 = ["LoBo_SandbagX4", [rbR, rbA, -1.5, 7.5] call psOff, rbH - 90] call psProp; rSb2 = ["LoBo_SandbagX4", [rbR, rbA, -1.5, -7.5] call psOff, rbH - 90] call psProp; rApc = ["LoBo_Zelda", [rbR, rbA, -10, -12] call psOff, rbA + 35, west, "LoBoGolaniWB", true, false] call psVehC; (driver rApc) disableAI "MOVE"; logInfo format ["PROMO kaiju roadblock at %1 heading %2 bar dir %3 lift %4 arm %5", rbR, rbH, getDir rBar, RB_LIFT, RB_ARM]')
+    t.c('rSq = [west, ["LoBoGolaniWBo", "LoBoGolaniWB", "LoBoGolaniWB"], rbR, rbA, 0.7] call psInf; rU = units rSq; [rU select 0, [rbR, rbA, 1.2, 1.5] call psOff, rbA, "UP"] call psPost; [rU select 1, [rbR, rbA, -1.4, -1.8] call psOff, rbA + 8, "UP"] call psPost; [rU select 2, [rbR, rbA, -0.5, -8.2] call psOff, rbA - 10, "MIDDLE"] call psPost; rSq setBehaviour "SAFE"; RB_STEP1 = [rbR, rbA, 0, 9.5] call psOff; RB_STEP2 = [rbR, rbA, -2, -10.5] call psOff')
+    t.a('triSimFrames 3')
+
+
 def kaiju_escort():
     t = T('promo_kaiju_escort', 'Lebanon80 promo: Dedushka walks the coast highway with an IDF escort, an IDF roadblock lets him through')
     header(t, 16, 5, overcast=0.2, fog=0.0, view=3000, player_pos=[10300, 8700, 0])
@@ -509,14 +535,7 @@ def kaiju_escort():
     cam(t, 'lerp', e0='[((getPos kaiju) select 0) + 45, 8292, 0.5]', fov0=0.5, subj='kaiju', z=4, sx=THIRD, sy=0.6, aim=True, fa=0.25, fb=0.03)
     record(t, 'c53_kaiju_golden_legs_footfall_low', 8, note='teaser: ground-level view of his legs and footfalls passing', gate=dict(x=THIRD, y=0.6, tol=0.1, hz=False))
     t.c('wSq call psDelGrp')
-    # the IDF roadblock across the coast highway at x 10900, laid out from the road net (psRoadHeading): the bar
-    # across the track (its setDir is the road heading), sandbags on both shoulders running along it, the M113
-    # pulled off on the north shoulder covering the approach, two soldiers at the bar and one at the sandbags.
-    # rbA faces the oncoming kaiju (west); the bar's post is at its south end (its local +x).
-    t.c('rbRH = [10900, 8307, 0] call psRoadHeading; rbR = [(rbRH select 1) select 0, (rbRH select 1) select 1, 0]; rbH = rbRH select 0; rbA = rbH + 180; RB_ARM = 4.6; rbP = [rbR, rbH, 0, RB_ARM] call psOff')
-    t.c('rBar = ["MAP_Barrier", rbR, rbH] call psProp; rSb1 = ["LoBo_SandbagX4", [rbR, rbA, -1.5, 7.5] call psOff, rbH - 90] call psProp; rSb2 = ["LoBo_SandbagX4", [rbR, rbA, -1.5, -7.5] call psOff, rbH - 90] call psProp; rApc = ["LoBo_Zelda", [rbR, rbA, -10, -12] call psOff, rbA + 35, west, "LoBoGolaniWB", true, false] call psVehC; (driver rApc) disableAI "MOVE"; logInfo format ["PROMO kaiju roadblock at %1 heading %2 bar dir %3", rbR, rbH, getDir rBar]')
-    t.c('rSq = [west, ["LoBoGolaniWBo", "LoBoGolaniWB", "LoBoGolaniWB"], rbR, rbA, 0.7] call psInf; rU = units rSq; [rU select 0, [rbR, rbA, 1.2, 1.5] call psOff, rbA, "UP"] call psPost; [rU select 1, [rbR, rbA, 1.2, -1.8] call psOff, rbA + 8, "UP"] call psPost; [rU select 2, [rbR, rbA, -0.5, -8.2] call psOff, rbA - 10, "MIDDLE"] call psPost; rSq setBehaviour "SAFE"; RB_STEP1 = [rbR, rbA, 0, 9.5] call psOff; RB_STEP2 = [rbR, rbA, -2, -10.5] call psOff')
-    t.a('triSimFrames 3')
+    roadblock_stage(t)
     t.c('PC_RUN = false; PC_CAM camSetPos [(rbR select 0), (rbR select 1) - 0.5, 34]; PC_CAM camSetDir 0; PC_CAM camSetDive -89; PC_CAM camSetFov 0.7; PC_CAM camCommit 0')
     settle(t)
     t.a('triScreenshot "top_kaiju_roadblock"')
@@ -528,10 +547,10 @@ def kaiju_escort():
     wait_s(t, 1)
     cam(t, 'lerp', e0='[rbR, rbA, -30, -4, 1.9] call psOffZ', e1='[rbR, rbA, -28, -4, 1.85] call psOffZ', fov0=0.2, fov1=0.24, subj='kaiju', z=26, sx=TWO3, sy=0.6, subj2='rU select 0', z2=1.6, aim=True, fa=0.25, fb=0.03)
     record(t, 'c54_kaiju_golden_reveal_behind_idf_roadblock', 10, pre='RB_DELAY = 4 + PC_HEAD; [] exec "rbopen.sqs"',
-           note='behind the IDF roadblock across the highway as Dedushka walks out of the low sun toward it; the soldiers swing the bar open and step off the road for him')
+           note='behind the IDF roadblock across the highway as Dedushka walks out of the low sun toward it; the soldiers lift the bar and step off the road for him')
     t.c('ES_ON = false')
-    # the bar stands open for c55 (it swung open in c54; a retake that skips c54 opens it here)
-    t.c('if ((getDir rBar) < rbH + 60) then { rBar setDir (rbH + 80); rBar setPos [(rbP select 0) - RB_ARM * (cos (rbH + 80)), (rbP select 1) + RB_ARM * (sin (rbH + 80)), 0]; { _x setPos ([rbR, rbA, 0, 9.5] call psOff) } forEach [rU select 0]; (rU select 1) setPos RB_STEP2 }')
+    # the bar stands open for c55 (it opened in c54; a retake that skips c54 opens it here)
+    t.c('if (RB_LIFT) then { if ((rBar animationPhase "barrieranim") < 0.5) then { rBar animate ["barrieranim", 1]; (rU select 0) setPos RB_STEP1; (rU select 1) setPos RB_STEP2 } } else { if ((getDir rBar) < rbH + 60) then { rBar setDir (rbH + 80); rBar setPos [(rbP select 0) - RB_ARM * (cos (rbH + 80)), (rbP select 1) + RB_ARM * (sin (rbH + 80)), 0]; (rU select 0) setPos RB_STEP1; (rU select 1) setPos RB_STEP2 } }')
     t.c('KJ_brainOrder = ["idle"]')
     wait_s(t, 1)
     t.c('kaiju setPos [10818, 8307, 0]; kaiju setDir 90; RB_STOPX = [rbR, rbA, 60, 0] call psOff; RB_STOPX = RB_STOPX select 0')
@@ -1039,10 +1058,59 @@ def rbprobe():
     write(t)
 
 
+RBG_POST = ('rgG = getPos rBar; rgZ = (getPosASL rBar) select 2; rgD = getDir rBar; '
+            'rgQ = [(rgG select 0) + %g * (cos rgD), (rgG select 1) - %g * (sin rgD), rgZ]' % (RB_POST_GETPOS, RB_POST_GETPOS))
+
+
+def rbgate_take(variant):
+    """Regression gate for the c54 fault (the roadblock post slid 3 m beside the walking soldier while the bar
+    opened). Stages the c54 roadblock with roadblock_stage, runs rbopen.sqs and samples every 8 frames for 9.6 s:
+    the post's world point (getPos plus RB_POST_GETPOS along the bar's local +x, z from getPosASL), the bar and
+    the soldier who walks off past the post. FAILS (triAssertEq, the numbers in the message) unless the post
+    stays within 0.15 m, the bar ends open, that soldier walked at least 3 m and (lift) he was at least 1.1 m past
+    the bar's plane when the arm started to rise, within 1 s of the open order (posted behind the plane he was hit
+    by the arm, and waiting for him to cross left c54 with the bar still rising at the cut). No recording.
+    variant lift: the shoot's staging (the arm lifts); swing: the flat swing with the measured arm 2.27;
+    old: the flat swing with the old 4.6, a control that must FAIL with about 3 m of drift."""
+    lift, arm = dict(lift=(True, RB_POST_ARM), swing=(False, RB_POST_ARM), old=(False, 4.6))[variant]
+    t = T('promo_rbgate' + ('' if variant == 'lift' else '_' + variant),
+          'Lebanon80 promo: roadblock gate, the barrier post stays put while the bar opens (%s)' % variant)
+    header(t, 16, 5, overcast=0.2, fog=0.0, view=1500, player_pos=[10860, 8360, 0])
+    t.c(NO_TRAFFIC)
+    clear_civs(t, [10900, 8307, 0], 400)
+    roadblock_stage(t, lift=lift, arm=arm)
+    wait_s(t, 2)
+    t.c(RBG_POST + '; rgP0 = rgQ; rgMax = 0; rgN = 0; rgU0 = getPos (rU select 1); RB_LIFT_CLEAR = -9; RB_LIFT_T = -1; rgT0 = time; RB_DELAY = 1; [] exec "rbopen.sqs"')
+    for _ in range(36):
+        t.a('triSimFrames 8')
+        t.c(RBG_POST + '; rgE = sqrt (((rgQ select 0) - (rgP0 select 0)) ^ 2 + ((rgQ select 1) - (rgP0 select 1)) ^ 2 + ((rgQ select 2) - (rgP0 select 2)) ^ 2); if (rgE > rgMax) then { rgMax = rgE }; rgN = rgN + 1; '
+            'logInfo format ["PROMO rbgate %1 t %2 post %3 drift %4 bar %5 dir %6 phase %7 soldier %8", rgN, time, rgQ, rgE, getPos rBar, getDir rBar, rBar animationPhase "barrieranim", getPos (rU select 1)]')
+    t.c('rgW = (rU select 1) distance rgU0; rgOpen = if (RB_LIFT) then { (rBar animationPhase "barrieranim") > 0.99 } else { (abs ((((getDir rBar) - rbH - 80) + 540) mod 360 - 180)) < 1 }; '
+        'rgLag = if (RB_LIFT) then { RB_LIFT_T - rgT0 - RB_DELAY } else { 0 }; rgClr = if (RB_LIFT) then { (RB_LIFT_CLEAR >= 1.1) && (RB_LIFT_T >= 0) && (rgLag <= 1) } else { true }; '
+        'rgV = if ((rgMax < 0.15) && rgOpen && (rgW > 3) && rgClr) then { "PASS" } else { format ["FAIL post drift %1 m (max 0.15), bar open %2, soldier walked %3 m (min 3), post soldier past the bar plane at lift %4 m (min 1.1), lift started %5 s late (max 1)", rgMax, rgOpen, rgW, RB_LIFT_CLEAR, rgLag] }; '
+        'logInfo format ["PROMO rbgate %1 lift %2 arm %3 post drift %4 open %5 walked %6 clear at lift %7 lift lag %8 samples %9", rgV, RB_LIFT, RB_ARM, rgMax, rgOpen, rgW, RB_LIFT_CLEAR, rgLag, rgN]')
+    t.a('triAssertEq [rgV, "PASS"]')
+    footer(t)
+    write(t, timeout=900)
+
+
+def rbgate():
+    rbgate_take('lift')
+
+
+def rbgate_swing():
+    rbgate_take('swing')
+
+
+def rbgate_old():
+    rbgate_take('old')
+
+
 TAKES = dict(land=land, occ1=occ1, occ2=occ2, guer1=guer1, guer2=guer2, night=night, amb_g1=amb_g1, amb_g2=amb_g2, amb_g3=amb_g3, amb_g4=amb_g4, amb_g5=amb_g5, amb_g6=amb_g6, amb_n1=amb_n1, amb_n2=amb_n2, amb_n3=amb_n3, fp=fp,
              kaiju_escort=kaiju_escort, kaiju_beam=kaiju_beam, kaiju_heli=kaiju_heli, dollyzoom=dollyzoom,
              probe1=probe1, walkprobe=walkprobe, walkprobe2=walkprobe2, walkprobe3=walkprobe3, jdiag=jdiag, nightprobe=nightprobe,
-             night_ghajar=night_ghajar, night_fight=night_fight, night_ambush=night_ambush, kaiju_night=kaiju_night, rbprobe=rbprobe)
+             night_ghajar=night_ghajar, night_fight=night_fight, night_ambush=night_ambush, kaiju_night=kaiju_night, rbprobe=rbprobe,
+             rbgate=rbgate, rbgate_swing=rbgate_swing, rbgate_old=rbgate_old)
 
 if __name__ == '__main__':
     import promolib
@@ -1053,6 +1121,6 @@ if __name__ == '__main__':
         i = args.index('--tag'); promolib.SUFFIX = '_' + args[i + 1]; del args[i:i + 2]
     names = args or ['all']
     if names == ['all']:
-        names = [n for n in TAKES if 'probe' not in n and n != 'jdiag']
+        names = [n for n in TAKES if 'probe' not in n and 'rbgate' not in n and n != 'jdiag']
     for n in names:
         TAKES[n]()

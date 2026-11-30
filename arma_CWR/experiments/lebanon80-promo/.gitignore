@@ -9,6 +9,14 @@ promo_*.shots.json
 !promo_scout.test.toml
 !promo_scout2.test.sqf
 !promo_scout2.test.toml
+# The roadblock regression gate (gen_promo.py rbgate rbgate_swing rbgate_old writes it; regenerate,
+# never edit). rbgate_old is the control and must FAIL.
+!promo_rbgate.test.sqf
+!promo_rbgate.test.toml
+!promo_rbgate_swing.test.sqf
+!promo_rbgate_swing.test.toml
+!promo_rbgate_old.test.sqf
+!promo_rbgate_old.test.toml
 
 # Built by sync-kaiju-mission.sh from PromoShoot.Lebanon80 and experiments/kaiju/integration/kj.
 PromoKaiju.Lebanon80/
