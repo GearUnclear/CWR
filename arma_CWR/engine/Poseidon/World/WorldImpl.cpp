@@ -22,6 +22,7 @@
 #include <Poseidon/Game/Guerrilla/BaseProps.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/UI/UIActiveDisplay.hpp>
 #include <Poseidon/UI/OptionsUICommon.hpp>
@@ -150,6 +151,11 @@ using namespace Dev;
 #include <Poseidon/UI/Locale/StringtableExt.hpp>
 
 #include <Poseidon/Core/resincl.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 
 namespace Poseidon
 {
@@ -1984,6 +1990,62 @@ static void RepairUnitsWithoutBodyAfterLoad(World* world, AIUnit* playerUnit, Ve
     }
 }
 
+namespace
+{
+// (UD fire lane, physics step 15) The fire's image in a save: its length and
+// its bytes as 32-bit words (an int array keeps every byte exactly), read at
+// the first pass and handed to the fire at the second.
+std::vector<unsigned char> GFireLoadImage;
+class FireSpreadArchive : public SerializeClass
+{
+  public:
+    LSError Serialize(ParamArchive& ar) override
+    {
+        if (ar.IsSaving())
+        {
+            std::vector<unsigned char> img;
+            firespread::SaveState(img);
+            int bytes = static_cast<int>(img.size());
+            AutoArray<int> words;
+            words.Resize((bytes + 3) / 4);
+            for (int i = 0; i < words.Size(); ++i)
+            {
+                std::uint32_t w = 0;
+                std::memcpy(&w, img.data() + 4 * i, std::min<std::size_t>(4, img.size() - 4 * i));
+                words[i] = static_cast<int>(w);
+            }
+            PARAM_CHECK(ar.Serialize("bytes", bytes, 1))
+            PARAM_CHECK(ar.SerializeArray("data", words, 1))
+            return LSOK;
+        }
+        if (ar.GetPass() == ParamArchive::PassFirst)
+        {
+            int bytes = 0;
+            AutoArray<int> words;
+            PARAM_CHECK(ar.Serialize("bytes", bytes, 1))
+            PARAM_CHECK(ar.SerializeArray("data", words, 1))
+            GFireLoadImage.clear();
+            if (bytes > 0 && words.Size() * 4 >= bytes)
+            {
+                GFireLoadImage.resize(static_cast<std::size_t>(bytes));
+                for (int i = 0; i < words.Size(); ++i)
+                {
+                    const std::uint32_t w = static_cast<std::uint32_t>(words[i]);
+                    std::memcpy(GFireLoadImage.data() + 4 * i, &w,
+                                std::min<std::size_t>(4, GFireLoadImage.size() - 4 * i));
+                }
+            }
+            return LSOK;
+        }
+        if (!GFireLoadImage.empty())
+            firespread::LoadState(GFireLoadImage.data(), GFireLoadImage.size());
+        GFireLoadImage.clear();
+        GFireLoadImage.shrink_to_fit();
+        return LSOK;
+    }
+};
+} // namespace
+
 LSError World::Serialize(ParamArchive& ar, int message)
 {
     // The addon list read back on the first load pass, kept alive for the
@@ -2076,6 +2138,22 @@ LSError World::Serialize(ParamArchive& ar, int message)
     PARAM_CHECK(ar.Serialize("Clock", Glob.clock, 1))
     PARAM_CHECK(SerializeWorldSimulationTime(ar))
     PARAM_CHECK(ar.Serialize("GameState", GGameState, 1))
+
+    // (UD fire lane, physics step 15) The spreading fire's state, as one
+    // binary image (World/Simulation/FireSave.hpp) packed into an int array.
+    // Written only with the lane on and a fire to keep, so every other save
+    // is byte for byte as before; a save without the block loads with no
+    // fire (LoadBegin). Read at the second pass, when the vehicles' ids of
+    // this save resolve.
+    if (ar.IsLoading() && ar.GetPass() == ParamArchive::PassFirst)
+    {
+        firespread::LoadBegin();
+    }
+    if (ar.IsSaving() ? firespread::SaveWanted() : ar.IsSubclass("FireSpread"))
+    {
+        FireSpreadArchive fire;
+        PARAM_CHECK(ar.Serialize("FireSpread", fire, 14))
+    }
 
     // Guerrilla zone registry: dynamic zone state, matched to the mission
     // config by zone name during load.  The entry is absent both in saves

@@ -109,11 +109,12 @@ void OptionsShell::DebugClearNotebookMountedIdcs()
 
 void OptionsShell::RefreshTitle()
 {
-    const char* text = LocalizeString("STR_DISP_OPTIONS_TITLE");
+    // An RString: a const char* into LocalizeString's temporary dangles.
+    RString text = LocalizeString("STR_DISP_OPTIONS_TITLE");
     if (auto* page = TopNonModalPage())
         text = page->TitleText();
     if (auto* t = dynamic_cast<CStatic*>(GetCtrl(100)))
-        t->SetText(RString(text));
+        t->SetText(text);
 }
 
 void OptionsShell::PushPage(std::unique_ptr<OptionsPage> page)

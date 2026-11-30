@@ -109,6 +109,7 @@ class NetworkManager : public INetworkManager
     bool RemoteExec(RString name, const AutoArray<char>& params, int target, const AutoArray<char>& targetSpec,
                     bool jip, RString jipKey, bool callMode) override;
     bool RemoteExecRemove(RString jipKey) override;
+    void FireSync(int kind, const AutoArray<char>& data, int to = -1) override;
     void AskForDammage(Object* who, EntityAI* owner, Vector3Par modelPos, float val, float valRange,
                        RString ammo) override;
     void AskForSetDammage(Object* who, float dammage) override;

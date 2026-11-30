@@ -824,6 +824,7 @@ class Man: public Person
 
 	void Destroy( EntityAI *owner, float overkill, float minExp, float maxExp ) override;
 	void HitBy(EntityAI *owner, float howMuch, RString ammo) override;
+	void FireBurnHits(float val) override;
 	void Scream(EntityAI *killer);
 	void ShowDammage(int part) override;
 

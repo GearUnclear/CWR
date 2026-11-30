@@ -203,7 +203,7 @@ void WaveOAL::DecodePcm()
     // previously-decoded wave skips the stream read + decode entirely.
     // Streamed waves (OGG) never participate — they consume the stream
     // chunk-wise and the full-PCM blob would be music-sized.
-    if (!_isStreamed && _sys)
+    if (!_isStreamed && _sys && _pcmCacheable)
     {
         if (auto hit = _sys->_pcmCache.Find(static_cast<const char*>(Name())))
         {
@@ -220,7 +220,7 @@ void WaveOAL::DecodePcm()
     _pendingPcm.assign(static_cast<size_t>(_state.size), 0);
     _stream->GetData(_pendingPcm.data(), 0, static_cast<int>(_state.size));
 
-    if (!_isStreamed && _sys && _state.size <= Audio::PcmCache::kMaxEntryBytes)
+    if (!_isStreamed && _sys && _pcmCacheable && _state.size <= Audio::PcmCache::kMaxEntryBytes)
     {
         auto entry = std::make_shared<Audio::PcmCache::Entry>();
         _stream->GetFormat(entry->fmt);

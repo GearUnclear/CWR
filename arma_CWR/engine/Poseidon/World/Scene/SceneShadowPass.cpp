@@ -12,6 +12,8 @@
 #include <Poseidon/Graphics/Shadow/ShadowXp.hpp>
 #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
 #include <Poseidon/World/Scene/LodPop.hpp>
+#include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -65,6 +67,12 @@ struct StaticCasterCache
     };
     std::vector<AlphaChunk> alphaChunks;
     std::vector<float> alphaWorld; // xyzuv world
+    // The fire spread burnt the crown away (firespread::TreeLeavesGone): built
+    // without its leaves.
+    bool leavesGone = false;
+    // The shape it was built from: a gutted house wears its burnt shell
+    // (FireBuildingShell.hpp), whose faces differ.
+    const LODShape* shape = nullptr;
     // XP-shadows casterCull: world AABB of every vertex above (only filled
     // while the cull is on).
     bool hasBounds = false;
@@ -352,6 +360,13 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
     // only the faces LodPop::FaceInDissolve keeps at that point of a dissolve.
     float dissolveT = -1.0f;
     bool dissolveIn = true;
+    // The fire spread's burnt-away crowns (walkSkipLeaves, set per caster):
+    // their leaves, the faces the lit shader takes as leaves (a forced
+    // diffuse: TransLight.cpp CreateMaterial), cast nothing. Always false
+    // while the fire is off. The dissolve walks honour it too: the face count
+    // FaceInDissolve keys on runs over every face before the leaf test, so a
+    // burnt crown dissolves on the same pattern as a green one.
+    bool walkSkipLeaves = false;
     auto walkShape = [&](Shape* s, const FrameBase& frame, auto&& emitSolid, auto&& emitAlpha)
     {
         int faceNumber = 0;
@@ -366,6 +381,14 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
             if (mode == sm::CasterMode::Skip)
             {
                 continue;
+            }
+            if (walkSkipLeaves)
+            {
+                const int m = f.GetMaterial(*s);
+                if (m == MSHalfLighted || m == MSFullLighted || m == MSInside || m == MSInside75 || m == MSInside50)
+                {
+                    continue;
+                }
             }
             Texture* tex = f.GetTexture();
             if (mode == sm::CasterMode::AlphaTest && !tex)
@@ -483,6 +506,8 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
     {
         e.obj = obj;
         e.geomLOD = geomLOD;
+        e.leavesGone = walkSkipLeaves;
+        e.shape = obj->GetShape();
         e.pos = obj->Position();
         e.dir = obj->Direction();
         e.solidWorld.clear();
@@ -673,6 +698,9 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
             xpMin[0] = xpMin[1] = xpMin[2] = 3.0e38f;
             xpMax[0] = xpMax[1] = xpMax[2] = -3.0e38f;
         }
+        // Set before the dissolve below so both the dissolve walks and the
+        // static cache see the same burnt-crown state.
+        walkSkipLeaves = Poseidon::firespread::TreeLeavesGone(oi->object);
         // POSEIDON_XP_SHADOWFADE: a static caster that changes level dissolves
         // from the old shape to the new one. Only between two levels of an
         // object that cast in the frame before: a caster that is new to the
@@ -743,7 +771,8 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
         {
             StaticCasterCache& e = s_staticCasterCache[oi->object];
             if (e.obj != oi->object || e.geomLOD != geomLOD || (e.pos - oi->object->Position()).SquareSize() != 0 ||
-                (e.dir - oi->object->Direction()).SquareSize() != 0)
+                (e.dir - oi->object->Direction()).SquareSize() != 0 || e.leavesGone != walkSkipLeaves ||
+                e.shape != oi->object->GetShape())
             {
                 buildStaticEntry(e, oi->object, geomLOD, s);
                 censusRebuilds++;
@@ -758,6 +787,7 @@ void Scene::RenderShadowMapDepthPass(int nDraw)
         {
             collectShape(s, fb);
         }
+        walkSkipLeaves = false; // the proxies are not the tree
 
         // Proxies (the soldier's weapon, vehicle crew, ...) cast from their
         // substituted model — the parent holds only an IsHiddenProxy placeholder

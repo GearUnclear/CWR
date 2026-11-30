@@ -80,6 +80,12 @@ class WaveOAL : public IWave
     // add a frame of playback latency for sounds that need to be tight
     // (radio chatter, SFX).
     bool _isStreamed = false;
+    // (fire spread voices) false for a wave made from bytes in memory
+    // (CreateWaveFromMemory): those all carry the pause name, so the
+    // name-keyed PCM cache would hand every later one the first one's
+    // samples (the fire's roar, pops and voices played the crackle loop's
+    // PCM, reading past its end when longer).
+    bool _pcmCacheable = true;
 
     // "this streamed source is supposed to be playing" — set when
     // DoPlay commits to starting/resuming a streamed wave, cleared by

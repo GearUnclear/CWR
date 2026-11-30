@@ -37,6 +37,17 @@ constexpr double kTaaCutMinCos = 0.5;
 constexpr float kTaaReactiveLow = 2.0f / 255.0f;
 constexpr float kTaaReactiveHigh = 24.0f / 255.0f;
 constexpr float kTaaReactiveMaxAlpha = 0.8f;
+// The veil rule (the fire lane's POSEIDON_XP_FIRESPREAD_TAAVEIL): the mask
+// counts only where the pixel's surroundings changed since the last frame,
+// the brightness of a 3x3 tent of this frame against the same tent of the
+// history, from none of it at the low threshold to all of it at the high one.
+// A still veil of smoke over trees (a wildfire's plume laid along a valley)
+// otherwise took 80% of every jittered frame and the leaves under it
+// shimmered; a flash, a flame's flicker and a smoke edge on the move change
+// the tent by more and keep the mask. The low threshold sits above the
+// tent's own wander under the jitter on foliage.
+constexpr float kTaaVeilLow = 4.0f / 255.0f;
+constexpr float kTaaVeilHigh = 16.0f / 255.0f;
 
 // The radical inverse of `index` in `base` (Halton sequence), in [0, 1).
 float Halton(std::uint32_t index, std::uint32_t base);

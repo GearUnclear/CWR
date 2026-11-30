@@ -2,6 +2,7 @@
 
 using namespace Poseidon;
 #include <Poseidon/Core/Application.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Core/Config/EngineConfig.hpp>
 #include <Poseidon/Core/Config/UserConfig.hpp>
 #include <Poseidon/Core/ModSystem.hpp>
@@ -1154,6 +1155,13 @@ void NetworkClient::OnMessage(int from, NetworkMessage* msg, NetworkMessageType 
             }
             GLandscape->ExplosionDammageEffects(ask.owner, ask.shot, ask.directHit, ask.pos, ask.dir, ammo,
                                                 ask.enemyDammage);
+            // (UD fire lane, physics step 15) a burst another machine's shot
+            // made: the server's fire decides whether it lights the grass (the
+            // shot's owner's own fire is a replica and lights nothing)
+            if (ammo && IsBotClient() && !firespread::NotifyRound(ask.shot, ask.directHit, ask.pos, ammo))
+            {
+                firespread::NotifyExplosion(ask.pos, ammo->hit, ammo->indirectHit, ammo->indirectHitRange);
+            }
         }
         break;
         case NMTAskForGetIn:
@@ -2411,6 +2419,16 @@ void NetworkClient::OnMessage(int from, NetworkMessage* msg, NetworkMessageType 
 
             GameState* gstate = GWorld->GetGameState();
             gstate->Execute(params._command);
+        }
+        break;
+        case NMTFireSync:
+        {
+            // (UD fire lane) the server's fire state (deltas, a snapshot) or
+            // an event a vehicle's owner rolled (World/Simulation/FireSave.hpp)
+            FireSyncMessage params;
+            params.TransferMsg(ctx);
+            firespread::MpReceive(params._kind, reinterpret_cast<const unsigned char*>(params._data.Data()),
+                                  static_cast<std::size_t>(params._data.Size()));
         }
         break;
         case NMTRemoteExec:

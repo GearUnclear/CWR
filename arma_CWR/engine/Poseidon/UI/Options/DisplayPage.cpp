@@ -516,7 +516,9 @@ void DisplayPage::RebuildLists()
     {
         const auto& m = m_monitors[i];
         char buf[160];
-        const char* monitorName = LocalizeString("STR_DISP_MAIN_OPT_DISPLAY_MONITOR_FALLBACK");
+        // The fallback held as an RString: a const char* into the temporary dangles.
+        const RString fallback = LocalizeString("STR_DISP_MAIN_OPT_DISPLAY_MONITOR_FALLBACK");
+        const char* monitorName = fallback;
         if (m.name.GetLength())
             monitorName = m.name.Data();
         snprintf(buf, sizeof(buf), LocalizeString("STR_DISP_MAIN_OPT_DISPLAY_MONITOR_ENTRY_FORMAT"), monitorName, m.w,

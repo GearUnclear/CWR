@@ -212,6 +212,18 @@ bool NetworkClient::CreateObject(NetworkObject* object)
     return dwMsgId != 0xFFFFFFFF;
 }
 
+void NetworkClient::FireSync(int kind, const AutoArray<char>& data)
+{
+    if (_state < NGSPlay)
+    {
+        return;
+    }
+    FireSyncMessage msg;
+    msg._kind = kind;
+    msg._data = data;
+    SendMsg(&msg, NMFGuaranteed);
+}
+
 bool NetworkClient::PublicExec(RString command)
 {
     PublicExecMessage msg;
