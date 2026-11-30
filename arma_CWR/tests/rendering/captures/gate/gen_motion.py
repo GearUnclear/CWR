@@ -72,6 +72,19 @@ CLIPS = {
     # the start) and the lamps' flares; a pan right with a 2 m step east for parallax through the
     # smoke, ending with the fire about 6 degrees left of centre
     "town_rain_smoke_pan": dict(view="town_night_rain", keys=[(0, 0, 0, 0, 0, 0, 0), (9.5, 2.0, 0, 0, 12, 0, 1)], hold=0.5),
+    # shoreline water (XP water): the stock sea_noon view (Abel beach, 12 m up, heading 278) re-aimed by
+    # the first key to the xp-water lane's shore_along_north_noon pose (4 m up, heading 355, pitch -6:
+    # sea on the left, the surf line running away up the frame); a slow walk-speed drift 14 m north and
+    # 2 m east along the beach with a 7 degree pan toward the sea, so the waterline and foam stay in frame
+    "shore_surf_drift": dict(view="sea_noon", keys=[(0, 0, -8, 0, 77, 6, 0), (11, 2.0, -8, 14, 70, 5, 1)], hold=0.5),
+    # far shadow tiers (XP shadows): Eden from 250 m up (heading 288, pitch -12), the lower half of the
+    # frame 300 to 1200 m out; 50 m forward along the heading with a 6 degree pan right, so the sunlit
+    # trees near the bottom cross the 500 m reach of today's shadows while the 500 to 1000 m band moves
+    "eden_shadow_glide": dict(view="broken_high", keys=[(0, 0, 0, 0, 0, 0, 0), (10, -47.6, 0, 15.5, 6, 0, 1)], hold=0.5),
+    # lamp shadows (XP nightlight): the town square at night (heading 345), the street lamp about 21
+    # degrees right and the tree whose lamp shadow falls toward the camera; a 1.5 m side step right with
+    # a 10 degree pan right (from -6 to +4), lamp and tree shadow in frame throughout
+    "town_lamp_strafe": dict(view="town_night", keys=[(0, 0, 0, 0, -6, 0, 0), (10, 1.45, 0, 0.39, 4, 0, 1)], hold=0.5),
 }
 DEFAULT_CLIPS = ["valley_foliage_pan"]
 # OVERLAY-1 timing pass: ring reads every TIMING_CHUNK frames (both rings hold 256), and TIMING_TAIL
