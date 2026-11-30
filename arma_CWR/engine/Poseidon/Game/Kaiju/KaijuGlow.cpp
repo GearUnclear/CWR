@@ -14,7 +14,11 @@
 // one a skinned Man takes in every pass (near, far, both).
 //
 // That is look 2, the default. Look 3 (trait glowLook 1, kjVersion 4) keeps
-// the facets and stays below white; see LightBandRun3 and GlowLook3At.
+// the facets and stays below white; see LightBandRun3 and GlowLook3At. Look 5
+// (glowLook 2, kjVersion 5) is a saturated emissive colour, hot above 1, that
+// the texture only shades (LightBandRun5, GlowLook5At). The rim light (trait
+// rimLight, kjVersion 5) is laid on every vertex of the unit after it is lit
+// (ApplyRim), so a unit with a rim and no band is lit here too.
 
 #include <Poseidon/Game/Kaiju/KaijuService.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
@@ -23,6 +27,9 @@
 #include <Poseidon/Graphics/Core/TLVertex.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
+#include <Poseidon/Graphics/Rendering/Primitives/Poly.hpp>
+#include <Poseidon/Graphics/Textures/TextureBank.hpp>
+#include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Scene/Object.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/Foundation/platform.hpp>
@@ -139,6 +146,46 @@ const BandMap* MapFor(Unit& u, const Shape& src)
             map->hi = std::max(map->hi, v + 1);
         }
     }
+    // look 5: the average colour of each band's textures, so the glow can divide the texel by it
+    const int nb = (int)u.bands.size();
+    std::vector<float> sum(3 * nb, 0.0f);
+    std::vector<int> n(nb, 0);
+    for (Offset f = src.BeginFaces(), e = src.EndFaces(); f < e; src.NextFace(f))
+    {
+        const Poly& face = src.Face(f);
+        if (face.N() < 1)
+        {
+            continue;
+        }
+        const int v = face.GetVertex(0);
+        const int b = (v >= 0 && v < nVertex) ? map->band[v] : 0;
+        Texture* tex = face.GetTexture();
+        if (!b || !tex)
+        {
+            continue;
+        }
+        const Color c = tex->GetColor();
+        sum[3 * (b - 1) + 0] += c.R();
+        sum[3 * (b - 1) + 1] += c.G();
+        sum[3 * (b - 1) + 2] += c.B();
+        n[b - 1]++;
+    }
+    map->texAvg.assign(3 * nb, kGlow5TexAvgFallback);
+    for (int b = 0; b < nb; b++)
+    {
+        if (n[b] <= 0)
+        {
+            continue;
+        }
+        const float r = sum[3 * b] / n[b], g = sum[3 * b + 1] / n[b], bl = sum[3 * b + 2] / n[b];
+        if (std::max(r, std::max(g, bl)) < 0.05f)
+        {
+            continue; // a texture that tells no colour (not loaded): keep the fallback
+        }
+        map->texAvg[3 * b + 0] = r;
+        map->texAvg[3 * b + 1] = g;
+        map->texAvg[3 * b + 2] = bl;
+    }
     return map;
 }
 
@@ -150,7 +197,104 @@ struct BandDraw
     float night = 0;
     bool look3 = false; // trait glowLook 1
     float shade = kGlow3Shade;
+    bool look5 = false; // trait glowLook 2
+    GlowLook5 l5;
+    float texShare = kGlow5Tex;
+    float facetShare = kGlow5Facet;
+    float texAvg[3] = {kGlow5TexAvgFallback, kGlow5TexAvgFallback, kGlow5TexAvgFallback};
 };
+
+// Look 5 (glowLook 2): a saturated emissive colour, hot above 1, shaded only
+// by the texture's relative light and dark and by the angle to the camera.
+void LightBandRun5(TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, int spec, int from, int to,
+                   const BandDraw& bd, float weight)
+{
+    const Vector3 cam =
+        GScene && GScene->GetCamera() ? worldToModel.FastTransform(GScene->GetCamera()->Position()) : Vector3(0, 0, 0);
+    const bool liftFog = (spec & IsAlphaFog) == 0;
+    const float lift = bd.l5.fogLift * weight;
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        const PackedColor pc = v[i].color;
+        const PackedColor ps = v[i].specular;
+        const float lit[3] = {pc.R8() / 255.0f, pc.G8() / 255.0f, pc.B8() / 255.0f};
+        const float litSpec[3] = {ps.R8() / 255.0f, ps.G8() / 255.0f, ps.B8() / 255.0f};
+        Vector3 toCam = cam - src.Pos(i);
+        const float d2 = toCam.SquareSize();
+        const float cosView = d2 > 1e-6f ? (src.Norm(i) * toCam) * InvSqrt(d2) : 1.0f;
+        const float facet = Glow5Facet(cosView, bd.facetShare);
+        float col[3], add[3];
+        GlowLook5Vertex(bd.l5, lit, litSpec, bd.texAvg, bd.texShare, facet, weight, col, add);
+        v[i].color = PackedColor(toInt(255.0f * col[0]), toInt(255.0f * col[1]), toInt(255.0f * col[2]), pc.A8());
+        int a = ps.A8();
+        if (liftFog)
+        {
+            a = toInt(255.0f * GlowLiftVisibility(a / 255.0f, lift));
+        }
+        v[i].specular = PackedColor(toInt(255.0f * add[0]), toInt(255.0f * add[1]), toInt(255.0f * add[2]),
+                                    std::min(255, std::max(0, a)));
+    }
+}
+
+// The rim light (traits rimLight, rimWidth): the sun behind the unit puts a warm line on the edges it
+// sees side-on. Added to the lit colour (it lights the texture) and a share on top of the texture.
+// Band vertices whose band is lit are skipped (they carry their own light).
+void ApplyRim(const Unit& u, const BandMap* map, const BandDraw* draw, int nBands, TLVertexTable& dst, const Shape& src,
+              const Matrix4& worldToModel, int from, int to)
+{
+    LightSun* sun = GScene ? GScene->MainLight() : nullptr;
+    if (!sun || !GScene->GetCamera())
+    {
+        return;
+    }
+    Vector3 lightDir = worldToModel.Rotate(sun->Direction());
+    lightDir.Normalize();
+    const Vector3 cam = worldToModel.FastTransform(GScene->GetCamera()->Position());
+    // the sun's own colour, its strongest channel brought to 1, dimmed with the sun's strength
+    const Color sd = sun->DiffusePrecalc();
+    const float top = std::max(sd.R(), std::max(sd.G(), sd.B()));
+    if (top <= 1e-3f)
+    {
+        return;
+    }
+    const float bright = Clamp01(top * 2.0f);
+    const float rc[3] = {sd.R() / top * bright, sd.G() / top * bright, sd.B() / top * bright};
+    const float strength = u.traits.rimLight, width = u.traits.rimWidth;
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        if (map && i >= map->lo && i < map->hi)
+        {
+            const int b = map->band[i];
+            if (b && b <= nBands && draw[b - 1].strength > 0.02f)
+            {
+                continue;
+            }
+        }
+        Vector3 toCam = cam - src.Pos(i);
+        const float d2 = toCam.SquareSize();
+        if (d2 < 1e-6f)
+        {
+            continue;
+        }
+        toCam = toCam * InvSqrt(d2);
+        const Vector3 n = src.Norm(i);
+        const float r = RimTerm(strength, width, n * lightDir, n * toCam, lightDir * toCam);
+        if (r <= 1e-3f)
+        {
+            continue;
+        }
+        const PackedColor pc = v[i].color;
+        const PackedColor ps = v[i].specular;
+        v[i].color = PackedColor(std::min(255, pc.R8() + toInt(255.0f * r * rc[0])),
+                                 std::min(255, pc.G8() + toInt(255.0f * r * rc[1])),
+                                 std::min(255, pc.B8() + toInt(255.0f * r * rc[2])), pc.A8());
+        v[i].specular = PackedColor(std::min(255, ps.R8() + toInt(255.0f * kRimTop * r * rc[0])),
+                                    std::min(255, ps.G8() + toInt(255.0f * kRimTop * r * rc[1])),
+                                    std::min(255, ps.B8() + toInt(255.0f * kRimTop * r * rc[2])), ps.A8());
+    }
+}
 
 // Look 3 (glowLook 1): the band keeps a facet term from the main light, its
 // colour saturates toward icy blue with the strength, and what is added on top
@@ -193,6 +337,136 @@ void LightBandRun3(TLVertexTable& dst, const Shape& src, const Matrix4& worldToM
     }
 }
 
+// Kaiju lights on the unit's own mesh (traits lightDay and lightAmb, kjVersion 5).
+// - lightDay: the engine lights a face with its point lights only as far as the night has come (the main
+//   light's NightEffect, 0 while the sun is over about 5 degrees), so by day a kjLight casts nothing. With
+//   lightDay the kaiju lights (KaijuLight, the kjLight slots of any unit) are laid on this unit's vertices
+//   again for the share the night left out: max(0, lightDay - night).
+// - lightAmb (1 = stock): a kjLight carries a flat term (its ambient, 0.15 of its colour) that the engine
+//   lays on every vertex it reaches whatever the facing. lightAmb scales that flat term on THIS unit: in the
+//   lightDay share, and by night (what the engine's own pass laid on is taken off again for 1 - lightAmb).
+// Terrain and other objects are not touched. Band vertices whose band is lit are left to the glow.
+bool SkipBandVertex(const BandMap* map, const BandDraw* draw, int nBands, int i)
+{
+    if (map && i >= map->lo && i < map->hi)
+    {
+        const int b = map->band[i];
+        return b && b <= nBands && draw[b - 1].strength > 0.02f;
+    }
+    return false;
+}
+
+// Adds (sign 1) or takes off (sign -1) the light of `own` with material `temp` on [from, to).
+void LayLights(Light* const* own, int n, const TLMaterial& temp, float sign, const BandMap* map, const BandDraw* draw,
+               int nBands, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, int from, int to)
+{
+    for (int k = 0; k < n; k++)
+    {
+        own[k]->SetMaterial(temp);
+        own[k]->Prepare(worldToModel);
+    }
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        if (SkipBandVertex(map, draw, nBands, i))
+        {
+            continue;
+        }
+        Color c(HBlack);
+        for (int k = 0; k < n; k++)
+        {
+            c += own[k]->Apply(src.Pos(i), src.Norm(i));
+        }
+        const PackedColor pc = v[i].color;
+        v[i].color = PackedColor(std::min(255, std::max(0, pc.R8() + toInt(sign * 255.0f * c.R()))),
+                                 std::min(255, std::max(0, pc.G8() + toInt(sign * 255.0f * c.G()))),
+                                 std::min(255, std::max(0, pc.B8() + toInt(sign * 255.0f * c.B()))), pc.A8());
+    }
+}
+
+void ApplyKaijuLights(const Object& obj, const Unit& u, const BandMap* map, const BandDraw* draw, int nBands,
+                      TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, const LightList& lights,
+                      int spec, int material, int from, int to)
+{
+    LightSun* sun = GScene ? GScene->MainLight() : nullptr;
+    if (!sun)
+    {
+        return;
+    }
+    const float night = sun->NightEffect();
+    const float amb = Clamp01(u.traits.lightAmb);
+    TLMaterial mat;
+    obj.GetMaterial(mat, IsShiningMaterial(material) ? 0 : material);
+    Light* own[16];
+
+    // by night: the engine's own pass laid the kaiju lights of `lights` on at `night`; take off the flat
+    // share lightAmb leaves out
+    const float cut = (night >= 0.01f && amb < 1.0f && (spec & DisableSun) == 0) ? night * (1.0f - amb) : 0.0f;
+    if (cut > 0.001f)
+    {
+        int n = 0;
+        for (int k = 0; k < lights.Size() && n < 16; k++)
+        {
+            Light* l = lights[k];
+            if (l && dynamic_cast<KaijuLight*>(l))
+            {
+                own[n++] = l;
+            }
+        }
+        if (n)
+        {
+            TLMaterial temp;
+            temp.ambient = mat.ambient * cut;
+            temp.diffuse = HBlack;
+            temp.forcedDiffuse = mat.forcedDiffuse * cut;
+            temp.emmisive = HBlack;
+            temp.specFlags = spec;
+            LayLights(own, n, temp, -1.0f, map, draw, nBands, dst, src, worldToModel, from, to);
+        }
+    }
+
+    // by day: the share the night left out, up to lightDay
+    const float f = u.traits.lightDay - night;
+    if (f <= 0.01f)
+    {
+        return;
+    }
+    // the scene hands an object no point light at all by day (Scene::SelectLights), so the kaiju lights
+    // are picked here: every kjLight slot of every unit that is on and reaches this one (the scene's rule)
+    int n = 0;
+    const Vector3 at = obj.Position();
+    const float radius = obj.GetShape() ? obj.GetShape()->BoundingSphere() : 0.0f;
+    for (const auto& other : Units())
+    {
+        for (const LightSlot& slot : other->lights)
+        {
+            Light* l = slot.light.GetRef();
+            if (!l || !l->IsOn() || n >= 16)
+            {
+                continue;
+            }
+            const float d2 = l->SquareDistance(at);
+            float dist = d2 * InvSqrt(std::max(d2, 1e-6f)) - radius;
+            dist = std::max(dist, 0.0f);
+            if (l->Brightness() > 0.02f * dist * dist)
+            {
+                own[n++] = l;
+            }
+        }
+    }
+    if (!n)
+    {
+        return;
+    }
+    TLMaterial temp;
+    temp.ambient = mat.ambient * (f * amb);
+    temp.diffuse = mat.diffuse * f;
+    temp.forcedDiffuse = mat.forcedDiffuse * (f * amb);
+    temp.emmisive = HBlack;
+    temp.specFlags = spec;
+    LayLights(own, n, temp, 1.0f, map, draw, nBands, dst, src, worldToModel, from, to);
+}
+
 void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
                   const LightList& lights, int spec, int material, int from, int to, const BandDraw& bd, float weight)
 {
@@ -222,6 +496,11 @@ void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const
 
     if (bd.look.emit <= 0 && bd.look.heat <= 0)
     {
+        return;
+    }
+    if (bd.look5)
+    {
+        LightBandRun5(dst, src, worldToModel, spec, from, to, bd, weight);
         return;
     }
     if (bd.look3)
@@ -336,7 +615,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
     {
         u->bands[b].lastVerts = b < (int)map->counts.size() ? map->counts[b] : 0;
     }
-    if (map->lo >= map->hi || to <= map->lo || from >= map->hi)
+    const bool inBands = !(map->lo >= map->hi || to <= map->lo || from >= map->hi);
+    const bool rim = u->traits.rimLight > 0;
+    const bool day = u->traits.lightDay > 0 || u->traits.lightAmb < 1;
+    if (!inBands && !rim && !day)
     {
         return false;
     }
@@ -355,6 +637,34 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
         draw[b].night = night;
         draw[b].look3 = u->traits.glowLook == 1;
         draw[b].shade = u->traits.glowShade;
+        draw[b].look5 = u->traits.glowLook == 2;
+        if (draw[b].look5)
+        {
+            draw[b].l5 = GlowLook5At(s, u->traits.glowCol, u->traits.glowHot, u->traits.glowGain, night);
+            draw[b].texShare = u->traits.glowTex;
+            draw[b].facetShare = u->traits.glowFacet;
+            if ((int)map->texAvg.size() >= 3 * (b + 1))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    draw[b].texAvg[c] = map->texAvg[3 * b + c];
+                }
+            }
+        }
+    }
+
+    if (!inBands)
+    {
+        stock(obj, dst, src, worldToModel, lights, spec, material, from, to);
+        if (day)
+        {
+            ApplyKaijuLights(obj, *u, nullptr, draw, nBands, dst, src, worldToModel, lights, spec, material, from, to);
+        }
+        if (rim)
+        {
+            ApplyRim(*u, nullptr, draw, nBands, dst, src, worldToModel, from, to);
+        }
+        return true;
     }
 
     int i = from;
@@ -376,6 +686,14 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
             stock(obj, dst, src, worldToModel, lights, spec, material, i, j);
         }
         i = j;
+    }
+    if (day)
+    {
+        ApplyKaijuLights(obj, *u, map, draw, nBands, dst, src, worldToModel, lights, spec, material, from, to);
+    }
+    if (rim)
+    {
+        ApplyRim(*u, map, draw, nBands, dst, src, worldToModel, from, to);
     }
     return true;
 }

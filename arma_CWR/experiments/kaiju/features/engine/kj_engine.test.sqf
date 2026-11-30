@@ -43,7 +43,7 @@ triSimFrames 6
 triScreenshot "00_warmup_discard"
 
 // -- the API is there --------------------------------------------------------
-[(format ["%1", kjVersion]) == (format ["%1", 4]), format ["L43 kjVersion == 4 (got %1; 4 since Garagon's glow look 3 and aim layer)", kjVersion]] call kjChk
+[(format ["%1", kjVersion]) == (format ["%1", 5]), format ["L43 kjVersion == 5 (got %1; 5 since Garagon's glow look 5 and rim light)", kjVersion]] call kjChk
 [(format ["%1", kjGet [ded, "farDraw"]]) == (format ["%1", 0]), format ["L44 kjGet [ded, 'farDraw'] == 0 (got %1)", kjGet [ded, "farDraw"]]] call kjChk
 [(format ["%1", kjShakeGain]) == (format ["%1", 0]), format ["L45 kjShakeGain == 0 (got %1)", kjShakeGain]] call kjChk
 [!(kjSet [ded, "noSuchTrait", 1]), "L46 !(kjSet [ded, 'noSuchTrait', 1])"] call kjChk
@@ -74,6 +74,30 @@ logInfo format ["KJENGINE glow band on a model without it: %1", kjGb]
 [abs ((kjGet [ded, "glowShade"]) - 0.7) < 0.001, "glowShade reads back 0.7"] call kjChk
 kjSet [ded, "glowLook", 0]
 kjSet [ded, "glowShade", 0.55]
+// -- version 5: glow look 5 and the rim light (traits only; the look is proven on Garagon, gar_look5_real) --
+[(kjGet [ded, "rimLight"]) == 0, format ["rimLight is 0 (off) by default (got %1)", kjGet [ded, "rimLight"]]] call kjChk
+[abs ((kjGet [ded, "glowColB"]) - 1) < 0.001 && abs ((kjGet [ded, "glowColR"]) - 0.2) < 0.001, format ["glowCol defaults to 0.2 0.5 1 (got %1 %2 %3)", kjGet [ded, "glowColR"], kjGet [ded, "glowColG"], kjGet [ded, "glowColB"]]] call kjChk
+[kjSet [ded, "glowLook", 2], "kjSet glowLook 2 (look 5)"] call kjChk
+[(kjGet [ded, "glowLook"]) == 2, "glowLook reads back 2"] call kjChk
+[kjSet [ded, "glowHotG", 0.8], "kjSet glowHotG 0.8"] call kjChk
+[abs ((kjGet [ded, "glowHotG"]) - 0.8) < 0.001, "glowHotG reads back 0.8"] call kjChk
+kjSet [ded, "glowGain", 5]
+[abs ((kjGet [ded, "glowGain"]) - 2) < 0.001, format ["glowGain is held to 2 (got %1)", kjGet [ded, "glowGain"]]] call kjChk
+kjSet [ded, "glowTex", -1]
+[(kjGet [ded, "glowTex"]) == 0, "glowTex is held to 0"] call kjChk
+[kjSet [ded, "rimLight", 1.2], "kjSet rimLight 1.2"] call kjChk
+[abs ((kjGet [ded, "rimLight"]) - 1.2) < 0.001, "rimLight reads back 1.2"] call kjChk
+[kjSet [ded, "rimWidth", 0.3], "kjSet rimWidth 0.3"] call kjChk
+triSimFrames 4
+triScreenshot "v5_rim_on"
+kjSet [ded, "rimLight", 0]
+triSimFrames 4
+triScreenshot "v5_rim_off"
+kjSet [ded, "glowLook", 0]
+kjSet [ded, "glowHotG", 0.92]
+kjSet [ded, "glowGain", 1]
+kjSet [ded, "glowTex", 0.45]
+kjSet [ded, "rimWidth", 0.5]
 [(count (kjAimGet ded)) == 0, "no aim layer before kjAim"] call kjChk
 [!(kjAim [ded]), "kjAim with a short argument answers false"] call kjChk
 [!(kjAim [ded, "x", 0, 1]), "kjAim with a bad yaw answers false"] call kjChk

@@ -33,8 +33,9 @@ namespace
 // bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses;
 // 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave); 4 = the glow band
 // look 3 (traits glowLook, glowShade) and the aim layer (kjAim, kjAimBones,
-// kjAimGet, config aimBones[]).
-constexpr float kApiVersion = 4.0f;
+// kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
+// glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay.
+constexpr float kApiVersion = 5.0f;
 
 bool IsNum(GameValuePar v)
 {

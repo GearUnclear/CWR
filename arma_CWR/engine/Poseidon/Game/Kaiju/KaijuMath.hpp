@@ -393,6 +393,127 @@ inline void GlowLook3Vertex(const GlowLook3& l, const float lit[3], float facet,
     }
 }
 
+// ---- look 5 (trait glowLook 2, kjVersion 5): a saturated emissive glow.
+// Look 3 stays near the stone's own lit colour, so a pale fin against a pale
+// dusk sky reads as pale ice. Look 5 is a light source: the band's colour is
+// a saturated colour trait times the strength (0..1), not lit by the sun, and
+// from strength 1 to 2 it moves toward a hot colour trait (the leading edge of
+// a wave). The stone's own lit colour fades out faster than the glow comes in\n// ((1 - s) squared), so a dim band is a
+// darker blue, not a grey mix of tan\n// and blue (seen at 0.3 on the real model, run garlook5real-1). The fin texture
+// only shades it: per channel the texel is divided by the texture's average, so a pale or a dark, a warm or a cold fin
+// sheet gives the same colour, and only its light and dark facets show.
+
+// Default trait values of look 5.
+constexpr float kGlow5Col[3] = {0.20f, 0.50f, 1.00f}; // saturated fin blue (glowColR/G/B)
+constexpr float kGlow5Hot[3] = {0.60f, 0.85f, 1.00f}; // white-blue hot edge (glowHotR/G/B)
+constexpr float kGlow5Tex = 0.45f;                    // share of the colour the texture shades (glowTex)
+constexpr float kGlow5Facet = 0.25f;                  // darkening of faces seen side-on (glowFacet)
+constexpr float kGlow5Gain = 1.0f;                    // emissive scale (glowGain)
+// Texture average assumed when a band's texture tells none.
+constexpr float kGlow5TexAvgFallback = 0.6f;
+
+struct GlowLook5
+{
+    float mix = 0;      // weight of the glow (= strength up to 1)
+    float stone = 1;    // weight of the stone's lit colour ((1 - strength) squared, 0 from 1 up)
+    float glow[3] = {}; // the emissive colour (0..2 a channel before the output clamp)
+    float fogLift = 0;  // as GlowBandLook::fogLift
+};
+
+// The look of a band of strength s (0..2): col and hot are the colour traits,
+// gain the emissive scale.
+inline GlowLook5 GlowLook5At(float strength, const float col[3], const float hot[3], float gain, float night)
+{
+    GlowLook5 l;
+    const float s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    const float e = s < 1.0f ? s : 1.0f;
+    const float h = Clamp01(s - 1.0f);
+    gain = gain < 0.0f ? 0.0f : (gain > 2.0f ? 2.0f : gain);
+    l.mix = e;
+    l.stone = (1.0f - e) * (1.0f - e);
+    for (int i = 0; i < 3; i++)
+    {
+        l.glow[i] = gain * (Clamp01(col[i]) * (1.0f - h) + Clamp01(hot[i]) * h);
+    }
+    // a hot edge carries further through the haze than the body
+    l.fogLift = e * (0.55f + 0.35f * Clamp01(night)) + 0.1f * h;
+    l.fogLift = Clamp01(l.fogLift);
+    return l;
+}
+
+// Facet term of look 5 (0..1): 1 for a face seen square on, 1 - facetShare
+// for one seen edge on. cosView: the face normal against the direction to the
+// camera (either sign: a fin is seen from both sides).
+inline float Glow5Facet(float cosView, float facetShare)
+{
+    const float a = cosView < 0.0f ? -cosView : cosView;
+    return 1.0f - Clamp01(facetShare) * (1.0f - Clamp01(a));
+}
+
+// One band vertex in look 5. lit / litSpec: the engine's lit colour (the one
+// that multiplies the texture) and the colour it adds on top (0..1 a channel).
+// texAvg: the band texture's average colour (0..1 a channel). texShare: glowTex.
+// facet: Glow5Facet. weight: the selection weight (0..1). Out: the colour that
+// multiplies the texture and the colour added on top, so that on average the
+// pixel is lit * stone * texture + m * glow * facet, with the texture's
+// relative light and dark only.
+inline void GlowLook5Vertex(const GlowLook5& l, const float lit[3], const float litSpec[3], const float texAvg[3],
+                            float texShare, float facet, float weight, float col[3], float add[3])
+{
+    const float m = l.mix * Clamp01(weight);
+    const float st = 1.0f - Clamp01(weight) * (1.0f - l.stone);
+    const float w = Clamp01(texShare);
+    const float f = Clamp01(facet);
+    for (int i = 0; i < 3; i++)
+    {
+        const float g = l.glow[i] * f;
+        const float avg = texAvg[i] > 0.05f ? texAvg[i] : 0.05f;
+        // the textured share: texel / average * g * w, as a colour that multiplies the texel
+        float mul = g * w / avg;
+        float spill = 0.0f;
+        if (mul > 1.0f)
+        {
+            // the vertex colour cannot pass 1: the rest is added flat, at the texture's average
+            spill = (mul - 1.0f) * avg;
+            mul = 1.0f;
+        }
+        col[i] = Clamp01(lit[i] * st + mul * m);
+        add[i] = Clamp01(litSpec[i] * st + (g * (1.0f - w) + spill) * m);
+    }
+}
+
+// ---------------------------------------------------------------- rim light
+// A warm rim from a sun behind the unit (traits rimLight, rimWidth;
+// kjVersion 5). Directions are in one space; normal is the engine's vertex
+// normal (its sign: normal * lightDir > 0 on a lit face), lightDir the main
+// light's Direction() (the way the light travels), toCam the unit vector from
+// the vertex to the camera. Returns the rim strength (0..strength).
+// Share of the rim added on top of the texture (the rest lights the texture).
+constexpr float kRimTop = 0.3f;
+
+inline float RimTerm(float strength, float width, float normalDotLight, float normalDotCam, float lightDotCam)
+{
+    if (strength <= 0.0f)
+    {
+        return 0.0f;
+    }
+    // the sun behind him: the light travels toward the camera
+    const float back = Clamp01(lightDotCam);
+    if (back <= 0.0f)
+    {
+        return 0.0f;
+    }
+    // seen edge on (either sign of the normal)
+    const float a = normalDotCam < 0.0f ? -normalDotCam : normalDotCam;
+    const float edge = 1.0f - Clamp01(a);
+    // width 0 a thin line (power 8) .. 1 a broad band (power 1.5)
+    const float p = 8.0f - 6.5f * Clamp01(width);
+    const float e = std::pow(edge, p);
+    // the edge on the sun's side (lit or nearly): a face turned away from the sun gets less
+    const float side = Smooth01(normalDotLight * 1.5f + 0.6f);
+    return strength * back * e * side;
+}
+
 // ------------------------------------------------------------ aim layer
 
 // Yaw and pitch of a unit's aim layer over time (kjAim): one eased ramp from

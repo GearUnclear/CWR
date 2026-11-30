@@ -81,6 +81,7 @@ struct BandMap
     std::vector<uint8_t> band;   // per vertex: 0 = none, else band index + 1
     std::vector<uint8_t> weight; // per vertex: selection weight (255 = full)
     std::vector<int> counts;     // per band: vertices in this shape
+    std::vector<float> texAvg;   // per band: 3 floats, the average colour of its faces' textures (look 5)
     int lo = 0, hi = 0;          // vertex range holding any band vertex (empty when lo >= hi)
 };
 

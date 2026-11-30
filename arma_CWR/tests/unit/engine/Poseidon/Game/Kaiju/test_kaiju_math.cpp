@@ -604,3 +604,154 @@ TEST_CASE("Kaiju aim skeleton table: every bone hangs from the root", "[kaiju][a
     }
     REQUIRE(sum == Catch::Approx(1));
 }
+
+TEST_CASE("Kaiju version 5 traits default to off", "[kaiju][glow]")
+{
+    Traits t;
+    REQUIRE(t.glowLook == 0);
+    REQUIRE(t.rimLight == 0);
+    REQUIRE(t.lightDay == 0);
+    REQUIRE(t.lightAmb == 1);
+    REQUIRE(t.glowCol[0] == Catch::Approx(kGlow5Col[0]));
+    REQUIRE(t.glowCol[1] == Catch::Approx(kGlow5Col[1]));
+    REQUIRE(t.glowCol[2] == Catch::Approx(kGlow5Col[2]));
+    REQUIRE(t.glowHot[2] == Catch::Approx(kGlow5Hot[2]));
+    REQUIRE(t.glowTex == Catch::Approx(kGlow5Tex));
+    REQUIRE(t.glowFacet == Catch::Approx(kGlow5Facet));
+    REQUIRE(t.glowGain == Catch::Approx(kGlow5Gain));
+}
+
+namespace
+{
+// The pixel look 5 draws for one texel: texel * col + add (0..1 a channel, before the screen clamp).
+void Look5Pixel(float strength, const float lit[3], const float texel[3], const float texAvg[3], float texShare,
+                float facet, float out[3])
+{
+    const float spec[3] = {0, 0, 0};
+    const GlowLook5 l = GlowLook5At(strength, kGlow5Col, kGlow5Hot, 1.0f, 0.0f);
+    float col[3], add[3];
+    GlowLook5Vertex(l, lit, spec, texAvg, texShare, facet, 1.0f, col, add);
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = texel[i] * col[i] + add[i];
+    }
+}
+float Sat(const float c[3])
+{
+    const float hi = std::fmax(c[0], std::fmax(c[1], c[2]));
+    const float lo = std::fmin(c[0], std::fmin(c[1], c[2]));
+    return hi > 1e-4f ? (hi - lo) / hi : 0.0f;
+}
+} // namespace
+
+TEST_CASE("Kaiju glow look 5: stone at 0, saturated colour at 1, hot colour at 2", "[kaiju][glow]")
+{
+    const float lit[3] = {0.55f, 0.5f, 0.45f};
+    const float tex[3] = {0.7f, 0.65f, 0.55f}; // a pale warm fin texel at its own average
+    float px[3];
+
+    // 0: the engine's lit stone, untouched
+    Look5Pixel(0.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(tex[i] * lit[i]).margin(1e-5));
+    }
+    // 1: the colour trait itself, whatever the texture's paleness or hue (texel at its average)
+    Look5Pixel(1.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(kGlow5Col[i]).margin(0.01));
+    }
+    REQUIRE(Sat(px) > 0.75f);
+    // a dark cold fin sheet gives the same colour
+    const float dark[3] = {0.2f, 0.25f, 0.3f};
+    float px2[3];
+    Look5Pixel(1.0f, lit, dark, dark, kGlow5Tex, 1.0f, px2);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px2[i] == Catch::Approx(px[i]).margin(0.01));
+    }
+    // 2: the hot colour
+    Look5Pixel(2.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(kGlow5Hot[i]).margin(0.02));
+    }
+    // half way: a quarter of the stone ((1 - 0.5) squared) and half the colour
+    Look5Pixel(0.5f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(0.25f * tex[i] * lit[i] + 0.5f * kGlow5Col[i]).margin(0.01));
+    }
+    // 1 to 2 gets brighter on every channel and less saturated (toward the hot white-blue)
+    float a[3], b[3];
+    Look5Pixel(1.2f, lit, tex, tex, kGlow5Tex, 1.0f, a);
+    Look5Pixel(1.8f, lit, tex, tex, kGlow5Tex, 1.0f, b);
+    REQUIRE(b[0] > a[0]);
+    REQUIRE(b[1] > a[1]);
+    REQUIRE(b[2] >= a[2] - 1e-4f);
+    REQUIRE(Sat(b) < Sat(a));
+}
+
+TEST_CASE("Kaiju glow look 5: the texture only shades, and the angle darkens side-on faces", "[kaiju][glow]")
+{
+    const float lit[3] = {0.5f, 0.5f, 0.5f};
+    const float avg[3] = {0.6f, 0.55f, 0.5f};
+    const float lightTexel[3] = {0.78f, 0.715f, 0.65f}; // 1.3 x the average
+    const float darkTexel[3] = {0.42f, 0.385f, 0.35f};  // 0.7 x the average
+    float hi[3], lo[3];
+    Look5Pixel(1.0f, lit, lightTexel, avg, 0.5f, 1.0f, hi);
+    Look5Pixel(1.0f, lit, darkTexel, avg, 0.5f, 1.0f, lo);
+    for (int i = 0; i < 3; i++)
+    {
+        // texShare 0.5: a texel 30 percent over the average is 15 percent brighter
+        REQUIRE(hi[i] == Catch::Approx(kGlow5Col[i] * 1.15f).margin(0.01));
+        REQUIRE(lo[i] == Catch::Approx(kGlow5Col[i] * 0.85f).margin(0.01));
+    }
+    // texShare 0: flat colour
+    Look5Pixel(1.0f, lit, lightTexel, avg, 0.0f, 1.0f, hi);
+    Look5Pixel(1.0f, lit, darkTexel, avg, 0.0f, 1.0f, lo);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(hi[i] == Catch::Approx(lo[i]).margin(1e-5));
+    }
+    // a vertex colour over 1 spills into the added colour, so the average stays right
+    float sp[3];
+    const float low[3] = {0.2f, 0.2f, 0.2f};
+    Look5Pixel(1.0f, lit, low, low, 1.0f, 1.0f, sp);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(sp[i] == Catch::Approx(kGlow5Col[i]).margin(0.01));
+    }
+    // facets: square on full, edge on 1 - facetShare, either side
+    REQUIRE(Glow5Facet(1.0f, 0.25f) == Catch::Approx(1.0f));
+    REQUIRE(Glow5Facet(-1.0f, 0.25f) == Catch::Approx(1.0f));
+    REQUIRE(Glow5Facet(0.0f, 0.25f) == Catch::Approx(0.75f));
+    REQUIRE(Glow5Facet(0.0f, 0.0f) == Catch::Approx(1.0f));
+    // gain and fog lift
+    const GlowLook5 g0 = GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 0.5f, 0.0f);
+    REQUIRE(g0.glow[2] == Catch::Approx(0.5f * kGlow5Col[2]));
+    REQUIRE(GlowLook5At(0.0f, kGlow5Col, kGlow5Hot, 1.0f, 1.0f).fogLift == 0.0f);
+    REQUIRE(GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 1.0f, 1.0f).fogLift >
+            GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 1.0f, 0.0f).fogLift);
+}
+
+TEST_CASE("Kaiju rim light: only with the sun behind, on the edges, toward the sun", "[kaiju][rim]")
+{
+    // off
+    REQUIRE(RimTerm(0.0f, 0.5f, 0.0f, 0.0f, 1.0f) == 0.0f);
+    // sun in front of him (light travels away from the camera): no rim
+    REQUIRE(RimTerm(1.0f, 0.5f, 0.2f, 0.0f, -0.8f) == 0.0f);
+    // sun behind: an edge seen side-on lights, a face seen square on does not
+    const float edge = RimTerm(1.0f, 0.5f, 0.1f, 0.0f, 0.9f);
+    const float face = RimTerm(1.0f, 0.5f, 0.1f, 0.95f, 0.9f);
+    REQUIRE(edge > 0.5f);
+    REQUIRE(face < 0.01f);
+    REQUIRE(RimTerm(1.0f, 0.5f, 0.1f, -0.95f, 0.9f) == Catch::Approx(face));
+    // the edge turned away from the sun gets none
+    REQUIRE(RimTerm(1.0f, 0.5f, -0.6f, 0.0f, 0.9f) == 0.0f);
+    // a wider rim reaches further onto the body
+    REQUIRE(RimTerm(1.0f, 1.0f, 0.1f, 0.5f, 0.9f) > RimTerm(1.0f, 0.0f, 0.1f, 0.5f, 0.9f));
+    // scales with the strength
+    REQUIRE(RimTerm(2.0f, 0.5f, 0.1f, 0.0f, 0.9f) == Catch::Approx(2.0f * edge));
+}

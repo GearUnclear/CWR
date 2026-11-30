@@ -48,8 +48,20 @@ struct Traits
     float pace = 1;             // rate of every move that travels (0.2..2), 1 = stock
     float bodySink = 0;         // metres the dead body is set into the ground (a fall clip that leaves it hanging)
     bool lodPin = false;        // the drawn LOD follows distance alone, not the frame load
-    int glowLook = 0;           // glow bands: 0 = look 2 (self-lit, white above 1), 1 = look 3 (shaded icy blue)
+    int glowLook = 0;           // glow bands: 0 = look 2 (self-lit, white above 1), 1 = look 3 (shaded icy blue),
+                                // 2 = look 5 (saturated emissive, hot above 1; kjVersion 5)
     float glowShade = 0.55f;    // look 3: share of the facet shading a lit band keeps (0..1)
+    // look 5 (kjVersion 5): the saturated colour, the hot colour, the texture's share, the side-on darkening, the gain
+    float glowCol[3] = {0.20f, 0.50f, 1.00f};
+    float glowHot[3] = {0.60f, 0.85f, 1.00f};
+    float glowTex = 0.45f;
+    float glowFacet = 0.25f;
+    float glowGain = 1.0f;
+    float rimLight = 0;    // rim from a sun behind the unit (0 = off, to 2; kjVersion 5)
+    float rimWidth = 0.5f; // 0 a thin line .. 1 a broad band
+    float lightDay = 0; // floor of the night factor for kjLight lights on his own mesh (0 = stock, to 1; kjVersion 5)
+    float lightAmb =
+        1; // share of the kaiju lights' flat (ambient) term on his own mesh (1 = stock, 0 = none; kjVersion 5)
 };
 
 enum Gait
