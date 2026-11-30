@@ -797,6 +797,21 @@ const AnimationRTWeight& Man::GetProxyWeights(int level, const ProxyObject& prox
     return GetSelWeights(level, proxy.selection);
 }
 
+// Aim layer of a giant (Game/Kaiju, kjAim): the aim move of every bone of the
+// man's skeleton, from bone matrices the caller computes (`posed`). False when
+// the man has no aim now.
+static bool KaijuAimFor(const Man* man, Kaiju::AimPosedFn posed, Matrix4* out, bool* moved, int& nBones)
+{
+    const ManType* type = man->Type();
+    Skeleton* skeleton = type ? type->GetSkeleton() : nullptr;
+    if (!skeleton)
+    {
+        return false;
+    }
+    nBones = std::min(skeleton->NBones(), Kaiju::kAimMaxBones);
+    return Kaiju::AimMoves(man, skeleton, type->GetWeights(), man->GetShape(), posed, man, out, moved, nBones);
+}
+
 void Man::AnimateMatrix(Matrix4& mat, int level, int selection) const
 {
     const AnimationRTWeight& wg = GetSelWeights(level, selection);
@@ -845,6 +860,25 @@ void Man::AnimateMatrix(Matrix4& mat, int level, int selection) const
         BLEND_ANIM(aiming);
         BLEND_ANIM(legs);
         mat = LeanBoneMatrix(matIndex, GetAiming(aiming), GetLegs(legs)) * mat;
+    }
+    // aim layer (Game/Kaiju, kjAim): a proxy rides with its turned bone
+    if (Kaiju::GAimCount && Kaiju::AimMayMove(this))
+    {
+        auto posed = [](const void* ctx, int bone) -> Matrix4
+        {
+            AnimationRTWeight one;
+            one.Add(AnimationRTPair(bone, 1));
+            Matrix4 m = MIdentity;
+            static_cast<const Man*>(ctx)->AnimateMatrix(m, one);
+            return m;
+        };
+        Matrix4 moves[Kaiju::kAimMaxBones];
+        bool moved[Kaiju::kAimMaxBones];
+        int nBones = 0;
+        if (KaijuAimFor(this, posed, moves, moved, nBones) && matIndex >= 0 && matIndex < nBones && moved[matIndex])
+        {
+            mat = moves[matIndex] * mat;
+        }
     }
 }
 
@@ -944,6 +978,45 @@ Vector3 Man::COMPosition() const
 }
 
 Vector3 Man::AnimatePoint(int level, int index) const
+{
+    Vector3 res = AnimatePointLeaned(level, index);
+    // aim layer (Game/Kaiju, kjAim): a memory point rides with its turned bones
+    // (kjPoint, lights, the beam origin), the same per-weight move as the skin
+    if (Kaiju::GAimCount && index >= 0 && Kaiju::AimMayMove(this))
+    {
+        const AnimationRTWeight& wg = Type()->GetWeights()[level][index];
+        if (wg.Size() > 0)
+        {
+            auto posed = [](const void* ctx, int bone) -> Matrix4
+            {
+                AnimationRTWeight one;
+                one.Add(AnimationRTPair(bone, 1));
+                Matrix4 m = MIdentity;
+                static_cast<const Man*>(ctx)->AnimateMatrix(m, one);
+                return m;
+            };
+            Matrix4 moves[Kaiju::kAimMaxBones];
+            bool moved[Kaiju::kAimMaxBones];
+            int nBones = 0;
+            if (KaijuAimFor(this, posed, moves, moved, nBones))
+            {
+                Vector3 aimed = res;
+                for (int i = 0; i < wg.Size(); i++)
+                {
+                    const int sel = wg[i].GetSel();
+                    if (sel >= 0 && sel < nBones && moved[sel])
+                    {
+                        aimed += (moves[sel].FastTransform(res) - res) * wg[i].GetWeight();
+                    }
+                }
+                res = aimed;
+            }
+        }
+    }
+    return res;
+}
+
+Vector3 Man::AnimatePointLeaned(int level, int index) const
 {
     Vector3 res = AnimatePointUnleaned(level, index);
     if (_leanAmount == 0 || index < 0)

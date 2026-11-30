@@ -8,11 +8,13 @@
 #include <Poseidon/Game/Kaiju/KaijuService.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
+#include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Foundation/Modules/Modules.hpp>
 #include <Poseidon/Foundation/platform.hpp>
 
@@ -29,8 +31,13 @@ namespace
 // Bumped whenever a command or trait is added, so scripts can ask for a
 // feature level: 1 = far draw, shake, traits, light, emitter, steer, hits,
 // knockback, footfalls; 2 = the traits glow, farGlow, plantBlend, pace and
-// bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses.
-constexpr float kApiVersion = 2.0f;
+// bodySink and lodPin, kjSteer's rate, kjGround, a destroyed church collapses;
+// 3 = glow bands (kjGlowSel, kjGlowSelGet, kjGlowWave); 4 = the glow band
+// look 3 (traits glowLook, glowShade) and the aim layer (kjAim, kjAimBones,
+// kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
+// glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay;
+// 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire).
+constexpr float kApiVersion = 6.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -429,6 +436,51 @@ GameValue Ground(const GameState* state, GameValuePar oper)
     return value;
 }
 
+// kjFireLane -> true while the native fire lane is on (POSEIDON_XP_FIRESPREAD,
+// World/Simulation/FireSpreadWorld.hpp): the beam then lights its fires
+// through kjBeamFire and spawns none of its own.
+GameValue FireLane(const GameState*)
+{
+    return firespread::Enabled();
+}
+
+// kjBeamFire [x, y, why, strength, burnRadius] -> the fuel cells the native
+// fire lane lit (0 or more), or -1 while the lane is off or on a malformed
+// argument (the caller then keeps its own fire). why is "trail", "razed",
+// "heat" or "wreck" (KaijuMath.hpp PlanBeamFire): the lane is asked to light
+// its fuel cells round (x, y) and to pass a fireball's heat over its buildings
+// there; whether anything catches, spreads and burns out is the lane's.
+GameValue BeamFire(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!firespread::Enabled() || !GLandscape || a.Size() < 5 || !IsNum(a[0]) || !IsNum(a[1]) || !IsStr(a[2]) ||
+        !IsNum(a[3]) || !IsNum(a[4]))
+    {
+        return -1.0f;
+    }
+    const RString word = GameStringType(a[2]);
+    BeamFireWhy why = BeamFireWhy::Trail;
+    if (!ParseBeamFireWhy((const char*)word, why))
+    {
+        return -1.0f;
+    }
+    const float x = (float)a[0], z = (float)a[1];
+    const Vector3 pos(x, GLandscape->SurfaceY(x, z), z);
+    const BeamFirePlan plan = PlanBeamFire(why, (float)a[3], (float)a[4]);
+    int cells = 0;
+    if (plan.cellRadiusM > 0.0f)
+    {
+        cells = firespread::NotifyIgniteArea(pos, plan.cellRadiusM);
+    }
+    if (plan.buildingRadiusM > 0.0f)
+    {
+        firespread::NotifyBuildingHeat(pos, plan.buildingRadiusM);
+    }
+    LOG_INFO(Script, "KJBEAM fire lane: why={} x={:.1f} z={:.1f} cellR={:.1f} bldR={:.1f} cells={}", (const char*)word,
+             x, z, plan.cellRadiusM, plan.buildingRadiusM, cells);
+    return (float)cells;
+}
+
 // kjSteps unit -> [count, last was left foot, position of the last footfall]
 GameValue Steps(const GameState* state, GameValuePar oper)
 {
@@ -471,6 +523,284 @@ GameValue LightCountCmd(const GameState*, GameValuePar oper)
 {
     return (float)LightCount(GetObject(oper));
 }
+
+// An optional [r, g, b] at a[i]; true when absent (default kept) or well formed.
+bool ReadColor(const GameArrayType& a, int i, float rgb[3])
+{
+    rgb[0] = kGlowBandR;
+    rgb[1] = kGlowBandG;
+    rgb[2] = kGlowBandB;
+    if (a.Size() <= i)
+    {
+        return true;
+    }
+    if (!IsArr(a[i]))
+    {
+        return false;
+    }
+    const GameArrayType& c = a[i];
+    if (c.Size() != 3 || !IsNum(c[0]) || !IsNum(c[1]) || !IsNum(c[2]))
+    {
+        return false;
+    }
+    for (int k = 0; k < 3; k++)
+    {
+        rgb[k] = Clamp01((float)c[k]);
+    }
+    return true;
+}
+
+// kjGlowSel [unit, "selection", strength, seconds, [r, g, b], delay] -> bool. Version 3.
+// Ramps the band to strength (0..2) over seconds (eased), starting delay seconds
+// from now. Delay 0 drops what is queued for the band; delay > 0 queues the ramp.
+GameValue GlowSel(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 3 || a.Size() > 6 || !IsObj(a[0]) || !IsStr(a[1]) || !IsNum(a[2]))
+    {
+        return false;
+    }
+    if ((a.Size() > 3 && !IsNum(a[3])) || (a.Size() > 5 && !IsNum(a[5])))
+    {
+        return false;
+    }
+    float rgb[3];
+    if (!ReadColor(a, 4, rgb))
+    {
+        return false;
+    }
+    const float seconds = a.Size() > 3 ? (float)a[3] : 0.0f;
+    const float delay = a.Size() > 5 ? (float)a[5] : 0.0f;
+    return SetBand(GetObject(a[0]), GameStringType(a[1]), a[2], seconds, rgb, delay);
+}
+
+// kjGlowWave [unit, ["sel1", ...], peak, step, rise, hold, fall, rest, [r, g, b], delay] -> bands queued.
+// Version 3. Band i starts to rise at delay + i * step: to peak over rise, holds, to rest over fall.
+GameValue GlowWave(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 7 || a.Size() > 10 || !IsObj(a[0]) || !IsArr(a[1]))
+    {
+        return 0.0f;
+    }
+    for (int i = 2; i < 7; i++)
+    {
+        if (!IsNum(a[i]))
+        {
+            return 0.0f;
+        }
+    }
+    if ((a.Size() > 7 && !IsNum(a[7])) || (a.Size() > 9 && !IsNum(a[9])))
+    {
+        return 0.0f;
+    }
+    float rgb[3];
+    if (!ReadColor(a, 8, rgb))
+    {
+        return 0.0f;
+    }
+    Object* obj = GetObject(a[0]);
+    const GameArrayType& sels = a[1];
+    const float peak = a[2], step = floatMax((float)a[3], 0.0f), rise = floatMax((float)a[4], 0.0f);
+    const float hold = floatMax((float)a[5], 0.0f), fall = floatMax((float)a[6], 0.0f);
+    const float rest = a.Size() > 7 ? (float)a[7] : 0.0f;
+    const float delay = a.Size() > 9 ? floatMax((float)a[9], 0.0f) : 0.0f;
+    int queued = 0;
+    for (int i = 0; i < sels.Size(); i++)
+    {
+        if (!IsStr(sels[i]))
+        {
+            continue;
+        }
+        const char* name = GameStringType(sels[i]);
+        // the queue's own times: a start of 0 would mean "now, dropping the queue"
+        const float start = delay + i * step + 1e-4f;
+        if (SetBand(obj, name, peak, rise, rgb, start) && SetBand(obj, name, rest, fall, rgb, start + rise + hold))
+        {
+            queued++;
+        }
+    }
+    return (float)queued;
+}
+
+// kjGlowSelGet [unit, "selection"] -> [now, target, [r, g, b], queued, vertices] or []. Version 3.
+GameValue GlowSelGet(const GameState* state, GameValuePar oper)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+    const GameArrayType& a = oper;
+    if (a.Size() != 2 || !IsObj(a[0]) || !IsStr(a[1]))
+    {
+        return value;
+    }
+    GlowBand* b = FindBand(GetObject(a[0]), GameStringType(a[1]), false);
+    if (!b)
+    {
+        return value;
+    }
+    float s = 0, rgb[3];
+    BandNow(*b, s, rgb);
+    GameValue col = state->CreateGameValue(GameArray);
+    GameArrayType& c = col;
+    c.Resize(3);
+    for (int k = 0; k < 3; k++)
+    {
+        c[k] = rgb[k];
+    }
+    array.Resize(5);
+    array[0] = s;
+    array[1] = b->ramp.to;
+    array[2] = col;
+    array[3] = (float)b->ramp.nQueued;
+    array[4] = (float)b->lastVerts;
+    return value;
+}
+// kjAim [unit, yawDeg, pitchDeg, seconds] -> bool. Version 4.
+// Ramps the aim layer (eased, game time) to yaw (+ = to his right) and pitch
+// (+ = up), shared out over the aim bones (kjAimBones; default zebra, hrudnik,
+// krk, hlava). [unit, 0, 0, seconds] brings him back to the clip's own pose.
+GameValue Aim(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() < 3 || a.Size() > 4 || !IsObj(a[0]) || !IsNum(a[1]) || !IsNum(a[2]) || (a.Size() > 3 && !IsNum(a[3])))
+    {
+        return false;
+    }
+    const float seconds = a.Size() > 3 ? (float)a[3] : 0.0f;
+    return SetAim(GetObject(a[0]), a[1], a[2], seconds);
+}
+
+// kjAimBones [unit, [["bone", share], ["bone", share, pivot], ["bone", share, pivot, "parent"], ...]]
+// -> number of bones kept. Version 4. pivot: [] (found from the skin), a rest model offset
+// [right, forward, up], or a memory point name (its rest position). parent: the bone it hangs
+// from when that is not the skeleton table's. An empty list removes the aim layer.
+GameValue AimBonesCmd(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (a.Size() != 2 || !IsObj(a[0]) || !IsArr(a[1]))
+    {
+        return 0.0f;
+    }
+    Object* obj = GetObject(a[0]);
+    if (!dyn_cast<Man>(obj))
+    {
+        return 0.0f;
+    }
+    const GameArrayType& list = a[1];
+    std::vector<AimBone> bones;
+    for (int i = 0; i < list.Size(); i++)
+    {
+        if (!IsArr(list[i]))
+        {
+            return 0.0f;
+        }
+        const GameArrayType& e = list[i];
+        if (e.Size() < 2 || e.Size() > 4 || !IsStr(e[0]) || !IsNum(e[1]))
+        {
+            return 0.0f;
+        }
+        AimBone b;
+        b.name = GameStringType(e[0]);
+        b.share = e[1];
+        if (e.Size() > 2)
+        {
+            if (IsArr(e[2]))
+            {
+                const GameArrayType& p = e[2];
+                if (p.Size() == 3 && IsNum(p[0]) && IsNum(p[1]) && IsNum(p[2]))
+                {
+                    b.hasPivot = true;
+                    b.pivot = Vector3((float)p[0], (float)p[2], (float)p[1]);
+                }
+                else if (p.Size() != 0)
+                {
+                    return 0.0f;
+                }
+            }
+            else if (IsStr(e[2]))
+            {
+                LODShape* shape = obj->GetShape();
+                const int level = shape ? shape->FindMemoryLevel() : -1;
+                Shape* memory = level >= 0 ? shape->Level(level) : nullptr;
+                const int index = memory ? memory->PointIndex(GameStringType(e[2])) : -1;
+                if (index < 0)
+                {
+                    return 0.0f;
+                }
+                memory->SaveOriginalPos();
+                b.hasPivot = true;
+                b.pivot = memory->OrigPos(index);
+            }
+            else
+            {
+                return 0.0f;
+            }
+        }
+        if (e.Size() > 3)
+        {
+            if (!IsStr(e[3]))
+            {
+                return 0.0f;
+            }
+            b.parent = GameStringType(e[3]);
+        }
+        bones.push_back(b);
+    }
+    return (float)SetAimBones(obj, bones);
+}
+
+// kjAimGet unit -> [yawNow, pitchNow, yawTarget, pitchTarget, secondsLeft,
+//                   [[bone, share, skeletonIndex, [right, forward, up] or [], pivotFrom], ...]] or [].
+// Version 4. pivotFrom: 0 not found, 1 given, 2 the joint ring of the skin, 3 the nearest skin,
+// 4 the bone's centre.
+GameValue AimGet(const GameState* state, GameValuePar oper)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+    Object* obj = GetObject(oper);
+    ResolveAimFor(obj);
+    AimState* aim = FindAim(obj);
+    if (!aim)
+    {
+        return value;
+    }
+    float now[2];
+    AimNow(*aim, now);
+    GameValue bones = state->CreateGameValue(GameArray);
+    GameArrayType& list = bones;
+    for (int i = 0; i < (int)aim->bones.size(); i++)
+    {
+        const bool resolved = i < (int)aim->boneIndex.size();
+        GameValue entry = state->CreateGameValue(GameArray);
+        GameArrayType& e = entry;
+        e.Resize(5);
+        e[0] = aim->bones[i].name;
+        e[1] = aim->bones[i].share;
+        e[2] = (float)(resolved ? aim->boneIndex[i] : -1);
+        GameValue pivot = state->CreateGameValue(GameArray);
+        const int from = resolved ? aim->pivotFrom[i] : 0;
+        if (from > 0)
+        {
+            GameArrayType& p = pivot;
+            p.Resize(3);
+            const Vector3 v = aim->restPivot[i];
+            p[0] = v.X();
+            p[1] = v.Z();
+            p[2] = v.Y();
+        }
+        e[3] = pivot;
+        e[4] = (float)from;
+        list.Add(entry);
+    }
+    array.Resize(6);
+    array[0] = now[0];
+    array[1] = now[1];
+    array[2] = aim->ramp.to[0];
+    array[3] = aim->ramp.to[1];
+    array[4] = aim->ramp.SecondsLeft(Glob.time.toFloat());
+    array[5] = bones;
+    return value;
+}
 } // namespace
 
 INIT_MODULE(KaijuCommands, 3)
@@ -496,4 +826,12 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameArray, "kjGround", Ground, GameArray));
     GGameState.NewFunction(GameFunction(GameArray, "kjFarState", FarState, GameObject));
     GGameState.NewFunction(GameFunction(GameBool, "kjFarDebug", FarDebug, GameScalar));
+    GGameState.NewFunction(GameFunction(GameBool, "kjGlowSel", GlowSel, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjGlowWave", GlowWave, GameArray));
+    GGameState.NewFunction(GameFunction(GameArray, "kjGlowSelGet", GlowSelGet, GameArray));
+    GGameState.NewFunction(GameFunction(GameBool, "kjAim", Aim, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjAimBones", AimBonesCmd, GameArray));
+    GGameState.NewFunction(GameFunction(GameArray, "kjAimGet", AimGet, GameObject));
+    GGameState.NewNularOp(GameNular(GameBool, "kjFireLane", FireLane));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjBeamFire", BeamFire, GameArray));
 }

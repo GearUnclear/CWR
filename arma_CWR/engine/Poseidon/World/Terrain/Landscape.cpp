@@ -813,6 +813,13 @@ void Landscape::Simulate(float deltaT)
     // simulate wind speed changes
 }
 
+// (fire, dynamic moisture) the overcast the weather has now (its clouds'; declared
+// here but never defined before: Landscape::GetOvercast reads it)
+float Weather::GetOvercast() const
+{
+    return _overcastSetClouds;
+}
+
 Vector3 Landscape::GetWind() const
 {
     Vector3 ret = _weather._windSpeed + Vector3(4, 0, 2) * _weather._overcastSetClouds;

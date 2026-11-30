@@ -407,6 +407,7 @@ void EngineGL33::EmitDraw(const Poseidon::render::frame::Draw& d)
     FlushPSConstants();
 
     const std::intptr_t offsetBytes = Poseidon::render::frame::ComputeIndexByteOffset(d.indexBegin, sizeof(VertexIndex));
+    XpEarlyZBeforeDraw();
     if (_instCount > 1)
     {
         // Instanced run: the WorldInstances UBO already holds the matrices;
@@ -420,6 +421,17 @@ void EngineGL33::EmitDraw(const Poseidon::render::frame::Draw& d)
         glDrawElements(GL_TRIANGLES, d.indexCount, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offsetBytes));
     }
     ++Poseidon::gPerfDrawCalls;
+    // Smoke in front of the fire spread's flames dims them too (a no-op
+    // unless this frame drew flames into their linear target).
+    if (FlameCoverWanted() && BeginFireFlameCover())
+    {
+        if (_instCount > 1)
+            glDrawElementsInstanced(GL_TRIANGLES, d.indexCount, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offsetBytes),
+                                    _instCount);
+        else
+            glDrawElements(GL_TRIANGLES, d.indexCount, GL_UNSIGNED_SHORT, reinterpret_cast<void*>(offsetBytes));
+        EndFireFlameCover();
+    }
 }
 
 void EngineGL33::Clear(bool clearZ, bool clear, PackedColor color)

@@ -436,6 +436,13 @@ class Scene
     float LodResolution2(float distance2) const;
     int LevelShadowFromDistance2(LODShape* shape, float distance2, float oScale, Vector3Par direction,
                                  Vector3Par viewDirection);
+    // xp-viewdist (XpViewDist.hpp): true only when LevelFromDistance2 returns
+    // LOD_INVISIBLE for this object at any detail width and no shadow path
+    // reaches it, given its camera centre distance squared and bounding radius.
+    bool XpBeyondDrawRange(LODShape* shape, float centreDist2, float oScale, float radius) const;
+    // xp-viewdist: the distance beyond which a whole static object cell can be
+    // skipped (0 = do not skip cells; the far ring needs every cell).
+    float XpCellCullRange() const;
 
     void AdjustComplexity();
 
@@ -447,9 +454,31 @@ class Scene
     void CloudletForDrawing(Object* obj);
     void ObjectForDrawing(Object* obj);
 
+    // XP-cputhreads (prep part): ObjectForDrawing(obj, forceLOD, clip) split in
+    // two. DecideObjectForDrawing reads only the object, the camera and the
+    // landscape (any thread); ApplyObjectForDrawing does the list update with
+    // that answer (main thread, in the order ObjectForDrawing was called).
+    struct DrawDecision
+    {
+        LODShapeWithShadow* shape = nullptr;
+        float radius = 0.0f;
+        float distance2 = 0.0f;
+        float zCoord = 0.0f;
+        bool keep = false;
+        bool invisible = false;
+        // xp-viewdist counters, added on the main thread by Apply.
+        bool xpVdEnum = false;
+        bool xpVdEarly = false;
+    };
+    DrawDecision DecideObjectForDrawing(Object* obj, int forceLOD = -1);
+    void ApplyObjectForDrawing(Object* obj, int forceLOD, ClipFlags clip, const DrawDecision& d);
+
     void EndObjects(); // sort all objects
     void DrawReflections(const WaterLevel& water);
     void DrawObjectsAndShadowsPass1();
+    // XP-impostor (render/Impostor.hpp): far vegetation out of Pass1's run loop, then drawn as impostors.
+    void GatherImpostors();
+    void DrawImpostors();
     void DrawObjectsAndShadowsPass2();
     // Shadow-map depth pass (off by default): collect the visible casters and render
     // the cascade depth maps from the sun.  Lives in SceneShadowPass.cpp to keep

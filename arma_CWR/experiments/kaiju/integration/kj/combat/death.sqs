@@ -69,6 +69,21 @@ _veh = []
 _down = []
 _wet = false
 _gy = 0.5
+; [garagon] the colours of the dying light, chosen by creature data: Dedushka's furnace (orange climbing
+; to white) unless the creature's light is its own (a spine creature, kjGlowBands > 0: KJ_glowColor,
+; pale blue-white, climbing to white). The default numbers are the ones this script always used.
+_hSpine = false
+? not (isNil "KJ_spine") : _hSpine = KJ_spine
+_hGc = [1, 0.5, 0.12]
+? _hSpine : _hGc = KJ_glowColor
+_hLc = [1, 0.5, 0.12]
+_hEmb = [[1, 0.75, 0.35, 1], [1, 0.35, 0.05, 0.9], [0.6, 0.1, 0.02, 0]]
+_hBurst = [[1, 1, 0.95, 1], [1, 0.8, 0.5, 0]]
+_hRing = [[1, 0.9, 0.6, 0.9], [1, 0.45, 0.1, 0.6], [0.5, 0.1, 0.02, 0]]
+? _hSpine : _hEmb = [[0.92, 0.96, 1, 1], [_hGc select 0, _hGc select 1, _hGc select 2, 0.9], [0.25 * (_hGc select 0), 0.3 * (_hGc select 1), 0.45 * (_hGc select 2), 0]]
+? _hSpine : _hBurst = [[0.97, 0.99, 1, 1], [_hGc select 0, _hGc select 1, _hGc select 2, 0]]
+? _hSpine : _hRing = [[0.92, 0.96, 1, 0.9], [_hGc select 0, _hGc select 1, _hGc select 2, 0.6], [0.25 * (_hGc select 0), 0.3 * (_hGc select 1), 0.45 * (_hGc select 2), 0]]
+? _hSpine : logInfo format ["KJCOMBAT death: the dying light is the creature's own colour %1", _hGc]
 ? _fallen : goto "fall"
 
 ; ---- stagger -------------------------------------------------------------------
@@ -89,7 +104,7 @@ _p set [2, (_p select 2) + (_k call KJCB_fnGz)]
 _g = 0.05 + random 0.06
 _sz = 0.08 * KJCB_H
 ? KJCB_FX : drop ["cl_basic", "", "Billboard", 1, 7 + random 3, [(_p select 0) + 2 - random 4, (_p select 1) + 2 - random 4, (_p select 2) + 2 - random 4], [(3 * sin _dir) + 1 - random 2, (3 * cos _dir) + 1 - random 2, 2 + random 2], 0, 1.27, 1, 0.1, [_sz, 2.5 * _sz, 4.5 * _sz], [[_g, _g, _g, 0], [_g, _g, _g, 0.8], [_g, _g, _g, 0.5], [_g, _g, _g, 0]], [0], 0.5, 0.5, "", ""]
-? KJCB_FX and ((_i mod 2) == 0) : drop [KJCB_GLOW, "", "Billboard", 1, 2.6 + random 1, [(_p select 0) + 3 - random 6, (_p select 1) + 3 - random 6, (_p select 2) - 2 - random 4], [2 - random 4, 2 - random 4, -1], 0, 2.6, 1, 0.01, [0.9, 0.3], [[1, 0.75, 0.35, 1], [1, 0.35, 0.05, 0.9], [0.6, 0.1, 0.02, 0]], [0], 0.4, 0.8, "", ""]
+? KJCB_FX and ((_i mod 2) == 0) : drop [KJCB_GLOW, "", "Billboard", 1, 2.6 + random 1, [(_p select 0) + 3 - random 6, (_p select 1) + 3 - random 6, (_p select 2) - 2 - random 4], [2 - random 4, 2 - random 4, -1], 0, 2.6, 1, 0.01, [0.9, 0.3], _hEmb, [0], 0.4, 0.8, "", ""]
 ; the furnace on his body gutters: low, with a jump now and then
 _q = 0.12 + random 0.3
 ? (random 1) < 0.2 : _q = _q + 0.5
@@ -115,8 +130,10 @@ _f = _k call KJCB_fnFurnaceNow
 _p = [_k, _f] call KJCB_fnToWorld
 _p set [2, (_p select 2) + (_k call KJCB_fnGz)]
 _sz = (0.2 + 0.9 * _q * _q) * KJCB_H
-? KJCB_FX : drop [KJCB_GLOW, "", "Billboard", 1, 0.2, [_p select 0, _p select 1, _p select 2], [0, 0, 0], 0, 1.275, 1, 0, [_sz, 0.9 * _sz], [[1, 0.5 + 0.5 * _q, 0.12 + 0.85 * _q, 0.5 + 0.4 * _q], [1, 0.5 + 0.5 * _q, 0.12 + 0.85 * _q, 0]], [0], 1, 0, "", ""]
-? KJCB_native : kjLight [_k, "kjcb", _f, [1, 0.5 + 0.5 * _q, 0.12 + 0.85 * _q], 1 + 6 * _q * _q]
+_hLc = [1, 0.5 + 0.5 * _q, 0.12 + 0.85 * _q]
+? _hSpine : _hLc = [(_hGc select 0) + (1 - (_hGc select 0)) * _q, (_hGc select 1) + (1 - (_hGc select 1)) * _q, (_hGc select 2) + (1 - (_hGc select 2)) * _q]
+? KJCB_FX : drop [KJCB_GLOW, "", "Billboard", 1, 0.2, [_p select 0, _p select 1, _p select 2], [0, 0, 0], 0, 1.275, 1, 0, [_sz, 0.9 * _sz], [[_hLc select 0, _hLc select 1, _hLc select 2, 0.5 + 0.4 * _q], [_hLc select 0, _hLc select 1, _hLc select 2, 0]], [0], 1, 0, "", ""]
+? KJCB_native : kjLight [_k, "kjcb", _f, _hLc, 1 + 6 * _q * _q]
 [_k, 0.5 + 1.5 * _q * _q] call KJCB_fnGlow
 ? KJCB_native and (_q > 0.3) : kjShake [_k, 0.5 * _q, 2 * KJCB_H, 8 * KJCB_H, 0.3, 9]
 ? _q < 1 : goto "flare"
@@ -126,12 +143,12 @@ KJ_deathPhase = "vent"
 KJ_deathLog = KJ_deathLog + [["vent", time]]
 ; the breath of heat: a white burst at the furnace, a ring of fire running out along the ground
 _sz = 1.6 * KJCB_H
-? KJCB_FX : drop [KJCB_GLOW, "", "Billboard", 1, 0.45, [_p select 0, _p select 1, _p select 2], [0, 0, 0], 0, 1.275, 1, 0, [0.6 * _sz, _sz], [[1, 1, 0.95, 1], [1, 0.8, 0.5, 0]], [0], 1, 0, "", ""]
+? KJCB_FX : drop [KJCB_GLOW, "", "Billboard", 1, 0.45, [_p select 0, _p select 1, _p select 2], [0, 0, 0], 0, 1.275, 1, 0, [0.6 * _sz, _sz], _hBurst, [0], 1, 0, "", ""]
 _i = 0
 #ring
 ? not KJCB_FX : goto "ringdone"
 _d = _i * 15
-drop [KJCB_GLOW, "", "Billboard", 1, 0.9 + random 0.5, [(_p select 0) + 6 * sin _d, (_p select 1) + 6 * cos _d, KJCB_gz + 2 + random 6], [(KJCB_VENT_BURN * KJCB_H * 0.9) * sin _d, (KJCB_VENT_BURN * KJCB_H * 0.9) * cos _d, 1], 0, 1.275, 1, 0.02, [6, 14], [[1, 0.9, 0.6, 0.9], [1, 0.45, 0.1, 0.6], [0.5, 0.1, 0.02, 0]], [0], 1, 0, "", ""]
+drop [KJCB_GLOW, "", "Billboard", 1, 0.9 + random 0.5, [(_p select 0) + 6 * sin _d, (_p select 1) + 6 * cos _d, KJCB_gz + 2 + random 6], [(KJCB_VENT_BURN * KJCB_H * 0.9) * sin _d, (KJCB_VENT_BURN * KJCB_H * 0.9) * cos _d, 1], 0, 1.275, 1, 0.02, [6, 14], _hRing, [0], 1, 0, "", ""]
 _i = _i + 1
 ? _i < 24 : goto "ring"
 #ringdone

@@ -1,0 +1,13 @@
+# The beam's fire through the native fire lane (kjVersion 6, kjBeamFire): a kaiju's beam cuts the
+# field and the houses of Morton's north row, and the fire lane (not the beam's own Fire objects) lights
+# the grass and takes the beam's heat on the house it hits. Experiment, kept out of tests/integration.
+# Needs the environment variable POSEIDON_XP_FIRESPREAD=1 for the game (set it in the shell that starts
+# run-kj.ps1; tri passes the environment on). Dedushka by default (mount tmp/@kj_dedushka); the Hound
+# with -Params hound, Garagon with -Params garagon (mount tmp/@udgaragon). Quiet: nobody fires.
+#   $env:POSEIDON_XP_FIRESPREAD = '1'; integration/run-kj.ps1 -Name kj_beam_fire [-Params hound|garagon]
+tags = ["kaiju", "experiment", "integration", "firespread"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1200
+assert_timeout = 200
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@kj_dedushka"]

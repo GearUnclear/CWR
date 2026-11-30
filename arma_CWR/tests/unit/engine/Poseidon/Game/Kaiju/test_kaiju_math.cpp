@@ -2,6 +2,8 @@
 #include <catch2/catch_approx.hpp>
 #include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/Game/Kaiju/Kaiju.hpp>
+#include <Poseidon/Game/Kaiju/KaijuAim.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <cmath>
 
 using namespace Poseidon::Kaiju;
@@ -259,4 +261,554 @@ TEST_CASE("Kaiju planted blend keeps the standing foot where it is", "[kaiju][an
     REQUIRE(worstFootStock > 1.5f);
     // once the blend is over the share is the stock one
     REQUIRE(PlantedBlendShare(0.5f, 0.6f, 1, 1) == Catch::Approx(0.1f));
+}
+
+TEST_CASE("Kaiju glow band ramps ease to their target and start from where the band is", "[kaiju][glow]")
+{
+    GlowRamp r;
+    // unlit at rest, default colour
+    REQUIRE(r.ValueAt(0) == 0);
+    REQUIRE_FALSE(r.Busy(0));
+    float c[3];
+    r.ColorAt(0, c);
+    REQUIRE(c[0] == Catch::Approx(kGlowBandR));
+    REQUIRE(c[2] == Catch::Approx(kGlowBandB));
+
+    // ramp to 1 over 2 s: eased, half way at the middle, monotonic, exact at the end
+    GlowKey k;
+    k.start = 10;
+    k.dur = 2;
+    k.target = 1;
+    r.SetNow(k);
+    REQUIRE(r.Busy(10.5f));
+    REQUIRE(r.ValueAt(10) == Catch::Approx(0));
+    REQUIRE(r.ValueAt(11) == Catch::Approx(0.5f));
+    REQUIRE(r.ValueAt(10.2f) < 0.2f * 0.6f); // eased in: slower than linear at the start
+    float prev = -1;
+    for (float t = 10; t <= 12.001f; t += 0.05f)
+    {
+        float v = r.ValueAt(t);
+        REQUIRE(v >= prev - 1e-6f);
+        prev = v;
+    }
+    REQUIRE(r.ValueAt(12) == Catch::Approx(1));
+    REQUIRE(r.ValueAt(50) == Catch::Approx(1));
+    REQUIRE_FALSE(r.Busy(12.5f));
+
+    // a new ramp half way starts from the value then, not from the old start
+    GlowKey down;
+    down.start = 11;
+    down.dur = 1;
+    down.target = 0;
+    GlowRamp r2 = r;
+    r2.from = 0;
+    r2.to = 1;
+    r2.t0 = 10;
+    r2.t1 = 12;
+    r2.SetNow(down);
+    REQUIRE(r2.ValueAt(11) == Catch::Approx(0.5f));
+    REQUIRE(r2.ValueAt(12) == Catch::Approx(0));
+
+    // strength and colour are held in range
+    GlowKey hot;
+    hot.start = 0;
+    hot.target = 7;
+    hot.rgb[0] = 3;
+    hot.rgb[1] = -1;
+    GlowRamp r3;
+    r3.SetNow(hot);
+    REQUIRE(r3.ValueAt(0) == Catch::Approx(2));
+    r3.ColorAt(0, c);
+    REQUIRE(c[0] == Catch::Approx(1));
+    REQUIRE(c[1] == Catch::Approx(0));
+}
+
+TEST_CASE("Kaiju glow band queue plays a wave in time order with no jump", "[kaiju][glow]")
+{
+    GlowRamp r;
+    GlowKey rise, fall;
+    rise.start = 5;
+    rise.dur = 1;
+    rise.target = 1.5f;
+    fall.start = 7;
+    fall.dur = 2;
+    fall.target = 0.2f;
+    // queued out of order: the queue sorts them
+    r.Queue(fall);
+    r.Queue(rise);
+    REQUIRE(r.nQueued == 2);
+    r.Advance(4);
+    REQUIRE(r.nQueued == 2);
+    REQUIRE(r.ValueAt(4) == 0);
+    REQUIRE(r.Busy(4));
+    r.Advance(5.5f);
+    REQUIRE(r.nQueued == 1);
+    REQUIRE(r.ValueAt(5.5f) == Catch::Approx(0.75f));
+    r.Advance(6.5f);
+    REQUIRE(r.ValueAt(6.5f) == Catch::Approx(1.5f));
+    // the fall starts from the held peak
+    r.Advance(8);
+    REQUIRE(r.nQueued == 0);
+    REQUIRE(r.ValueAt(7) == Catch::Approx(1.5f));
+    REQUIRE(r.ValueAt(8) == Catch::Approx(0.85f));
+    REQUIRE(r.ValueAt(9) == Catch::Approx(0.2f));
+
+    // a frame that skips past both keys still ends where the last one ends
+    GlowRamp late;
+    late.Queue(rise);
+    late.Queue(fall);
+    late.Advance(20);
+    REQUIRE(late.ValueAt(20) == Catch::Approx(0.2f));
+
+    // SetNow drops the queue
+    GlowRamp drop;
+    drop.Queue(rise);
+    drop.Queue(fall);
+    GlowKey now;
+    now.start = 1;
+    now.target = 0.4f;
+    drop.SetNow(now);
+    REQUIRE(drop.nQueued == 0);
+    drop.Advance(30);
+    REQUIRE(drop.ValueAt(30) == Catch::Approx(0.4f));
+
+    // a full queue drops its earliest key
+    GlowRamp full;
+    for (int i = 0; i < kGlowRampQueue + 3; i++)
+    {
+        GlowKey q;
+        q.start = 100.0f + i;
+        q.target = (float)i / 10;
+        full.Queue(q);
+    }
+    REQUIRE(full.nQueued == kGlowRampQueue);
+    REQUIRE(full.queue[0].start == Catch::Approx(103));
+}
+
+TEST_CASE("Kaiju glow band look: stone at 0, lit at 1, white hot at 2", "[kaiju][glow]")
+{
+    GlowBandLook off = GlowBandLookAt(0, 1);
+    REQUIRE(off.emit == 0);
+    REQUIRE(off.sheen == 0);
+    REQUIRE(off.heat == 0);
+    REQUIRE(off.fogLift == 0);
+    REQUIRE(GlowBandTop(kGlowBandB, off) == 0);
+
+    GlowBandLook day = GlowBandLookAt(1, 0), night = GlowBandLookAt(1, 1);
+    REQUIRE(day.emit == Catch::Approx(1));
+    REQUIRE(day.heat == 0);
+    REQUIRE(day.sheen > 0.2f);
+    // light carries further through the night air than through the day haze
+    REQUIRE(night.fogLift > day.fogLift);
+    REQUIRE(day.fogLift > 0);
+    // the band colour shows on top of the texture at 1 (blue over red)
+    REQUIRE(GlowBandTop(kGlowBandB, day) > GlowBandTop(kGlowBandR, day));
+
+    GlowBandLook hot = GlowBandLookAt(2, 0);
+    REQUIRE(hot.heat == Catch::Approx(1));
+    // at 2 every channel is near white whatever the colour
+    REQUIRE(GlowBandTop(kGlowBandR, hot) > 0.85f);
+    REQUIRE(GlowBandTop(0.0f, hot) > 0.4f);
+    REQUIRE(GlowBandLookAt(9, 0).heat == Catch::Approx(1));
+    REQUIRE(GlowBandLookAt(-1, 0).emit == 0);
+
+    // fog lift never darkens and reaches clear at a full lift
+    REQUIRE(GlowLiftVisibility(0.4f, 0) == Catch::Approx(0.4f));
+    REQUIRE(GlowLiftVisibility(0.4f, 1) == Catch::Approx(1));
+    REQUIRE(GlowLiftVisibility(0.0f, 0.5f) == Catch::Approx(0.5f));
+}
+
+namespace
+{
+// What a band vertex comes out as on the screen: texture times colour, plus the add (0..1 a channel).
+void Shown(const float tex[3], const float col[3], const float add[3], float out[3])
+{
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = tex[i] * col[i] + add[i];
+    }
+}
+} // namespace
+
+TEST_CASE("Kaiju glow band look 3 keeps facets and icy blue below white", "[kaiju][glow]")
+{
+    const float c[3] = {kGlowBandR, kGlowBandG, kGlowBandB};
+    const float pale[3] = {kGlow3TexMax[0], kGlow3TexMax[1], kGlow3TexMax[2]};
+    // off: nothing changes
+    {
+        const GlowLook3 l = GlowLook3At(0, c, 0.95f, kGlow3Shade, 0);
+        const float lit[3] = {0.6f, 0.5f, 0.4f};
+        float col[3], add[3];
+        GlowLook3Vertex(l, lit, 1, 1, col, add);
+        for (int i = 0; i < 3; i++)
+        {
+            REQUIRE(col[i] == Catch::Approx(lit[i]));
+            REQUIRE(add[i] == 0);
+        }
+    }
+    const float strengths[] = {0.5f, 0.95f, 1.3f, 1.6f, 2.0f};
+    const float lights[] = {0.95f, 0.45f, 0.05f}; // day, dusk, night
+    float lastRedShare = 2;
+    for (float s : strengths)
+    {
+        float redShare = 0;
+        for (float light : lights)
+        {
+            const GlowLook3 l = GlowLook3At(s, c, light, kGlow3Shade, light < 0.1f ? 1.0f : 0.0f);
+            float bright[3], dark[3];
+            {
+                const float lit[3] = {light, light, light};
+                float col[3], add[3];
+                GlowLook3Vertex(l, lit, 1, 1, col, add);
+                Shown(pale, col, add, bright);
+            }
+            {
+                const float lit[3] = {light * 0.45f, light * 0.45f, light * 0.45f};
+                float col[3], add[3];
+                GlowLook3Vertex(l, lit, 0, 1, col, add);
+                Shown(pale, col, add, dark);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                // the brightest facet of the palest fin stays under white
+                REQUIRE(bright[i] <= kGlow3Ceiling + 1e-3f);
+                // the face turned from the light stays clearly darker: the facets read
+                REQUIRE(dark[i] < 0.85f * bright[i]);
+            }
+            // icy blue: blue over red on every face
+            REQUIRE(bright[2] > bright[0] + (s >= 0.9f ? 0.05f : 0.0f));
+            REQUIRE(dark[2] > dark[0]);
+            redShare = bright[0] / bright[2];
+        }
+        // the colour saturates as the strength rises (less red against blue)
+        REQUIRE(redShare <= lastRedShare + 1e-4f);
+        lastRedShare = redShare;
+    }
+    float tint1[3], tint2[3];
+    GlowIcyTint(c, 1, tint1);
+    GlowIcyTint(c, 2, tint2);
+    REQUIRE(tint1[2] == Catch::Approx(1));
+    REQUIRE(tint2[2] == Catch::Approx(1));
+    REQUIRE(tint2[0] < tint1[0]);
+    REQUIRE(tint1[0] < kGlowBandR);
+    // at night the lit band reads (well above the unlit stone)
+    {
+        const GlowLook3 l = GlowLook3At(1, c, 0.05f, kGlow3Shade, 1);
+        const float lit[3] = {0.05f, 0.05f, 0.05f};
+        float col[3], add[3], shown[3];
+        GlowLook3Vertex(l, lit, 1, 1, col, add);
+        Shown(pale, col, add, shown);
+        REQUIRE(shown[2] > 0.6f);
+    }
+    // the facet term: half Lambert
+    REQUIRE(GlowFacet(1) == Catch::Approx(1));
+    REQUIRE(GlowFacet(-1) == Catch::Approx(0));
+    REQUIRE(GlowFacet(0) == Catch::Approx(0.5f));
+    // look 3 is off by default, so look 2 stays what kj_glow and gar_glow measured
+    Traits t;
+    REQUIRE(t.glowLook == 0);
+    REQUIRE(t.glowShade == Catch::Approx(kGlow3Shade));
+}
+
+TEST_CASE("Kaiju aim ramp eases from where it is to the new angle", "[kaiju][aim]")
+{
+    AimRamp r;
+    float v[2];
+    r.ValueAt(0, v);
+    REQUIRE(v[0] == 0);
+    REQUIRE(v[1] == 0);
+    r.Set(10, 20, -10, 2);
+    r.ValueAt(10, v);
+    REQUIRE(v[0] == Catch::Approx(0));
+    r.ValueAt(11, v);
+    REQUIRE(v[0] == Catch::Approx(10));
+    REQUIRE(v[1] == Catch::Approx(-5));
+    REQUIRE(r.SecondsLeft(11) == Catch::Approx(1));
+    r.ValueAt(12.5f, v);
+    REQUIRE(v[0] == Catch::Approx(20));
+    REQUIRE(v[1] == Catch::Approx(-10));
+    REQUIRE(r.SecondsLeft(13) == 0);
+    // a new aim halfway through starts from the value shown, no jump
+    r.Set(20, -20, 0, 2);
+    r.Set(21, 40, 0, 2);
+    r.ValueAt(21, v);
+    REQUIRE(v[0] == Catch::Approx(0).margin(1e-4));
+    // eased: slow at both ends
+    r.Set(30, 0, 0, 0);
+    r.Set(30, 100, 0, 10);
+    r.ValueAt(31, v);
+    REQUIRE(v[0] < 10);
+    r.ValueAt(39, v);
+    REQUIRE(v[0] > 90);
+    REQUIRE(ClampAim(200, kAimMaxYaw) == kAimMaxYaw);
+    REQUIRE(ClampAim(-200, kAimMaxPitch) == -kAimMaxPitch);
+}
+
+TEST_CASE("Kaiju aim bone move turns about its joint and carries the bones below", "[kaiju][aim]")
+{
+    const float deg = 3.14159265f / 180.0f;
+    const Vector3 neck(0, 30, 1), head(0, 34, 6);
+    // the joint stays where it is
+    const Matrix4 m = AimBoneMove(neck, 20 * deg, 10 * deg);
+    const Vector3 p = m.FastTransform(neck);
+    REQUIRE(p.X() == Catch::Approx(neck.X()).margin(1e-4));
+    REQUIRE(p.Y() == Catch::Approx(neck.Y()).margin(1e-4));
+    REQUIRE(p.Z() == Catch::Approx(neck.Z()).margin(1e-4));
+    // + yaw turns a point ahead of the joint to his right (+x), + pitch lifts it
+    const Matrix4 yaw = AimBoneMove(VZero, 30 * deg, 0);
+    const Vector3 ahead = yaw.FastTransform(Vector3(0, 0, 10));
+    REQUIRE(ahead.X() == Catch::Approx(5).margin(1e-3));
+    REQUIRE(ahead.Z() == Catch::Approx(8.660f).margin(1e-3));
+    const Matrix4 pitch = AimBoneMove(VZero, 0, 30 * deg);
+    const Vector3 up = pitch.FastTransform(Vector3(0, 0, 10));
+    REQUIRE(up.Y() == Catch::Approx(5).margin(1e-3));
+    // a chain: the head's joint rides with the neck's turn, so the head stays on the neck
+    const Matrix4 neckMove = AimBoneMove(neck, 15 * deg, 0);
+    const Matrix4 headMove = neckMove * AimBoneMove(head, 15 * deg, 0);
+    const Vector3 a = neckMove.FastTransform(head), b = headMove.FastTransform(head);
+    REQUIRE(a.X() == Catch::Approx(b.X()).margin(1e-4));
+    REQUIRE(a.Z() == Catch::Approx(b.Z()).margin(1e-4));
+    // the mouth ahead of the head turns by the sum of the two shares (30 degrees)
+    const Vector3 mouth(0, 33, 14);
+    const Vector3 turned = headMove.FastTransform(mouth);
+    const Vector3 before = mouth - head, after = turned - headMove.FastTransform(head);
+    const float angle = std::atan2(after.X(), after.Z()) - std::atan2(before.X(), before.Z());
+    REQUIRE(std::fabs(angle) == Catch::Approx(30 * deg).margin(1e-3));
+}
+
+TEST_CASE("Kaiju aim skeleton table: every bone hangs from the root", "[kaiju][aim]")
+{
+    REQUIRE(AimNameIs(AimDefaultParent("hlava"), "krk"));
+    REQUIRE(AimNameIs(AimDefaultParent("HLAVA"), "krk"));
+    REQUIRE(AimNameIs(AimDefaultParent("ded_jaw"), "hlava"));
+    REQUIRE(AimDefaultParent("bricho") == nullptr);
+    REQUIRE(AimDefaultParent("no_such_bone") == nullptr);
+    const char* bones[] = {"lruka",     "pruka",     "zbran",     "lprsty", "pprsty",
+                           "ded_tail3", "ded_hang2", "ded_rib_l", "roura"};
+    for (const char* b : bones)
+    {
+        const char* name = b;
+        int depth = 0;
+        while (AimDefaultParent(name) && depth < 20)
+        {
+            name = AimDefaultParent(name);
+            depth++;
+        }
+        REQUIRE(AimNameIs(name, "bricho"));
+    }
+    // the arms ride on the chest, so a turned chest carries them
+    REQUIRE(AimNameIs(AimDefaultParent("lrameno"), "hrudnik"));
+    float sum = 0;
+    for (const AimShare& s : kAimDefaultBones)
+    {
+        sum += s.share;
+    }
+    REQUIRE(sum == Catch::Approx(1));
+}
+
+TEST_CASE("Kaiju version 5 traits default to off", "[kaiju][glow]")
+{
+    Traits t;
+    REQUIRE(t.glowLook == 0);
+    REQUIRE(t.rimLight == 0);
+    REQUIRE(t.lightDay == 0);
+    REQUIRE(t.lightAmb == 1);
+    REQUIRE(t.glowCol[0] == Catch::Approx(kGlow5Col[0]));
+    REQUIRE(t.glowCol[1] == Catch::Approx(kGlow5Col[1]));
+    REQUIRE(t.glowCol[2] == Catch::Approx(kGlow5Col[2]));
+    REQUIRE(t.glowHot[2] == Catch::Approx(kGlow5Hot[2]));
+    REQUIRE(t.glowTex == Catch::Approx(kGlow5Tex));
+    REQUIRE(t.glowFacet == Catch::Approx(kGlow5Facet));
+    REQUIRE(t.glowGain == Catch::Approx(kGlow5Gain));
+}
+
+namespace
+{
+// The pixel look 5 draws for one texel: texel * col + add (0..1 a channel, before the screen clamp).
+void Look5Pixel(float strength, const float lit[3], const float texel[3], const float texAvg[3], float texShare,
+                float facet, float out[3])
+{
+    const float spec[3] = {0, 0, 0};
+    const GlowLook5 l = GlowLook5At(strength, kGlow5Col, kGlow5Hot, 1.0f, 0.0f);
+    float col[3], add[3];
+    GlowLook5Vertex(l, lit, spec, texAvg, texShare, facet, 1.0f, col, add);
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = texel[i] * col[i] + add[i];
+    }
+}
+float Sat(const float c[3])
+{
+    const float hi = std::fmax(c[0], std::fmax(c[1], c[2]));
+    const float lo = std::fmin(c[0], std::fmin(c[1], c[2]));
+    return hi > 1e-4f ? (hi - lo) / hi : 0.0f;
+}
+} // namespace
+
+TEST_CASE("Kaiju glow look 5: stone at 0, saturated colour at 1, hot colour at 2", "[kaiju][glow]")
+{
+    const float lit[3] = {0.55f, 0.5f, 0.45f};
+    const float tex[3] = {0.7f, 0.65f, 0.55f}; // a pale warm fin texel at its own average
+    float px[3];
+
+    // 0: the engine's lit stone, untouched
+    Look5Pixel(0.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(tex[i] * lit[i]).margin(1e-5));
+    }
+    // 1: the colour trait itself, whatever the texture's paleness or hue (texel at its average)
+    Look5Pixel(1.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(kGlow5Col[i]).margin(0.01));
+    }
+    REQUIRE(Sat(px) > 0.75f);
+    // a dark cold fin sheet gives the same colour
+    const float dark[3] = {0.2f, 0.25f, 0.3f};
+    float px2[3];
+    Look5Pixel(1.0f, lit, dark, dark, kGlow5Tex, 1.0f, px2);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px2[i] == Catch::Approx(px[i]).margin(0.01));
+    }
+    // 2: the hot colour
+    Look5Pixel(2.0f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(kGlow5Hot[i]).margin(0.02));
+    }
+    // half way: a quarter of the stone ((1 - 0.5) squared) and half the colour
+    Look5Pixel(0.5f, lit, tex, tex, kGlow5Tex, 1.0f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(0.25f * tex[i] * lit[i] + 0.5f * kGlow5Col[i]).margin(0.01));
+    }
+    // 1 to 2 gets brighter on every channel and less saturated (toward the hot white-blue)
+    float a[3], b[3];
+    Look5Pixel(1.2f, lit, tex, tex, kGlow5Tex, 1.0f, a);
+    Look5Pixel(1.8f, lit, tex, tex, kGlow5Tex, 1.0f, b);
+    REQUIRE(b[0] > a[0]);
+    REQUIRE(b[1] > a[1]);
+    REQUIRE(b[2] >= a[2] - 1e-4f);
+    REQUIRE(Sat(b) < Sat(a));
+}
+
+TEST_CASE("Kaiju glow look 5: the texture only shades, and the angle darkens side-on faces", "[kaiju][glow]")
+{
+    const float lit[3] = {0.5f, 0.5f, 0.5f};
+    const float avg[3] = {0.6f, 0.55f, 0.5f};
+    const float lightTexel[3] = {0.78f, 0.715f, 0.65f}; // 1.3 x the average
+    const float darkTexel[3] = {0.42f, 0.385f, 0.35f};  // 0.7 x the average
+    float hi[3], lo[3];
+    Look5Pixel(1.0f, lit, lightTexel, avg, 0.5f, 1.0f, hi);
+    Look5Pixel(1.0f, lit, darkTexel, avg, 0.5f, 1.0f, lo);
+    for (int i = 0; i < 3; i++)
+    {
+        // texShare 0.5: a texel 30 percent over the average is 15 percent brighter
+        REQUIRE(hi[i] == Catch::Approx(kGlow5Col[i] * 1.15f).margin(0.01));
+        REQUIRE(lo[i] == Catch::Approx(kGlow5Col[i] * 0.85f).margin(0.01));
+    }
+    // texShare 0: flat colour
+    Look5Pixel(1.0f, lit, lightTexel, avg, 0.0f, 1.0f, hi);
+    Look5Pixel(1.0f, lit, darkTexel, avg, 0.0f, 1.0f, lo);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(hi[i] == Catch::Approx(lo[i]).margin(1e-5));
+    }
+    // a vertex colour over 1 spills into the added colour, so the average stays right
+    float sp[3];
+    const float low[3] = {0.2f, 0.2f, 0.2f};
+    Look5Pixel(1.0f, lit, low, low, 1.0f, 1.0f, sp);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(sp[i] == Catch::Approx(kGlow5Col[i]).margin(0.01));
+    }
+    // facets: square on full, edge on 1 - facetShare, either side
+    REQUIRE(Glow5Facet(1.0f, 0.25f) == Catch::Approx(1.0f));
+    REQUIRE(Glow5Facet(-1.0f, 0.25f) == Catch::Approx(1.0f));
+    REQUIRE(Glow5Facet(0.0f, 0.25f) == Catch::Approx(0.75f));
+    REQUIRE(Glow5Facet(0.0f, 0.0f) == Catch::Approx(1.0f));
+    // gain and fog lift
+    const GlowLook5 g0 = GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 0.5f, 0.0f);
+    REQUIRE(g0.glow[2] == Catch::Approx(0.5f * kGlow5Col[2]));
+    REQUIRE(GlowLook5At(0.0f, kGlow5Col, kGlow5Hot, 1.0f, 1.0f).fogLift == 0.0f);
+    REQUIRE(GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 1.0f, 1.0f).fogLift >
+            GlowLook5At(1.0f, kGlow5Col, kGlow5Hot, 1.0f, 0.0f).fogLift);
+}
+
+TEST_CASE("Kaiju rim light: only with the sun behind, on the edges, toward the sun", "[kaiju][rim]")
+{
+    // off
+    REQUIRE(RimTerm(0.0f, 0.5f, 0.0f, 0.0f, 1.0f) == 0.0f);
+    // sun in front of him (light travels away from the camera): no rim
+    REQUIRE(RimTerm(1.0f, 0.5f, 0.2f, 0.0f, -0.8f) == 0.0f);
+    // sun behind: an edge seen side-on lights, a face seen square on does not
+    const float edge = RimTerm(1.0f, 0.5f, 0.1f, 0.0f, 0.9f);
+    const float face = RimTerm(1.0f, 0.5f, 0.1f, 0.95f, 0.9f);
+    REQUIRE(edge > 0.5f);
+    REQUIRE(face < 0.01f);
+    REQUIRE(RimTerm(1.0f, 0.5f, 0.1f, -0.95f, 0.9f) == Catch::Approx(face));
+    // the edge turned away from the sun gets none
+    REQUIRE(RimTerm(1.0f, 0.5f, -0.6f, 0.0f, 0.9f) == 0.0f);
+    // a wider rim reaches further onto the body
+    REQUIRE(RimTerm(1.0f, 1.0f, 0.1f, 0.5f, 0.9f) > RimTerm(1.0f, 0.0f, 0.1f, 0.5f, 0.9f));
+    // scales with the strength
+    REQUIRE(RimTerm(2.0f, 0.5f, 0.1f, 0.0f, 0.9f) == Catch::Approx(2.0f * edge));
+}
+// ---- The beam's fire through the native fire lane (kjBeamFire, kjVersion 6) ----
+
+TEST_CASE("Kaiju beam fire plan asks the fire lane for cells, a building pass or nothing", "[kaiju][beamfire]")
+{
+    // the trail and a razed spot light the ground round the point, by strength,
+    // with the footprint the scripted after-fire used (2 m plus 6 m at full)
+    BeamFirePlan p = PlanBeamFire(BeamFireWhy::Trail, 0.4f, 10.0f);
+    REQUIRE(p.cellRadiusM == Catch::Approx(2.0f + 6.0f * 0.4f));
+    REQUIRE(p.buildingRadiusM == 0.0f);
+    p = PlanBeamFire(BeamFireWhy::Razed, 1.0f, 17.0f);
+    REQUIRE(p.cellRadiusM == Catch::Approx(8.0f));
+    REQUIRE(p.buildingRadiusM == 0.0f);
+    // strength is clamped, so a bad value never asks for a huge area
+    REQUIRE(PlanBeamFire(BeamFireWhy::Trail, 7.0f, 10.0f).cellRadiusM == Catch::Approx(8.0f));
+    REQUIRE(PlanBeamFire(BeamFireWhy::Trail, -3.0f, 10.0f).cellRadiusM == Catch::Approx(2.0f));
+    // the heat on a building before it falls: a fireball's pass over the beam's
+    // own burn radius, no ground cells (the lane never lights a destroyed one)
+    p = PlanBeamFire(BeamFireWhy::Heat, 0.6f, 17.0f);
+    REQUIRE(p.cellRadiusM == 0.0f);
+    REQUIRE(p.buildingRadiusM == Catch::Approx(17.0f));
+    REQUIRE(PlanBeamFire(BeamFireWhy::Heat, 1.0f, -5.0f).buildingRadiusM == 0.0f);
+    // a wreck asks nothing: the lane lights it from its own fuel (NotifyWreck)
+    p = PlanBeamFire(BeamFireWhy::Wreck, 0.7f, 10.0f);
+    REQUIRE(p.cellRadiusM == 0.0f);
+    REQUIRE(p.buildingRadiusM == 0.0f);
+}
+
+TEST_CASE("Kaiju beam fire words are the script's, and nothing else parses", "[kaiju][beamfire]")
+{
+    BeamFireWhy w = BeamFireWhy::Wreck;
+    REQUIRE(ParseBeamFireWhy("trail", w));
+    REQUIRE(w == BeamFireWhy::Trail);
+    REQUIRE(ParseBeamFireWhy("razed", w));
+    REQUIRE(w == BeamFireWhy::Razed);
+    REQUIRE(ParseBeamFireWhy("heat", w));
+    REQUIRE(w == BeamFireWhy::Heat);
+    REQUIRE(ParseBeamFireWhy("wreck", w));
+    REQUIRE(w == BeamFireWhy::Wreck);
+    REQUIRE_FALSE(ParseBeamFireWhy("Trail", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("trai", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("trails", w));
+    REQUIRE_FALSE(ParseBeamFireWhy("", w));
+    REQUIRE_FALSE(ParseBeamFireWhy(nullptr, w));
+}
+
+TEST_CASE("The fire lane's outside ignition does nothing while the lane is off", "[kaiju][beamfire][firespread]")
+{
+    // The unit suites run without POSEIDON_XP_FIRESPREAD: the lane is off, so
+    // the beam's call lights nothing and the script keeps its own fire.
+    if (Poseidon::firespread::Enabled())
+    {
+        SKIP("POSEIDON_XP_FIRESPREAD is set for this run");
+    }
+    REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 8.0f) == 0);
+    REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 0.0f) == 0);
 }

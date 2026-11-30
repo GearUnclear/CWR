@@ -19,6 +19,12 @@ class EntityAI;
 class Man;
 class Scene;
 class ParamEntry;
+class TLVertexTable;
+class Shape;
+class LightList;
+class Skeleton;
+class WeightInfo;
+class LODShape;
 
 namespace Kaiju
 {
@@ -42,6 +48,20 @@ struct Traits
     float pace = 1;             // rate of every move that travels (0.2..2), 1 = stock
     float bodySink = 0;         // metres the dead body is set into the ground (a fall clip that leaves it hanging)
     bool lodPin = false;        // the drawn LOD follows distance alone, not the frame load
+    int glowLook = 0;           // glow bands: 0 = look 2 (self-lit, white above 1), 1 = look 3 (shaded icy blue),
+                                // 2 = look 5 (saturated emissive, hot above 1; kjVersion 5)
+    float glowShade = 0.55f;    // look 3: share of the facet shading a lit band keeps (0..1)
+    // look 5 (kjVersion 5): the saturated colour, the hot colour, the texture's share, the side-on darkening, the gain
+    float glowCol[3] = {0.20f, 0.50f, 1.00f};
+    float glowHot[3] = {0.60f, 0.85f, 1.00f};
+    float glowTex = 0.45f;
+    float glowFacet = 0.25f;
+    float glowGain = 1.0f;
+    float rimLight = 0;    // rim from a sun behind the unit (0 = off, to 2; kjVersion 5)
+    float rimWidth = 0.5f; // 0 a thin line .. 1 a broad band
+    float lightDay = 0; // floor of the night factor for kjLight lights on his own mesh (0 = stock, to 1; kjVersion 5)
+    float lightAmb =
+        1; // share of the kaiju lights' flat (ambient) term on his own mesh (1 = stock, 0 = none; kjVersion 5)
 };
 
 enum Gait
@@ -122,6 +142,35 @@ inline bool IsShiningMaterial(int index)
 {
     return index == 200 || index == 220;
 }
+
+// ---- glow bands (KaijuGlow.cpp)
+// Lights the vertex range [from, to) of a unit whose model carries glow bands
+// (kjGlowSel, or selections named kj_glow...): band vertices are lit as ordinary
+// faces plus their band's emission, every other vertex through `stock` (the
+// engine's own Object::DoLight body). False when the unit has no band on this
+// shape, so the caller lights the range itself as before.
+using StockLightFn = void (*)(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                              const LightList& lights, int spec, int material, int from, int to);
+bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
+                 const LightList& lights, int spec, int material, int from, int to, StockLightFn stock);
+
+// ---- aim layer (KaijuAim.cpp, kjVersion 4)
+// Units that carry an aim layer (kjAim or kjAimBones was called on them).
+extern int GAimCount;
+// Largest skeleton the aim layer handles (Man::Animate's matrix array).
+constexpr int kAimMaxBones = 128;
+// Matrix of skeleton bone `bone` in the current pose (rest model space to
+// posed model space), for the caller's `ctx`.
+using AimPosedFn = Matrix4 (*)(const void* ctx, int bone);
+// The aim move of every bone of the unit's skeleton this moment: the final
+// matrix of bone k is out[k] * posed(k); moved[k] false means identity (out[k]
+// is then left as it was). False when the unit has no aim now (no record, no
+// bones, or an angle of 0), so the caller does nothing.
+bool AimMoves(const Object* obj, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape, AimPosedFn posed,
+              const void* ctx, Matrix4* out, bool* moved, int nBones);
+// True when any bone of the unit can be moved by its aim layer (cheap: no
+// pose). For callers that want to skip the posed matrices.
+bool AimMayMove(const Object* obj);
 
 // ---- damage, footfalls
 // Called at the end of Object::LocalDammage, before HitBy. May lower the

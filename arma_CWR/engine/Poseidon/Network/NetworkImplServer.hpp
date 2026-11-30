@@ -594,6 +594,9 @@ class NetworkServer : public NetworkComponent
     // Broadcast a global system chat line to every connected player. Works on a
     // dedicated server, where GNetworkManager.Chat() is a no-op (no local client).
     void ChatToAllPlayers(RString message);
+    // (UD fire lane) the fire's sync to the players in play (to: one dpnid,
+    // -1 all), never to the server's own client (its world is the server's)
+    void FireSyncSend(int kind, const AutoArray<char>& data, int to);
     // Number of dynamic (runtime) ban entries — id + IP. Used by tests.
     int GetBanCount() const { return _banListLocal.Size() + _banListIPLocal.Size(); }
     // First runtime id-ban entry as a decimal string, or "" when none. Used by tests

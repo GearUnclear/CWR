@@ -86,10 +86,54 @@ if (isNil "KJB_STOMP_R") then { KJB_STOMP_R = 0.4 };         // a crewed tank ne
 if (isNil "KJB_SWAT_R") then { KJB_SWAT_R = 0.85 };          // an aircraft nearer than this to his chest is swatted
 if (isNil "KJB_BLOW_SECS") then { KJB_BLOW_SECS = 9.5 };     // a blow holds him this long
 if (isNil "KJB_BLOW_GAP") then { KJB_BLOW_GAP = 20 };        // least time between two blows
+// ---- [garagon] the tail sweep (a creature with GarTailSweep and a tail path: kj\crush\tail.sqs)
+if (isNil "KJB_TAIL_R") then { KJB_TAIL_R = 0.45 };          // a crewed vehicle, or a knot of men, nearer than this beside or behind him is swept
+if (isNil "KJB_TAIL_ARC") then { KJB_TAIL_ARC = 70 };        // degrees off his facing from which a thing counts as beside or behind
+if (isNil "KJB_TAIL_MEN") then { KJB_TAIL_MEN = 3 };         // men on foot it takes to be worth a sweep
+// ---- [garagon] the wide stance: steering a walk without sliding the planted feet
+// setDir turns the body about its origin, so a planted foot swings round with it by (turn) x (its
+// distance from the origin): 0.17 m a degree for Garagon's feet 10 m out. A creature whose walk
+// puts its feet at least KJB_WIDE_AT of its height out to the side (creature data: the timing table's
+// KJ_animWalkFalls; Garagon 0.25, the Hound 0.20, Dedushka 0.17) is steered by a slide budget
+// instead of a rate: every foot may be swung round by at most KJB_STEER_SLIDE metres while it is
+// down, the budget starting afresh each time it lands. In practice he turns while one foot is in the
+// air, a little more than half a degree a step. Off ("off") or forced on ("on") by a mission.
+if (isNil "KJB_WIDE_AT") then { KJB_WIDE_AT = 0.22 };
+if (isNil "KJB_WIDE_STEER") then { KJB_WIDE_STEER = "auto" };
+if (isNil "KJB_STEER_SLIDE") then { KJB_STEER_SLIDE = 0.12 }; // metres a planted foot may be swung round by the steer
+if (isNil "KJB_PLANT_H") then { KJB_PLANT_H = 0.3 };          // a foot point this near the ground counts as down
+if (isNil "KJB_STEER_WIDE_RATE") then { KJB_STEER_WIDE_RATE = 0.25 }; // degrees a second when the feet cannot be read (stock binary)
+// ---- [garagon] the beat before the breath: plant, roar, (head sweep, chest heave), then the charge.
+// "auto": on for a creature whose breath is the spine breath (kjBreath "spine", creature data) or
+// whose moves class has the beat clip (KJB_mBeat); true / false force it. With it off the beam
+// sequence is the old one (stop, turn, wait, roar when it is due, fire).
+if (isNil "KJB_BEAT") then { KJB_BEAT = "auto" };
+if (isNil "KJB_BEAT_MOVE") then { KJB_BEAT_MOVE = "GarBeat" }; // the beat clip (the anim lane's); without it the roar clip is the beat
+if (isNil "KJB_FACE_TOL") then { KJB_FACE_TOL = 6 };        // degrees: facing the target this nearly, he does not turn first
+// s: the breath is started this long before the beat clip ends, so its charge begins as the rise clip
+// does. -1 (fix round 2 default): the beam's own still (KJ_beamT_still: 2 s for the spine breath, or
+// what the mission's KJ_beamOverride sets), read just before the breath is started.
+if (isNil "KJB_BEAT_LEAD") then { KJB_BEAT_LEAD = -1 };
+if (isNil "KJB_BEAT_SYNC") then { KJB_BEAT_SYNC = -0.8 };   // s added to the breath's start: fire.sqs takes about 0.4 s to plan and the tick up to 0.25 s, so -0.8 puts the charge a little before the rise clip (gbeat 2026-11-26: +0.3 put it 0.9 s after); the breath times its ignition from the rise clip itself
+// ---- [garagon] fix round 2: pacing and the feet (all selected by creature data; A and D keep the old ways)
+// The engine lets a looped walk go only at the end of a cycle, so a halt is always at the end of the
+// stride he is in. A wide stance decides on the next stride late (KJB_DECIDE_LEFT of the cycle left,
+// not 0.45): an order before then costs only the rest of this stride, not a whole one more.
+if (isNil "KJB_DECIDE_LATE") then { KJB_DECIDE_LATE = "auto" };  // "auto": on for a wide stance; true / false force it
+if (isNil "KJB_DECIDE_LEFT") then { KJB_DECIDE_LEFT = 0.2 };     // share of the cycle left when he decides (0.2 of 5.8 s: 1.16 s before its end)
+if (isNil "KJB_STOP_MOVE") then { KJB_STOP_MOVE = "GarWalkStop" };   // the anim lane's stop clip, queued on the last stride when the moves class has it
+if (isNil "KJB_START_MOVE") then { KJB_START_MOVE = "GarWalkStart" }; // the anim lane's start clip, played before the first stride when the moves class has it
+if (isNil "KJB_HOLD_MOVE") then { KJB_HOLD_MOVE = "GarEndHold" };    // the closing hold after a breath that ended on its own roar (GarRoarEnd), kept while he is spent
+// A turn on the spot of a wide stance turns the body at the turn clip's rate exactly while it plays
+// (KJB_fnWideTurn), so a planted foot turns with the body. A turn to face a
+// breath's target is made in whole clip cycles (the aim layer takes the rest, up to half a cycle);
+// other turns (a stomp, a swat, a goal) keep their exact angle at a rate spread over the cycles.
+if (isNil "KJB_TURN_MATCH") then { KJB_TURN_MATCH = "auto" };    // "auto": on for a wide stance with turn clips
+if (isNil "KJB_TURN_DELAY") then { KJB_TURN_DELAY = -0.07 };     // s added to the turn step's clock start (getMove names the clip a moment after its clock starts: gar_steer 2026-11-26, the body lagged the clip's feet by about 0.06 s, 0.2 m at a planted foot, with 0; +0.06 doubled it)
 // ============================ END OF TUNING ================================
 
 // ---- public state ----------------------------------------------------------
-KJ_state = "";                 // dormant, idle, wander, drawn, roar, beam, spent, flinch, stomp, swat, dead
+KJ_state = "";                 // dormant, idle, wander, drawn, roar, beam, spent, flinch, stomp, swat, tail, dead
 KJ_brainPhase = "";            // what he is doing inside the state (plain word, for logs and cameras)
 KJ_brainOn = false;            // true while the brain runs; set false to end it
 if (isNil "KJ_brainAuto") then { KJ_brainAuto = true };       // false: he only does what KJ_brainOrder says
@@ -187,6 +231,62 @@ KJ_brainStartFix = [0, 0, 0];  // [starts fixed, metres put back at the last sta
 KJB_stompAng = 0;              // degrees to the right of dead ahead where the stomping foot of the clip lands
 KJB_stompSecs = KJB_BLOW_SECS;
 KJB_swatSecs = KJB_BLOW_SECS;
+KJB_tailSecs = KJB_BLOW_SECS;   // [garagon]
+KJB_mTail = "";                // [garagon] GarTailSweep when the moves class has it
+KJB_hasTail = false;            // [garagon] the move, the tail path and the crush feature's tail.sqs are all there
+KJB_wide = false;               // [garagon] the slide-budget steer (KJB_WIDE_STEER)
+KJB_stanceHalf = 0;             // [garagon] metres out to the side his walk puts a foot
+KJB_wfDown = [false, false];    // [garagon] left, right fore foot down (stopaL, stopaP)
+KJB_wfSpent = [0, 0];           // metres each has been swung round since it landed
+KJB_wfR = [0, 0];               // metres from his origin to each foot
+KJB_steerLog = [0, 0, 0, 0];    // [degrees steered while walking, ticks a steer was wanted, ticks it was held back, largest slide spent on a foot]
+KJB_mBeat = "";                 // [garagon] the beat clip (GarBeat) when the moves class has it
+KJB_mRoarEnd = "";              // [garagon] GarRoarEnd (the roar straight out of the beam hold) when the moves class has it
+KJB_beatOn = false;             // [garagon] the beat before the breath (KJB_BEAT)
+KJB_beatSecs = 8.5;             // how long the beat clip (or the roar clip) plays
+KJB_beatRoar = 0;               // s into the beat clip that the roar is heard (its roar_start against the roar clip's)
+KJ_brainBeat = [];              // [garagon] the last beat: [time asked for, clip, degrees he turned first (0: he already faced it), time the breath was started, time the clip began to play]
+KJB_beatMv = "";
+KJB_turnMv = "";               // [garagon] the turn clip of the turn on the spot under way
+KJB_turnWait = 0;
+KJB_beamQuick = false;          // [garagon] the next beam goes without the beat (the order "beamnow")
+// [garagon] fix round 2
+KJB_decideLeft = 0.45;          // share of the walk cycle left when he decides on another stride
+KJB_mStop = "";                 // the stop clip (KJB_STOP_MOVE) when the moves class has it
+KJB_mHold = "";                 // the closing hold (KJB_HOLD_MOVE) when the moves class has it
+KJB_mStart = "";                // the start clip (KJB_START_MOVE) when the moves class has it
+KJB_startDist = 0;              // metres the start clip moves him, and seconds it lasts (KJ_animGarWalkStart)
+KJB_startSecs = 0;
+KJB_stopDist = 0;               // metres the stop clip moves him (KJ_animGarWalkStop)
+KJB_walkSeen = false;           // the walk (or its start clip) has been seen playing since it was asked for
+KJB_legLoss = 0;                // metres this leg's strides lose (KJB_strideLoss, or minus the start clip's)
+KJB_gTurn = [];                 // the anim lane's turn table KJ_animGarTurn: [[move, s a cycle, degrees a cycle (+ left), window from s, to s, looped], ...]
+KJB_tPlan = [];                 // the turn under way: [[move, s, degrees (+ left), from, to, cycles], ...]
+KJB_tIdx = 0;
+KJB_tT0 = 0;
+KJB_tD0 = 0;
+KJB_tTurnFrom = 0;
+KJB_turnHalf = 0;               // within this many degrees he does not turn on the spot (half the smallest turn he can make)
+KJB_holdSecs = 0;               // its length and whether it loops (the timing table's KJ_animClips)
+KJB_holdLoop = false;
+KJB_holdOn = false;             // the hold is kept while he is spent
+KJB_holdNext = -1;
+KJB_riseQueued = false;         // the brain queued the rise clip behind the beat (no playMove at the charge)
+KJB_beamAt = 0;                 // when the breath is started (the beat path)
+KJB_lastMove = "";              // the move getMove gave at the last tick, when it changed, and the change before
+KJB_lastMoveT = 0;
+KJB_prevMove = "";
+KJB_prevPrevMove = "";
+KJB_prevMoveT = -1000;
+KJB_turnMatch = false;          // the wide turn (KJB_TURN_MATCH)
+KJB_faceQuant = false;          // the face asked for is a breath target: whole clip cycles
+KJB_turnQuant = false;          // the turn under way is made in whole cycles
+KJB_turnSign = 1;
+KJB_turnPh = "";                // "wait" (the clip is not playing yet), "on" (it plays), "off" (it has let go)
+KJB_turnOn = 0;
+KJB_turnBlend = 1;              // 1 / seconds of the turn clip's blend (logged only)
+KJB_turnGot = 0;                // degrees the body has turned in this turn
+KJ_brainTurns = [];             // [[time, degrees asked, degrees turned, cycles, whole cycles], ...] the last 20 wide turns
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -321,6 +421,7 @@ KJB_fnIsNight = {
 // the end of the stride he is in.
 
 KJB_fnGo = {
+    KJB_faceQuant = false;
     KJB_goal = [_this select 0, _this select 1, 0];
     KJB_goalLegs = 0;
     KJB_arrived = false;
@@ -333,7 +434,10 @@ KJB_fnGo = {
 KJB_fnStartTurn = {
     // _this: degrees to turn, signed (plus is clockwise)
     private ["_a", "_n", "_t", "_i", "_m"];
+    // [garagon] fix round 2: the anim lane's turn clips (whole steps, each starting and ending on the stance)
+    if ((count KJB_gTurn) > 0) exitWith { _this call KJB_fnPlanTurn };
     _a = abs _this;
+    _n = 0;
     if (KJB_mTurnL != "") then {
         _n = (_a / KJB_turnDeg) call KJB_fnRound;
         if (_n < 1) then { _n = 1 };
@@ -347,7 +451,28 @@ KJB_fnStartTurn = {
     };
     KJB_turnRate = _this / _t;
     KJB_turnTo = ((getDir KJB_k) + _this + 720) mod 360;
+    // [garagon] fix round 2: the wide turn (KJB_fnWideTurn). A breath's target is faced in whole clip
+    // cycles at the clip's own rate (KJB_faceQuant); any other turn keeps its angle.
+    KJB_turnQuant = false;
+    KJB_turnSign = 1;
+    if (_this < 0) then { KJB_turnSign = -1 };
+    KJB_turnPh = "wait";
+    KJB_turnGot = 0;
+    if (KJB_turnMatch and (KJB_mTurnL != "") and KJB_faceQuant) then {
+        KJB_turnQuant = true;
+        KJB_turnRate = KJB_turnSign * KJB_turnDeg / KJB_turnSecs;
+        KJB_turnTo = ((getDir KJB_k) + KJB_turnSign * _n * KJB_turnDeg + 720) mod 360
+    };
+    if (KJB_turnMatch and (KJB_mTurnL != "")) then {
+        if ((count KJ_brainTurns) >= 20) then { KJ_brainTurns = [] };
+        KJ_brainTurns = KJ_brainTurns + [[time, _this, 0, _n, KJB_turnQuant]]
+    };
     KJB_turnEnd = time + _t;
+    // [garagon] the turn clip may be queued behind a clip still playing (the lowering after a breath, a
+    // roar): a wide stance waits for it before the body turns (KJB_fnMover), up to 12 s
+    KJB_turnMv = "";
+    if (KJB_mTurnL != "") then { KJB_turnMv = _m };
+    KJB_turnWait = time + 12;
     KJB_mv = "turn";
     KJ_brainTrack set [1, (KJ_brainTrack select 1) + 1]
 };
@@ -369,6 +494,15 @@ KJB_fnStartWalk = {
         if (!(isNil "KJ_animWalkSlowest")) then { KJB_paceNow = KJ_animWalkSlowest }
     };
     if (KJB_START_FIX) then { call KJB_fnStartFixBegin };
+    // [garagon] fix round 2: the anim lane's start clip first (it runs straight on into the stride); the
+    // strides are counted from its end (KJB_legLoss), the clock waits it out
+    KJB_legLoss = KJB_strideLoss;
+    KJB_walkSeen = false;
+    if ((KJB_mStart != "") and (KJB_walkNow == KJB_mWalk)) then {
+        KJB_k playMove KJB_mStart;
+        KJB_legLoss = 0 - KJB_startDist;
+        KJB_walkT = time + KJB_startSecs
+    };
     KJB_k playMove KJB_walkNow
 };
 
@@ -421,7 +555,7 @@ KJB_fnEndWalk = {
     KJ_brainTrack set [0, (KJ_brainTrack select 0) + KJB_cyc];
     KJ_brainTrack set [2, (KJ_brainTrack select 2) + _w];
     if (KJB_cyc >= 2) then {
-        _per = (_w + KJB_strideLoss) / KJB_cyc;
+        _per = (_w + KJB_legLoss) / KJB_cyc;
         if ((abs (_per - KJB_stride)) > (0.08 * KJB_stride)) then {
             logInfo format ["KJBRAIN stride corrected from %1 to %2 m (walked %3 m in %4 cycles)", KJB_stride, _per, _w, KJB_cyc];
             KJB_stride = _per
@@ -429,11 +563,270 @@ KJB_fnEndWalk = {
     };
     KJB_goalLegs = KJB_goalLegs + 1;
     KJB_mv = "settle";
-    KJB_settleUntil = time + KJB_PAUSE_STOP
+    KJB_settleUntil = time + KJB_PAUSE_STOP;
+    // [garagon] the stop clip plays out before anything new starts
+    if (KJB_mStop != "") then { if ((getMove KJB_k) == KJB_mStop) then { _per = (KJB_mStop call KJB_fnClipInfo) select 0; if ((time + _per) > KJB_settleUntil) then { KJB_settleUntil = time + _per } } }
+};
+
+// [garagon] call KJB_fnWideCap : the most degrees the walking steer may turn him this tick without
+// swinging a planted foot round by more than its budget (KJB_STEER_SLIDE since it landed). Reads
+// both fore-foot points off the pose (kjPoint) and the ground under them (kjGround); a foot that has
+// just come down gets a fresh budget. On a binary that cannot read them: a slow fixed rate.
+KJB_fnWideCap = {
+    private ["_cap", "_kp", "_i", "_f", "_g", "_gz", "_down", "_r", "_rem"];
+    _cap = 1000;
+    if (KJ_native and KJ_hasFootPoints and (KJ_engineVersion >= 2)) then {
+        _kp = getPosASL KJB_k;
+        _i = 0;
+        {
+            _f = kjPoint [KJB_k, _x];
+            if ((count _f) == 3) then {
+                _gz = (getPosASL KJB_k) select 2;
+                _g = kjGround [_f select 0, _f select 1];
+                if ((count _g) == 2) then { _gz = _g select 0 };
+                _down = ((_f select 2) - _gz) < KJB_PLANT_H;
+                if (_down and (!(KJB_wfDown select _i))) then { KJB_wfSpent set [_i, 0] };
+                KJB_wfDown set [_i, _down];
+                _r = sqrt (((_f select 0) - (_kp select 0)) ^ 2 + ((_f select 1) - (_kp select 1)) ^ 2);
+                KJB_wfR set [_i, _r];
+                if (_down and (_r > 1)) then {
+                    _rem = (KJB_STEER_SLIDE - (KJB_wfSpent select _i)) / _r * 57.2958;
+                    if (_rem < _cap) then { _cap = _rem }
+                }
+            };
+            _i = _i + 1
+        } forEach ["stopaL", "stopaP"]
+    } else {
+        _cap = KJB_STEER_WIDE_RATE * KJB_TICK
+    };
+    if (_cap < 0) then { _cap = 0 };
+    _cap
+};
+
+// [garagon] degrees call KJB_fnWideSpend : the steer turned him that far: charge it to every foot that is down
+KJB_fnWideSpend = {
+    private ["_i", "_s"];
+    _i = 0;
+    while { _i < 2 } do {
+        if (KJB_wfDown select _i) then {
+            _s = (KJB_wfSpent select _i) + (abs _this) / 57.2958 * (KJB_wfR select _i);
+            KJB_wfSpent set [_i, _s];
+            if (_s > (KJB_steerLog select 3)) then { KJB_steerLog set [3, _s] }
+        };
+        _i = _i + 1
+    };
+    KJB_steerLog set [0, (KJB_steerLog select 0) + (abs _this)]
+};
+
+// [garagon] fix round 2. degrees call KJB_fnPlanTurn : a turn on the spot made of the anim lane's turn clips
+// (KJ_animGarTurn): whole cycles of the big turn (30 deg) and at most one small one (15 deg), whichever
+// leaves the least; the rest (at most a quarter of the big step) is left to the aim layer or the walk's
+// steer. Every step starts and ends on the idle stance and turns his feet only inside its window, so
+// the body turns only there (KJB_fnPlanTick), and the blends move nothing.
+KJB_fnPlanTurn = {
+    private ["_a", "_r", "_big", "_sm", "_n1", "_n2", "_i", "_tot", "_left"];
+    _a = abs _this;
+    _left = _this < 0;
+    _big = [];
+    _sm = [];
+    {
+        if ((((_x select 2) > 0) and _left) or (((_x select 2) < 0) and (!_left))) then {
+            if (_x select 5) then { _big = _x } else { _sm = _x }
+        }
+    } forEach KJB_gTurn;
+    _n1 = 0;
+    _n2 = 0;
+    if ((count _big) > 0) then {
+        _n1 = _a / (abs (_big select 2)); _n1 = _n1 - (_n1 mod 1);
+        _r = _a - _n1 * (abs (_big select 2));
+        if ((count _sm) > 0) then {
+            if (_r >= ((abs (_sm select 2)) / 2)) then {
+                if (_r < ((abs (_big select 2)) - (abs (_sm select 2)) / 2)) then { _n2 = 1 } else { _n1 = _n1 + 1 }
+            }
+        } else {
+            if (_r >= ((abs (_big select 2)) / 2)) then { _n1 = _n1 + 1 }
+        }
+    };
+    KJB_tPlan = [];
+    if (_n1 > 0) then { KJB_tPlan = KJB_tPlan + [[_big select 0, _big select 1, _big select 2, _big select 3, _big select 4, _n1]] };
+    if (_n2 > 0) then { KJB_tPlan = KJB_tPlan + [[_sm select 0, _sm select 1, _sm select 2, _sm select 3, _sm select 4, 1]] };
+    _tot = 0;
+    { _i = 0; while { _i < (_x select 5) } do { KJB_k playMove (_x select 0); _i = _i + 1 }; _tot = _tot + (_x select 5) * (abs (_x select 2)) } forEach KJB_tPlan;
+    if (_left) then { _tot = 0 - _tot };
+    KJB_turnTo = ((getDir KJB_k) + _tot + 720) mod 360;
+    KJB_turnQuant = true;
+    KJB_turnGot = 0;
+    KJB_tTurnFrom = getDir KJB_k;
+    KJB_tIdx = 0;
+    KJB_turnPh = "wait";
+    KJB_turnWait = time + 12;
+    KJB_turnMv = "";
+    if ((count KJB_tPlan) > 0) then { KJB_turnMv = (KJB_tPlan select 0) select 0 };
+    if ((count KJ_brainTurns) >= 20) then { KJ_brainTurns = [] };
+    KJ_brainTurns = KJ_brainTurns + [[time, _this, 0, _tot, KJB_tPlan]];
+    ["turn", format ["[garagon] turns %1 deg in the anim lane's steps %2 (%3 deg)", _this, KJB_tPlan, _tot]] call KJB_fnLog;
+    KJB_mv = "turn";
+    if ((count KJB_tPlan) == 0) then { KJB_turnPh = "off" };
+    KJ_brainTrack set [1, (KJ_brainTrack select 1) + 1]
+};
+
+// [garagon] fix round 2. call KJB_fnPlanTick : one tick of a planned turn. A step's clock starts when getMove
+// names its clip (plus what was left of a blend under way then: the engine takes a queued clip only after
+// it); the body is set to the step's start heading plus its cycles done plus the share of the window
+// passed in the cycle it is in, so nothing turns outside the windows and nothing drifts.
+KJB_fnPlanTick = {
+    private ["_st", "_m", "_e", "_k", "_tc", "_f", "_d", "_sg", "_lag", "_done"];
+    _m = getMove KJB_k;
+    _done = false;
+    if (KJB_tIdx < (count KJB_tPlan)) then {
+        _st = KJB_tPlan select KJB_tIdx;
+        _d = abs (_st select 2);
+        _sg = 1;
+        if ((_st select 2) > 0) then { _sg = -1 };
+        if (KJB_turnPh == "wait") then {
+            if (_m == (_st select 0)) then {
+                _lag = call KJB_fnBlendLag;
+                if (_lag < 0) then { _lag = 0 };
+                KJB_tT0 = KJB_lastMoveT + _lag + KJB_TURN_DELAY;
+                KJB_tD0 = getDir KJB_k;
+                KJB_turnPh = "on"
+            } else {
+                if (time > KJB_turnWait) then { logInfo format ["KJBRAIN turn step %1 never played (move %2): the turn is given up", _st select 0, _m]; _done = true }
+            }
+        };
+        if (KJB_turnPh == "on") then {
+            _e = time - KJB_tT0;
+            if (_e < 0) then { _e = 0 };
+            _k = _e / (_st select 1); _k = _k - (_k mod 1);
+            _tc = _e - _k * (_st select 1);
+            _f = (_tc - (_st select 3)) / ((_st select 4) - (_st select 3));
+            if (_f < 0) then { _f = 0 };
+            if (_f > 1) then { _f = 1 };
+            if ((_k >= (_st select 5)) or (_m != (_st select 0))) then { _k = _st select 5; _f = 0 };
+            KJB_k setDir (KJB_tD0 + _sg * (_k + _f) * _d);
+            if (_k >= (_st select 5)) then {
+                // the step is done: the next one (queued already) begins when getMove names it
+                KJB_tIdx = KJB_tIdx + 1;
+                KJB_turnPh = "wait";
+                KJB_turnWait = time + 6
+            }
+        }
+    } else { _done = true };
+    if (KJB_tIdx >= (count KJB_tPlan)) then { _done = true };
+    if (_done) then {
+        KJB_turnGot = [getDir KJB_k, KJB_tTurnFrom] call KJB_fnAng;
+        if ((count KJ_brainTurns) > 0) then { (KJ_brainTurns select ((count KJ_brainTurns) - 1)) set [2, KJB_turnGot] };
+        ["turn", format ["[garagon] turned %1 deg in steps (asked to end at %2, ends at %3)", KJB_turnGot, KJB_turnTo, getDir KJB_k]] call KJB_fnLog;
+        KJB_face = -1;
+        KJB_faced = true;
+        KJB_faceQuant = false;
+        KJB_turnQuant = false;
+        KJB_turnPh = "";
+        KJB_turnMv = "";
+        KJB_tPlan = [];
+        KJB_mv = "settle";
+        KJB_settleUntil = time + 0.5
+    }
+};
+
+// [garagon] fix round 2. dt call KJB_fnWideTurn : one tick of a turn on the spot of a wide stance.
+// The turn clip turns his planted feet round in his own frame at its own rate; the body must turn
+// with it, at that rate, for exactly as long as the clip plays, or the feet slide (gar_steer
+// 2026-11-26: 0.05 to 0.08 m a planted spell at the clip's rate, 1.8 m at two thirds of it). So the
+// body turns only while getMove is the turn clip (nothing before it plays: it may be queued behind
+// another clip, up to 12 s), from its first frame to its last. A ramp with the 1 s blends was tried
+// and made the blend spells worse (0.65 m against 0.34 m): the blend-in pulls the planted foot round
+// toward the clip's own pose, which the full rate meets. What the blends still drag (0.3 to 1 m as
+// the turn blends into the idle) is the clips' end poses against the idle stance (the anim lane's).
+KJB_fnWideTurn = {
+    private ["_dt", "_m", "_on", "_st", "_e"];
+    _dt = _this;
+    _m = getMove KJB_k;
+    _on = (_m == KJB_mTurnL) or (_m == KJB_mTurnR);
+    if (KJB_turnPh == "wait") then {
+        if (_on) then { KJB_turnPh = "on"; KJB_turnOn = time - _dt } else {
+            if (time > KJB_turnWait) then {
+                logInfo format ["KJBRAIN turn clip %1 never played (move %2): the turn is given up", KJB_turnMv, _m];
+                KJB_turnPh = "off"
+            }
+        }
+    };
+    if ((KJB_turnPh == "on") and (!_on)) then { KJB_turnPh = "off" };
+    if (KJB_turnPh == "on") then {
+        _st = KJB_turnRate * _dt;
+        KJB_k setDir ((getDir KJB_k) + _st);
+        KJB_turnGot = KJB_turnGot + _st
+    };
+    if (KJB_turnPh == "off") then {
+        // done: the small rest left by the ticks is put right only when it is small (under 2 degrees)
+        _e = [KJB_turnTo, getDir KJB_k] call KJB_fnAng;
+        if ((abs _e) < 2) then { KJB_k setDir KJB_turnTo };
+        if ((count KJ_brainTurns) > 0) then { (KJ_brainTurns select ((count KJ_brainTurns) - 1)) set [2, KJB_turnGot] };
+        ["turn", format ["[garagon] turned %1 deg (asked to end at %2, ends at %3, whole cycles %4)", KJB_turnGot, KJB_turnTo, getDir KJB_k, KJB_turnQuant]] call KJB_fnLog;
+        // a breath's target: the rest (under half a cycle) is the aim layer's
+        if (KJB_turnQuant) then { KJB_face = -1; KJB_faced = true; KJB_faceQuant = false };
+        KJB_turnQuant = false;
+        KJB_turnPh = "";
+        KJB_turnMv = "";
+        KJB_mv = "settle";
+        KJB_settleUntil = time + KJB_PAUSE_TURN
+    }
+};
+
+// [garagon] fix round 2. call KJB_fnBlendLag : how much later than getMove names it the move just named really
+// starts: what is left of a blend (1 s) that began at the change before it. A move passed through for a
+// moment on a connectTo edge (the stop clip out into DedIdle, then at once the next move) starts no
+// blend: no lag then (gar_steer 2026-11-26 23:20: a turn after the stop clip was clocked 0.97 s late).
+KJB_fnBlendLag = {
+    private ["_lag"];
+    _lag = (KJB_prevMoveT + 1) - KJB_lastMoveT;
+    if (_lag < 0) then { _lag = 0 };
+    if ((KJB_mStop != "") and (KJB_prevPrevMove == KJB_mStop) and ((KJB_lastMoveT - KJB_prevMoveT) < 0.3)) then { _lag = 0 };
+    _lag
+};
+
+// [garagon] fix round 2. "Move" call KJB_fnClipInfo : [seconds, looped] of a clip from the timing table
+// (KJ_animClips), [0, false] when it is not there
+KJB_fnClipInfo = {
+    private ["_r", "_n"];
+    _r = [0, false];
+    _n = _this;
+    if (!(isNil "KJ_animClips")) then { { if ((_x select 0) == _n) then { _r = [_x select 1, _x select 2] } } forEach KJ_animClips };
+    _r
+};
+
+// [garagon] fix round 2. call KJB_fnStillGuess : the seconds the breath will stand still before its charge
+// (fire.sqs: 3, the spine breath 2, then the mission's KJ_beamOverride, which may set KJ_beamT_still).
+// fire.sqs sets every one of its tunings afresh and calls the override again when it starts, so
+// calling the override here leaves nothing behind.
+KJB_fnStillGuess = {
+    private ["_s"];
+    if (KJB_BEAT_LEAD >= 0) then { _s = KJB_BEAT_LEAD } else {
+        KJ_beamT_still = 3;
+        if (KJ_breath == "spine") then { KJ_beamT_still = 2 };
+        if (!(isNil "KJ_beamOverride")) then { call KJ_beamOverride };
+        _s = KJ_beamT_still
+    };
+    _s
+};
+
+// [garagon] fix round 2. call KJB_fnHoldKeep : the closing hold after a breath that ended on its own roar.
+// While he is spent it is queued again (one cycle at a time, a little before the cycle ends) when it
+// loops; a hold that does not loop plays once. Anything else he does ends it.
+KJB_fnHoldKeep = {
+    if (!(KJ_state in ["spent", "beam"])) then { KJB_holdOn = false } else {
+        if ((getMove KJB_k) == KJB_mHold) then {
+            if (KJB_holdNext < 0) then { KJB_holdNext = time + KJB_holdSecs - 0.8 };
+            if (KJB_holdLoop and (KJB_holdSecs > 1) and (time >= KJB_holdNext)) then {
+                KJB_k playMove KJB_mHold;
+                KJB_holdNext = KJB_holdNext + KJB_holdSecs
+            }
+        }
+    }
 };
 
 KJB_fnMover = {
-    private ["_k", "_now", "_dt", "_pos", "_dir", "_d", "_e", "_b", "_w", "_left", "_rem", "_step", "_go", "_mv"];
+    private ["_k", "_now", "_dt", "_pos", "_dir", "_d", "_e", "_b", "_w", "_left", "_rem", "_step", "_go", "_mv", "_cap"];
     _k = KJB_k;
     _now = time;
     _dt = _now - KJB_mvLast;
@@ -479,18 +872,35 @@ KJB_fnMover = {
         } else {
             if (KJB_face >= 0) then {
                 _e = [KJB_face, _dir] call KJB_fnAng;
-                if ((abs _e) > 5) then { _e call KJB_fnStartTurn } else { KJB_face = -1; KJB_faced = true }
+                // [garagon] a breath's target faced in whole turn cycles: within half a cycle he stays
+                _left = 5;
+                if (KJB_turnMatch and KJB_faceQuant and (KJB_mTurnL != "")) then { _left = KJB_turnDeg / 2 };
+                if ((count KJB_gTurn) > 0) then { _left = KJB_turnHalf };
+                if ((abs _e) > _left) then { _e call KJB_fnStartTurn } else { KJB_face = -1; KJB_faced = true; KJB_faceQuant = false }
             }
         }
     };
 
-    if (KJB_mv == "turn") then {
-        if (_now >= KJB_turnEnd) then {
-            _k setDir KJB_turnTo;
-            KJB_mv = "settle";
-            KJB_settleUntil = _now + KJB_PAUSE_TURN
+    // [garagon] fix round 2: the wide turn follows the turn clip (KJB_fnWideTurn)
+    if ((KJB_mv == "turn") and ((count KJB_gTurn) > 0)) then { call KJB_fnPlanTick };
+    if ((KJB_mv == "turn") and ((count KJB_gTurn) == 0) and KJB_turnMatch and (KJB_mTurnL != "")) then { _dt call KJB_fnWideTurn };
+
+    if ((KJB_mv == "turn") and ((count KJB_gTurn) == 0) and (!(KJB_turnMatch and (KJB_mTurnL != "")))) then {
+        // [garagon] a wide stance turns only while the turn clip plays: until it has begun, the clock
+        // and the heading wait (a body turned under another clip swings its planted feet round)
+        if (KJB_wide and (KJB_turnMv != "") and ((getMove _k) != KJB_turnMv) and (_now < KJB_turnWait)) then {
+            KJB_turnEnd = KJB_turnEnd + _dt
         } else {
-            _k setDir (_dir + KJB_turnRate * _dt)
+            // [garagon] gate fix 2026-11-23: once the turn clip has begun the wait is over for good; else
+            // the clip ending a frame before the clock froze the turn again until KJB_turnWait (5.7 s idle)
+            if ((KJB_turnMv != "") and ((getMove _k) == KJB_turnMv)) then { KJB_turnMv = "" };
+            if (_now >= KJB_turnEnd) then {
+                _k setDir KJB_turnTo;
+                KJB_mv = "settle";
+                KJB_settleUntil = _now + KJB_PAUSE_TURN
+            } else {
+                _k setDir (_dir + KJB_turnRate * _dt)
+            }
         }
     };
 
@@ -499,27 +909,37 @@ KJB_fnMover = {
         _w = [KJB_legStart, _pos] call KJB_fnDist;
         _mv = getMove _k;
         // steer: a little every tick, never inside the last stride to a goal
+        // [garagon] a wide stance is steered by the planted feet's slide budget (KJB_fnWideCap); the
+        // feet are read on every walking tick so a landing is never missed
+        _cap = 1000;
+        if (KJB_wide) then { _cap = call KJB_fnWideCap };
         if ((count KJB_goal) > 0) then {
             _d = [_pos, KJB_goal] call KJB_fnDist;
             if (_d > KJB_stride) then {
                 _e = [[_pos, KJB_goal] call KJB_fnBear, _dir] call KJB_fnAng;
                 _step = KJB_STEER * _dt;
+                if (_step > _cap) then { _step = _cap };
                 if ((abs _e) > 0.3) then {
+                    if (KJB_wide) then { KJB_steerLog set [1, (KJB_steerLog select 1) + 1]; if (_step < 0.002) then { KJB_steerLog set [2, (KJB_steerLog select 2) + 1] } };
                     if (_e > _step) then { _e = _step };
                     if (_e < (0 - _step)) then { _e = 0 - _step };
-                    _k setDir (_dir + _e)
+                    if ((!KJB_wide) or ((abs _e) >= 0.002)) then {
+                        _k setDir (_dir + _e);
+                        if (KJB_wide) then { _e call KJB_fnWideSpend }
+                    }
                 }
             }
         };
         // past the middle of the stride he is in: does he take another?
-        if ((KJB_decided < KJB_cyc) and ((_w + KJB_strideLoss) >= ((KJB_cyc - 0.45) * KJB_stride))) then {
+        // ([garagon] a wide stance decides late: KJB_decideLeft of the cycle left, see KJB_DECIDE_LATE)
+        if ((KJB_decided < KJB_cyc) and ((_w + KJB_legLoss) >= ((KJB_cyc - KJB_decideLeft) * KJB_stride))) then {
             KJB_decided = KJB_cyc;
-            _left = KJB_cyc * KJB_stride - _w - KJB_strideLoss;
+            _left = KJB_cyc * KJB_stride - _w - KJB_legLoss;
             _go = true;
             if (KJB_halt) then { _go = false };
             if ((count KJB_goal) == 0) then { _go = false };
             if (_go) then {
-                _rem = ([_pos, KJB_goal] call KJB_fnDist) - _left;
+                _rem = ([_pos, KJB_goal] call KJB_fnDist) - _left - KJB_stopDist;
                 if (_rem < (0.5 * KJB_stride)) then { _go = false };
                 // the goal has moved far off his heading: he stops and turns on the spot, he does not walk a circle
                 if ((abs ([[_pos, KJB_goal] call KJB_fnBear, _dir] call KJB_fnAng)) > (KJB_SPOT_MIN + 12)) then { _go = false }
@@ -536,13 +956,18 @@ KJB_fnMover = {
                 KJB_cyc = KJB_cyc + 1;
                 _k playMove KJB_walkNow
             } else {
-                KJB_lastStride = true
+                KJB_lastStride = true;
+                // [garagon] the stop clip follows the last stride's cycle (the anim lane's, when the moves class has it)
+                if (KJB_mStop != "") then { _k playMove KJB_mStop }
             }
         };
         // the last stride has played out: the engine has let go of the walk clip
         if (KJB_lastStride and (_mv != KJB_walkNow)) then { call KJB_fnEndWalk };
         // lost the clip without asking (something else played a move): take it from the top
-        if ((KJB_mv == "walk") and (!KJB_lastStride) and (_mv != KJB_walkNow) and (_now > (KJB_walkT + 2))) then {
+        // ([garagon] the start clip counts as the walk; a walk not yet seen playing gets 8 s to come in: the
+        // start clip may wait behind a clip that has not let go, and a restart would queue a second walk)
+        if ((_mv == KJB_walkNow) or ((KJB_mStart != "") and (_mv == KJB_mStart))) then { KJB_walkSeen = true };
+        if ((KJB_mv == "walk") and (!KJB_lastStride) and (_mv != KJB_walkNow) and ((KJB_mStart == "") or (_mv != KJB_mStart)) and (_now > (KJB_walkT + 2)) and (KJB_walkSeen or (KJB_mStart == "") or (_now > (KJB_walkT + 8)))) then {
             logInfo format ["KJBRAIN walk lost at cycle %1 (move %2), restarting", KJB_cyc, _mv];
             call KJB_fnEndWalk
         };
@@ -575,7 +1000,7 @@ KJB_fnSeq = {
 };
 
 KJB_fnSeqTick = {
-    private ["_s", "_kind", "_done", "_p"];
+    private ["_s", "_kind", "_done", "_p", "_a", "_tol"];
     if (KJB_seqI < (count KJB_seq)) then {
         _s = KJB_seq select KJB_seqI;
         _kind = _s select 0;
@@ -584,17 +1009,48 @@ KJB_fnSeqTick = {
             KJB_seqIn = true;
             KJB_seqT = time;
             if (_kind == "halt") then { KJB_goal = []; KJB_halt = true; KJB_face = -1 };
+            // [garagon] plant: as halt, but done as soon as the walk clip has let go (no blend-out wait)
+            if (_kind == "plant") then { KJB_goal = []; KJB_halt = true; KJB_face = -1 };
+            // [garagon] fix round 2. plantq: as plant, but done as soon as the last stride is decided (the walk
+            // clip still plays it out): what comes next is queued behind it and follows with no stand
+            if (_kind == "plantq") then { KJB_goal = []; KJB_halt = true; KJB_face = -1 };
+            // [garagon] faceIf: turn on the spot to it only when he is more than KJB_FACE_TOL off
+            // (fix round 2: a wide turn faces it in whole clip cycles, so within half a cycle he stays)
+            if (_kind == "faceIf") then {
+                _p = [getPos KJB_k, (_s select 1) call KJB_fnPos] call KJB_fnBear;
+                _a = [_p, getDir KJB_k] call KJB_fnAng;
+                if ((count KJ_brainBeat) > 2) then { KJ_brainBeat set [2, 0] };
+                _tol = KJB_FACE_TOL;
+                if (KJB_turnMatch and (KJB_mTurnL != "") and ((KJB_turnDeg / 2) > _tol)) then { _tol = KJB_turnDeg / 2 };
+                if (((count KJB_gTurn) > 0) and (KJB_turnHalf > KJB_FACE_TOL)) then { _tol = KJB_turnHalf };
+                if ((abs _a) > _tol) then {
+                    KJB_face = _p;
+                    KJB_faced = false;
+                    KJB_faceQuant = KJB_turnMatch;
+                    if ((count KJ_brainBeat) > 2) then { KJ_brainBeat set [2, _a] };
+                    ["turn", format ["turns %1 degrees to face it before the beat", _a]] call KJB_fnLog
+                } else { KJB_face = -1; KJB_faced = true }
+            };
             if (_kind == "face") then {
+                KJB_faceQuant = false;
                 _p = (_s select 1) call KJB_fnPos;
                 KJB_face = [getPos KJB_k, _p] call KJB_fnBear;
                 KJB_faced = false
             };
-            if (_kind == "bear") then { KJB_face = call (_s select 1); KJB_faced = false };
+            if (_kind == "bear") then { KJB_faceQuant = false; KJB_face = call (_s select 1); KJB_faced = false };
             if (_kind == "move") then { if ((_s select 1) != "") then { KJB_k playMove (_s select 1) } };
             if (_kind == "call") then { call (_s select 1) };
             if (_kind == "phase") then { KJ_brainPhase = _s select 1 }
         };
         if (_kind == "halt") then { _done = KJB_mv == "stand" };
+        if (_kind == "plant") then { _done = KJB_mv in ["stand", "settle"] };
+        if (_kind == "plantq") then { _done = (KJB_mv in ["stand", "settle"]) or ((KJB_mv == "walk") and KJB_lastStride) };
+        if (_kind == "faceIf") then {
+            _done = KJB_faced;
+            if ((!_done) and (KJB_mv in ["stand", "settle"]) and (KJB_face >= 0)) then {
+                if ((abs ([KJB_face, getDir KJB_k] call KJB_fnAng)) <= 5) then { _done = true; KJB_face = -1; KJB_faced = true }
+            }
+        };
         if (_kind == "face") then { _done = KJB_faced and (KJB_mv == "stand") };
         if (_kind == "bear") then { _done = KJB_faced and (KJB_mv == "stand") };
         if (_kind == "wait") then { _done = time >= (KJB_seqT + (_s select 1)) };
@@ -829,6 +1285,40 @@ KJB_fnDoRoar = {
     ["roar", format ["roars (feature %1)", KJB_hasRoar]] call KJB_fnLog
 };
 
+// [garagon] the beat before the breath: the beat clip (else the roar clip) with the roar's sound and
+// fear, heard when the clip's mouth opens (KJB_beatRoar later than the roar clip's)
+// (fix round 2) the clip is queued here, behind whatever plays (the last stride, the stop clip, a turn);
+// the roar's sound and fear go out from KJB_fnBeatPlays, once the clip really plays
+KJB_fnDoBeat = {
+    private ["_m"];
+    _m = KJB_mBeat;
+    if (_m == "") then { _m = KJB_mRoar };
+    KJB_lastRoar = time;
+    KJ_brainBeat set [0, time];
+    KJ_brainBeat set [1, _m];
+    KJB_beatMv = _m;
+    if (_m != "") then { KJB_k playMove _m };
+    ["beat", format ["plants and roars before the breath: %1 queued (%2 s, roar heard %3 s in, feature %4)", _m, KJB_beatSecs, KJB_beatRoar, KJB_hasRoar]] call KJB_fnLog
+};
+
+// [garagon] fix round 2: the beat clip plays. The roar is heard when its mouth opens; the rise is queued
+// behind it (it follows the beat with no stand); the breath is started its still before the rise.
+KJB_fnBeatPlays = {
+    private ["_st", "_lag"];
+    KJ_brainBeat set [4, time];
+    KJB_lastRoar = time;
+    if (KJB_hasRoar) then { [KJB_k, "", KJB_beatRoar] exec "kj\roar\roar.sqs" };
+    if (KJ_brainBeamAnim and (KJB_mRise != "")) then { KJB_k playMove KJB_mRise; KJB_riseQueued = true };
+    _st = call KJB_fnStillGuess;
+    // the engine takes a queued move only once the blend under way is over: the beat queued less than a
+    // blend (1 s) after the last change of move (a turn letting go into the idle) starts that much later
+    // (gbeat 2026-11-26 beat 2: 0.85 s), though getMove names it at once
+    _lag = call KJB_fnBlendLag;
+    if (_lag < 0) then { _lag = 0 };
+    KJB_beamAt = time + _lag + KJB_beatSecs + KJB_BEAT_SYNC - _st;
+    ["beat", format ["the beat clip %1 plays: the rise queued %2, the breath goes at %3 (beat %4 s, still %5 s, the blend before it %6 s)", KJB_beatMv, KJB_riseQueued, KJB_beamAt, KJB_beatSecs, _st, _lag]] call KJB_fnLog
+};
+
 KJB_fnDoBeam = {
     KJB_beamWas = "";
     if (isNil "KJ_beamActive") then { KJ_beamActive = false };
@@ -848,9 +1338,20 @@ KJB_fnBeamDone = {
     _ph = "";
     if (!(isNil "KJ_beamPhase")) then { _ph = KJ_beamPhase };
     if (KJ_brainBeamAnim and (_ph != KJB_beamWas)) then {
-        if (_ph == "charge") then { KJB_k playMove KJB_mRise }
+        // [garagon] fix round 2: the beat path queued the rise behind the beat already
+        if (_ph == "charge") then { if (KJB_riseQueued) then { KJB_riseQueued = false } else { KJB_k playMove KJB_mRise } }
     };
     KJB_beamWas = _ph;
+    // [garagon] fix round 2: the closing hold is queued as soon as the breath's own roar clip plays, so it
+    // follows that clip straight on (the breath holds its roar a little longer than the clip lasts)
+    if (KJ_brainBeamAnim and (KJB_mHold != "") and (KJB_mRoarEnd != "") and (!KJB_holdOn)) then {
+        if ((getMove KJB_k) == KJB_mRoarEnd) then {
+            KJB_k playMove KJB_mHold;
+            KJB_holdOn = true;
+            KJB_holdNext = -1;
+            ["beam", format ["the closing hold %1 is queued behind the roar clip %2 (%3 s, looped %4)", KJB_mHold, KJB_mRoarEnd, KJB_holdSecs, KJB_holdLoop]] call KJB_fnLog
+        }
+    };
     if (!KJB_hasBeam) then {
         // the stub: stand tall for a while, then it is over
         if (time >= (KJB_seqT + KJB_BEAM_STUB)) then { KJ_beamActive = false; KJ_beamPhase = "spent" }
@@ -860,8 +1361,22 @@ KJB_fnBeamDone = {
 };
 
 KJB_fnBeamOver = {
-    private ["_i"];
-    if (KJ_brainBeamAnim) then { KJB_k playMove KJB_mLower };
+    private ["_i", "_own"];
+    // [garagon] a breath that ended on its own roar clip (KJ_beamOwnEnd, set by kj\beam\fire.sqs) has left
+    // him on his way to the idle: no lower. Dedushka and the Hound never set the flag.
+    _own = false;
+    if (!(isNil "KJ_beamOwnEnd")) then { _own = KJ_beamOwnEnd };
+    KJ_beamOwnEnd = false;
+    KJB_riseQueued = false;
+    if (KJ_brainBeamAnim and (!_own)) then { KJB_k playMove KJB_mLower };
+    // [garagon] fix round 2: after the roar the closing hold (heavy breathing), queued behind the roar
+    // clip and kept while he is spent (KJB_fnHoldKeep); no lower, no plain idle
+    if (KJ_brainBeamAnim and _own and (KJB_mHold != "") and (!KJB_holdOn)) then {
+        KJB_k playMove KJB_mHold;
+        KJB_holdOn = true;
+        KJB_holdNext = -1;
+        ["beam", format ["the closing hold %1 follows the roar (%2 s, looped %3)", KJB_mHold, KJB_holdSecs, KJB_holdLoop]] call KJB_fnLog
+    };
     KJB_spentUntil = time + KJB_SPENT;
     if (!(isNil "KJ_beamSpentUntil")) then { if (KJ_beamSpentUntil > KJB_spentUntil) then { KJB_spentUntil = KJ_beamSpentUntil } };
     // spent: the anger is gone, and most of the interest with it
@@ -891,6 +1406,38 @@ KJB_fnDoStomp = {
     ["stomp", format ["stomps %1 (feature %2)", KJB_blowTgt, KJB_hasCrush]] call KJB_fnLog
 };
 
+// [garagon] call KJB_fnTailTarget : a crewed live land vehicle, or the nearest of a knot of men on foot,
+// within the tail's reach beside or behind him (objNull when none)
+KJB_fnTailTarget = {
+    private ["_t", "_kp", "_men", "_rel"];
+    _t = objNull;
+    _kp = getPos KJB_k;
+    {
+        if ((isNull _t) and (alive _x) and ((count (crew _x)) > 0)) then {
+            _rel = abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng);
+            if (_rel >= KJB_TAIL_ARC) then { _t = _x }
+        }
+    } forEach (nearestObjects [_kp, ["LandVehicle"], KJB_TAIL_R * KJB_H]);
+    if (isNull _t) then {
+        _men = [];
+        {
+            if ((alive _x) and ((vehicle _x) == _x) and (_x != KJB_k) and ((side _x) != (side KJB_k))) then {
+                _rel = abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng);
+                if (_rel >= KJB_TAIL_ARC) then { _men = _men + [_x] }
+            }
+        } forEach (nearestObjects [_kp, ["Man"], KJB_TAIL_R * KJB_H]);
+        if ((count _men) >= KJB_TAIL_MEN) then { _t = _men select 0 }
+    };
+    _t
+};
+
+// [garagon]
+KJB_fnDoTail = {
+    KJB_lastBlow = time;
+    if (KJB_hasCrush) then { [KJB_k] exec "kj\crush\tail.sqs" };
+    ["tail", format ["sweeps his tail at %1 (feature %2)", KJB_blowTgt, KJB_hasCrush]] call KJB_fnLog
+};
+
 KJB_fnDoSwat = {
     KJB_lastBlow = time;
     if (KJB_hasCrush) then { [KJB_k, KJB_blowTgt] exec "kj\crush\swat.sqs" };
@@ -910,6 +1457,13 @@ KJB_fnEnter = {
     KJB_seqI = 0;
     KJB_seqIn = false;
     [_s, "enter"] call KJB_fnLog;
+    // [garagon] the closing hold lasts only while he is spent
+    if (_s != "spent") then { KJB_holdOn = false };
+    // [garagon] fix round 2: a wide stance's stomp turn is made of whole steps that may set the stomping foot down
+    // beside the target (gate g-blows-f2: 4.4 m from it): its footfalls spare the target until the stomp
+    // (KJC_spare in kj\crush\init.sqf KJC_fnFootfall). Dedushka and the Hound never set it.
+    KJC_spare = objNull;
+    if ((_s == "stomp") and KJB_wide) then { KJC_spare = KJB_blowTgt };
 
     if (_s == "dormant") then {
         KJB_dormantSince = time;
@@ -947,7 +1501,29 @@ KJB_fnEnter = {
     if (_s == "roar") then {
         [[["phase", "stopping"], ["halt"], ["wait", 1.2], ["phase", "roaring"], ["call", { call KJB_fnDoRoar }], ["wait", KJB_ROAR_SECS]], "idle"] call KJB_fnSeq
     };
-    if (_s == "beam") then {
+    if ((_s == "beam") and (KJB_beatOn or KJB_beamQuick)) then {
+        // [garagon] no dead time: he plants at the end of the stride he is in (no blend-out wait), turns
+        // only when he is more than KJB_FACE_TOL off the target (and then the turn clip plays), and
+        // goes straight into the beat: the beat clip (or the roar clip) with the roar's sound and fear.
+        // The breath is started KJB_BEAT_LEAD before the beat ends (the beam's own still), so its
+        // charge, the rise clip and the chest heaves follow the beat with no stand between.
+        // KJB_beamQuick (the order "beamnow"): plant, turn when needed, fire. No beat.
+        KJ_brainBeat = [-1, "", 0, -1, -1];
+        KJB_riseQueued = false;
+        _steps = [["phase", "stopping"], ["plant"], ["phase", "turning"], ["faceIf", KJB_beamTgt]];
+        if (!KJB_beamQuick) then {
+            // fix round 2: no stand between the walk, the beat and the rise. The last stride is decided at once
+            // (plantq) and the beat clip is queued behind it (and behind the stop clip), so it follows the walk
+            // straight on; the rise clip is queued behind the beat as soon as the beat plays; the breath is
+            // started its own still (KJB_fnStillGuess) before the rise begins, so the charge begins with the
+            // rise. The roar is heard when the beat clip's mouth opens (timed from the clip, not the order).
+            _steps = [["phase", "stopping"], ["plantq"], ["phase", "turning"], ["faceIf", KJB_beamTgt], ["phase", "roaring"], ["call", { call KJB_fnDoBeat }], ["until", { (getMove KJB_k) == KJB_beatMv }, 15], ["call", { call KJB_fnBeatPlays }], ["until", { time >= KJB_beamAt }, 30]]
+        };
+        KJB_beamQuick = false;
+        _steps = _steps + [["phase", "firing"], ["call", { if ((count KJ_brainBeat) > 3) then { KJ_brainBeat set [3, time] }; call KJB_fnDoBeam }], ["until", { call KJB_fnBeamDone }, 150], ["call", { call KJB_fnBeamOver }]];
+        [_steps, "spent"] call KJB_fnSeq
+    };
+    if ((_s == "beam") and (count KJB_seq) == 0) then {
         _steps = [["phase", "stopping"], ["halt"], ["phase", "turning"], ["face", KJB_beamTgt], ["wait", 2]];
         if ((time - KJB_lastRoar) >= KJB_ROAR_GAP) then { _steps = _steps + [["phase", "roaring"], ["call", { call KJB_fnDoRoar }], ["wait", KJB_ROAR_SECS]] };
         _steps = _steps + [["phase", "firing"], ["call", { call KJB_fnDoBeam }], ["until", { call KJB_fnBeamDone }, 150], ["call", { call KJB_fnBeamOver }]];
@@ -1019,6 +1595,10 @@ KJB_fnEnter = {
         // something outside that sweep is turned to first
         [[["phase", "stopping"], ["halt"], ["phase", "turning"], ["bear", { call KJB_fnSwatBear }], ["phase", "swatting"], ["call", { call KJB_fnDoSwat }], ["wait", KJB_swatSecs]], "idle"] call KJB_fnSeq
     };
+    if (_s == "tail") then {
+        // [garagon] the sweep covers his right side, behind him and his left side: no turn first
+        [[["phase", "stopping"], ["halt"], ["phase", "sweeping"], ["call", { call KJB_fnDoTail }], ["wait", KJB_tailSecs]], "idle"] call KJB_fnSeq
+    };
     if (_s == "dead") then {
         KJB_goal = [];
         KJ_brainDraw = []
@@ -1077,10 +1657,13 @@ KJB_fnOrder = {
         KJ_brainDraw call KJB_fnGo
     };
     if (_w == "beam") then { KJB_beamTgt = _a; "beam" call KJB_fnEnter };
+    // [garagon] the breath at once: plant, turn when needed, fire (no beat, no roar)
+    if (_w == "beamnow") then { KJB_beamTgt = _a; KJB_beamQuick = true; "beam" call KJB_fnEnter };
     if (_w == "spent") then { KJB_spentUntil = time + _a; "spent" call KJB_fnEnter };
     if (_w == "hit") then { KJB_lastHit = time; KJB_hitFrom = _a call KJB_fnPos; "flinch" call KJB_fnEnter };
     if (_w == "stomp") then { KJB_blowTgt = _a; "stomp" call KJB_fnEnter };
-    if (_w == "swat") then { KJB_blowTgt = _a; "swat" call KJB_fnEnter }
+    if (_w == "swat") then { KJB_blowTgt = _a; "swat" call KJB_fnEnter };
+    if (_w == "tail") then { KJB_blowTgt = _a; "tail" call KJB_fnEnter }
 };
 
 // [integration] The combat feature's sea retreat (KJ_woundRetreat: badly hurt and still being
@@ -1177,6 +1760,13 @@ KJB_fnDecide = {
     // any other state, and a tank that stands at his feet through all of it must not be left alone)
     _free = (KJ_state in ["idle", "wander", "drawn"]) or ((KJ_state == "flinch") and (KJ_brainPhase in ["staring", "turning"]));
     if (_free and ((time - KJB_lastBlow) >= KJB_BLOW_GAP)) then {
+        // [garagon] first the tail sweep at what is beside or behind him (a creature with a tail does not
+        // turn round to stomp a tank at his back: his tail is quicker); once he has chosen it, the stomp
+        // and the swat below see he is no longer free
+        if (KJB_hasTail and (KJ_state in ["idle", "wander", "drawn"])) then {
+            _t = call KJB_fnTailTarget;
+            if (!(isNull _t)) then { KJB_blowTgt = _t; "tail" call KJB_fnEnter }
+        };
         {
             if (((KJ_state in ["idle", "wander", "drawn"]) or ((KJ_state == "flinch") and (KJ_brainPhase in ["staring", "turning"]))) and (alive _x) and ((count (crew _x)) > 0)) then {
                 if ((abs ([[_kp, getPos _x] call KJB_fnBear, getDir KJB_k] call KJB_fnAng)) < KJB_BLOW_ARC) then { KJB_blowTgt = _x; "stomp" call KJB_fnEnter }
@@ -1354,9 +1944,12 @@ KJB_fnTick = {
         }
     } else {
         KJB_deadSince = -1;
+        // [garagon] when the move changed (KJB_fnBeatPlays reads it)
+        if ((getMove KJB_k) != KJB_lastMove) then { KJB_prevPrevMove = KJB_prevMove; KJB_prevMove = KJB_lastMove; KJB_lastMove = getMove KJB_k; KJB_prevMoveT = KJB_lastMoveT; KJB_lastMoveT = _now };
         if ((count KJ_brainOrder) > 0) then { call KJB_fnOrder };
         call KJB_fnMover;
         call KJB_fnSeqTick;
+        if (KJB_holdOn) then { call KJB_fnHoldKeep };
         call KJB_fnFollow;
         call KJB_fnHitCheck;
         if (_now >= KJB_tSense) then {

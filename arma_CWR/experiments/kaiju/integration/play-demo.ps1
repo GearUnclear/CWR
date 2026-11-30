@@ -5,10 +5,13 @@
 #
 #   powershell -NoProfile -File play-demo.ps1                          # creature A (Dedushka), dusk
 #   powershell -NoProfile -File play-demo.ps1 -Creature D -Time night  # the Hound, by night
+#   powershell -NoProfile -File play-demo.ps1 -Creature G               # [garagon] Garagon, on tmp\@udgaragon
 #   powershell -NoProfile -File play-demo.ps1 -DryRun                  # make the copy, print the command line, start nothing
 #   powershell -NoProfile -File play-demo.ps1 -Proof                   # agents only: see "The proof" below
 #
-# -Creature  A (UDDedushka, the Starved Bear) or D (UDDedushkaHound).
+# -Creature  A (UDDedushka, the Starved Bear) or D (UDDedushkaHound), or G (UDGaragon, the Quarry Demon:
+#            [garagon] mounts tmp\@udgaragon instead of tmp\@kj_dedushka, and the copy of the mission names
+#            that mount's addons, udgaragon, kjbeam and kj_roar, in its addOns[]).
 # -Time      dusk (the mission's own 19:10), day (12:00) or night (23:30).
 # -Width, -Height  the window (default 1600 x 900, the size every test ran at).
 # -Mortal    leave the player killable (default: the player cannot be hurt, as in every test run;
@@ -63,7 +66,7 @@
 # Run folder: <ProofDir>\runs\play-proof-<tag>-<stamp>.
 # What the proof does NOT run: the visible window, the sound, the owner's own profile.
 param(
-    [ValidateSet('A', 'D')][string]$Creature = 'A',
+    [ValidateSet('A', 'D', 'G')][string]$Creature = 'A',
     [ValidateSet('dusk', 'day', 'night')][string]$Time = 'dusk',
     [int]$Width = 1600,
     [int]$Height = 900,
@@ -84,18 +87,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $gitRoot = [IO.Path]::GetFullPath((Join-Path $here '..\..\..\..'))
+# [garagon] 2026-11-22: the main checkout no longer carries tools\stop-owned-games.ps1 (the proof stopped
+# at "missing"); this worktree has its own copy (same script, -Pid / -DataDir), used when the default is gone.
+if (-not (Test-Path -LiteralPath $StopOwned)) { $own = Join-Path $gitRoot 'arma_CWR\tools\stop-owned-games.ps1'; if (Test-Path -LiteralPath $own) { $StopOwned = $own } }
 $exe = Join-Path $gitRoot 'arma_CWR\dist\kaiju-rwdi\PoseidonGame.exe'
 $shadow = Join-Path $gitRoot 'tmp\remaster-shadow-kaiju'
 $modsDir = Join-Path $gitRoot 'tmp'
-$mount = Join-Path $modsDir '@kj_dedushka'
+# [garagon] Garagon has his own self-contained mount (never mounted beside @kj_dedushka)
+$mountName = if ($Creature -eq 'G') { '@udgaragon' } else { '@kj_dedushka' }
+$mainPbo = if ($Creature -eq 'G') { 'udgaragon.pbo' } else { 'uddedushka.pbo' }
+$mount = Join-Path $modsDir $mountName
 $srcMission = Join-Path $here 'DedushkaDemo.Eden'
 $srcKj = Join-Path $here 'kj'
-foreach ($f in @($exe, (Join-Path $shadow 'BIN'), (Join-Path $mount 'addons\uddedushka.pbo'), (Join-Path $srcMission 'mission.sqm'), (Join-Path $srcKj 'start.sqs'))) {
+foreach ($f in @($exe, (Join-Path $shadow 'BIN'), (Join-Path $mount ('addons\' + $mainPbo)), (Join-Path $srcMission 'mission.sqm'), (Join-Path $srcKj 'start.sqs'))) {
     if (-not (Test-Path -LiteralPath $f)) { Write-Host "missing: $f"; exit 2 }
 }
 $free = (Get-PSDrive D).Free / 1GB
 if ($free -lt 15) { Write-Host ("stopping: D: has {0:N1} GB free (floor 15)" -f $free); exit 126 }
-$class = if ($Creature -eq 'D') { 'UDDedushkaHound' } else { 'UDDedushka' }
+$class = switch ($Creature) { 'D' { 'UDDedushkaHound' } 'G' { 'UDGaragon' } default { 'UDDedushka' } }
 $playRoot = Join-Path $gitRoot $(if ($Probe) { 'tmp\kj-play-proof' } else { 'tmp\kj-play' })
 $copy = Join-Path $playRoot 'DedushkaDemo.Eden'
 $tag = "$($Creature.ToLower())-$Time"
@@ -149,6 +158,14 @@ if (-not $Proof) {
         [IO.File]::WriteAllText((Join-Path $copy 'kjd_playproof.sqs'), $probeText + "`r`n", $utf8)
     }
     [IO.File]::WriteAllText((Join-Path $copy 'kjd_params.sqf'), $take, $utf8)
+    if ($mountName -ne '@kj_dedushka') {
+        # [garagon] the copy's addOns[] name the mount's own pbos (a mission must not name an addon that is not mounted)
+        $names = (@(Get-ChildItem -LiteralPath (Join-Path $mount 'addons') -Filter *.pbo | ForEach-Object { $_.BaseName }) | ForEach-Object { "`t`t`"$_`"" }) -join ",`r`n"
+        $sqm = Join-Path $copy 'mission.sqm'
+        $s = [IO.File]::ReadAllText($sqm)
+        $s = [regex]::Replace($s, '(?s)(addOns(?:Auto)?\[\]=\s*\{)[^}]*(\})', { param($mt) $mt.Groups[1].Value + "`r`n" + $names + "`r`n`t" + $mt.Groups[2].Value })
+        [IO.File]::WriteAllText($sqm, $s, $utf8)
+    }
 
     # ---- the command line
     if (-not $LogDir) { $LogDir = Join-Path $playRoot 'logs' }
@@ -156,7 +173,7 @@ if (-not $Proof) {
     $gameArgs = @('-C', (Quote-Arg $shadow), '--window', '--no-splash', '--lang', 'English',
         '--test-mission', (Quote-Arg $copy), '--render', 'gl33', '--no-strict',
         '--width', "$Width", '--height', "$Height",
-        '--mods-dir', (Quote-Arg $modsDir), '--mod', '@kj_dedushka',
+        '--mods-dir', (Quote-Arg $modsDir), '--mod', $mountName,
         '--log-file', (Quote-Arg "$logBase.log"))
     if ($Silent) { $gameArgs += '--nosound' }
     Write-Host "mission copy: $copy  (creature $class, $Time, KJD_manual = true)"
@@ -269,7 +286,7 @@ Check ($ended -eq 'the probe finished') "the probe ran to its end ($ended)"
 Check ($launch -match 'command line: .* --nosound') 'the inner call was silent (--nosound on its command line)'
 Check (($null -ne $wnd) -and ($wnd -eq 0)) "the running game showed no window on the owner's desktop (main window handle seen from here: $wnd)"
 Check ($log -match 'Test mission: .*DedushkaDemo\.Eden') 'the mission was loaded by path (--test-mission)'
-Check ($console -match "Loaded mod: '@kj_dedushka'") 'the mod @kj_dedushka was mounted'
+Check ($console -match "Loaded mod: '$mountName'") "the mod $mountName was mounted"
 Check ($log -match "KJ ready at [\d.]+: creature $class, native true") "the script set came up on the kaiju binary with creature $class"
 $m = [regex]::Match($log, 'KJPLAY proof: time ([\d.]+), manual (\w+), class asked (\w+), creature (\w+), alive (\w+), state (\w*), ready (\w+), hour ([\d.]+), entries in KJD_menu (\d+)')
 Check $m.Success 'the probe logged the take'

@@ -18,7 +18,8 @@
 ;    kj\roar    his sounds, the fear, the footfall's dust, thump and shake,
 ;               presence (lamps, birds, radio, furnace drone)
 ;    kj\beam    his breath (started by the brain, or kj\beam\fire.sqs)
-;    kj\fx      the furnace: its glow, its light and its embers
+;    kj\fx      the furnace: its glow, its light and its embers ([garagon] or the
+;               creature's own fx loop, kjFx: Garagon's fins and throat, fins.sqs)
 ;    kj\combat  his health, wounds and death, when that feature is in the
 ;               mission (kj\combat\start.sqs); else he is unkillable
 ;  and it works out which engine it runs on (KJ_native). On the kaiju binary
@@ -53,7 +54,8 @@ goto "wait"
 #wait
 @ not (isNil "KJB_ready")
 @ KJ_brainOn
-[_k] exec "kj\fx\furnace.sqs"
+; [garagon] the creature's own fx loop (kjFx: Garagon's fins and throat, kj\fx\fins.sqs); the furnace by default
+[_k] exec KJ_fxFile
 ? KJ_hasCombat : [_k] exec "kj\combat\start.sqs"
 KJ_ready = true
 logInfo format ["KJ ready at %1: creature %2, native %3, state %4, unkillable %5, combat feature %6", time, typeOf _k, KJ_native, KJ_state, KJ_unkillable, KJ_hasCombat]

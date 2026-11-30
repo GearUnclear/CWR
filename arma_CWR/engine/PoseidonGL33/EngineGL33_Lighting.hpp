@@ -25,6 +25,43 @@ const char* RemasterVertexSource(int vs);
 // means the pixel shader reuses its classic source (PSFlat, PSShadow).
 const char* RemasterFragmentCommon();
 const char* RemasterFragmentMain(int ps);
+// Experiment xp-particles (EngineGL33_XpParticles.cpp): the switches read
+// once from the environment, kXpSoftParticles (POSEIDON_XP_SOFT_PARTICLES=1)
+// and kXpLitSmoke (POSEIDON_XP_LIT_SMOKE=1). Zero (the default) leaves every
+// source, upload and draw as before; RemasterFragmentMain(PSNormal) then
+// returns the shipped main unchanged.
+constexpr int kXpSoftParticles = 1;
+constexpr int kXpLitSmoke = 2;
+int XpParticleFlags();
+// The object main with the xp-particles code woven in when a switch is on;
+// `shipped` itself otherwise.
+const char* XpNormalMain(const char* shipped);
+// The same for given switches (empty when `flags` is 0 or the anchor moved);
+// the unit tests compile it.
+std::string XpBuildNormalMain(const char* shipped, int flags);
+
+// Experimental foliage switches (lane xp-foliage, default off). Each set
+// POSEIDON_XP_* variable adds one `#define XP_<NAME> <value>` line after the
+// #version line of RemasterFragmentCommon(); with none set the prelude is the
+// plain join of its pieces. `all` returns every line at its default value (the
+// shader compile test). Variables: POSEIDON_XP_LEAF_TRANSMIT (backlit leaf
+// transmission on tree crowns; a value other than 1 is the strength, default
+// 0.15) and POSEIDON_XP_ALPHA_MIPCOV (alpha-tested cutouts keep their coverage
+// in the texture's smaller mips; a value other than 1 is the gain per mip
+// level, default 0.25) and POSEIDON_XP_FOLIAGE_WIND (crowns and bushes sway
+// and flutter in the landscape's wind in VSTransform; a value other than 1
+// scales the amplitude). The same lines go after the #version line of the
+// remastered VSTransform.
+std::string XpFoliageDefines(bool all);
+// POSEIDON_XP_FOLIAGE_WIND is set (read once): the VS constants then carry the
+// wind clock, the camera's world xz, the wind and the foliage flag.
+bool XpFoliageWindOn();
+// `src` with `defines` inserted after its first line (the #version line).
+std::string WithXpDefines(const char* src, const std::string& defines);
+
+// xp-gpuprofile (POSEIDON_XP_EARLYZ): a fragment source with the early depth
+// test layout after its "#version 330 core" line; empty if it has no such line.
+std::string XpEarlyZFragmentSource(const std::string& src);
 
 // XP sea mirror (Graphics/Remaster/SeaMirror.hpp, EngineGL33_XpSeaMirror.cpp):
 // the water program's main and the reflection trace's source with the
@@ -145,6 +182,44 @@ const char* LitConstantsBlock();
 std::string ShoreRibbonVertexSource();
 std::string ShoreRibbonFragmentSource();
 
+// The fire spread's flame sheets (POSEIDON_XP_FIRESPREAD;
+// EngineGL33_FireFlameShaders.cpp holds them, EngineGL33_FireFlames.cpp draws
+// them): the instanced vertex shader and the flame's fragment shader, which
+// pastes LitConstantsBlock() and kCameraCodecGLSL, each as the flipbook
+// variant (`flipbook`: the simulated flames' physical fields,
+// tools/firespread/flame_<style>.png) or the procedural fallback. Override
+// stems vsFireFlames / psFireFlames and vsFireFlamesBook / psFireFlamesBook.
+const char* FireFlameVertexSource(bool flipbook);
+const char* FireFlameFragmentSource(bool flipbook);
+// The flames' merge into the frame in the post pass (the linear flame target
+// onto the decoded frame), a fragment shader for the post vertex shader
+// (PostShaderSource(PostShader::Vertex)). Override stem psFireFlamesMerge.
+const char* FireFlameMergeSource();
+// The flames' depth for the smoke drawn after them (a fragment shader for the
+// post vertex shader). Override stem psFireFlamesCoverDepth.
+const char* FireFlameCoverDepthSource();
+// The fire spread's sparks (EngineGL33_FireSparkShaders.cpp holds them,
+// EngineGL33_FireSparks.cpp draws them): the instanced streak quad's vertex
+// shader and the glow's fragment shader (pastes LitConstantsBlock() and
+// kCameraCodecGLSL). Override stems vsFireSparks / psFireSparks.
+const char* FireSparkVertexSource();
+const char* FireSparkFragmentSource();
+// The units the flame draw binds its own inputs to, around its draw only:
+// the flipbook's texture array and the scene's depth (its soft fade), and
+// the far book (fix 08). Past every unit the world programs use, with no
+// sampler object on any.
+constexpr int kFlameBookUnit = 18;
+constexpr int kFlameDepthUnit = 19;
+constexpr int kFlameFarUnit = 20;
+// The far book's texel (fix 08; EngineGL33_FireFlameShaders.cpp, beside the
+// flame's shader whose fields it must match) from one of the flipbook's (R
+// the soot's temperature, G its optical depth, 0..255): rgba the luminous
+// zone, the zone times its luminance relative to a 1650 K body's, its cover
+// and the soot outside it, all linear in what they make on screen, so the
+// far book's mips keep a far tongue's light (the flipbook's average its
+// kelvin with the air before the zone's threshold: the realism audit's C13).
+void FlameFarTexel(unsigned char r, unsigned char g, float out[4]);
+
 // The post-pass shaders (EngineGL33_PostShaders.cpp; EngineGL33_PostFX.cpp
 // runs the passes), each assembled from its pieces.
 enum class PostShader : int
@@ -209,6 +284,11 @@ enum class PostShader : int
     // EX9-WEAK (Q-4, POSEIDON_XP_RENDERSCALE): the TAA resolve from a world
     // drawn below the window into a window-sized history (the Temporal stage).
     TaaUp,
+    // Experimental switches (EngineGL33_XpPost.hpp), off by default: never
+    // run unless their environment variable is set.
+    XpCas,       // POSEIDON_XP_CAS: the TAA sharpen, contrast-adaptive, brightness only
+    XpBloomDown, // POSEIDON_XP_BLOOM: 13-tap downsample, Karis average on the first level
+    XpBloomUp,   // POSEIDON_XP_BLOOM: the upsample with a weight (the glow's extra tail)
     Count,
 };
 // The override file stem (vsPost, psPostAo, ...) and the assembled source.
@@ -277,6 +357,26 @@ constexpr int kDecalLayerUnit = 16;
 // in the world, air and fog passes. Like unit 16, a valid unit everywhere, and
 // a world program's sampler count stays within 16.
 constexpr int kXpCloudsUnit = 17;
+// The fire spread's scorched ground (POSEIDON_XP_FIRESPREAD,
+// World/Simulation/FireSpreadWorld.hpp GetBurnMap): an R32F atlas whose
+// first rows are the world-space burn map (0 untouched to 1 burnt black) and
+// whose rows after them hold the land's height grid under the same window
+// (litBurnGround), read by the land, grass and object mains (each stays
+// within 16 samplers; the sea's does not declare it) while litBurnRect.w is
+// 1. Like the decal array it sits past the 16 fragment units, on a unit
+// nothing else binds (21: the volumetric clouds took 17 and the flame draw
+// binds 18 to 20 around its own draw); a black stand-in from init on, the
+// atlas once the fire has burnt.
+constexpr int kBurnMapUnit = 21;
+// Experiment xp-particles: the opaque world's depth for the soft particles,
+// read by the object program only when POSEIDON_XP_SOFT_PARTICLES=1 built
+// it with the sampler. On 22, a unit nothing else binds (17 is the volumetric
+// clouds', 18 to 20 the flame draw's, 21 the burn map's); within GL 3.3's 48
+// combined units. With the switch on the object program declares one sampler
+// past the 16 a fragment stage is guaranteed (fine on the target cards, which
+// have 32; an experiment, not a shipped path); with it off (the default) the
+// sampler is not declared and the program stays within 16.
+constexpr int kXpSceneDepthUnit = 22;
 // The volumetric fog's floor map (the lowest ground nearby) shares
 // the ground field's unit: only the fog's injection pass samples it, binds it
 // itself (no world program declares it) and unbinds it at its end; the world
@@ -379,6 +479,7 @@ constexpr LitSampler kLitSamplers[] = {
     // The volumetric clouds (POSEIDON_XP_CLOUDS): the march's resolve during
     // the sky pass's dome and sun draws, the clouds' shadow map after them.
     {"xpClouds", kXpCloudsUnit},
+    {"burnMap", kBurnMapUnit}, // the fire spread's scorched ground (land, grass and objects)
 };
 
 // LitConstants vec4 slots; must match LitConstantsBlock() (the layout test
@@ -512,8 +613,39 @@ enum : int
     // 1 / the shadow map's size while the clouds' shadow map is drawn (0 keeps
     // today's shadows), z the cloud base it lies on (m), w 0.
     XpClouds = 93,
-    Count = 94,
+    // The fire spread's slots follow the volumetric clouds' (fire-spread was
+    // merged after the clouds and moved up by one).
+    // The fire spread's scorched ground (POSEIDON_XP_FIRESPREAD; zero while
+    // it is off or nothing has burnt, which leaves every fragment as before):
+    // xy the burn map's south-west corner (m), z 1 / its extent (1/m), w 1
+    // while the map is bound on kBurnMapUnit.
+    BurnRect = 94,
+    // The same atlas's layout (zero with BurnRect): x the burn rows' share of
+    // its height, y the height grid's size in texels (0 = none; its rows
+    // start where the burn rows end), z 1 / its width, w 1 / its height.
+    BurnGround = 95,
+    // The firelight's heat grids in the same atlas (zero with BurnRect;
+    // EngineGL33_Lighting.cpp BuildFireHeat): x their size in texels (0 =
+    // none; the ember grid in its first columns, the halo grid in the next as
+    // many), y the v of their first row, z the fire's clock (s, wrapped), w 0.
+    BurnHeat = 96,
+    // The fire spread's plume shadow on the sun (FireSpreadWorld.hpp
+    // GetPlumeShadow; zero while there is no plume, which leaves every
+    // fragment as before): x the blobs in PlumeShadow (0 = none), y the gain
+    // on their optical depth, zw 0.
+    PlumeInfo = 97,
+    // Two slots a blob (PlumeShadowSlots): xy its middle (world x, z), z its
+    // height (world y), w its vertical optical depth; then x its sigma along
+    // the wind, y across it (m), zw the wind's direction (x, z).
+    PlumeShadow = 98,
+    // The fire spread's own glow on its light's scale (zero with BurnRect):
+    // x the rig's scale of a lux (CombatLights.hpp kWildfireRigPerLux times
+    // CombatTuning::wildfire, the night's gain; the ember grid's scale), for
+    // a glow drawn without the grids (a burning leaf's, plantEmberGlow), yzw 0.
+    BurnLight = 114,
+    Count = 115,
 };
+constexpr int PlumeShadowSlots = 16;
 constexpr int MaxLights = 8;
 constexpr int PlannedCount = Weather - Planned;
 constexpr int SurfaceShCount = 6;
@@ -541,7 +673,13 @@ static_assert(CameraLook == Camera + 1, "the camera's look follows the camera sl
 static_assert(Water2 == CameraLook + 1, "the experimental water slot follows the camera's look");
 static_assert(XpNight == Water2 + 1, "the xp-nightlight slot follows the experimental water slot");
 static_assert(XpClouds == XpNight + 1, "the xp-clouds slot follows the xp-nightlight slot");
-static_assert(Count == XpClouds + 1, "LitConst size out of sync");
+static_assert(BurnRect == XpClouds + 1, "the scorched ground's slot follows the xp-clouds slot");
+static_assert(BurnGround == BurnRect + 1, "the scorched ground's atlas layout follows its rectangle");
+static_assert(BurnHeat == BurnGround + 1, "the firelight's heat grids follow the atlas layout");
+static_assert(PlumeInfo == BurnHeat + 1, "the plume shadow's slot follows the firelight's");
+static_assert(PlumeShadow == PlumeInfo + 1, "the plume shadow's blobs follow its info slot");
+static_assert(BurnLight == PlumeShadow + PlumeShadowSlots, "the fire's glow scale follows the plume shadow's blobs");
+static_assert(Count == BurnLight + 1, "LitConst size out of sync");
 } // namespace LitConst
 
 // The slots allocated to features not yet in the block, so no two features

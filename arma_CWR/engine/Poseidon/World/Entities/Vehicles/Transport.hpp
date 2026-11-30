@@ -738,6 +738,11 @@ protected:
 	Foundation::Time _timeCrash;
 	Foundation::Time _getOutAfterDammage;
 	Foundation::Time _explosionTime; // vehicle is going to explode
+	// (fire lane, #229 blast realism) its fuse hit points (its tank, its
+	// engine) reached by a near blast that did not light it: the tank holed
+	// and leaking, the engine dead, no stock fuse (Car, Motorcycle Simulate);
+	// a roll that lights it sets _explosionTime itself (BlastTank)
+	bool _blastSpared = false;
 
 	// assined to ...
 	OLink<AIGroup> _groupAssigned;
@@ -1096,6 +1101,7 @@ protected:
 	float GetFreeAmmoCargo() const {return Type()->_maxAmmoCargo-GetAmmoCargo();}
 
 	float GetExplosives() const override; // how much explosives is in
+	void BlastTank(int tankIndex, Vector3Par posModel, float kg, float distM, bool shaped, bool crossed, bool fuseBefore) override;
 
 	float NeedsLoadFuel() const override;
 	float NeedsLoadAmmo() const override;

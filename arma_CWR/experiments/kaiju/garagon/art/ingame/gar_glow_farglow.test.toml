@@ -1,0 +1,7 @@
+# Garagon look lane: farGlow against the lit fins by night at 1 and 3 km (see the .sqf header).
+tags = ["kaiju", "experiment", "garagon", "visual"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
+timeout = 600
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@gar_art"]

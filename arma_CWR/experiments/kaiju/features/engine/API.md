@@ -17,6 +17,9 @@ limits: `D:\Arma_CWA_worktrees\kaiju-notes\features\engine\NOTES.md` and its `wi
 
 - Game dir: `D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi` (`PoseidonGame.exe`). Built from the
   kaiju worktree (origin/main `3df39c30` plus the uncommitted engine changes).
+- Since 2026-11-23 11:51 it is the Garagon engine lane's build 15 (kjVersion 4, built in
+  `build\gar-rwdi`); the exe before it (kjVersion 3) is kept in `kaiju-notes\garagon\engine\backup\1123-114206\`,
+  the one before that (kjVersion 2) in `backup\1122-205037\`.
 - Run a test on it by pointing the pipeline runner at it:
   `run-tri.ps1 -Test <test> -Tag <tag> -GameDir D:\Arma_CWA_worktrees\kaiju\arma_CWR\dist\kaiju-rwdi`
 - The engine agent rebuilds this folder while it works. A build cannot replace an exe that is running,
@@ -48,7 +51,8 @@ if (KJ_native) then { kjShake [_pos, 1.5, 60, 400, 2.5] } else { [_pos] exec "kj
 Never put a kaiju command on an unguarded line, or in a line whose guard is evaluated after the
 command is parsed (for example as an argument of another command on the same line).
 
-`kjVersion` is 2 since the finishing round of 2026-11-12 (1 before): 2 adds the traits `glow`,
+`kjVersion` is 5 in the Garagon fix round 2 build (`dist\gar-rwdi5`, 2026-11-26: glow look 5 with `glowLook` 2 and the traits `glowColR/G/B`, `glowHotR/G/B`, `glowTex`, `glowFacet`, `glowGain`, the rim light `rimLight`, `rimWidth`, and `lightDay`; see "Version 5" below). It is 4 since 2026-11-23 (Garagon fix round: the glow band look 3 with the traits `glowLook` and `glowShade`, and the aim layer `kjAim`, `kjAimBones`, `kjAimGet`, config `aimBones[]`; see "Version 4" below). It was 3 from the glow bands of 2026-11-22 (Garagon's fins: `kjGlowSel`, `kjGlowWave`,
+`kjGlowSelGet`; see "Glow bands" below). It was 2 from the finishing round of 2026-11-12 (1 before): 2 adds the traits `glow`,
 `farGlow`, `plantBlend`, `pace`, `bodySink` and `lodPin`, the rate of `kjSteer`, `kjGround`, the LOD in
 `kjFarState`, and the church collapse. A
 script that needs one of them asks `kjVersion >= 2` inside a block the stock binary never runs. On
@@ -271,6 +275,261 @@ it with `kjGet` after creating the unit.
   distance and is solid to his shins (`FarHazeBand`, `KaijuMath.hpp`).
 - **Night.** See `glow` and `farGlow` above. The far pass itself was never at fault: the furnace
   faces were lit faces.
+
+## Glow bands (version 3, Garagon's fins, 2026-11-22)
+
+Named selections of a unit's model that light on their own, one strength and colour each, ramped by
+the engine, so a script can run a glow wave down a creature with no script running at frame rate.
+Built for Garagon's dorsal fins: `kj_glow1` (tail end) .. `kj_glow7` (neck). Source:
+`Game\Kaiju\KaijuGlow.cpp`, the hook in `Object::DoLight` (`World\Scene\Object.cpp`). Evidence and
+limits: `kaiju-notes\garagon\engine\NOTES.md`.
+
+- `kjGlowSel [unit, "selection", strength, seconds, [r, g, b], delay]` returns true, or false on a
+  malformed argument or an object with no model. `selection` is any named selection of the model,
+  matched without case (16 bands a unit at most). `strength` 0..2: 0 unlit, 1 clearly lit, 2 white
+  hot. `seconds` (optional, default 0 = at once): the ramp time, eased in and out. `[r, g, b]`
+  (optional, default `[0.70, 0.85, 1.0]`, pale blue-white): the colour, each 0..1, which ramps with
+  the strength. `delay` (optional, default 0): seconds from now when the ramp starts. With delay 0
+  every ramp still queued for the band is dropped and this one starts now from the value the band
+  shows; with a delay the ramp is queued (16 a band, the earliest dropped when full) and starts at
+  its time from the value the band shows then. Game time: a paused game holds the ramps.
+- `kjGlowWave [unit, ["sel1", "sel2", ...], peak, step, rise, hold, fall, rest, [r, g, b], delay]`
+  returns the number of bands queued (0 on a malformed argument). Band i (from 0) starts to rise at
+  `delay + i * step`: to `peak` over `rise`, holds `hold`, to `rest` over `fall`. `rest` (default 0),
+  the colour and `delay` (default 0) are optional. It only adds to the queues; to stop a wave, give
+  each band a `kjGlowSel` with no delay.
+- `kjGlowSelGet [unit, "selection"]` returns `[now, target, [r, g, b], queued, vertices]` or `[]` for
+  a band the unit does not have. `vertices`: vertices of the selection in the LOD last drawn (-1
+  before the first draw, 0 when that LOD lacks the selection).
+- A selection named `kj_glow...` is a band from the first frame the unit is drawn (strength 0), as
+  long as the unit has a kaiju record (a trait from its `class Kaiju` block or any `kj*` command).
+  `kjClear` drops the bands.
+- How a band is drawn. Strength 0: as an ordinary lit face (sun, lights), also when its faces are
+  flagged no-light (material 200 or 220) and also when the unit has the `glow` trait, which keeps
+  scaling every other shining face as before. Lit: the lit colour of the band is drawn toward the
+  band colour by the strength (at 1 the band is self-lit, unshaded and tinted, so it shows at night
+  with no light near), half the colour is also added on top of the texture so it reads in sunlight,
+  and white on top above 1. The band's fog is lifted with its strength (a share of 0.45 by day, 0.85
+  by night at strength 1), so it reads further off than the body. The near pass
+  and the far pass alike; `farGlow` still sets the night floor of the whole body. The selection
+  weight of a vertex scales its band (full weight is the usual).
+- Only the software T&L path is hooked. That is the path a skinned Man takes in every pass
+  (Dedushka, the Hound, Garagon), so creatures are covered; a non-skinned object drawn by the
+  hardware path (a static model) does not glow per band.
+- Stock content, Dedushka and the Hound are untouched: a unit with no band on its model takes the
+  stock lighting after one look-up per draw call.
+- PROVEN in game (2026-11-22, `gar_glow` 0 of 27 checks failed; `kj_engine` and `kj_glow` still pass
+  on the binary): bands found with no command, unlit bands drawn as the plain model whatever the
+  glow trait, the ramp, the queue, the wave tail to head, by day at 125 m and 1 km, by night at
+  125 m and at 3 km in the far pass. NOT proven: Garagon's own model (not built yet), a static
+  model (not built), motion judged as video. Details: "Where it stands" in
+  `kaiju-notes\garagon\engine\NOTES.md` (the test is
+  `experiments\kaiju\garagon\engine\tests\gar_glow.test.sqf` on the test unit `UDGarFinTest`, mount
+  `tmp\@gar_engine`, built by `garagon\engine\build-gar-engine.ps1`).
+
+## Version 4 (Garagon fix round, 2026-11-23): glow look 3 and the aim layer
+
+Both are off by default. A unit that never sets `glowLook` draws its bands exactly as in version 3 (look 2),
+and a unit that never calls `kjAim` / `kjAimBones` (and has no `aimBones[]` in its `class Kaiju`) is never
+touched by the aim layer. Dedushka, the Hound and stock content are unchanged. Source:
+`Game\Kaiju\KaijuGlow.cpp` (look 3), `Game\Kaiju\KaijuAim.cpp` and `KaijuAim.hpp` (aim), the hooks in
+`Man::Animate` (`SoldierOldSimProxy.cpp`), `Man::AnimatePoint` and `Man::AnimateMatrix` (`SoldierOld.cpp`).
+Evidence and limits: `kaiju-notes\garagon\engine\NOTES.md`.
+
+PROVEN in game on `dist\gar-rwdi` (2026-11-23): `gar_aim` on Garagon's real model, 0 checks failed (read at
+the same clip moment: yaw 25 turns the breath 25.0 degrees to his right, -25 with pitch -12 gives -25.2 and
+-11.9, pitch 15 gives 14.9, at 0 `gar_breath` is exactly where the clip has it, `gar_throat` in the neck turns
+too, a 4 s sweep tracks); `gar_look3_real` (Garagon) and `gar_look3` (the banded test unit) by day, at dusk
+and by night, at 110 m and 1 km, 0 checks failed, frames judged by eye: every strength 0.5 to 2 is icy blue
+with facets, never white; `gar_glow` (look 2 numbers unchanged) and `kj_engine` (with the version 4 checks)
+pass. NOT proven: the `aimBones[]` config path, a memory point name as a pivot.
+
+### Glow look 3: `kjSet [unit, "glowLook", 1]`, `kjSet [unit, "glowShade", 0..1]`
+
+| Trait | Value | What it does |
+|---|---|---|
+| `glowLook` | 0 (default) or 1 | 0: look 2, as in version 3 (at strength 1 the band is self-lit and unshaded, white is added above 1). 1: look 3. |
+| `glowShade` | 0..1, default 0.55 | Look 3 only: the share of facet shading a lit band keeps. 0 is flat (every face alike), 1 is full (a face turned from the light goes dark). |
+
+Look 3, per band vertex:
+
+- A facet term from the main light (the sun, or the moon at night) against the face's normal, half Lambert,
+  so the faces of a fin differ at any time of day, also at night with no light near.
+- The colour the texture is multiplied by goes from the engine's own lit colour toward the band colour
+  times the facet term (80 percent of the way at strength 1 and above, so the sun's own shading still shows).
+- The band colour saturates as the strength rises: the default `[0.70, 0.85, 1.0]` becomes about
+  `[0.61, 0.80, 1.0]` at 1 and `[0.46, 0.73, 1.0]` at 2. It never moves toward white.
+- The band colour times the facet term is added on top of the texture (0.32 of it at 1, 0.62 at 2, before the cap), scaled
+  once per band so that the brightest facet of a pale texture (channels up to 0.74) facing the sun stays at
+  or under 0.94 (240 of 255). The darker facets keep their share: the cap scales them all alike.
+- The fog lift of version 3 is kept (a lit band reads further off than the body).
+- The ramps, the queue, `kjGlowWave`, `kjGlowSelGet` and the far pass are as in version 3; `glowLook` only
+  changes how a lit band is drawn.
+
+No halo is drawn by the engine. A soft halo needs an extra additive pass or geometry the model does not
+have; neither is cheap and safe on the software T&L path, so it is left to script particles (`kjEmitter`
+or `drop`) if the breath lane wants one.
+
+The `class Kaiju` block takes both: `glowLook = 1; glowShade = 0.55;`.
+
+### The aim layer: `kjAim`, `kjAimBones`, `kjAimGet`
+
+A yaw and pitch laid over whatever clip is playing, shared out over a chain of bones, so the head, neck and
+upper body turn toward the beam while the clip plays on underneath. The skin of every LOD (visual, geometry,
+fire geometry, shadow) and every memory point follow it: `kjPoint`, `kjLight` and `kjEmitter` on a head
+point (`gar_breath`, `gar_breath_dir`, `ded_mouth`, `ded_furnace` on Garagon) turn with the head.
+
+- `kjAim [unit, yawDeg, pitchDeg, seconds]` returns true, or false on a malformed argument or an object that
+  is not a Man. Yaw + = to his right, pitch + = up, in degrees relative to the clip's own pose (not to the
+  world). `seconds` (optional, default 0 = at once) is an eased ramp from the angle shown now; game time.
+  Yaw is held to +-90, pitch to +-60. `kjAim [unit, 0, 0, s]` brings him back to the clip's pose. When no
+  bones were set, the first `kjAim` uses `zebra` 0.15, `hrudnik` 0.25, `krk` 0.3, `hlava` 0.3 (sum 1: the
+  head turns the full angle).
+- `kjAimBones [unit, [entry, ...]]` returns the number of bones kept (0 on a malformed argument). Each entry
+  is `["bone", share]`, `["bone", share, pivot]` or `["bone", share, pivot, "parent"]`:
+  - `bone`: a bone of the unit's skeleton (SKELETON.md names), at most 16. `share`: the part of the angle it
+    turns by, about its own joint (-2..2). The head's total turn is the sum of the shares on its way up.
+  - `pivot` (optional): `[]` = found from the skin (below), a rest model offset `[right, forward, up]` in
+    metres from his feet (the `kjPoint` convention), or a memory point name (its rest position).
+  - `parent` (optional): the bone it hangs from, when that is not the skeleton table's.
+  - An empty list removes the aim layer.
+  - Every bone below an aim bone is carried by it: the arms ride on `hrudnik`, the jaw on `hlava`. The
+    parent table is SKELETON.md's chain (`bricho` > `zebra` > `hrudnik` > `krk` > `hlava` > `ded_jaw`;
+    `hrudnik` > `lrameno`/`prameno` > arms; `hrudnik` > `ded_rib_l/r`, `ded_hang1`, `roura`; `krk` >
+    `ded_hang2`; legs and tail from `bricho`).
+- `kjAimGet unit` returns `[yawNow, pitchNow, yawTarget, pitchTarget, secondsLeft, bones]` or `[]` when the
+  unit has no aim layer. `bones`: `[["bone", share, skeletonIndex, [right, forward, up], pivotFrom], ...]`;
+  `skeletonIndex` -1 = no such bone in his skeleton (the entry does nothing); `pivotFrom` 1 given, 2 the
+  joint ring of the skin (vertices weighted to the bone and a bone above it), 3 the seam (a model weighted
+  one bone a vertex: the bone's vertices nearest its parent's), 4 the bone's centre, 0 none.
+- Config: `class Kaiju { aimBones[] = {"zebra", 0.15, "hrudnik", 0.25, "krk", 0.3, "hlava", 0.3}; };`
+  (pairs of name and share, pivots from the skin). Then `kjAim` alone is enough. Built, not proven in game
+  (no creature addon has the block yet).
+- How: each aim bone turns by its share about its joint where the clip has put it this frame, and that
+  move is laid on the bone and every bone below it, root first, so a joint further up carries the ones
+  below and nothing comes apart. The engine's own head and weapon aiming (`_headTrans`, `_gunTrans`) is
+  not reused: it blends one matrix toward identity per bone about one axis point (which shears a body this
+  size), it is driven by the AI's look direction every frame, and the creature move classes leave its bone
+  lists empty.
+- State is per unit and dropped by `kjClear`; it is not saved with a game.
+
+Use from a script (the breath lane), inside a block the stock binary never parses:
+
+```
+if (kjVersion >= 4) then { kjAim [_g, _yaw, _pitch, 0.6] }
+_o = kjPoint [_g, "gar_breath"]; _d = kjPoint [_g, "gar_breath_dir"]   // fire along _d minus _o
+```
+
+## Version 5 (Garagon fix round 2, 2026-11-26): glow look 5, the rim light, kaiju lights by day
+
+Both are off by default. A unit that never sets `glowLook` 2 draws its bands exactly as in version 4, and a
+unit whose `rimLight` is 0 (the default) is lit exactly as before. Dedushka, the Hound and stock content are
+unchanged. Source: `Game\Kaiju\KaijuGlow.cpp` (`LightBandRun5`, `ApplyRim`), the curves in `KaijuMath.hpp`
+(`GlowLook5At`, `GlowLook5Vertex`, `Glow5Facet`, `RimTerm`), the traits in `Kaiju.hpp` and
+`KaijuService.cpp`. Evidence and limits: `kaiju-notes\garagon\engine\NOTES.md`, "Fix round 2".
+
+PROVEN in game on `dist\gar-rwdi5` (2026-11-26) on Garagon's real model (round 4, mount `@udgaragon`) in the review
+clip's light (Everon, 10 June 18:27, the clip camera), by day and by night: `gar_look5_real` 0 checks failed
+(runs `garlook5real-2` and `-4` in `kaiju-notes\garagon\engine\runs`, offline judge `judge\l5r2`, `l5r4`). At dusk the
+lit fins at strength 1 are 47 110 204 (saturation 0.77) against a 141 144 146 sky, as far from the sky as the
+unlit tan stone and three times further than look 3 at 1.52 (36 to 43, the pale ice of the v2 clip); a wave
+with peak 2 and rest 0.7 climbs tail to neck with a pale hot front and a blue afterglow. The rim and `lightDay`
+show in the frames (sheets `judge\l5r2\sheet_dusk_*_rim.png`, `judge\l5r4\lightday_pairs.png`). `kj_engine`,
+`gar_glow`, `gar_look3_real` and `kj_glow` (Dedushka) pass on the same binary. NOT proven: the `class Kaiju`
+config path for these traits, the rim on a far LOD at 1 km and more.
+
+### Glow look 5: `kjSet [unit, "glowLook", 2]`
+
+Look 3 (version 4) stays close to the stone's own lit colour, so a pale fin against a pale dusk sky read as
+pale see-through ice. Look 5 makes the fin a light source:
+
+| Trait | Value | What it does |
+|---|---|---|
+| `glowLook` | 0 (default), 1, 2 | 0: look 2. 1: look 3. 2: look 5. |
+| `glowColR`, `glowColG`, `glowColB` | 0..1, default 0.20, 0.50, 1.00 | The saturated glow colour, reached at strength 1. |
+| `glowHotR`, `glowHotG`, `glowHotB` | 0..1, default 0.60, 0.85, 1.00 | The hot colour, reached at strength 2 (the leading edge of a wave). |
+| `glowTex` | 0..1, default 0.45 | Share of the glow the fin texture shades. 0: flat colour. 1: fully shaded by the texture's light and dark. |
+| `glowFacet` | 0..1, default 0.25 | How much darker a face seen edge-on is than one seen square-on (keeps the slabs' form). 0: none. |
+| `glowGain` | 0..2, default 1 | Scales the glow colour (above 1 a channel that is already at 1 stays there, the others grow, so it also pales). |
+
+Per band vertex, at strength `s` (0..2), with `e` = s up to 1 and `h` = s - 1 from 1 to 2:
+
+- The glow colour is `gain * (col * (1 - h) + hot * h)`: the colour trait up to strength 1, then a mix toward
+  the hot colour from 1 to 2.
+- The pixel is `(1 - e)^2 * the stone as the engine lit it + e * glow * facet * texture shading`. So 0 is plain
+  lit stone, 0.5 is a quarter of the stone and half the glow (a dim band is a darker blue, not a grey mix of tan
+  and blue), 1 is the glow colour alone. It is emissive: the sun does not light
+  it, so it reads the same with the sun behind him, in front, by day and by night.
+- Texture shading: per channel the texel is divided by the band texture's own average colour (read once
+  from the texture), and `glowTex` of the glow is shaded by that ratio; the rest is added flat. A pale or a
+  dark, a warm or a cold fin sheet gives the same colour; only its light and dark facets show.
+- `glowFacet` darkens faces seen edge-on (either side of a fin).
+- The band colour given to `kjGlowSel` / `kjGlowWave` is NOT used in look 5: the traits set the colour, for
+  the whole unit. Change a trait at any time (it takes effect on the next frame, not ramped).
+- The fog lift of version 3 is kept and is a little stronger (0.55 by day, 0.9 by night at strength 1), so a
+  lit band reads further off than the body.
+- The ramps, the queue, `kjGlowWave`, `kjGlowSelGet` and the far pass are as in version 3.
+
+A hot leading edge with an afterglow is one wave: `kjGlowWave [u, bands, 2, step, rise, hold, fall, 0.7]`
+(peak 2 is the hot colour, rest 0.7 a dimmer saturated blue that stays), then `kjGlowSel` to 0 to drain.
+
+### Rim light: `kjSet [unit, "rimLight", 0..2]`, `kjSet [unit, "rimWidth", 0..1]`
+
+| Trait | Value | What it does |
+|---|---|---|
+| `rimLight` | 0..2, default 0 (off) | Strength of a rim from the main light (the sun, the moon at night) when it is behind the unit as seen from the camera. |
+| `rimWidth` | 0..1, default 0.5 | 0 a thin line on the outline, 1 a broad band reaching onto the body. |
+
+Per vertex of the unit (every LOD, near and far pass): rim = `rimLight * back * edge^p * side`, where `back` is
+how much the light travels toward the camera (0 when the sun is behind the camera), `edge` is 1 for a face
+seen edge-on and 0 for one seen square-on, `p` goes from 8 (width 0) to 1.5 (width 1), and `side` favours
+the edges on the sun's side. The rim colour is the sun's own colour (warm at dusk) with its strongest
+channel at 1, dimmed when the sun is weak. It is added to the lit colour (it lights the texture) and 0.3 of
+it on top of the texture. Band vertices whose band is lit are left to the glow.
+
+Only drawn on the software T&L path (a skinned Man, which is every creature here). The Garagon skin has
+smooth normals per vertex, so the rim follows the vertex grid: on a coarse far LOD it is blotchier.
+
+### Kaiju lights by day: `kjSet [unit, "lightDay", 0..1]`, `kjSet [unit, "lightAmb", 0..1]`
+
+| Trait | Value | What it does |
+|---|---|---|
+| `lightDay` | 0..1, default 0 (stock) | The engine lights a face with point lights only as far as the night has come (the main light's night factor, 0 while the sun is over about 5 degrees), so by day and at dusk a `kjLight` casts nothing. With `lightDay` the kaiju lights (the `kjLight` slots of any unit) are laid on THIS unit's own vertices again for the share the night left out, `max(0, lightDay - night)`. So the breath's mouth and beam lights light his face, arms and body. |
+| `lightAmb` | 0..1, default 1 (stock) | A `kjLight` carries a flat term (its ambient, 0.15 of its colour) that the engine lays on every vertex it reaches, whatever the facing, so a light strong enough to show on his face tints his whole hide. `lightAmb` scales that flat term on THIS unit's own mesh: in the `lightDay` share, and by night (what the engine's own light pass laid on is taken off again for `1 - lightAmb`). 0 leaves only the part that faces the light and falls off with distance. Added in build 5-05; `kjVersion` stays 5: detect it with the return of `kjSet [_g, "lightAmb", 0]` (false on an older version 5 build, which refuses the unknown trait harmlessly). |
+
+Not built: the same for the terrain and other objects (that is the engine's global light path for every
+object; not cheap or safe here). Light on the ground near him stays a job for particles. Band vertices whose
+band is lit are left to the glow.
+
+The `class Kaiju` block takes every version 5 trait by the same names (`glowLook = 2; glowColR = 0.2; ...
+rimLight = 1;`).
+
+Use from a script, inside a block the stock binary never parses:
+
+```
+if (kjVersion >= 5) then { kjSet [_g, "glowLook", 2]; kjSet [_g, "rimLight", 1] } else { if (kjVersion >= 4) then { kjSet [_g, "glowLook", 1] } }
+```
+
+## Version 6 (2026-11-30): the beam's fire through the native fire lane
+
+`kjVersion` is 6 on occupier-graphics since the fire-spread merge. Two commands let the beam hand its
+fires to the engine's native fire lane (`World/Simulation/FireSpreadWorld.hpp`, on only with the
+environment variable `POSEIDON_XP_FIRESPREAD` set):
+
+- `kjFireLane` (nular) is true while the fire lane is on.
+- `kjBeamFire [x, y, why, strength, burnRadius]` hands one ignition point to the lane and returns the
+  number of fuel cells it lit (0 or more), or -1 while the lane is off or on a malformed argument (the
+  caller then lights its own fire). `why` is `"trail"` (the line burnt into the ground: its cells within
+  2 m plus 6 m at full strength), `"razed"` (the ground under a building or tree that fell: the same
+  cells), `"heat"` (the beam's heat on a building about to fall: a fireball's pass over the buildings
+  within `burnRadius`, before the fall, since the lane never lights a destroyed building) or `"wreck"`
+  (nothing: the lane lights a wreck from its own fuel). The plan is `Game/Kaiju/KaijuMath.hpp`
+  `PlanBeamFire`; the lane's entry points are `firespread::NotifyIgniteArea` (added for this) and
+  `firespread::NotifyBuildingHeat`. Whether anything catches, spreads and burns out is the lane's.
+
+The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while `kjFireLane` is true
+(asked once, `KJ_beam_fnFireLane`), and then spawns none of its own fire objects (`KJBeamFlame`,
+`KJBeamFlameBig`, `KJBeamSmoke`). `KJ_beamLaneCells` counts the cells the lane lit.
 
 ## Not built
 

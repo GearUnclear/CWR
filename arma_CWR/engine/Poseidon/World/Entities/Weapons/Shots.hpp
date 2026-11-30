@@ -128,6 +128,11 @@ protected:
 	
 	float _coefGravity;
 
+    // (UD) where it struck in the step that set _delete (the ground or the first
+    // solid object), for a tracer's dash (ShotBullet, POSEIDON_XP_FIRESPREAD_TRACER)
+    Vector3 _hitPos = VZero;
+    bool _hitSet = false;
+
 public:
 	ShotShell( EntityAI *parent, const AmmoType *type );
 	void Simulate( float deltaT, SimulationImportance prec ) override;
@@ -145,7 +150,15 @@ class ShotBullet: public ShotShell
 	Vector3 _beg,_end; // world space line
 
 	public:
+	// A bullet's life from the muzzle (s; the stock's, whatever the config says)
+	static constexpr float kLifeSec = 3.0f;
 	ShotBullet( EntityAI *parent, const AmmoType *type );
+	// (UD fire lane) the seconds since it left the muzzle (a tracer's trace burns out)
+	float FlightSec() const {return kLifeSec - _timeToLive;}
+	// (UD fire lane) a belt's tracer: marked as it was fired, one in five of a
+	// machine gun belt's rounds per shooter (FireIgnite.hpp TracerInBelt), while
+	// the fire lane's ignitions or POSEIDON_XP_FIRESPREAD_TRACER are on
+	bool IsTracer() const {return _tracer;}
 
 	float GetMass() const override {return 0.05;}
 	float GetInvMass() const override {return 1.0/0.05;}
@@ -181,6 +194,27 @@ class ShotBullet: public ShotShell
 
   private:
     lighting::CombatLightHandle _tracerLight; // a visible tracer's combat light (CombatLights.hpp)
+    // (UD, POSEIDON_XP_FIRESPREAD_TRACER) a tracer belt's round drawn as the eye
+    // sees it: a dash the path it flew in the last kTracerEyeSec, from the muzzle
+    // (_muzzle) and, once it struck, on to the strike point until the dash has
+    // run into it (_spent, _spentSec since the strike)
+    void SetTracerDash();
+    void DrawTracerDash(int level, ClipFlags clipFlags);
+    // (UD fire lane) the share of its belt that are tracers (FireIgnite.hpp
+    // RoundFireOf, 0: not a belt's); marked (_marked) at its first step
+    void MarkTracer();
+    // drawn as a ball round, nothing (POSEIDON_XP_FIRESPREAD_TRACER on, a belt's
+    // round not marked a tracer)
+    bool BallHidden() const { return _hideBall; }
+    float _beltShare = 0.0f;
+    bool _marked = false;
+    bool _tracer = false;
+    bool _hideBall = false;
+    Vector3 _muzzle = VZero;
+    bool _muzzleSet = false;
+    bool _tracerRound = false;
+    bool _spent = false;
+    float _spentSec = 0.0f;
 };
 
 class Missile: public Shot
@@ -251,6 +285,8 @@ public:
 	void Simulate( float deltaT, SimulationImportance prec ) override;
 
 	void SetLight( ColorVal color );
+	// (UD fire lane) the seconds it burns on (0 not yet lit or burnt out)
+	float BurnLeftSec() const {return _light && _timeToLive > 0 ? _timeToLive : 0.0f;}
 
 	NetworkMessageType GetNMType(NetworkMessageClass cls) const override;
 
@@ -269,6 +305,7 @@ class SmokeShell: public ShotShell
 
 protected:
 	SmokeSource _smoke;
+	bool _fireLanded = false; // (UD fire lane) its first touch of the ground told (firespread::NotifyShellLanded)
 
 public:
 	SmokeShell( EntityAI *parent, const AmmoType *type );

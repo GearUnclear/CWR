@@ -1649,6 +1649,25 @@ void Man::HitBy(EntityAI* owner, float howMuch, RString ammo)
     ReactToDammage();
 }
 
+void Man::FireBurnHits(float val)
+{
+    // (heat physics, people) burns on the trunk and the hands take it all,
+    // the legs half, the head a third [judgement: grass flames lick the body
+    // and the hands; the legs keep him walking out]
+    const auto raise = [this](const HitPoint& h, float add)
+    {
+        const int i = h.GetIndex();
+        if (i >= 0 && i < _hit.Size() && add > 0.0f)
+        {
+            ChangeHit(i, _hit[i] + add);
+        }
+    };
+    raise(Type()->_bodyHit, val);
+    raise(Type()->_handsHit, val);
+    raise(Type()->_legsHit, 0.5f * val);
+    raise(Type()->_headHit, 0.3f * val);
+}
+
 RString Man::DiagText() const
 {
     const char* weapon = "Prep";

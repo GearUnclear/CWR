@@ -34,7 +34,9 @@ using Poseidon::Foundation::Time;
 #include <Poseidon/Foundation/Platform/AppConfig.hpp>
 #include <Poseidon/UI/Settings/GameSettingsConfig.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
+#include <Poseidon/Graphics/Remaster/QualityScale.hpp>
 #include <Poseidon/Graphics/Shadow/ShadowXp.hpp>
+#include <Poseidon/Graphics/Core/GpuTimings.hpp>
 #include <Poseidon/Graphics/Remaster/TemporalDeterminism.hpp>
 #include <Poseidon/Graphics/Remaster/RainXp.hpp>
 #include <Poseidon/Graphics/Textures/TextureBank.hpp>
@@ -48,6 +50,7 @@ using Poseidon::Foundation::Time;
 #include <Poseidon/World/Scene/InstancedRunRules.hpp>
 #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
 #include <Poseidon/Graphics/Core/PerfCounters.hpp>
+#include <Poseidon/World/Scene/XpViewDist.hpp>
 #include <Poseidon/Graphics/Remaster/FeatureGates.hpp>
 #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
@@ -71,6 +74,11 @@ using Poseidon::Foundation::Time;
 #include <Poseidon/Dev/Diag/DiagModes.hpp>
 #include <Poseidon/World/Terrain/Occlusion.hpp>
 #include <Poseidon/World/Scene/OcclusionRange.hpp>
+#include <Poseidon/Graphics/Rendering/Impostor.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/Graphics/Remaster/Canopy.hpp>
+#include <Poseidon/World/Scene/XpCpuThreads.hpp>
+#include <Poseidon/Core/TaskPool.hpp>
 
 using namespace Poseidon;
 
@@ -89,13 +97,35 @@ typedef Ref<SortObject> SortObjectItem;
 // per-entry comparators gave, ties included. The keys are the old comparators'
 // inputs; the key comparisons are the old comparisons.
 
+// XP-cputhreads: with the sort part on, a draw-list sort runs on the pool
+// (DrawListSort::SortByKeysParallel, the same final order); off, it is the tip's
+// SortByKeys. Each list keeps its own scratch buffers.
+template <class Key, class MakeKey, class Compare>
+static void SortDrawList(SortObjectItem* items, int n, MakeKey makeKey, Compare compare,
+                         DrawListSort::Scratch<Key, SortObject>& scratch,
+                         DrawListSort::ParallelSortScratch<Key, SortObject>& parallelScratch, XpCpuThreads::Stage stage)
+{
+    XpCpuThreads::StageTimer timer(stage);
+    if (TaskPool* pool = XpCpuThreads::Pool(XpCpuThreads::kSort))
+    {
+        int mismatches = 0;
+        DrawListSort::SortByKeysParallel(items, n, makeKey, compare, parallelScratch, *pool, 1024,
+                                         XpCpuThreads::VerifyOn() ? &mismatches : nullptr);
+        XpCpuThreads::AddMismatches(stage, mismatches);
+        return;
+    }
+    DrawListSort::SortByKeys(items, n, makeKey, compare, scratch);
+}
+
 // The occluder list: the first object is the nearest one (was CmpRevDistObj).
 static void SortNearestFirst(SortObjectItem* items, int n)
 {
     static DrawListSort::Scratch<float, SortObject> scratch;
-    DrawListSort::SortByKeys(
+    static DrawListSort::ParallelSortScratch<float, SortObject> parallelScratch;
+    SortDrawList(
         items, n, [](const SortObject* o) { return o->distance2; },
-        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch);
+        [](float a, float b) { return DrawListSort::CompareRevDistance(a, b); }, scratch, parallelScratch,
+        XpCpuThreads::Stage::SortOccluders);
 }
 
 // Far-to-near by camera-space depth, for the alpha pass (see AlphaSortOrder.hpp;
@@ -103,9 +133,10 @@ static void SortNearestFirst(SortObjectItem* items, int n)
 static void SortAlphaFarToNear(SortObjectItem* items, int n)
 {
     static DrawListSort::Scratch<float, SortObject> scratch;
-    DrawListSort::SortByKeys(
-        items, n, [](const SortObject* o) { return o->zCoord; },
-        [](float a, float b) { return DrawListSort::CompareAlphaKeys(a, b); }, scratch);
+    static DrawListSort::ParallelSortScratch<float, SortObject> parallelScratch;
+    SortDrawList(
+        items, n, [](const SortObject* o) { return o->zCoord; }, [](float a, float b)
+        { return DrawListSort::CompareAlphaKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortAlpha);
 }
 
 // Pass ascending; between shapes, simple shapes first then shape identity; within a
@@ -129,10 +160,11 @@ static int CmpShapeObj(const SortObjectItem* p1, const SortObjectItem* p2)
 static void SortByShape(SortObjectItem* items, int n)
 {
     static DrawListSort::Scratch<DrawListSort::ShapeKey, SortObject> scratch;
-    DrawListSort::SortByKeys(
+    static DrawListSort::ParallelSortScratch<DrawListSort::ShapeKey, SortObject> parallelScratch;
+    SortDrawList(
         items, n, [](const SortObject* o) { return MakeShapeKey(o); },
         [](const DrawListSort::ShapeKey& a, const DrawListSort::ShapeKey& b)
-        { return DrawListSort::CompareShapeKeys(a, b); }, scratch);
+        { return DrawListSort::CompareShapeKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortShape);
 }
 
 void Scene::EndObjects()
@@ -469,8 +501,18 @@ void Scene::ObjectsDrawn()
 {
     // release all references
     DrawRain();
+    if (Poseidon::gpu::XpMarksActive())
+    {
+        GEngine->FlushQueues();
+        Poseidon::gpu::XpMark("x.rain");
+    }
 
     DrawObjectsAndShadowsPass3();
+    if (Poseidon::gpu::XpMarksActive())
+    {
+        GEngine->FlushQueues();
+        Poseidon::gpu::XpMark("x.pass3");
+    }
 
     // clear working list
     _drawMergers.Resize(0);
@@ -488,13 +530,32 @@ int Scene::LevelFromDistance2(LODShape* shape, float distance2, float oScale, Ve
     float scale = GetCamera()->Left();
     float diameter = shape->BoundingSphere() * 2 * oScale;
 
-    if (!ignoreObjectsZ && distance2 > Square(ENGINE_CONFIG.objectsZ))
+    // XP-presets (QualityScale.hpp): a draw-only object distance and a far LOD
+    // ramp per quality level. Off and at High this is the plain objectsZ cull.
+    // A far-drawn unit (ignoreObjectsZ, Game/Kaiju) keeps its own path: no
+    // object-distance cut, and neither the presets nor xp-viewdist touch it.
+    const remaster::QualityProfile* xpq = ignoreObjectsZ ? nullptr : remaster::ActiveQualityChange();
+    const float drawZ = xpq ? remaster::RenderObjectDistance(*xpq, ENGINE_CONFIG.objectsZ, ENGINE_CONFIG.tacticalZ)
+                            : ENGINE_CONFIG.objectsZ;
+    if (!ignoreObjectsZ && distance2 > Square(drawZ))
     {
-        return LOD_INVISIBLE;
+        // xp-viewdist far ring (POSEIDON_XP_VD_FAR, off by default): beyond the
+        // object distance only objects of at least farPx pixels are drawn, out to
+        // the fog end (the camera's far plane clips the rest).
+        const float farCoef = xp::GViewDistPolicy().FarPixelCoef();
+        if (farCoef <= 0.0f || Square(diameter) < Square(farCoef * scale) * (distance2 * Square(_lodInvWidth)))
+        {
+            return LOD_INVISIBLE;
+        }
     }
 
-    float pixelLimit = 0.125;
+    // xp-viewdist SMALLPX (off by default: 0.125, the stock 1.25 px)
+    float pixelLimit = ignoreObjectsZ ? 0.125f : xp::GViewDistPolicy().SmallPixelCoef();
     float detail2 = distance2 * Square(_lodInvWidth);
+    if (xpq && xpq->farLodK != 1.0f)
+    {
+        detail2 *= Square(remaster::FarLodFactor(*xpq, std::sqrt(distance2)));
+    }
 
     if (Square(diameter) < Square(pixelLimit * scale) * detail2)
     {
@@ -524,18 +585,32 @@ int Scene::LevelFromDistance2Pinned(LODShape* shape, float distance2, float oSca
 }
 
 // LevelFromDistance2 for an object that drew `held` last frame (LodPop.hpp).
+// The XP-presets object distance and far LOD ramp and the xp-viewdist far ring
+// and SMALLPX apply as in LevelFromDistance2 (all off by default).
 int Scene::LevelHeldFromDistance2(LODShape* shape, float distance2, float oScale, int held, float band)
 {
     float scale = GetCamera()->Left();
     float diameter = shape->BoundingSphere() * 2 * oScale;
 
-    if (distance2 > Square(ENGINE_CONFIG.objectsZ))
+    const remaster::QualityProfile* xpq = remaster::ActiveQualityChange();
+    const float drawZ = xpq ? remaster::RenderObjectDistance(*xpq, ENGINE_CONFIG.objectsZ, ENGINE_CONFIG.tacticalZ)
+                            : ENGINE_CONFIG.objectsZ;
+    if (distance2 > Square(drawZ))
     {
-        return LOD_INVISIBLE;
+        const float farCoef = xp::GViewDistPolicy().FarPixelCoef();
+        if (farCoef <= 0.0f || Square(diameter) < Square(farCoef * scale) * (distance2 * Square(_lodInvWidth)))
+        {
+            return LOD_INVISIBLE;
+        }
     }
 
-    const float pixelLimit = held == LOD_INVISIBLE && band > 1.0f ? 0.125f * LodPop::kCullLeaveFactor : 0.125f;
+    const float smallPx = xp::GViewDistPolicy().SmallPixelCoef();
+    const float pixelLimit = held == LOD_INVISIBLE && band > 1.0f ? smallPx * LodPop::kCullLeaveFactor : smallPx;
     float detail2 = distance2 * Square(_lodInvWidth);
+    if (xpq && xpq->farLodK != 1.0f)
+    {
+        detail2 *= Square(remaster::FarLodFactor(*xpq, std::sqrt(distance2)));
+    }
 
     if (Square(diameter) < Square(pixelLimit * scale) * detail2)
     {
@@ -559,6 +634,36 @@ int Scene::LevelHeldFromDistance2(LODShape* shape, float distance2, float oScale
 float Scene::LodResolution2(float distance2) const
 {
     return distance2 * Square(_lodInvWidth) * Square(GetCamera()->Left());
+}
+
+// The drawn object distance LevelFromDistance2 cuts at: objectsZ, or the
+// XP-presets level's (off and at High: objectsZ).
+static float XpDrawObjectDistance()
+{
+    const remaster::QualityProfile* xpq = remaster::ActiveQualityChange();
+    return xpq ? remaster::RenderObjectDistance(*xpq, ENGINE_CONFIG.objectsZ, ENGINE_CONFIG.tacticalZ)
+               : ENGINE_CONFIG.objectsZ;
+}
+
+bool Scene::XpBeyondDrawRange(LODShape* shape, float centreDist2, float oScale, float radius) const
+{
+    // The size tests run at the finest width the frame can still pick: a
+    // coarser width only hides more, so nothing drawn later is dropped here.
+    // The shadow range: AdjustShadowComplexity and SceneShadowPass may still
+    // draw an object inside it whose draw LOD is hidden.
+    const float diameter = shape->BoundingSphere() * 2 * oScale;
+    return xp::BeyondDrawRange(centreDist2, radius, diameter, XpDrawObjectDistance(), _shadowFogMaxRange,
+                               GetCamera()->Left(), floatMin(_lodInvWidth, _minLodInvWidth),
+                               xp::GViewDistPolicy().FarPixelCoef(), xp::GViewDistPolicy().SmallPixelCoef());
+}
+
+float Scene::XpCellCullRange() const
+{
+    if (xp::GViewDistPolicy().FarPixelCoef() > 0.0f)
+    {
+        return 0.0f;
+    }
+    return floatMax(XpDrawObjectDistance(), _shadowFogMaxRange);
 }
 
 int Scene::LevelShadowFromDistance2(LODShape* shape, float distance2, float oScale, Vector3Par direction,
@@ -1373,6 +1478,36 @@ void Scene::AdjustComplexity()
 // const float invShadowAreaCoef = 1/shadowAreaCoef;
 #endif
 
+    // XP-cputhreads (lod part): every object's covered area is computed once on
+    // the pool (the same pure function of the same inputs the loops below call
+    // up to four times per object) and, once the final density is known, every
+    // remaining draw and shadow LOD search too; the loops keep their order, so
+    // the sums, the density and every chosen LOD stay exactly the serial ones.
+    XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::Lod);
+    TaskPool* const lodPool = XpCpuThreads::Pool(XpCpuThreads::kLod);
+    const int nLodObjects = _drawObjects.Size();
+    const bool lodParallel = lodPool && nLodObjects >= 1024;
+    static std::vector<float> s_lodArea;
+    static std::vector<int> s_lodDraw, s_lodShadow;
+    if (lodParallel)
+    {
+        s_lodArea.resize(static_cast<size_t>(nLodObjects));
+        lodPool->ParallelFor(static_cast<uint32_t>(nLodObjects),
+                             [&](uint32_t b, uint32_t e)
+                             {
+                                 for (uint32_t k = b; k < e; ++k)
+                                 {
+                                     const SortObject* ok = _drawObjects[static_cast<int>(k)];
+                                     s_lodArea[k] = CoveredArea(ok->object, ok->distance2, ok->object->Scale());
+                                 }
+                             });
+    }
+    auto areaOf = [&](int i, const SortObject* oi)
+    {
+        return lodParallel ? s_lodArea[static_cast<size_t>(i)]
+                           : CoveredArea(oi->object, oi->distance2, oi->object->Scale());
+    };
+
     // calculate total covered area
     float totalArea = 0;
     // sum complexity of objects that are excluded from lod management
@@ -1391,7 +1526,7 @@ void Scene::AdjustComplexity()
         }
         else
         {
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             totalArea += area;
         }
 
@@ -1399,7 +1534,7 @@ void Scene::AdjustComplexity()
         if (shape && !(shape->Special() & NoShadow) && oi->distance2 < Square(_shadowFogMaxRange) &&
             shadowFactorI >= 12 && obj->CastShadow())
         {
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             totalArea += area * shadowAreaCoef;
         }
         else
@@ -1432,7 +1567,7 @@ void Scene::AdjustComplexity()
         if (oi->forceDrawLOD < 0)
         {
             LODShape* lShape = obj->GetShape();
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             float oComplexity = area * density;
             int level = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
             if (level == 0)
@@ -1464,7 +1599,7 @@ void Scene::AdjustComplexity()
         if (oi->shadowLOD < 0)
         {
             LODShape* lShape = obj->GetShape();
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             float oComplexity = area * density * shadowAreaCoef;
             int level = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
             if (level == 0) // lShape->_minShadow should be used here instead
@@ -1486,6 +1621,34 @@ void Scene::AdjustComplexity()
     }
 
     // selects lods for all other objects
+    if (lodParallel)
+    {
+        // The searches below read only the shape, the area and the final
+        // density: run them all first, on the pool.
+        s_lodDraw.resize(static_cast<size_t>(nLodObjects));
+        s_lodShadow.resize(static_cast<size_t>(nLodObjects));
+        lodPool->ParallelFor(
+            static_cast<uint32_t>(nLodObjects),
+            [&](uint32_t b, uint32_t e)
+            {
+                for (uint32_t k = b; k < e; ++k)
+                {
+                    const SortObject* ok = _drawObjects[static_cast<int>(k)];
+                    LODShape* lShape = ok->object->GetShape();
+                    const float area = s_lodArea[k];
+                    if (ok->drawLOD < 0)
+                    {
+                        float oComplexity = area * density;
+                        s_lodDraw[k] = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+                    }
+                    if (ok->shadowLOD < 0)
+                    {
+                        float oComplexity = area * density * shadowAreaCoef;
+                        s_lodShadow[k] = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+                    }
+                }
+            });
+    }
     for (int i = 0; i < _drawObjects.Size(); i++)
     {
         SortObject* oi = _drawObjects[i];
@@ -1493,9 +1656,10 @@ void Scene::AdjustComplexity()
         if (oi->drawLOD < 0)
         {
             LODShape* lShape = obj->GetShape();
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             float oComplexity = area * density;
-            int level = FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+            int level = lodParallel ? s_lodDraw[static_cast<size_t>(i)]
+                                    : FindLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
             if (level < 0)
             {
                 oi->drawLOD = LOD_INVISIBLE;
@@ -1518,9 +1682,10 @@ void Scene::AdjustComplexity()
         if (oi->shadowLOD < 0)
         {
             LODShape* lShape = obj->GetShape();
-            float area = CoveredArea(obj, oi->distance2, obj->Scale());
+            float area = areaOf(i, oi);
             float oComplexity = area * density * shadowAreaCoef;
-            int level = FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
+            int level = lodParallel ? s_lodShadow[static_cast<size_t>(i)]
+                                    : FindShadowLevelWithComplexity(lShape, oComplexity, oComplexity * 1.5f + 200);
             if (level < 0)
             {
                 oi->shadowLOD = LOD_INVISIBLE;
@@ -2060,7 +2225,12 @@ static void UpdateLodFades(SortObjectList& objs, float dt, const Object* cameraO
 static void UpdateLodBands(Scene& scene, SortObjectList& objs, const Object* cameraOn)
 {
     const int samples = GEngine->GetMsaaSamples();
-    const float objectsZ = ENGINE_CONFIG.objectsZ;
+    // The edge is where LevelFromDistance2 cuts: objectsZ, or the XP-presets
+    // level's drawn object distance (off and at High: objectsZ).
+    const float objectsZ = XpDrawObjectDistance();
+    // xp-viewdist far ring (off by default): an object it keeps past that edge
+    // is drawn by its size there, so it has no distance edge to fade at.
+    const float farCoef = xp::GViewDistPolicy().FarPixelCoef();
     const float scale = scene.GetCamera()->Left();
     for (int i = 0; i < objs.Size(); i++)
     {
@@ -2088,7 +2258,8 @@ static void UpdateLodBands(Scene& scene, SortObjectList& objs, const Object* cam
         {
             continue;
         }
-        const float vis = LodPop::EdgeShare(distance, objectsZ, s_lodDistBand, false);
+        const bool ringKeeps = farCoef > 0.0f && size >= farCoef * scale;
+        const float vis = ringKeeps ? 1.0f : LodPop::EdgeShare(distance, objectsZ, s_lodDistBand, false);
         if (vis < 1.0f)
         {
             const int k = LodPop::ShareSamples(vis, samples);
@@ -2130,8 +2301,242 @@ static void UpdateLodBands(Scene& scene, SortObjectList& objs, const Object* cam
     }
 }
 
+// XP-impostor (render/Impostor.hpp): the frame's far vegetation, grouped by
+// the render state each group draws with.
+namespace
+{
+struct ImpostorItem
+{
+    render::impostor::Instance inst;
+    // The state the group draws with: the baked level's state section (its
+    // texture, flags, material) and the object's own flags.
+    const ShapeSection* section;
+    int spec;
+    Object* object; // the group's first object lends its material and kind
+};
+struct ImpostorFrame
+{
+    std::vector<ImpostorItem> items;
+    std::vector<render::impostor::Instance> packed;
+    int frames = 0;
+    int drawn = 0;
+    int groups = 0;
+};
+ImpostorFrame& GImpostors()
+{
+    static ImpostorFrame s;
+    return s;
+}
+
+bool IsImpostorKind(int mapType)
+{
+    const remaster::CanopyKind kind = remaster::CanopyKindOfMapType(mapType);
+    return kind == remaster::CanopyKind::Tree || kind == remaster::CanopyKind::SmallTree ||
+           kind == remaster::CanopyKind::Bush;
+}
+} // namespace
+
+void Scene::GatherImpostors()
+{
+    ImpostorFrame& f = GImpostors();
+    f.items.clear();
+    const render::impostor::Settings& set = render::impostor::Get();
+    if (!set.on || !GEngine || !GEngine->ImpostorsAvailable() || !_camera)
+    {
+        return;
+    }
+    const float near2 = set.distance * set.distance;
+    const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
+    // The fire spread (World/Simulation/FireSpreadWorld.hpp) chars and burns
+    // away crowns in the object program, from its burn map and plant table,
+    // which the baked impostors do not read: vegetation inside the burn map's
+    // window round the fire keeps its mesh. The fire off, nothing is kept out.
+    firespread::BurnMapView burn;
+    const bool burnOn = firespread::GetBurnMap(burn) && burn.size > 0 && burn.texelM > 0.0f;
+    const float burnSpan = burnOn ? static_cast<float>(burn.size) * burn.texelM : 0.0f;
+    // A static, upright tree, small tree or bush with a baked slot joins the
+    // frame's impostors (a felled tree keeps its mesh).
+    auto add = [&f, cameraOn, &burn, burnOn, burnSpan](Object* obj) -> bool
+    {
+        if (!obj || !obj->Static() || obj == cameraOn)
+        {
+            return false;
+        }
+        if (burnOn)
+        {
+            const Vector3 at = obj->Position();
+            if (at.X() >= burn.x0 && at.X() <= burn.x0 + burnSpan && at.Z() >= burn.z0 && at.Z() <= burn.z0 + burnSpan)
+            {
+                return false;
+            }
+        }
+        LODShape* shape = obj->GetShape();
+        if (!shape || !IsImpostorKind(shape->GetMapType()))
+        {
+            return false;
+        }
+        const Matrix4& m = obj->Transform();
+        const Vector3 up = m.DirectionUp();
+        const float upLen2 = up.SquareSize();
+        if (!(upLen2 > 1e-8f) || up.Y() < 0.9f * std::sqrt(upLen2))
+        {
+            return false;
+        }
+        int stateSection = -1;
+        int level = -1;
+        const int slot = GEngine->ImpostorSlot(shape, stateSection, level);
+        if (slot < 0 || level < 0 || level >= shape->NLevels() || !shape->Level(level))
+        {
+            return false;
+        }
+        Shape* baked = shape->Level(level);
+        if (stateSection < 0 || stateSection >= baked->NSections())
+        {
+            return false;
+        }
+        ImpostorItem item;
+        const Vector3 pos = m.Position();
+        const Vector3 ax = m.DirectionAside();
+        const Vector3 az = m.Direction();
+        // World position: the engine makes it camera-relative with its own
+        // frame's camera position, as the instanced runs do.
+        item.inst.pos[0] = pos.X();
+        item.inst.pos[1] = pos.Y();
+        item.inst.pos[2] = pos.Z();
+        item.inst.slot = static_cast<float>(slot);
+        item.inst.ax[0] = ax.X(), item.inst.ax[1] = ax.Y(), item.inst.ax[2] = ax.Z(), item.inst.ax[3] = 0.0f;
+        item.inst.ay[0] = up.X(), item.inst.ay[1] = up.Y(), item.inst.ay[2] = up.Z(), item.inst.ay[3] = 0.0f;
+        item.inst.az[0] = az.X(), item.inst.az[1] = az.Y(), item.inst.az[2] = az.Z(), item.inst.az[3] = 0.0f;
+        item.section = &baked->GetSection(stateSection);
+        item.spec = baked->Special() | obj->GetObjSpecial();
+        item.object = obj;
+        f.items.push_back(item);
+        return true;
+    };
+    for (int i = 0; i < _drawMergers.Size(); i++)
+    {
+        SortObject* oi = _drawMergers[i];
+        if (oi->drawLOD == LOD_INVISIBLE || oi->hillHidden || oi->passNum > 1 || oi->distance2 < near2)
+        {
+            continue;
+        }
+        if (!add(oi->object))
+        {
+            continue;
+        }
+        // Out of the run loop and Pass2/Pass3, as a hill-hidden object is;
+        // its texture hints are kept for the shadow casters.
+        oi->hillHidden = true;
+        oi->object->PrepareDrawTextures(oi->drawLOD, *oi->object);
+    }
+    if (!set.far)
+    {
+        return;
+    }
+    // POSEIDON_XP_IMPOSTOR_FAR: the vegetation the object distance cut
+    // (LevelFromDistance2: objectsZ) left out, in the frustum (an object out of
+    // it is queued only for its shadow, forceDrawLOD LOD_INVISIBLE) and before
+    // the fog's end, larger than the tiny-object limit the near draws use.
+    const float objects2 = Square(XpDrawObjectDistance()); // objectsZ, or the XP-presets level's
+    const float fogEnd2 = Square(GetFogMaxRange());
+    const float tiny = 0.125f * _camera->Left() * _lodInvWidth;
+    for (int i = 0; i < _drawObjects.Size(); i++)
+    {
+        SortObject* oi = _drawObjects[i];
+        if (oi->notUsed || oi->drawLOD != LOD_INVISIBLE || oi->forceDrawLOD == LOD_INVISIBLE ||
+            oi->distance2 <= objects2 || oi->distance2 >= fogEnd2 || !oi->object || !oi->shape)
+        {
+            continue;
+        }
+        const float diameter = oi->shape->BoundingSphere() * 2.0f * oi->object->Scale();
+        if (Square(diameter) < Square(tiny) * oi->distance2)
+        {
+            continue;
+        }
+        add(oi->object);
+    }
+}
+
+void Scene::DrawImpostors()
+{
+    ImpostorFrame& f = GImpostors();
+    if (f.items.empty())
+    {
+        return;
+    }
+    // Group by the state each draws with: the section (texture, flags,
+    // material) and the object's flags.
+    std::stable_sort(f.items.begin(), f.items.end(),
+                     [](const ImpostorItem& a, const ImpostorItem& b)
+                     {
+                         if (a.section != b.section)
+                         {
+                             const ShapeSectionInfo& sa = *a.section;
+                             const ShapeSectionInfo& sb = *b.section;
+                             if (sa != sb)
+                             {
+                                 if (sa.properties.GetTexture() != sb.properties.GetTexture())
+                                     return sa.properties.GetTexture() < sb.properties.GetTexture();
+                                 if (sa.properties.Special() != sb.properties.Special())
+                                     return sa.properties.Special() < sb.properties.Special();
+                                 if (sa.material != sb.material)
+                                     return sa.material < sb.material;
+                                 return sa.surfMat.GetRef() < sb.surfMat.GetRef();
+                             }
+                         }
+                         return a.spec < b.spec;
+                     });
+    Engine* engine = GEngine;
+    LightList noLights;
+    int groups = 0;
+    GSectionFilter = SectionClassFilter::OpaqueAndCutout;
+    for (size_t i = 0; i < f.items.size();)
+    {
+        const ImpostorItem& head = f.items[i];
+        size_t end = i + 1;
+        while (end < f.items.size() && f.items[end].spec == head.spec &&
+               static_cast<const ShapeSectionInfo&>(*f.items[end].section) ==
+                   static_cast<const ShapeSectionInfo&>(*head.section))
+        {
+            end++;
+        }
+        f.packed.resize(end - i);
+        for (size_t k = i; k < end; k++)
+        {
+            f.packed[k - i] = f.items[k].inst;
+        }
+        // The state a far draw of the head's baked level would take: its
+        // object kind, the identity frame (instances carry their own),
+        // per-vertex fog, no local light, the section's material and texture.
+        const render::DrawObjectKind kindBefore = engine->GetDrawObjectKind();
+        engine->SetDrawObjectKind(head.object->GetDrawObjectKind());
+        GScene->SetConstantFog(-1);
+        Matrix4 identity(MIdentity);
+        engine->PrepareMeshTL(noLights, identity, render::SplitLegacy(head.spec));
+        engine->SetBias(((head.spec & ZBiasMask) / ZBiasStep) * 5);
+        TLMaterial mat;
+        head.object->GetMaterial(mat, head.section->material);
+        head.section->PrepareTL(mat, noLights, head.spec);
+        engine->DrawImpostors(f.packed.data(), static_cast<int>(f.packed.size()));
+        engine->SetDrawObjectKind(kindBefore);
+        ++groups;
+        i = end;
+    }
+    GSectionFilter = SectionClassFilter::All;
+    f.drawn += static_cast<int>(f.items.size());
+    f.groups += groups;
+    if (++f.frames >= 300)
+    {
+        LOG_INFO(Graphics, "XP impostor: {:.0f} instances, {:.1f} groups per frame (last 300 frames)", f.drawn / 300.0,
+                 f.groups / 300.0);
+        f.frames = f.drawn = f.groups = 0;
+    }
+    f.items.clear();
+}
+
 void Scene::DrawObjectsAndShadowsPass1()
 {
+    XpCpuThreads::FrameTick();
     // select first objects - those with highest visual priority
 
     int s = 0, t = 0;
@@ -2273,6 +2678,7 @@ void Scene::DrawObjectsAndShadowsPass1()
         }
         _drawMergers.Resize(0);
         _drawnObjects = 0;
+        const float vdObjZ2 = Square(ENGINE_CONFIG.objectsZ);
         for (int s = 0; s < _drawObjects.Size(); s++)
         {
             SortObject* sObj = _drawObjects[s];
@@ -2288,8 +2694,13 @@ void Scene::DrawObjectsAndShadowsPass1()
             if (sObj->drawLOD != LOD_INVISIBLE)
             {
                 ++_drawnObjects;
+                if (sObj->distance2 > vdObjZ2)
+                {
+                    ++counters.xpVdFar;
+                }
             }
         }
+        counters.xpVdList += _drawObjects.Size();
     }
     // One-shot shape census (perf campaign): triPerfDumpShapes arms this;
     // the next Pass1 logs the top repeated shapes — the instancing-candidate
@@ -2407,11 +2818,13 @@ void Scene::DrawObjectsAndShadowsPass1()
         {
             const float occNear = _camera->ClipNear();
             // The shadow maps' far distance exactly as SceneShadowPass.cpp
-            // computes smMapFar: a High shadow tier reaches past shadowsZ, and
-            // an untested hidden object inside that reach would cast from the
-            // wrong LOD.
+            // computes smMapFar: a High shadow tier (and the XP-presets Ultra
+            // level's sun-shadow reach) reaches past shadowsZ, and an untested
+            // hidden object inside that reach would cast from the wrong LOD.
             const Engine::ShadowMapTuning occSmTune = GEngine->GetShadowMapTuning();
-            const float occShadowsZ = Poseidon::shadow::xp::MapFar(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ,
+            const float occReach =
+                remaster::ActiveShadowReach(ENGINE_CONFIG.shadowsZ, ENGINE_CONFIG.tacticalZ, ENGINE_CONFIG.objectsZ);
+            const float occShadowsZ = Poseidon::shadow::xp::MapFar(occReach, ENGINE_CONFIG.tacticalZ,
                                                                    ENGINE_CONFIG.objectsZ, occSmTune.reach) +
                                       Poseidon::shadow::xp::RadialFadeBand();
             const float occCasterReach = occNear + occSmTune.distanceCoef * (occShadowsZ - occNear);
@@ -2526,17 +2939,76 @@ void Scene::DrawObjectsAndShadowsPass1()
             }
             const int wedgesBefore = hc.table.WedgesBuilt();
             const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
+            XpCpuThreads::StageTimer xpTimer(XpCpuThreads::Stage::Hill);
+            auto hillCandidate = [cameraOn](const SortObject* oi)
+            {
+                const Object* obj = oi->object;
+                return !(oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3);
+            };
+            // XP-cputhreads (hill part): every candidate's horizon test runs on
+            // the pool first (TestConcurrent: the same answer as Test; a wedge
+            // is still built once, by whichever test first needs it, with the
+            // same contents), then the loop below flags, prepares textures and
+            // counts in list order, exactly as with the serial tests.
+            static std::vector<std::uint8_t> s_hillResults;
+            TaskPool* hillPool = XpCpuThreads::Pool(XpCpuThreads::kHill);
+            const int nMergers = _drawMergers.Size();
+            if (hillPool && nMergers >= 512)
+            {
+                s_hillResults.assign(static_cast<size_t>(nMergers), 0);
+                hc.table.BeginConcurrent();
+                hillPool->ParallelFor(static_cast<uint32_t>(nMergers),
+                                      [&](uint32_t s, uint32_t e)
+                                      {
+                                          for (uint32_t k = s; k < e; ++k)
+                                          {
+                                              const SortObject* oi = _drawMergers[static_cast<int>(k)];
+                                              if (!hillCandidate(oi))
+                                              {
+                                                  continue;
+                                              }
+                                              const Vector3 pos = oi->object->Position();
+                                              s_hillResults[k] = static_cast<std::uint8_t>(hc.table.TestConcurrent(
+                                                  pos.X(), pos.Y(), pos.Z(), oi->object->GetRadius()));
+                                          }
+                                      });
+                hc.table.EndConcurrent();
+                if (XpCpuThreads::VerifyOn())
+                {
+                    int bad = 0;
+                    for (int k = 0; k < nMergers; k++)
+                    {
+                        const SortObject* oi = _drawMergers[k];
+                        if (!hillCandidate(oi))
+                        {
+                            continue;
+                        }
+                        const Vector3 pos = oi->object->Position();
+                        const TerrainOcclusion::Result rs =
+                            hc.table.Test(pos.X(), pos.Y(), pos.Z(), oi->object->GetRadius());
+                        bad += static_cast<std::uint8_t>(rs) != s_hillResults[static_cast<size_t>(k)] ? 1 : 0;
+                    }
+                    XpCpuThreads::AddMismatches(XpCpuThreads::Stage::Hill, bad);
+                }
+            }
+            else
+            {
+                s_hillResults.clear();
+            }
+            const bool hillPrecomputed = !s_hillResults.empty();
             int tested = 0;
             for (int i = 0; i < _drawMergers.Size(); i++)
             {
                 SortObject* oi = _drawMergers[i];
                 Object* obj = oi->object;
-                if (oi->drawLOD == LOD_INVISIBLE || !obj || !obj->Static() || obj == cameraOn || oi->passNum == 3)
+                if (!hillCandidate(oi))
                 {
                     continue;
                 }
                 const Vector3 pos = obj->Position();
-                const TerrainOcclusion::Result r = hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
+                const TerrainOcclusion::Result r =
+                    hillPrecomputed ? static_cast<TerrainOcclusion::Result>(s_hillResults[static_cast<size_t>(i)])
+                                    : hc.table.Test(pos.X(), pos.Y(), pos.Z(), obj->GetRadius());
                 if (r == TerrainOcclusion::Result::NotTested)
                 {
                     continue;
@@ -2562,12 +3034,18 @@ void Scene::DrawObjectsAndShadowsPass1()
     {
         RecordLodPop(*this, _drawObjects, *_camera, _lodInvWidth, counters);
     }
+    // XP-impostor: far trees and bushes leave the run loop for the impostor
+    // draw below (flagged as the hill cull flags its objects, so the sorts,
+    // the shadow casters and the texture hints stay as they were). After the
+    // pop log, which counts them as drawn.
+    GatherImpostors();
 
     SortByShape(_drawMergers.Data(), _drawMergers.Size());
     // first of all draw non-alpha objects
 
 #if DRAW_OBJS
     {
+        XpCpuThreads::StageTimer xpLoopTimer(XpCpuThreads::Stage::Pass1Loop);
         // Instanced runs (perf effort 08): _drawMergers is shape-sorted, so
         // identical static shapes arrive contiguously. A batchable run draws
         // the head once inside Begin/EndInstancedRun, and every TL section then
@@ -2710,6 +3188,7 @@ void Scene::DrawObjectsAndShadowsPass1()
         }
     }
 #endif
+    DrawImpostors();
 }
 
 // A surface overlay (road / decal): OnSurface-routed geometry drawn as a
@@ -2751,7 +3230,8 @@ static bool IsSurfaceBlendDraw(const SortObject* oi)
 static void SortBySurfaceOrder(SortObjectItem* items, int n)
 {
     static DrawListSort::Scratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> scratch;
-    DrawListSort::SortByKeys(
+    static DrawListSort::ParallelSortScratch<Poseidon::SurfaceDraw::SurfaceDrawKey, SortObject> parallelScratch;
+    SortDrawList(
         items, n,
         [](const SortObject* o)
         {
@@ -2760,7 +3240,7 @@ static void SortBySurfaceOrder(SortObjectItem* items, int n)
                 o->object ? static_cast<const void*>(o->object->GetShape()) : nullptr, o->distance2};
         },
         [](const Poseidon::SurfaceDraw::SurfaceDrawKey& a, const Poseidon::SurfaceDraw::SurfaceDrawKey& b)
-        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch);
+        { return DrawListSort::CompareSurfaceKeys(a, b); }, scratch, parallelScratch, XpCpuThreads::Stage::SortSurface);
 }
 
 void Scene::DrawObjectsAndShadowsPass2()
@@ -2787,6 +3267,7 @@ void Scene::DrawObjectsAndShadowsPass2()
         // (SetAutoCenter(false)) and would tie the road tile under the vehicle,
         // letting the road repaint over it.  Re-sorted by distance below.
         SortBySurfaceOrder(_drawMergers.Data(), nDraw);
+        XpCpuThreads::StageTimer xpSurfTimer(XpCpuThreads::Stage::Pass2Surface);
         for (int i = 0; i < nDraw; i++)
         {
             SortObject* oi = _drawMergers[i];
@@ -2797,6 +3278,8 @@ void Scene::DrawObjectsAndShadowsPass2()
             GSectionFilter = SectionClassFilter::All;
         }
         GEngine->FlushQueues();
+        Poseidon::gpu::XpMark("x.roads");
+        xpSurfTimer.Stop();
         GEngine->EnableReorderQueues(true);
 
         // Shadow-map depth pass (durable shadow fix; off by default).  Render the
@@ -2862,11 +3345,14 @@ void Scene::DrawObjectsAndShadowsPass2()
 #endif
     // draw alpha parts of roads
     GEngine->FlushQueues();
+    Poseidon::gpu::XpMark("x.shadowsproj");
     // The opaque world is complete: the remastered TAA keeps a copy for its
     // particle mask before the translucent objects go on top.
     GEngine->BeginTranslucentObjects();
+    Poseidon::gpu::XpMark("x.opaquecopy");
     GEngine->EnableReorderQueues(false);
     SortAlphaFarToNear(_drawMergers.Data(), _drawMergers.Size());
+    XpCpuThreads::StageTimer xpAlphaTimer(XpCpuThreads::Stage::Pass2Alpha);
     // last draw alpha objects (not roads - they are already drawn)
     for (int i = 0; i < nDraw; i++)
     {
@@ -2911,6 +3397,11 @@ void Scene::DrawObjectsAndShadowsPass2()
             Alpha.Count(shape->Name());
 #endif
         }
+    }
+    if (Poseidon::gpu::XpMarksActive())
+    {
+        GEngine->FlushQueues();
+        Poseidon::gpu::XpMark("x.alpha");
     }
     GEngine->EnableReorderQueues(true);
 }

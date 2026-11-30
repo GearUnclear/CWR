@@ -167,6 +167,7 @@ set(POSEIDON_TEST_SOURCES
     Graphics/test_shader_named_outputs.cpp
     Graphics/test_remaster_lighting.cpp
     Graphics/test_feature_switches.cpp
+    Graphics/test_quality_scale.cpp
     Graphics/test_gpu_timings.cpp
     Graphics/test_perf_counters.cpp
     Graphics/test_ubo_mirror.cpp
@@ -272,6 +273,32 @@ list(APPEND POSEIDON_TEST_SOURCES
 
     # Simulation tests (batch-03)
     World/Simulation/test_animation.cpp
+    World/Simulation/test_fire_blast.cpp
+    World/Simulation/test_fire_blast_hurt.cpp
+    World/Simulation/test_fire_ignite.cpp
+    World/Simulation/test_fire_burn.cpp
+    World/Simulation/test_fire_flee.cpp
+    World/Simulation/test_fire_voices.cpp
+    World/Simulation/test_fire_followups.cpp
+    World/Simulation/test_fire_objects.cpp
+    World/Simulation/test_fire_spread.cpp
+    World/Simulation/test_fire_cover.cpp
+    World/Simulation/test_fire_loss.cpp
+    World/Simulation/test_fire_buildup.cpp
+    World/Simulation/test_fire_gaps.cpp
+    World/Simulation/test_fire_route.cpp
+    World/Simulation/test_fire_heat.cpp
+    World/Simulation/test_fire_heat_world.cpp
+    World/Simulation/test_fire_heat_buildings.cpp
+    World/Simulation/test_fire_holdover.cpp
+    World/Simulation/test_fire_moisture.cpp
+    World/Simulation/test_fire_room.cpp
+    World/Simulation/test_fire_save.cpp
+    World/Simulation/test_fire_wreck_fuel.cpp
+    World/Simulation/test_fuel_moisture.cpp
+    World/Simulation/test_heat_field.cpp
+    World/Simulation/test_heat_ledger.cpp
+    World/Simulation/test_plume_no_steps.cpp
 
     # Rendering tests (batch-06)
     Graphics/Rendering/test_shape.cpp
@@ -295,6 +322,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     Graphics/Rendering/test_render_frame_runtime_checks.cpp
     Graphics/Rendering/test_cloudlet_depth_contract.cpp
     Graphics/Rendering/test_decal_batch_rules.cpp
+    Graphics/Rendering/test_impostor.cpp
 
     # Rendering tests (batch-07)
     Graphics/Rendering/test_colors_materials.cpp
@@ -411,6 +439,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     # Scene/Camera tests (batch-17)
     World/Scene/test_camera_enums.cpp
     World/Scene/test_draw_list_sort.cpp
+    World/Scene/test_xp_cputhreads_bench.cpp
 
     # Game tests
     Game/test_game_state_ext.cpp
@@ -523,6 +552,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     World/Scene/test_terrain_occlusion.cpp
     World/Scene/test_streetlamp_casting.cpp
     World/Scene/test_occlusion_range.cpp
+    World/Scene/test_xp_viewdist.cpp
 
     # Core subsystem tests
     UI/Locale/test_stringtable_system.cpp

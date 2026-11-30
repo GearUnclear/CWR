@@ -165,8 +165,10 @@ logInfo format ["KJI beam: out %1 s after it fired; shots %2 kills %3 wrecks %4 
 [KJ_beamShots == 1, "beam: one beam"] call kjChk
 [!(alive kjdTank), "beam: the tank it was aimed at is destroyed"] call kjChk
 [(KJ_beamRazed + (count KJ_beamQueue)) >= 8, "beam: the town along the cut came down"] call kjChk
-[KJ_beamFires >= 4, "beam: fires are left along the cut"] call kjChk
-[("dedbeamrise" in KJT_moves) && ("dedbeamlower" in KJT_moves), "beam: he rose for it and lowered after it"] call kjChk
+if (isNil "KJ_beamLaneCells") then { KJ_beamLaneCells = 0 }
+[(KJ_beamFires >= 4) || (KJ_beamLaneCells > 0), format ["beam: fires are left along the cut (scripted %1, or the native fire lane's cells %2)", KJ_beamFires, KJ_beamLaneCells]] call kjChk
+// [garagon] fix round 2026-11-23: a creature with the GarRoarEnd move ends the breath in that roar, not the lower
+[("dedbeamrise" in KJT_moves) && (("dedbeamlower" in KJT_moves) || ("garroarend" in KJT_moves)), "beam: he rose for it and lowered after it (or roared out of it)"] call kjChk
 [(abs ([getDir kaiju, kjDir0] call KJB_fnAng)) < 2, "beam: his feet stayed planted while it cut"] call kjChk
 [({ (_x select 0) == "KJ_BeamCharge" } count KJ_beamSnd) + ({ (_x select 0) == "KJ_Beam" } count KJ_beamSnd) + ({ (_x select 0) == "KJ_Exhale" } count KJ_beamSnd) == 3, "beam: charge, beam and spent sounds were sent"] call kjChk
 [({ (_x select 0) == "KJ_BeamLoop" } count KJ_beamSnd) >= 2, "beam: the beam's loop carried the cut"] call kjChk

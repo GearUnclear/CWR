@@ -36,6 +36,8 @@ using Poseidon::Foundation::MStorage;
 #include <Poseidon/World/Scene/Thing.hpp>
 #include <Poseidon/Dev/Diag/DiagModes.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp> // ambient-traffic danger hook (TrafficNotifyExplosionFast)
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireBlastDamage.hpp>
 #define PROFILE_COLLISIONS 1
 
 #if PROFILE_COLLISIONS
@@ -991,7 +993,7 @@ void Landscape::ExplosionDammageEffects(EntityAI* owner, Shot* shot, Object* dir
             GLOB_WORLD->AddAnimal(crater);
         }
     }
-    else
+    else if (!firespread::InWreckBlast()) // (fire-objects: a wreck's own blast digs no crater)
     {
         float maxY = floatMax(type->indirectHitRange * 2, 0.5);
         float surfY = RoadSurfaceY(pos);
@@ -1111,7 +1113,18 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
             veh->AddImpulseNetAware(force, forcePos.CrossProduct(force));
         }
     }
-    const float maxRadius = type->indirectHitRange * 4;
+    // A burst in dry grass can start a fire, and a tracer, a flare or an
+    // incendiary at rest there too (FIRE-SPREAD; no-op when off).
+    if (!firespread::NotifyRound(shot, directHit, pos, type))
+    {
+        firespread::NotifyExplosion(pos, type->hit, type->indirectHit, type->indirectHitRange);
+    }
+    // (blast2, FireBlastDamage.hpp) the blast the laws read, and its
+    // fragments' reach for men past the stock's 4 ranges (off: the stock's)
+    const firespread::BlastScope blastScope(owner, pos, type->indirectHit, type->indirectHitRange,
+                                            firespread::BlastFragShare(type, shot != nullptr));
+    const float stockRadius = type->indirectHitRange * 4;
+    const float maxRadius = blastScope.ReachM(stockRadius);
     const float hit = type->indirectHit;
     int xMin, xMax, zMin, zMax;
     ObjRadiusRectangle(xMin, xMax, zMin, zMax, pos, pos, maxRadius);
@@ -1144,6 +1157,10 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
                 float dist2 = obj->Position().Distance2(pos);
                 float maxDist2 = Square(maxRadius + obj->GetRadius());
                 if (dist2 > maxDist2)
+                {
+                    continue;
+                }
+                if (dist2 > Square(stockRadius + obj->GetRadius()) && !firespread::BlastFarTarget(obj))
                 {
                     continue;
                 }
@@ -1743,6 +1760,10 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
     float objectSize = toRadius;
     Vector3Val objectPos = to;
     Vector3Val sensorPos = from;
+    // (ex, #229 blast realism) a blast's shielding (ExplosionDammage's
+    // ObjIntersectIFire) is the land's and the objects' only: the fire's
+    // smoke blocks sight, not a blast (with the realism off, the stock's)
+    const bool shieldOnly = isect == ObjIntersectIFire && firespread::BlastRealism();
 
     Vector3 objDir = objectPos - sensorPos;
     float dist2 = objDir.SquareSize();
@@ -1820,7 +1841,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
 
         if (minVis < 1e-3)
         {
-            return minVis;
+            return minVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
         }
     }
 
@@ -1911,7 +1932,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
         }
     }
 
-    return minVis * context.objVis;
+    return minVis * context.objVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
 }
 
 void Landscape::IsInside(StaticArrayAuto<OLink<Object>>& objects, Object* ignore, Vector3Par pos, ObjIntersect isect)

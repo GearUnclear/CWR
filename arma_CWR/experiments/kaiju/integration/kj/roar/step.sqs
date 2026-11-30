@@ -61,7 +61,11 @@ _d = _ear distance _e
 ; ---- dust: seen at once ----------------------------------------------------------
 _puffs = 0
 ; [integration] in the sea the ring is spray, not dust
-? _d < (KJR_DUST_VIEW * KJR_H) : _puffs = [_foot, KJR_FOOT_R * KJR_H, _scale, not ([_foot select 0, _foot select 1] call KJR_fnDry)] call KJR_fnDustRing
+; [garagon] the thud footfall (KJR_thud, see KJR_fnSize): one low burst on dry ground, gone before the next footfall
+? isNil "KJR_thud" : KJR_thud = false
+_wet = not ([_foot select 0, _foot select 1] call KJR_fnDry)
+? (_d < (KJR_DUST_VIEW * KJR_H)) and (KJR_thud and (not _wet)) : _puffs = [_foot, 0.6 * KJR_FOOT_R * KJR_H, _scale] call KJR_fnDustBurst
+? (_d < (KJR_DUST_VIEW * KJR_H)) and (not (KJR_thud and (not _wet))) : _puffs = [_foot, KJR_FOOT_R * KJR_H, _scale, _wet] call KJR_fnDustRing
 
 ; ---- the ground: the view shakes, strongest at his feet, nothing past KJR_SHAKE_R
 _full = KJR_SHAKE_FULL * KJR_H
@@ -70,7 +74,9 @@ _s = 0
 ? _d < _far : _s = (_far - _d) / (_far - _full)
 ? _s > 1 : _s = 1
 _s = _s * _s * _scale
-? _s > 0.01 : [_s, KJR_SHAKE_T * (0.7 + 0.3 * _scale), _d / KJR_GROUND_V, [[_foot select 0, _foot select 1, 0], _scale, _full, _far]] exec "kj\roar\shake.sqs"
+; [garagon] the thud: one short low jolt (KJR_THUD_SHAKE for KJR_THUD_T at KJR_THUD_HZ) instead of the long tremor
+? (_s > 0.01) and KJR_thud : [_s, KJR_THUD_T * (0.7 + 0.3 * _scale), _d / KJR_GROUND_V, [[_foot select 0, _foot select 1, 0], KJR_THUD_SHAKE * _scale, _full, _far, KJR_THUD_HZ]] exec "kj\roar\shake.sqs"
+? (_s > 0.01) and (not KJR_thud) : [_s, KJR_SHAKE_T * (0.7 + 0.3 * _scale), _d / KJR_GROUND_V, [[_foot select 0, _foot select 1, 0], _scale, _full, _far]] exec "kj\roar\shake.sqs"
 
 ; ---- the air: the thump, late ----------------------------------------------------
 [_k, "KJ_Step", "KJ_StepFar", _ch, 0, _foot] exec "kj\roar\snd.sqs"

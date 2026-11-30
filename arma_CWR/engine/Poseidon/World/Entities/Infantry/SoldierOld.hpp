@@ -535,6 +535,7 @@ class Man: public Person
     Matrix4 LeanUpperMatrix() const { return _leanRig.Spine(_leanAmount, 1); }
     float LeanFactor(int matrixIndex, const BlendAnimSelections& aiming) const;
     Vector3 AnimatePointUnleaned(int level, int index) const;
+    Vector3 AnimatePointLeaned(int level, int index) const;
     static bool CanLeanInStance(int stance);
 	bool _headTransIdent,_gunTransIdent;
 
@@ -823,6 +824,7 @@ class Man: public Person
 
 	void Destroy( EntityAI *owner, float overkill, float minExp, float maxExp ) override;
 	void HitBy(EntityAI *owner, float howMuch, RString ammo) override;
+	void FireBurnHits(float val) override;
 	void Scream(EntityAI *killer);
 	void ShowDammage(int part) override;
 
