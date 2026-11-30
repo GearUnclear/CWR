@@ -1638,6 +1638,8 @@ class FireWorld
         _objTimeK = std::clamp(k, 1.0f, 200.0f);
     }
     void BuildingHeat(float x, float z, float radiusM);
+    // (kaiju) NotifyIgniteBuilding: obj set alight now with certainty, or its state
+    int IgniteBuilding(Object* obj, bool ignite);
     float ObjTime() const { return _objTime; }
     bool LightCells(FlameLightView& out)
     {
@@ -8002,6 +8004,42 @@ void FireWorld::BuildingHeat(float x, float z, float radiusM)
         b.passAt = _clock;
         PassBuilding(k, "fireball", p);
     }
+}
+
+int FireWorld::IgniteBuilding(Object* obj, bool ignite)
+{
+    // (kaiju) a flame through it from outside the lane: lit as a big
+    // fireball's catch lights it (BuildingHeat, PassBuilding "fireball"),
+    // without the roll: a shed's or barn's timber alight, a house's windows
+    // blown in and the room behind alight, fast
+    if (Replica() || !obj || !obj->GetShape())
+        return -1;
+    const MapType mt = obj->GetShape()->GetMapType();
+    if (mt != MapHouse && mt != MapBuilding && mt != MapChurch && mt != MapChapel && mt != MapBunker &&
+        mt != MapFortress && mt != MapFuelstation && mt != MapHospital && mt != MapFence)
+        return -1;
+    Ensure();
+    const int idx = RegisterBuilding(obj, obj->GetShape(), mt);
+    if (idx < 0)
+        return -1;
+    Building& b = _bld[static_cast<std::size_t>(idx)];
+    if (b.kind == BuildingKind::Never)
+        return -1;
+    if (b.catchAt >= 0.0)
+        return 1;
+    if (obj->IsDammageDestroyed() || obj->IsGutted())
+        return -1;
+    if (!ignite)
+        return 0;
+    b.passAt = _clock;
+    const bool wood = b.kind == BuildingKind::Shed || b.kind == BuildingKind::Barn;
+    // with the heat on it catches at its first flame (HeatCatchPoll, the next
+    // heat step); a House already smouldering or none: its drawn timeline now
+    if (!(_heat && HeatIgnite(idx, wood ? Growth::UltraFast : Growth::Fast, false, true, "kaiju")))
+        CatchBuilding(idx, 0.0, false, "kaiju");
+    LOG_INFO(Script, "UDFIRE;event=buildingkaiju;shape={};kind={};x={:.1f};z={:.1f};heat={};caught={};t={:.1f}",
+             b.name.c_str(), static_cast<int>(b.kind), b.cx, b.cz, _heat ? 1 : 0, b.catchAt >= 0.0 ? 1 : 0, _clock);
+    return b.catchAt >= 0.0 ? 1 : 0;
 }
 
 float FireWorld::DayNow(float x, float z) const
@@ -16940,6 +16978,13 @@ void NotifyBuildingHeat(Vector3Par pos, float radiusM)
     if (!Enabled() || !GLandscape || radiusM <= 0.0f)
         return;
     FireWorld::Get().BuildingHeat(pos.X(), pos.Z(), radiusM);
+}
+
+int NotifyIgniteBuilding(Object* obj, bool ignite)
+{
+    if (!Enabled() || !GLandscape)
+        return -1;
+    return FireWorld::Get().IgniteBuilding(obj, ignite);
 }
 
 int NotifyIgniteArea(Vector3Par pos, float radiusM)
