@@ -12,6 +12,7 @@
 #include <Poseidon/World/Simulation/FirePlume.hpp>
 #include <Poseidon/World/Simulation/FireShell.hpp>
 #include <Poseidon/World/Simulation/FireSpread.hpp>
+#include <Poseidon/World/Simulation/FireVoices.hpp>
 #include <Poseidon/World/Simulation/FireWreckFuel.hpp>
 
 #include <Evaluator/express.hpp>
@@ -58,6 +59,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -124,6 +126,16 @@ bool TaaVeil()
     static const bool on = []
     {
         const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_TAAVEIL");
+        return !(v && std::strcmp(v, "0") == 0);
+    }();
+    return on && Enabled();
+}
+
+bool Voices()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_VOICES");
         return !(v && std::strcmp(v, "0") == 0);
     }();
     return on && Enabled();
@@ -541,6 +553,20 @@ class FireSound
         }
     }
     long long PopsPlayed() const { return _popsPlayed; }
+    // (voices) The fire's loudness at the camera as the engine ranks a 3D
+    // sound (volume over the squared distance, never nearer than the
+    // full-level radius), its emitters summed.
+    float LoudnessAt(Vector3Par cam) const
+    {
+        float l = 0.0f;
+        for (const Emitter& e : _emit)
+        {
+            const float vol = (e.crackle ? e.crackleVol : 0.0f) + (e.roar ? e.roarVol : 0.0f);
+            if (e.block >= 0 && vol > 0.0f)
+                l += vol / std::max(e.pos.Distance2(cam), vol * 900.0f);
+        }
+        return l;
+    }
     // (ex) A round cooking off at pos (a wreck's crackle; WreckCrackleRate):
     // one of the pops, sharper and louder than a grass fire's, within
     // kRoundReach of the camera.
@@ -794,6 +820,222 @@ void FireSound::Round(Vector3Par pos, Vector3Par cam)
     Release(slot);
     slot = Open(_popOggs[which], at, 1.5f + 1.5f * Rand(), 1.2f + 0.4f * Rand(), false);
     _popsPlayed += slot ? 1 : 0;
+}
+
+// (voices) The people's voices near the fire (FireVoices.hpp: what is said
+// and how often): one-shot clips from fx/voices/*.ogg beside the executable,
+// loaded the first time a man would be heard; each plays at its man's head
+// and follows him, and stops when he dies. Missing files mean silence
+// (logged once).
+class FireVoices
+{
+  public:
+    explicit FireVoices(const FireSound* fire) : _fire(fire) {}
+    // man is heard saying kind now (fire clock), if the gate lets him.
+    void Say(Man* man, VoiceKind kind, double now, Vector3Par cam, float smoke);
+    // A burn's damage step on man (sharp: his first pain, his clothing
+    // caught): a cry when it has built enough.
+    void Hurt(Man* man, float delta, bool sharp, double now, Vector3Par cam);
+    // Each frame: the voices follow their men; a dead man's stops.
+    void Update(double now);
+    void Stop();
+    long long Played() const { return _played; }
+    // A uniform number in [0, 1) from the voices' own sequence (never the
+    // fire's or the game's: voices change nothing they decide).
+    float Roll() { return Rand(); }
+
+  private:
+    bool Load();
+    int LiveCount() const
+    {
+        int n = 0;
+        for (const Live& l : _live)
+            n += l.wave ? 1 : 0;
+        return n;
+    }
+    struct Live
+    {
+        OLink<Object> man;
+        Ref<IWave> wave;
+        double at = 0.0;
+        int clip = 0;
+        int frames = 0, playing = 0; // frames held, frames the sound scene had it playing
+    };
+    const FireSound* _fire = nullptr; // for the log: how far over the fire a voice is heard
+    bool _tried = false, _ready = false;
+    std::vector<std::vector<char>> _clips;
+    std::vector<std::string> _names;
+    VoiceBank _bank;
+    VoiceGate _gate;
+    std::unordered_map<const void*, VoicePain> _pain;
+    Live _live[kVoiceLive];
+    long long _played = 0;
+    double _pruneAt = 0.0;
+    unsigned _rng = 0x2545f491u;
+    float Rand()
+    {
+        _rng = _rng * 1664525u + 1013904223u;
+        return static_cast<float>(_rng >> 8) * (1.0f / 16777216.0f);
+    }
+};
+
+bool FireVoices::Load()
+{
+    if (_tried)
+        return _ready;
+    _tried = true;
+    const char* base = SDL_GetBasePath();
+    const std::filesystem::path dir = std::filesystem::path(base ? base : "") / "fx" / "voices";
+    std::error_code ec;
+    std::vector<std::filesystem::path> files;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+        if (e.is_regular_file(ec))
+            files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    for (const std::filesystem::path& f : files)
+    {
+        VoiceWho who;
+        VoiceKind kind;
+        VoiceLang lang;
+        const std::string name = f.filename().string();
+        if (!ParseVoiceName(name, who, kind, lang))
+            continue;
+        std::ifstream in(f, std::ios::binary);
+        std::vector<char> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (b.empty())
+            continue;
+        _bank.Add(who, kind, lang, static_cast<int>(_clips.size()));
+        _clips.push_back(std::move(b));
+        _names.push_back(name);
+    }
+    _ready = !_clips.empty() && GSoundScene;
+    if (_ready)
+        LOG_INFO(Core, "fire spread: {} voice clips loaded from {}", _clips.size(), dir.string());
+    else
+        LOG_WARN(Core,
+                 "fire spread: no voice clips at {} (<who>_<kind>_<lang>_<n>.ogg); people near the fire are silent",
+                 dir.string());
+    return _ready;
+}
+
+void FireVoices::Say(Man* man, VoiceKind kind, double now, Vector3Par cam, float smoke)
+{
+    if (!Voices() || !man || man->IsDammageDestroyed() || !Load())
+        return;
+    AIUnit* unit = man->Brain();
+    if (!unit || unit->IsPlayer())
+        return; // the player's own man is not voiced
+    AIGroup* grp = unit->GetGroup();
+    const int side = grp && grp->GetCenter() ? static_cast<int>(grp->GetCenter()->GetSide())
+                                             : static_cast<int>(man->GetTargetSide());
+    const VoiceWho who = WhoOf(side == TCivilian, man->IsWoman());
+    if (_bank.Count(who, kind) == 0)
+        return;
+    const Vector3 pos = man->Position();
+    if (!_gate.Ask(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(man)), kind, pos.X(), pos.Z(), now,
+                   LiveCount(), pos.Distance(cam)))
+        return;
+    const int clip = _bank.Pick(who, kind, LangOfSide(side), Rand());
+    if (clip < 0)
+        return;
+    Live* slot = nullptr;
+    for (Live& l : _live)
+        if (!l.wave)
+        {
+            slot = &l;
+            break;
+        }
+    if (!slot)
+        return;
+    const std::vector<char>& b = _clips[static_cast<std::size_t>(clip)];
+    IWave* w = GSoundScene->OpenMemory(b.data(), b.size(), ".ogg");
+    if (!w)
+        return;
+    const float pitch = 1.0f + kVoicePitchSpread * (2.0f * Rand() - 1.0f);
+    // an effect, as the fire's own sounds: a cry in the world, not radio speech
+    // (the speech slider is the radio's)
+    static const float gain = EnvFloat("POSEIDON_XP_FIRESPREAD_VOICES_GAIN", 1.0f); // a tuning knob, 1 the default
+    const float vol = kVoiceVolume[static_cast<int>(kind)] * gain;
+    w->SetKind(WaveEffect);
+    w->Repeat(1);
+    w->SetVolume(vol, pitch, true);
+    w->SetPosition(pos + Vector3(0.0f, 1.6f, 0.0f), man->ObjectSpeed(), true);
+    slot->man = man;
+    slot->wave = w;
+    slot->at = now;
+    slot->clip = clip;
+    slot->frames = slot->playing = 0;
+    ++_played;
+    // over: the voice's loudness over the fire's at the camera (dB, as the
+    // engine ranks 3D sounds; 99 with no fire heard)
+    const float vl = vol / std::max(pos.Distance2(cam), vol * 900.0f);
+    const float fl = _fire ? _fire->LoudnessAt(cam) : 0.0f;
+    const float over = fl > 0.0f ? 10.0f * std::log10(vl / fl) : 99.0f;
+    LOG_INFO(Script,
+             "UDFIRE;event=voice;id={};kind={};who={};clip={};x={:.1f};z={:.1f};d={:.0f};smoke={:.2f};vol={:.1f};"
+             "over={:.1f};clock={:.1f}",
+             (const char*)man->GetDebugName(), VoiceKindName(kind), VoiceWhoName(who),
+             _names[static_cast<std::size_t>(clip)], pos.X(), pos.Z(), pos.Distance(cam), smoke, vol, over, now);
+}
+
+void FireVoices::Hurt(Man* man, float delta, bool sharp, double now, Vector3Par cam)
+{
+    if (!Voices() || !man || man->IsDammageDestroyed())
+        return;
+    VoicePain& p = _pain[man];
+    if (!p.Hurt(delta, sharp))
+        return;
+    const long long before = _played;
+    Say(man, VoiceKind::Pain, now, cam, 0.0f);
+    if (_played != before)
+        p.Cried();
+}
+
+void FireVoices::Update(double now)
+{
+    for (Live& l : _live)
+    {
+        if (!l.wave)
+            continue;
+        Object* o = l.man.GetLink();
+        Man* man = o ? dyn_cast<Man>(o) : nullptr;
+        ++l.frames;
+        l.playing += l.wave->State() == WaveState::Playing ? 1 : 0;
+        if (l.wave->IsTerminated() || !man || man->IsDammageDestroyed())
+        {
+            // done, or its man is gone or dead: a dead man is silent
+            LOG_INFO(Script,
+                     "UDFIRE;event=voiceend;clip={};why={};frames={};playing={};life={:.1f};state={};vol={:.2f};accom={"
+                     ":.4f};clock={:.1f}",
+                     _names[static_cast<std::size_t>(l.clip)],
+                     !man ? "gone" : (man->IsDammageDestroyed() ? "dead" : "done"), l.frames, l.playing, now - l.at,
+                     static_cast<int>(l.wave->State()), l.wave->GetVolume(), l.wave->GetAccommodation(), now);
+            l.wave->Stop();
+            l.wave = nullptr;
+            l.man = nullptr;
+            continue;
+        }
+        l.wave->SetPosition(man->Position() + Vector3(0.0f, 1.6f, 0.0f), man->ObjectSpeed());
+    }
+    if (now >= _pruneAt)
+    {
+        _pruneAt = now + 10.0;
+        _gate.Prune(now);
+        for (auto it = _pain.begin(); it != _pain.end();)
+            it = it->second.built <= 0.0f ? _pain.erase(it) : std::next(it);
+    }
+}
+
+void FireVoices::Stop()
+{
+    for (Live& l : _live)
+    {
+        if (l.wave)
+            l.wave->Stop();
+        l.wave = nullptr;
+        l.man = nullptr;
+    }
+    _pain.clear();
 }
 
 // A tree's kind as the fire reads it (FireWorld::KindOf).
@@ -1118,6 +1360,7 @@ class FireWorld
         ClearPlants();
         ClearLights();
         _sound.Stop();
+        _voices.Stop();
         _sparks.Clear();
         // (buildings builder) the buildings' fires go out (a destroyed one
         // stays destroyed: the world's own state); they are known still
@@ -1745,6 +1988,15 @@ class FireWorld
     void UpdateLights(float dt, Vector3Par cam, float wx, float wz);
     void ClearLights();
     FireSound _sound;
+    // (voices) the people's voices (FireVoices.hpp); VoicesMan: a man's
+    // coughing in smoke and a frightened civilian's yelling, once a second
+    FireVoices _voices{&_sound};
+    void VoicesMan(Man* man, Vector3Par pos);
+    static Vector3 VoiceCam()
+    {
+        return GLOB_SCENE && GLOB_SCENE->GetCamera() ? GLOB_SCENE->GetCamera()->Position()
+                                                     : Vector3(1e7f, 0.0f, 1e7f); // no camera: out of reach
+    }
     bool _windOverride = false;
     float _windX = 0.0f, _windZ = 0.0f;
     static constexpr std::uint32_t kWanderSeed = 0x77a2d1c5u;
@@ -2113,6 +2365,7 @@ class FireWorld
         float topKw = 0.0f;
         float x = 0.0f, z = 0.0f; // (flee2) where he stood, an AI's (the summed pass's lattice round him)
         bool ai = false;
+        float gasC = 20.0f; // (voices) the gas round his head at the last sample (C)
     };
     std::unordered_map<const void*, PersonBurn> _people; // by man (the key never read through)
     std::uint32_t _burnStamp = 0;
@@ -3082,6 +3335,8 @@ void FireWorld::Simulate(float dt)
             sv = &_soundViews;
         }
         _sound.Update(dt, *sv, GLOB_SCENE->GetCamera()->Position());
+        if (Voices())
+            _voices.Update(_clock);
     }
     const auto t3 = Clock::now();
     _stats.msDraw = std::chrono::duration<double, std::milli>(t3 - t2).count();
@@ -6495,6 +6750,8 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
         if (!man || man->IsDammageDestroyed())
             continue;
         const Vector3 pos = man->Position();
+        if (doAi && Voices())
+            VoicesMan(man, pos);
         float flame = 0.0f;
         float s = _grid->StrengthAt(pos.X(), pos.Z(), &flame);
         // (buildings builder) a burning building's flames on him (in it, or beside a lit window)
@@ -6517,6 +6774,8 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
             const float rate = std::clamp(0.10f * flame, 0.04f, 0.5f) * s;
             man->SetDammage(std::min(1.0f, man->GetTotalDammage() + rate * dmgDt));
             _stats.damaged++;
+            if (Voices())
+                _voices.Hurt(man, rate * dmgDt, false, _clock, VoiceCam());
         }
         // (fire-objects) In or beside an object fire's flames (within its
         // hurtM of its footprint, under their tips): burnt as in the grass
@@ -6549,6 +6808,8 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
             {
                 man->SetDammage(std::min(1.0f, man->GetTotalDammage() + orate * dmgDt));
                 _stats.damaged++;
+                if (Voices())
+                    _voices.Hurt(man, orate * dmgDt, false, _clock, VoiceCam());
             }
         }
         if (!doAi)
@@ -6645,6 +6906,9 @@ void FireWorld::Gameplay(float dt, float windX, float windZ)
         IssueSoloMove(unit->GetGroup(), unit, tgt);
         _fleeUntil[man] = static_cast<float>(_clock) + 5.0f;
         _stats.fled++;
+        // (voices) he shouts as he runs
+        if (Voices())
+            _voices.Say(man, VoiceKind::Alarm, _clock, VoiceCam(), _smoke.At(pos.X(), pos.Z()));
     }
 }
 
@@ -11737,6 +12001,24 @@ void FireWorld::HotMaskBuild()
     HeatSumQueue();
 }
 
+void FireWorld::VoicesMan(Man* man, Vector3Par pos)
+{
+    const Vector3 cam = VoiceCam();
+    if (pos.Distance2(cam) > kVoiceReachM * kVoiceReachM)
+        return;
+    const float smoke = _smoke.Valid() ? _smoke.At(pos.X(), pos.Z()) : 0.0f;
+    const auto bit = _people.find(man);
+    const float gasC = bit != _people.end() ? bit->second.gasC : 20.0f;
+    // thick smoke or hot gas at him: he coughs
+    if ((smoke >= kVoiceCoughSmoke || gasC >= kVoiceCoughGasC) && _voices.Roll() < kVoiceCoughChance)
+        _voices.Say(man, VoiceKind::Cough, _clock, cam, smoke);
+    // a frightened civilian running yells while flame is near him
+    float fx = 0.0f, fz = 0.0f;
+    if (_panic.find(man) != _panic.end() && man->ObjectSpeed().Size() >= kVoicePanicMps &&
+        NearestFlame(_hot, pos.X(), pos.Z(), kVoicePanicNearM, fx, fz) && _voices.Roll() < kVoicePanicChance)
+        _voices.Say(man, VoiceKind::Panic, _clock, cam, smoke);
+}
+
 void FireWorld::HeatPeopleStep()
 {
     if (!GLOB_WORLD)
@@ -11789,6 +12071,7 @@ void FireWorld::HeatPeopleStep()
             _peopleSampled++;
         }
         pb.flux = q;
+        pb.gasC = gasC;
         const BurnStep st = StepBurnLedger(pb.l, q, gasC, kHeatStepSec);
         const float before = man->GetTotalDammage();
         if (st.delta > 1e-4f)
@@ -11800,6 +12083,9 @@ void FireWorld::HeatPeopleStep()
             _stats.damaged++;
         }
         const bool dead = man->IsDammageDestroyed();
+        // (voices) a burn cries out
+        if (Voices() && !dead && (st.delta > 1e-4f || st.painNow || st.clothCaught))
+            _voices.Hurt(man, st.delta, st.painNow || st.clothCaught, _clock, VoiceCam());
         const bool inHeat = q >= kBurnGateHiKwM2;
         const char* why = nullptr;
         if (dead && !pb.deadLogged)
@@ -11980,6 +12266,7 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
     // goes back to his place in the formation, into the heat again. A group
     // on a move keeps its order; its men step out alone and rejoin.
     const Command* mc = main ? main->GetCommand() : nullptr;
+    const bool wasPanicked = _panic.find(man) != _panic.end(); // (voices) already running in fright
     const auto own = _groupFledCmd.find(grp);
     const bool alone = civ || broke || (pick.kind != EscapeKind::Refuge && pick.kind != EscapeKind::Through);
     const bool groupMove =
@@ -12035,6 +12322,11 @@ void FireWorld::HeatAi(Man* man, AIUnit* unit, float flux, float windX, float wi
     _fleeUntil[man] = static_cast<float>(_clock) + 5.0f;
     _stats.fled++;
     _burnFled++;
+    // (voices) he is heard as he goes: a shout of alarm, or a frightened
+    // civilian already running yells
+    if (Voices())
+        _voices.Say(man, civ && wasPanicked ? VoiceKind::Panic : VoiceKind::Alarm, _clock, VoiceCam(),
+                    _smoke.At(pos.X(), pos.Z()));
     if (f2)
         LOG_INFO(Script,
                  "UDFIRE;event=fleeway;id={};way={};civ={};broke={};early={};tx={:.1f};tz={:.1f};dmg={:.3f};"
@@ -14929,6 +15221,7 @@ void FireWorld::ResetForLoad()
     _md.Reset();
     _mGlobTime = -1.0;
     _sound.Stop();
+    _voices.Stop();
 }
 
 bool FireWorld::LoadImage(SaveReader& r)
@@ -16605,9 +16898,13 @@ bool NotifyRound(const Shot* shot, const Object* directHit, Vector3Par pos, cons
             w.RoundLight(pos.X(), pos.Z(), FlareDelaySec(r.U()));
         return false;
     }
-    // a bullet: one draw against its most settles nearly every round before
-    // anything is looked up (the bounded cost under sustained fire)
-    const float pMax = RoundChanceMax(f);
+    // a bullet: a belt's tracer (marked as it was fired, 1 in 5) at its full
+    // chance, its ball rounds none (no shot known: the belt's share); one
+    // draw against its most settles nearly every round before anything is
+    // looked up (the bounded cost under sustained fire)
+    const ShotBullet* b = shot ? dyn_cast<const ShotBullet>(shot) : nullptr;
+    const float round = b ? (b->IsTracer() ? kRoundTracer : kRoundBall) : kRoundUnknown;
+    const float pMax = RoundChanceMax(f, round);
     if (!(pMax > 0.0f))
         return false;
     ObjRand r(BlastSeed(pos.X(), pos.Z(), Glob.time.toFloat(), s_bldRunSeed, 0x7ace0001U));
@@ -16617,16 +16914,15 @@ bool NotifyRound(const Shot* shot, const Object* directHit, Vector3Par pos, cons
     FireWorld& w = FireWorld::Get();
     if (w.WreckBlast())
         return false;
-    const ShotBullet* b = shot ? dyn_cast<const ShotBullet>(shot) : nullptr;
     const float flight = b ? b->FlightSec() : -1.0f;
     const RoundCell c = RoundCellAt(w, pos.X(), pos.Z(), 0.0f);
-    const float p = RoundChance(f, c.m1h, flight, c.receptive * c.carry);
+    const float p = RoundChance(f, c.m1h, flight, c.receptive * c.carry, round);
     const bool lit = u < p;
     LOG_INFO(Script,
              "UDFIRE;event=roundlit;kind={};lit={};p={:.4f};flight={:.2f};m1h={:.3f};curing={:.2f};cover={:.2f};"
              "model={};carry={:.2f};x={:.1f};z={:.1f}",
-             f.tracerShare > 0.0f ? "tracer" : "api", lit ? 1 : 0, p, flight, c.m1h, c.curing, c.cover, c.model,
-             c.carry, pos.X(), pos.Z());
+             TracerWeight(f, round) > 0.0f ? "tracer" : "api", lit ? 1 : 0, p, flight, c.m1h, c.curing, c.cover,
+             c.model, c.carry, pos.X(), pos.Z());
     if (lit)
         w.RoundLight(pos.X(), pos.Z(), RoundDelaySec(PointFuelOf(c.model), r.U()));
     return false;

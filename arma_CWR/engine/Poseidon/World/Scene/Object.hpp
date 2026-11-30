@@ -431,8 +431,9 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 	static void DrawWidescreenPillarbox(bool requireGameplayActive = true);
 	static void DrawWidescreenPillarbox(bool requireGameplayActive, bool force);
 	
-	// Draw given shape as 3D lines
-	void DrawLines( int level, ClipFlags clipFlags, const FrameBase &pos );
+	// Draw given shape as 3D lines (lineColor: the scene constant colour the line
+	// lighting takes, in place of the object's own; ShotBullet's tracer dash)
+	void DrawLines( int level, ClipFlags clipFlags, const FrameBase &pos, const Color *lineColor = nullptr );
 	// Draw given shape as 3D points
 	void DrawPoints( int level, ClipFlags clipFlags, const FrameBase &pos );
 	// Calculate (or reuse from cache) projected shadow

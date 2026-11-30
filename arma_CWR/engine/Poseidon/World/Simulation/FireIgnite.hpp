@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace Poseidon::firespread
 {
@@ -41,8 +42,9 @@ namespace Poseidon::firespread
 // machine gun rounds (Bullet7_6, Bullet12_7 and their sides) carry 0.04
 // (10), the rifles' and the snipers' 0.005 (1), so only the belts count; and
 // the colour shown in cadet mode, a visual aid, never does. Of a belt's
-// rounds kTracerBeltShare are tracers (a 4 to 1 belt; the game draws every
-// round as one). A bullet's splash from kBulletBlastHit indirect hit up is a
+// rounds kTracerBeltShare are tracers (a 4 to 1 belt: four ball, then a
+// tracer, TracerInBelt; the stock game draws every round as one). A bullet's
+// splash from kBulletBlastHit indirect hit up is a
 // burst (NotifyExplosion's threshold: the 23 and 30 mm cannon), which the
 // blast's law lights instead. kTracerHeavyHit and up is a heavy machine
 // gun's round (Bullet12_7's 13 against the 7.62 mm's 8 and 9).
@@ -102,6 +104,26 @@ inline RoundFire RoundFireOf(bool bullet, float hit, float indirectHit, int trac
     if (f.incendiary)
         f.apiK = heavy ? kApiHeavyK : kApiLightK;
     return f;
+}
+
+// ---- Which rounds of a belt are tracers ----
+// A belt of tracerShare tracers is loaded as a steady rhythm, not at random:
+// every TracerEvery-th round (5 for a 4 to 1 belt, 1 when every round is one,
+// 0 none). Rounds are counted from 0 per shooter and ammunition as they are
+// fired (ShotBullet), so round n is a tracer when TracerInBelt: the four
+// ball rounds come first, then the tracer.
+inline int TracerEvery(float tracerShare)
+{
+    if (!(tracerShare > 0.0f))
+        return 0;
+    if (tracerShare >= 1.0f)
+        return 1;
+    return std::max(1, static_cast<int>(std::lround(1.0f / tracerShare)));
+}
+inline bool TracerInBelt(float tracerShare, std::uint32_t n)
+{
+    const int k = TracerEvery(tracerShare);
+    return k > 0 && n % static_cast<std::uint32_t>(k) == static_cast<std::uint32_t>(k - 1);
 }
 
 // ---- The fuel a round rests in ----
@@ -177,21 +199,31 @@ inline float TracerChance(const RoundFire& f, float m1h, float flightSec)
         std::clamp((kTracerFloorGoneM - m1h) / (kTracerFloorGoneM - kTracerFloorFullM), 0.0f, 1.0f);
     return (f.traceK * EmberIgnitionChance(m1h) + f.traceFloor * floorShare) * fade;
 }
-// Any round of this ammunition at rest at a point of that receptive share
-// (PointReceptive times FuelCarry): its tracers' and its incendiary flash's
-// chances.
-inline float RoundChance(const RoundFire& f, float m1h, float flightSec, float receptive)
+// How much of a tracer's chance a round carries: kRoundTracer for one
+// marked a tracer as it was fired (ShotBullet, TracerInBelt), kRoundBall for
+// a belt's ball round, kRoundUnknown when it is not known (no shot: a
+// server's copy of another machine's shot already gone), which counts the
+// belt's share (the same fires a belt on average).
+constexpr float kRoundTracer = 1.0f, kRoundBall = 0.0f, kRoundUnknown = -1.0f;
+inline float TracerWeight(const RoundFire& f, float round)
 {
-    const float p = f.tracerShare * TracerChance(f, m1h, flightSec) + f.apiK * EmberIgnitionChance(m1h);
+    return round < 0.0f ? f.tracerShare : (f.tracerShare > 0.0f ? std::min(round, 1.0f) : 0.0f);
+}
+// A round of this ammunition at rest at a point of that receptive share
+// (PointReceptive times FuelCarry): its trace's (a tracer at full, a ball
+// round none) and its incendiary flash's chances.
+inline float RoundChance(const RoundFire& f, float m1h, float flightSec, float receptive, float round = kRoundUnknown)
+{
+    const float p = TracerWeight(f, round) * TracerChance(f, m1h, flightSec) + f.apiK * EmberIgnitionChance(m1h);
     return std::clamp(p * std::clamp(receptive, 0.0f, 1.0f), 0.0f, 1.0f);
 }
 // Its most at any point and moisture: one draw against it settles nearly
 // every round before the world is asked anything (FireSpreadWorld.cpp
-// NotifyRound: under sustained fire about 1 round in 300 of a 7.62 mm belt
-// looks up its cell).
-inline float RoundChanceMax(const RoundFire& f)
+// NotifyRound: a belt's ball rounds draw nothing, and under sustained fire
+// about 1 round in 300 of a 7.62 mm belt looks up its cell).
+inline float RoundChanceMax(const RoundFire& f, float round = kRoundUnknown)
 {
-    return std::min(f.tracerShare * (f.traceK + f.traceFloor) + f.apiK, 1.0f);
+    return std::min(TracerWeight(f, round) * (f.traceK + f.traceFloor) + f.apiK, 1.0f);
 }
 // From rest to flame (s): in grass kRoundGrassDelayMin to Max (a white wisp,
 // then a hand-sized flame), litter and brush smoulder kRoundLitterDelayMin to

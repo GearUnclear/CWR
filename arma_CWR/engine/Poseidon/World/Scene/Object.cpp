@@ -1975,7 +1975,7 @@ void Object::DrawPoints(int level, ClipFlags clipFlags, const FrameBase& frame)
     Deanimate(level);
 }
 
-void Object::DrawLines(int level, ClipFlags clipFlags, const FrameBase& frame)
+void Object::DrawLines(int level, ClipFlags clipFlags, const FrameBase& frame, const Color* lineColor)
 {
     if (level == LOD_INVISIBLE)
     {
@@ -2005,7 +2005,14 @@ void Object::DrawLines(int level, ClipFlags clipFlags, const FrameBase& frame)
     clipFlags &= tlTable.CheckClipping(*GScene->GetCamera(), clipFlags, clipAnd);
     if (!clipAnd)
     {
-        GScene->SetConstantColor(GetConstantColor());
+        if (lineColor)
+        {
+            GScene->SetConstantColor(*lineColor);
+        }
+        else
+        {
+            GScene->SetConstantColor(GetConstantColor());
+        }
 
         LightList noLights;
         tlTable.DoLighting(this, MIdentity, noLights, *sShape, sShape->Special());

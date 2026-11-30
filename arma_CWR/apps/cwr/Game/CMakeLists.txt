@@ -126,3 +126,21 @@ foreach(_fire_sound fire_crackle_loop fire_roar_loop fire_pop_1 fire_pop_2 fire_
         )
     endif()
 endforeach()
+
+# The people's voices near the fire (POSEIDON_XP_FIRESPREAD_VOICES;
+# FireSpreadWorld.cpp FireVoices loads fx/voices/<who>_<kind>_<lang>_<n>.ogg
+# beside the executable; without them people near the fire are silent).
+# Generated speech kept out of git: put the .ogg files in
+# tools/firespread/voices and configure again (the glob is re-read when the
+# folder's file list changes).
+file(GLOB _fire_voices CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/firespread/voices/*.ogg")
+foreach(_fire_voice ${_fire_voices})
+    get_filename_component(_fire_voice_name "${_fire_voice}" NAME)
+    add_custom_command(TARGET PoseidonGame POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:PoseidonGame>/fx/voices ${DIST_DIR}/fx/voices
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_fire_voice} $<TARGET_FILE_DIR:PoseidonGame>/fx/voices/${_fire_voice_name}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_fire_voice} ${DIST_DIR}/fx/voices/${_fire_voice_name}
+        COMMENT "Copying the ${_fire_voice_name} fire voice beside PoseidonGame"
+        VERBATIM
+    )
+endforeach()

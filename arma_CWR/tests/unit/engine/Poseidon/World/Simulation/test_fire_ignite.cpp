@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstdint>
 
 using namespace Poseidon::firespread;
 using Catch::Approx;
@@ -158,6 +159,53 @@ TEST_CASE("a belt into grass lights by the day", "[firespread][ignite]")
     CHECK(roundsPerFire(0.18f, FuelCarry(0.18f, 0.15f, 0.20f)) > 5000.0f);
     // soaked: never
     CHECK(RoundChance(kMg762, 0.26f, 0.5f, 1.0f) == 0.0f);
+}
+
+TEST_CASE("a belt is four ball rounds, then a tracer", "[firespread][ignite]")
+{
+    // the machine gun belt's 4 to 1: a steady rhythm, not a random draw
+    CHECK(TracerEvery(kMg762.tracerShare) == 5);
+    for (std::uint32_t n = 0; n < 40; ++n)
+        CHECK(TracerInBelt(kMg762.tracerShare, n) == (n % 5 == 4));
+    int tracers = 0;
+    for (std::uint32_t n = 0; n < 200; ++n)
+        tracers += TracerInBelt(kMg762.tracerShare, n) ? 1 : 0;
+    CHECK(tracers == 40); // a 200 round belt
+    // a rifle has none; CfgAmmo udTracer: every round, every 4th, none
+    CHECK(TracerEvery(kRifle.tracerShare) == 0);
+    CHECK_FALSE(TracerInBelt(kRifle.tracerShare, 4));
+    CHECK(TracerEvery(1.0f) == 1);
+    CHECK(TracerInBelt(1.0f, 0));
+    CHECK(TracerInBelt(1.0f, 7));
+    CHECK(TracerEvery(0.25f) == 4);
+    CHECK(TracerInBelt(0.25f, 3));
+    CHECK_FALSE(TracerInBelt(0.25f, 4));
+    CHECK(TracerEvery(0.0f) == 0);
+    CHECK_FALSE(TracerInBelt(0.0f, 4));
+}
+
+TEST_CASE("only a belt's tracers light, each at the full chance", "[firespread][ignite]")
+{
+    const float m = 0.05f;
+    // a tracer at its full chance, a ball round none, and nothing for its bound
+    CHECK(RoundChance(kMg762, m, 0.5f, 1.0f, kRoundTracer) == Approx(TracerChance(kMg762, m, 0.5f)));
+    CHECK(RoundChance(kMg762, m, 0.5f, 1.0f, kRoundBall) == 0.0f);
+    CHECK(RoundChanceMax(kMg762, kRoundBall) == 0.0f);
+    CHECK(RoundChanceMax(kMg762, kRoundTracer) == Approx(kTracerLightK + kTracerLightFloor));
+    // a rifle round marked a tracer by mistake still lights nothing
+    CHECK(RoundChance(kRifle, m, 0.5f, 1.0f, kRoundTracer) == 0.0f);
+    // the same fires a belt as the share did: five rounds, one a tracer
+    float belt = 0.0f;
+    for (std::uint32_t n = 0; n < 5; ++n)
+        belt += RoundChance(kMg762, m, 0.5f, 1.0f, TracerInBelt(kMg762.tracerShare, n) ? kRoundTracer : kRoundBall);
+    CHECK(belt == Approx(5.0f * RoundChance(kMg762, m, 0.5f, 1.0f, kRoundUnknown)));
+    // an API round's flash is its own, tracer or not
+    const RoundFire api = RoundFireOf(true, 13.0f, 4.0f, A8(0.04f), -1.0f, 1.0f);
+    CHECK(RoundChance(api, m, 0.5f, 1.0f, kRoundBall) == Approx(kApiHeavyK * EmberIgnitionChance(m)));
+    // each bound holds
+    for (const float round : {kRoundTracer, kRoundBall, kRoundUnknown})
+        for (float mm = 0.0f; mm <= 0.30f; mm += 0.02f)
+            CHECK(RoundChance(kMg762, mm, 0.5f, 1.0f, round) <= RoundChanceMax(kMg762, round) + 1e-7f);
 }
 
 TEST_CASE("a flare that lands burning lights dry grass", "[firespread][ignite]")

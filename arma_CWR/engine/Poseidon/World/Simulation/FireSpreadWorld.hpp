@@ -106,6 +106,15 @@ bool BlastRealism();
 // frame (TemporalAA.hpp kTaaVeilLow), so a still smoke veil no longer lets
 // the jitter through onto the trees and fields under it.
 bool TaaVeil();
+// (voices) POSEIDON_XP_FIRESPREAD_VOICES, default on, "0" silent; false with
+// the fire lane off. On: men near the fire are heard (FireVoices.hpp): a
+// shout when one first sees the fire or a cook-off and runs, frightened
+// civilians yelling as they run, coughing in thick smoke, a cry at a burn;
+// rate limited per man and per area, the voice by side and sex, played at
+// the man. Audio and its log lines only: nothing the fire or the AI does
+// changes. The clips are fx/voices/*.ogg beside the executable (never
+// committed; tools/firespread/voices holds them for the build to copy).
+bool Voices();
 // (fire flicker, clipC) POSEIDON_XP_FIRESPREAD_LODHOLD, default on, "0" off;
 // false with the fire lane off. On: the flames' level of detail (Draw's
 // budget bias) no longer swings across a whole level every frame, which
@@ -140,7 +149,9 @@ void NotifyBlastAt(Vector3Par pos, float kg, bool shaped, bool incendiary = fals
 bool IgniteSources();
 // (ign) A round at rest (Landscape::ExplosionDammage, every impact on the
 // machine that owns the shot; a server's for another machine's): shot (may
-// be null) says how long it flew or how long a flare burns on, directHit
+// be null) says how long it flew, whether it is its belt's tracer
+// (ShotBullet::IsTracer: only those light, at the full chance; null: the
+// belt's share) or how long a flare burns on, directHit
 // what it struck (a man or a vehicle keeps it). True when it took the
 // round's burst roll itself (an incendiary burst): the caller then skips
 // NotifyExplosion. False and nothing done while IgniteSources is off.
