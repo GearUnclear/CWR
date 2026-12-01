@@ -514,6 +514,83 @@ inline float RimTerm(float strength, float width, float normalDotLight, float no
     return strength * back * e * side;
 }
 
+// ------------------------------------------- glow on the hardware path
+// The remastered renderer lights a unit per pixel, so a vertex's glow reaches it as an affine map of the
+// engine's lit colour (display space, 0..1 a channel, as the software path has it): the colour that
+// multiplies the texture is lit * mul + emit, `top` is added on top of the texture, and the fog visibility
+// is lifted by fogLift (GlowLiftVisibility). Every band look is affine in the lit colour before its output
+// clamp, so the maps below are the software path's own formulas (the unit tests compare them). A look
+// change goes into the software path's functions (GlowBandLookAt, GlowLook3At, GlowLook3Vertex,
+// GlowLook5At, GlowLook5Vertex, RimTerm); looks 3 and 5 are read back through them here, so they carry
+// over as long as they stay affine in the lit colour.
+struct GlowAffine
+{
+    float mul[3] = {1, 1, 1};
+    float emit[3] = {0, 0, 0};
+    float top[3] = {0, 0, 0};
+    float fogLift = 0;
+};
+
+// Look 2 (glowLook 0): the lit colour drawn toward the band colour by emit * weight, the sheen and the
+// heat on top (KaijuGlow.cpp LightBandRun).
+inline GlowAffine GlowAffineLook2(const GlowBandLook& look, const float color[3], float weight)
+{
+    GlowAffine a;
+    const float w = Clamp01(weight);
+    const float e = Clamp01(look.emit * w);
+    GlowBandLook l = look;
+    l.sheen *= w;
+    l.heat *= w;
+    for (int i = 0; i < 3; i++)
+    {
+        a.mul[i] = 1.0f - e;
+        a.emit[i] = Clamp01(color[i]) * e;
+        a.top[i] = GlowBandTop(color[i], l);
+    }
+    a.fogLift = Clamp01(look.fogLift * w);
+    return a;
+}
+
+// Look 3 (glowLook 1): GlowLook3Vertex read at a lit colour of 0 and of 1.
+inline GlowAffine GlowAffineLook3(const GlowLook3& l, float facet, float weight)
+{
+    GlowAffine a;
+    const float zero[3] = {0, 0, 0}, one[3] = {1, 1, 1};
+    float c0[3], c1[3], add[3];
+    GlowLook3Vertex(l, one, facet, weight, c1, add);
+    GlowLook3Vertex(l, zero, facet, weight, c0, add);
+    for (int i = 0; i < 3; i++)
+    {
+        a.mul[i] = c1[i] - c0[i];
+        a.emit[i] = c0[i];
+        a.top[i] = add[i];
+    }
+    a.fogLift = Clamp01(l.fogLift * weight);
+    return a;
+}
+
+// Look 5 (glowLook 2): GlowLook5Vertex read at a lit colour of 0 and of a small probe (its output clamp
+// at 1 is out of the probe's reach). The stock specular's share (the same `stone` factor) is not carried:
+// the hardware path scales its gloss with mul.
+inline GlowAffine GlowAffineLook5(const GlowLook5& l, const float texAvg[3], float texShare, float facet,
+                                  float weight)
+{
+    GlowAffine a;
+    constexpr float kProbe = 1.0f / 64.0f;
+    const float zero[3] = {0, 0, 0}, probe[3] = {kProbe, kProbe, kProbe};
+    float c0[3], a0[3], cp[3], ap[3];
+    GlowLook5Vertex(l, zero, zero, texAvg, texShare, facet, weight, c0, a0);
+    GlowLook5Vertex(l, probe, zero, texAvg, texShare, facet, weight, cp, ap);
+    for (int i = 0; i < 3; i++)
+    {
+        a.mul[i] = Clamp01((cp[i] - c0[i]) / kProbe);
+        a.emit[i] = c0[i];
+        a.top[i] = a0[i];
+    }
+    a.fogLift = Clamp01(l.fogLift * weight);
+    return a;
+}
+
 // ------------------------------------------------------------ aim layer
 
 // Yaw and pitch of a unit's aim layer over time (kjAim): one eased ramp from

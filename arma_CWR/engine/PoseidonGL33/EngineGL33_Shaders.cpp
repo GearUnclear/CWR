@@ -106,6 +106,7 @@ layout(std140) uniform VSConstants {
     vec4 lightAmbient[8];   // c50-c57: ambient * nightEffect
     vec4 localLightDir[8];  // c58-c65: xyz beam dir (world), w = isSpot
     mat4 lightVP;           // c66-c69: shadow-map light view-projection (sampled per fragment)
+    vec4 glowCtl;           // c70: x 1 while a kaiju's glow stream is bound (attributes 3 to 5)
 };
 
 // Per-instance world matrices (perf effort 08). Plain glDrawElements has
@@ -118,6 +119,13 @@ layout(std140) uniform WorldInstances {
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
+// [glow-gpu] A kaiju's glow (Engine::SetGlowStream, Game/Kaiju/KaijuGlow.cpp), read only while
+// glowCtl.x is 1: the lit colour * glowMul.rgb + emission, the top added to the specular, the fog
+// lifted by glowMul.a. Emission and top are stored over kGlowRange (kGlowStreamRange).
+layout(location = 3) in vec4 glowMul;
+layout(location = 4) in vec4 glowEmit; // rgb emission, a the top's red
+layout(location = 5) in vec2 glowTopGB;
+const float kGlowRange = 4.0;
 
 out vec4 vColor;
 out vec4 vSpecColor;
@@ -185,6 +193,9 @@ void main() {
     }
 
     vColor = clamp(litColor, 0.0, 1.0);
+    // [glow-gpu] the glow as the software path lays it on (display space, clamped)
+    if (glowCtl.x > 0.5)
+        vColor.rgb = clamp(vColor.rgb * glowMul.rgb + glowEmit.rgb * kGlowRange, 0.0, 1.0);
 
     vec3 spec = vec3(0.0);
     if (specEn.x > 0.5 && sunEn.x > 0.0) {
@@ -195,10 +206,14 @@ void main() {
         spec = specular.rgb * pow(NdotH, specPow) * sunEn.x;
     }
     vSpecColor = vec4(clamp(spec, 0.0, 1.0), 0.0);
+    if (glowCtl.x > 0.5)
+        vSpecColor.rgb = clamp(vSpecColor.rgb + vec3(glowEmit.a, glowTopGB) * kGlowRange, 0.0, 1.0);
 
     float dist = length(worldPos.xyz - camPos.xyz);
     float fogFactor = clamp(1.0 - (dist - fogParam.x) * fogParam.y, 0.0, 1.0);
     vFogTC = (fogParam.z > 0.5) ? max(fogFactor, fogParam.w) : 1.0;
+    if (glowCtl.x > 0.5)
+        vFogTC += (1.0 - vFogTC) * glowMul.a;
 
     vUV0 = (texCtrl.x > 0.5) ? (texMat0 * vec4(uv, 0, 1)).xy : uv;
     vUV1 = (texCtrl.y > 0.5) ? (texMat1 * vec4(uv, 0, 1)).xy : uv;
@@ -801,7 +816,7 @@ static GLuint LinkGLProgram(GLuint vs, GLuint fs, const char* name)
     return program;
 }
 
-static float s_vsShadow[280] = {}; // 70 vec4 slots — through SlotLightVP (c66-c69)
+static float s_vsShadow[284] = {}; // 71 vec4 slots: through SlotLightVP (c66-c69) and SlotGlow (c70)
 static float s_psShadow[108] = {}; // 27 vec4 slots — c8-c23 cascadeVP[4], c24 splits, c25 ctl, c26 camFwd
 
 static GLuint s_vsUBO = 0;
@@ -817,6 +832,7 @@ static bool s_worldSlot0Known = false;
 // starts unknown, InitVertexShaders).
 static Poseidon::gpu::UboMirror s_vsMirror;
 static constexpr int kVsSlots = static_cast<int>(sizeof(s_vsShadow) / 16);
+static_assert(kVsSlots == VSConst::SlotGlow + 1, "s_vsShadow holds every VS slot through SlotGlow");
 
 // Writes slots [first, first + count) of s_vsShadow to the VS buffer and
 // records them in its mirror.
@@ -1283,6 +1299,18 @@ void EngineGL33::UploadVSCrown(const float center[3], const float invHalf[3])
     if (!s_vsUBO)
         return;
     UploadVSSlots(VSConst::SlotCrown, 2);
+}
+
+// [glow-gpu] Switches the object vertex shaders' glow stream (attributes 3 to 5) on or off.
+void EngineGL33::UploadVSGlow(bool on)
+{
+    const float v[4] = {on ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    if (memcmp(s_vsShadow + VSConst::SlotGlow * 4, v, sizeof(v)) == 0)
+        return;
+    memcpy(s_vsShadow + VSConst::SlotGlow * 4, v, sizeof(v));
+    if (!s_vsUBO)
+        return;
+    UploadVSSlots(VSConst::SlotGlow, 1);
 }
 
 void EngineGL33::UploadVSWorldMatrix(const float worldMatrix[16])

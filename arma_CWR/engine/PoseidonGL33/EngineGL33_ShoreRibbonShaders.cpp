@@ -41,6 +41,12 @@ out vec4 vCrown;
 flat out float vLitMode;
 out vec4 vRibbon;   // x foam, y wet, z metres up the beach from the waterline, w 0
 out vec2 vFoamUV;   // the foam pattern's place (m): it travels with the wave
+// [glow-gpu] the remastered prelude's kaiju glow inputs, at their stock values
+out vec3 vGlowMul;
+out vec3 vGlowEmit;
+out vec3 vGlowAdd;
+out vec3 vGlowTop;
+flat out float vGlowOn;
 
 const int kSlots = 2;
 const int kRows = 6;
@@ -111,6 +117,11 @@ void collapse() {
     vLitMode = 1.0;
     vRibbon = vec4(0.0);
     vFoamUV = vec2(0.0);
+    vGlowMul = vec3(1.0);
+    vGlowEmit = vec3(0.0);
+    vGlowAdd = vec3(0.0);
+    vGlowTop = vec3(0.0);
+    vGlowOn = 0.0;
 }
 
 void main() {
@@ -279,6 +290,11 @@ void main() {
     vLitMode = 1.0;
     vRibbon = vec4(foam * fade, wet * fade, c, 0.0);
     vFoamUV = xz + nS * F + vec2(31.7, 17.3) * seed;
+    vGlowMul = vec3(1.0);
+    vGlowEmit = vec3(0.0);
+    vGlowAdd = vec3(0.0);
+    vGlowTop = vec3(0.0);
+    vGlowOn = 0.0;
 }
 )";
 

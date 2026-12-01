@@ -147,6 +147,12 @@ flat out vec3 vImpZ;
 flat out vec4 vImpCC;
 flat out vec3 vImpCS;
 out vec2 vImpQ; // across (-1..1), model y
+// [glow-gpu] the remastered prelude's kaiju glow inputs, at their stock values
+out vec3 vGlowMul;
+out vec3 vGlowEmit;
+out vec3 vGlowAdd;
+out vec3 vGlowTop;
+flat out float vGlowOn;
 
 void main() {
     int si = int(iPos.w + 0.5) * 4;
@@ -196,6 +202,11 @@ void main() {
     vImpCC = impSlots[si + 2];
     vImpCS = impSlots[si + 3].xyz;
     vImpQ = vec2(aCorner.x, pm.y);
+    vGlowMul = vec3(1.0);
+    vGlowEmit = vec3(0.0);
+    vGlowAdd = vec3(0.0);
+    vGlowTop = vec3(0.0);
+    vGlowOn = 0.0;
 }
 )";
 

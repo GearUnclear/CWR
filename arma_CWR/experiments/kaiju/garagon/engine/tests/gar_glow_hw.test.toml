@@ -1,0 +1,13 @@
+# Garagon engine lane: the glow bands reach the HARDWARE path (a shape with a vertex buffer, lit per pixel
+# by the remastered object program). The guard for the 2026-11-30 regression (graphics-remaster 747ffc86
+# gave runtime-spawned shapes a vertex buffer, so the software-only glow went dark on the trailer engine).
+# Needs tmp\@kj_dedushka and tmp\@gar_engine, as gar_glow. Run:
+#   run-tri.ps1 -Test experiments/kaiju/garagon/engine/tests/gar_glow_hw.test.sqf -Tag garglowhw
+#       -GameDir <dist dir> -OutDir <notes>\runs\...
+# Quiet: nobody is armed, nobody fires, --nosound.
+tags = ["kaiju", "experiment", "garagon", "engine"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/engine/tests/GarFinLab.Eden"
+timeout = 600
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@kj_dedushka;@gar_engine"]

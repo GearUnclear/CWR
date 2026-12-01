@@ -15,6 +15,7 @@
 #include <Poseidon/Graphics/Remaster/TerrainHorizon.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <PoseidonGL33/EngineGL33_Lighting.hpp>
+#include <Poseidon/Graphics/Core/Engine.hpp> // [glow-gpu] GlowStreamVertex, kGlowStreamRange
 
 #include <algorithm>
 #include <atomic>
@@ -3153,4 +3154,43 @@ TEST_CASE("xp-particles object mains compile and leave the shipped main alone", 
     CHECK(gl::kXpSceneDepthUnit != gl::kFlameBookUnit);
     CHECK(gl::kXpSceneDepthUnit != gl::kFlameDepthUnit);
     CHECK(gl::kXpSceneDepthUnit != gl::kFlameFarUnit);
+}
+
+// [glow-gpu] A kaiju's glow bands reach the remastered object program (the hardware path: every shape a
+// unit draws has a vertex buffer, so Object::DoLight and its software glow never run for it). The object
+// vertex shader reads the glow stream (Engine::SetGlowStream) at attributes 3 to 5 behind VSConst slot
+// 70, and shadeRemastered lays it over the per-pixel light. If any of this goes, the glow is gone from the
+// trailer engine again (2026-11-30: gar_glow, gar_look3, gar_look5_real failed for that reason).
+TEST_CASE("Kaiju glow stream: the remastered object program reads and applies it", "[Graphics][Shaders][remaster][glow-gpu]")
+{
+    const std::string vs = gl::RemasterVertexSource(1); // VSTransform
+    CHECK(vs.find("layout(location = 3) in vec4 glowMul;") != std::string::npos);
+    CHECK(vs.find("layout(location = 4) in vec4 glowEmit;") != std::string::npos);
+    CHECK(vs.find("layout(location = 5) in vec2 glowTopGB;") != std::string::npos);
+    // the block reaches c70 (33 + 37) and the stream's range is the engine's
+    CHECK(vs.find("vec4 _padClassic[37];") != std::string::npos);
+    CHECK(vs.find("vec4 glowCtl;       // c70") != std::string::npos);
+    CHECK(vs.find("const float kGlowRange = 4.0;") != std::string::npos);
+    CHECK(Poseidon::kGlowStreamRange == 4.0f);
+    CHECK(sizeof(Poseidon::GlowStreamVertex) == 16);
+    CHECK(vs.find("if (glowCtl.x > 0.5) {") != std::string::npos);
+    CHECK(vs.find("vGlowOn = 1.0;") != std::string::npos);
+    // every other remastered VS writes the stock values
+    for (int v : {0, 2})
+    {
+        const std::string other = gl::RemasterVertexSource(v);
+        CAPTURE(v);
+        CHECK(other.find("vGlowOn = 0.0;") != std::string::npos);
+        CHECK(other.find("vGlowMul = vec3(1.0);") != std::string::npos);
+    }
+    const std::string common = gl::RemasterFragmentCommon();
+    CHECK(common.find("flat in float vGlowOn;") != std::string::npos);
+    const size_t shade = common.find("vec3 shadeRemastered(");
+    REQUIRE(shade != std::string::npos);
+    const size_t glow = common.find("if (vGlowOn > 0.5) {", shade);
+    REQUIRE(glow != std::string::npos);
+    CHECK(common.find("radiance = max(radiance * vGlowMul + glow, vec3(0.0));", glow) != std::string::npos);
+    // before the shares are taken, inside shadeRemastered
+    CHECK(glow < common.find("ambientShare = clamp(", shade));
+    CHECK(glow < common.find("vec3 display = litDisplay(radiance);", shade));
 }

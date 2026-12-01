@@ -812,3 +812,104 @@ TEST_CASE("The fire lane's outside ignition does nothing while the lane is off",
     REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 8.0f) == 0);
     REQUIRE(Poseidon::firespread::NotifyIgniteArea(Vector3(100.0f, 0.0f, 100.0f), 0.0f) == 0);
 }
+
+// ---- [glow-gpu] the glow on the hardware path: the software path's looks as an affine map of the lit colour
+
+namespace
+{
+// A small deterministic generator (no <random> state between runs).
+struct Lcg
+{
+    unsigned s = 12345u;
+    float Next()
+    {
+        s = s * 1664525u + 1013904223u;
+        return (s >> 8) * (1.0f / 16777216.0f);
+    }
+};
+
+float Applied(const GlowAffine& a, float lit, int i)
+{
+    return Clamp01(lit * a.mul[i] + a.emit[i]);
+}
+} // namespace
+
+TEST_CASE("Kaiju glow on the hardware path: look 2 is the software path's pull toward the band colour",
+          "[kaiju][glow][glow-gpu]")
+{
+    Lcg r;
+    for (int k = 0; k < 2000; k++)
+    {
+        const float strength = 2.0f * r.Next(), night = r.Next(), weight = r.Next();
+        const float c[3] = {r.Next(), r.Next(), r.Next()};
+        const float lit[3] = {r.Next(), r.Next(), r.Next()};
+        const GlowBandLook look = GlowBandLookAt(strength, night);
+        const GlowAffine a = GlowAffineLook2(look, c, weight);
+        GlowBandLook l = look;
+        l.sheen *= weight;
+        l.heat *= weight;
+        for (int i = 0; i < 3; i++)
+        {
+            // KaijuGlow.cpp LightBandRun, in floats: c + (band - c) * e, then the top
+            const float e = Clamp01(look.emit * weight);
+            const float want = lit[i] + (c[i] - lit[i]) * e;
+            REQUIRE(Applied(a, lit[i], i) == Catch::Approx(want).margin(1e-5));
+            REQUIRE(a.top[i] == Catch::Approx(GlowBandTop(c[i], l)).margin(1e-6));
+        }
+        REQUIRE(a.fogLift == Catch::Approx(Clamp01(look.fogLift * weight)).margin(1e-6));
+    }
+    // an unlit band is the plain lit colour
+    const float c[3] = {0.7f, 0.85f, 1.0f};
+    const GlowAffine off = GlowAffineLook2(GlowBandLookAt(0, 0), c, 1.0f);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(off.mul[i] == 1.0f);
+        REQUIRE(off.emit[i] == 0.0f);
+        REQUIRE(off.top[i] == 0.0f);
+    }
+    REQUIRE(off.fogLift == 0.0f);
+}
+
+TEST_CASE("Kaiju glow on the hardware path: look 3 is GlowLook3Vertex", "[kaiju][glow][glow-gpu]")
+{
+    Lcg r;
+    for (int k = 0; k < 2000; k++)
+    {
+        const float strength = 2.0f * r.Next(), night = r.Next(), weight = r.Next(), facet = r.Next();
+        const float c[3] = {r.Next(), r.Next(), r.Next()};
+        const float lit[3] = {r.Next(), r.Next(), r.Next()};
+        const GlowLook3 l = GlowLook3At(strength, c, r.Next(), r.Next(), night);
+        const GlowAffine a = GlowAffineLook3(l, facet, weight);
+        float col[3], add[3];
+        GlowLook3Vertex(l, lit, facet, weight, col, add);
+        for (int i = 0; i < 3; i++)
+        {
+            REQUIRE(Applied(a, lit[i], i) == Catch::Approx(Clamp01(col[i])).margin(1e-5));
+            REQUIRE(a.top[i] == Catch::Approx(add[i]).margin(1e-6));
+        }
+        REQUIRE(a.fogLift == Catch::Approx(Clamp01(l.fogLift * weight)).margin(1e-6));
+    }
+}
+
+TEST_CASE("Kaiju glow on the hardware path: look 5 is GlowLook5Vertex", "[kaiju][glow][glow-gpu]")
+{
+    Lcg r;
+    const float zero[3] = {0, 0, 0};
+    for (int k = 0; k < 2000; k++)
+    {
+        const float strength = 2.0f * r.Next(), night = r.Next(), weight = r.Next(), facet = r.Next();
+        const float lit[3] = {r.Next(), r.Next(), r.Next()};
+        const float texAvg[3] = {0.05f + 0.9f * r.Next(), 0.05f + 0.9f * r.Next(), 0.05f + 0.9f * r.Next()};
+        const float texShare = r.Next();
+        const GlowLook5 l = GlowLook5At(strength, kGlow5Col, kGlow5Hot, kGlow5Gain, night);
+        const GlowAffine a = GlowAffineLook5(l, texAvg, texShare, facet, weight);
+        float col[3], add[3];
+        GlowLook5Vertex(l, lit, zero, texAvg, texShare, facet, weight, col, add);
+        for (int i = 0; i < 3; i++)
+        {
+            // the software path's colour (it clamps at 1, as the affine map does here)
+            REQUIRE(Applied(a, lit[i], i) == Catch::Approx(col[i]).margin(1e-4));
+            REQUIRE(a.top[i] == Catch::Approx(add[i]).margin(1e-6));
+        }
+    }
+}

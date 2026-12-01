@@ -652,7 +652,8 @@ GameValue GlowWave(const GameState*, GameValuePar oper)
     return (float)queued;
 }
 
-// kjGlowSelGet [unit, "selection"] -> [now, target, [r, g, b], queued, vertices] or []. Version 3.
+// kjGlowSelGet [unit, "selection"] -> [now, target, [r, g, b], queued, vertices, path] or []. Version 3
+// (path, the draw path of the last draw: 0 none yet, 1 software T&L, 2 hardware; [glow-gpu]).
 GameValue GlowSelGet(const GameState* state, GameValuePar oper)
 {
     GameValue value = state->CreateGameValue(GameArray);
@@ -676,12 +677,13 @@ GameValue GlowSelGet(const GameState* state, GameValuePar oper)
     {
         c[k] = rgb[k];
     }
-    array.Resize(5);
+    array.Resize(6);
     array[0] = s;
     array[1] = b->ramp.to;
     array[2] = col;
     array[3] = (float)b->ramp.nQueued;
     array[4] = (float)b->lastVerts;
+    array[5] = (float)b->lastPath; // [glow-gpu] 0 not drawn yet, 1 software T&L, 2 hardware
     return value;
 }
 // kjAim [unit, yawDeg, pitchDeg, seconds] -> bool. Version 4.

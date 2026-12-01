@@ -139,6 +139,15 @@ flat out float vLitMode;
 // pre-transformed and shadow draws): the fire spread burns a tree's crown
 // away as one, by the burn at its foot.
 flat out vec4 vObjOrigin;
+// [glow-gpu] A kaiju's glow (EngineGL33::SetGlowStream; the object vertex
+// shader writes it, every other one the stock values): the multiplier of the
+// lit light, light added under the texture (as the emissive) and on top of it,
+// both linear, and 1 while a glow stream is bound.
+out vec3 vGlowMul;
+out vec3 vGlowEmit;
+out vec3 vGlowAdd;
+out vec3 vGlowTop;
+flat out float vGlowOn;
 
 void main() {
     float w = 1.0 / aRhw;
@@ -159,6 +168,11 @@ void main() {
     vCrown = vec4(0.0);
     vLitMode = 0.0; // pre-lit colour: the fragment shader passes it through
     vObjOrigin = vec4(0.0);
+    vGlowMul = vec3(1.0);
+    vGlowEmit = vec3(0.0);
+    vGlowAdd = vec3(0.0);
+    vGlowTop = vec3(0.0);
+    vGlowOn = 0.0;
     // The sky's own clouds turn with the sky's drift (litSky.z, 0 unless a
     // clouds switch is on): the dome's texture turns about the zenith.
     bool dome = litSkyFwd.w > 0.5 && litSkyFwd.w < 1.5;
@@ -212,6 +226,8 @@ layout(std140) uniform VSConstants {
     mat4 texMat0;       // c24-c27
     mat4 texMat1;       // c28-c31
     vec4 texCtrl;       // c32: {genTex0, genTex1, 0, 0}
+    vec4 _padClassic[37]; // c33-c69: the classic VS's local lights and light matrix
+    vec4 glowCtl;       // c70: x 1 while a kaiju's glow stream is bound (attributes 3 to 5)
 };
 
 layout(std140) uniform WorldInstances {
@@ -221,6 +237,14 @@ layout(std140) uniform WorldInstances {
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
+// [glow-gpu] A kaiju's glow (Engine::SetGlowStream, Game/Kaiju/KaijuGlow.cpp), read only while
+// glowCtl.x is 1: the software path's looks as an affine map of its lit colour (display space),
+// colour = lit * glowMul.rgb + emission, the top added on top of the texture, the fog lifted by
+// glowMul.a. Emission and top are stored over kGlowRange (kGlowStreamRange).
+layout(location = 3) in vec4 glowMul;
+layout(location = 4) in vec4 glowEmit; // rgb emission, a the top's red
+layout(location = 5) in vec2 glowTopGB;
+const float kGlowRange = 4.0;
 
 out vec4 vColor;
 out vec4 vSpecColor;
@@ -235,6 +259,15 @@ flat out float vLitMode;
 // pre-transformed and shadow draws): the fire spread burns a tree's crown
 // away as one, by the burn at its foot.
 flat out vec4 vObjOrigin;
+// [glow-gpu] A kaiju's glow (EngineGL33::SetGlowStream; the object vertex
+// shader writes it, every other one the stock values): the multiplier of the
+// lit light, light added under the texture (as the emissive) and on top of it,
+// both linear, and 1 while a glow stream is bound.
+out vec3 vGlowMul;
+out vec3 vGlowEmit;
+out vec3 vGlowAdd;
+out vec3 vGlowTop;
+flat out float vGlowOn;
 
 void main() {
     vec4 worldPos    = worldArr[gl_InstanceID] * vec4(pos, 1.0);
@@ -306,6 +339,34 @@ void main() {
     // clamped factor exactly as it was.
     vFogTC = (fogParam.z > 0.5) ? max(fogFactor, fogParam.w) : 1.0;
 
+    // [glow-gpu] the glow to linear light, and the band's light through the fog.
+    // The software path draws a band as a lerp of the lit colour toward the
+    // band's colour, lit * mul + emit = mix(target, lit, mul) with target =
+    // emit / (1 - mul): here the same lerp of the linear light toward the
+    // target in linear (toLinear, the power 2.2), with the same weight, so a
+    // band half way lies half way. Where nothing is drawn toward (mul 1: the
+    // rim, the kaiju lights) emit is light added to the lit colour; it goes to
+    // the fragment shader as it is (vGlowAdd, display, signed: lightAmb takes
+    // light off), which adds it to the pixel's own light.
+    if (glowCtl.x > 0.5) {
+        vGlowMul = clamp(glowMul.rgb, 0.0, 1.0);
+        vec3 e = glowEmit.rgb * kGlowRange;
+        vec3 k = 1.0 - vGlowMul;
+        vec3 target = e / max(k, vec3(1e-3));
+        vec3 lerped = step(vec3(1e-3), k);
+        vGlowEmit = pow(max(target, vec3(0.0)), vec3(2.2)) * k * lerped;
+        vGlowAdd = e * (1.0 - lerped);
+        vGlowTop = pow(max(vec3(glowEmit.a, glowTopGB) * kGlowRange, vec3(0.0)), vec3(2.2));
+        vGlowOn = 1.0;
+        vFogTC += (1.0 - vFogTC) * clamp(glowMul.a, 0.0, 1.0);
+    } else {
+        vGlowMul = vec3(1.0);
+        vGlowEmit = vec3(0.0);
+        vGlowAdd = vec3(0.0);
+        vGlowTop = vec3(0.0);
+        vGlowOn = 0.0;
+    }
+
     vUV0 = (texCtrl.x > 0.5) ? (texMat0 * vec4(uv, 0, 1)).xy : uv;
     vUV1 = (texCtrl.y > 0.5) ? (texMat1 * vec4(uv, 0, 1)).xy : uv;
 }
@@ -354,6 +415,15 @@ flat out float vLitMode;
 // pre-transformed and shadow draws): the fire spread burns a tree's crown
 // away as one, by the burn at its foot.
 flat out vec4 vObjOrigin;
+// [glow-gpu] A kaiju's glow (EngineGL33::SetGlowStream; the object vertex
+// shader writes it, every other one the stock values): the multiplier of the
+// lit light, light added under the texture (as the emissive) and on top of it,
+// both linear, and 1 while a glow stream is bound.
+out vec3 vGlowMul;
+out vec3 vGlowEmit;
+out vec3 vGlowAdd;
+out vec3 vGlowTop;
+flat out float vGlowOn;
 
 void main() {
     vec4 worldPos = worldArr[gl_InstanceID] * vec4(pos, 1.0);
@@ -370,6 +440,11 @@ void main() {
     vCrown        = vec4(0.0);
     vLitMode      = 0.0;
     vObjOrigin    = vec4(0.0);
+    vGlowMul = vec3(1.0);
+    vGlowEmit = vec3(0.0);
+    vGlowAdd = vec3(0.0);
+    vGlowTop = vec3(0.0);
+    vGlowOn = 0.0;
 }
 )";
 
@@ -515,6 +590,14 @@ flat in vec4 vObjOrigin;
 in vec3 vNormalW;
 in vec4 vCrown;
 flat in float vLitMode;
+// [glow-gpu] A kaiju's glow (the object vertex shader; stock elsewhere): the
+// lit light's multiplier, light added under and on top of the texture (linear),
+// and 1 while a glow stream is bound.
+in vec3 vGlowMul;
+in vec3 vGlowEmit;
+in vec3 vGlowAdd; // light added to the lit colour (display, signed): the rim, the kaiju lights
+in vec3 vGlowTop;
+flat in float vGlowOn;
 
 layout(location = 0) out vec4 fragColor;
 // The surface target (the surfaces switch, SurfaceLight.hpp): r the share
@@ -1307,9 +1390,48 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
                             exposure +
                         wetEnv;
     }
+    // [glow-gpu] A kaiju's glow (Game/Kaiju/KaijuGlow.cpp: the software path's
+    // band looks, rim, kaiju day light and glow heat, as an affine map of its lit
+    // colour): the light is scaled, and the glow's own light is added under the
+    // texture and on top of it at the brightness the software path draws it (a
+    // pre-lit colour: not exposed with the frame; under the photoreal camera
+    // taken back out of the frame's pre-exposure, as pre-lit draws are stored,
+    // and at night given the lamps' and fires' gain (litGround.w, camLocal):
+    // the night's exposure sits about 2.5 EV under the day's, and a glowing fin
+    // is a light, as a lamp is). Its light keeps its colour under the night eye
+    // (as combat light), and the
+    // surface target's shares are of the light as it now is. A uniform branch:
+    // other draws skip it.
+    float glowKeep = 1.0;
+    float glowShare = 0.0;
+    if (vGlowOn > 0.5) {
+        float before = max(dot(radiance, kLuma), 1e-5);
+        float glowUnit = litCamera.x > 0.5 ? litGround.w / max(litCamera.w, 1e-6) : 1.0;
+        vec3 emitted = (a * vGlowEmit + vGlowTop) * glowUnit;
+        // Light the software path adds to the vertex's lit colour before the
+        // texture (the rim, the kaiju lights by day, lightAmb's cut), clamped
+        // at 1 there: added here to the pixel's own light in pre-lit units
+        // (toLinear(lit + add) - lit), so a dark edge lifts as it does there.
+        vec3 lightAdd = vec3(0.0);
+        if (any(notEqual(vGlowAdd, vec3(0.0)))) {
+            float toPre = litCamera.x > 0.5 ? litCamera.w : 1.0;
+            vec3 litD = toDisplay(radiance * toPre / max(a, vec3(0.02)));
+            vec3 sumD = min(max(litD + vGlowAdd, vec3(0.0)), max(litD, vec3(1.0)));
+            lightAdd = a * (toLinear(sumD) - toLinear(litD)) / max(toPre, 1e-6);
+        }
+        vec3 glow = emitted + lightAdd;
+        radiance = max(radiance * vGlowMul + glow, vec3(0.0));
+        float after = max(dot(radiance, kLuma), 1e-5);
+        glowKeep = dot(vGlowMul, kLuma);
+        glowShare = clamp(dot(emitted, kLuma) / after, 0.0, 1.0);
+        float rescale = glowKeep * before / after;
+        g_surfShare = clamp(g_surfShare * rescale, 0.0, 1.0);
+        g_surfSun = clamp(g_surfSun * rescale, 0.0, 1.0);
+    }
     float total = dot(radiance, kLuma);
-    ambientShare = clamp(dot(a * ambient * wetKeep * exposure, kLuma) / max(total, 1e-5), 0.0, 1.0) * (1.0 - wetMirror);
-    g_combatShare = clamp(dot((a * combat + combatGloss) * exposure, kLuma) / max(total, 1e-5), 0.0, 1.0);
+    ambientShare = clamp(dot(a * ambient * wetKeep * exposure, kLuma) * glowKeep / max(total, 1e-5), 0.0, 1.0) * (1.0 - wetMirror);
+    g_combatShare = clamp(dot((a * combat + combatGloss) * exposure, kLuma) * glowKeep / max(total, 1e-5), 0.0, 1.0);
+    g_combatShare = max(g_combatShare, glowShare);
     // The fire spread's embers (burnEmbers): the ash's own glow, scene light
     // exposed with the frame (its light, burnFireLight, is in the combat
     // light above). It keeps its colour under the night eye, as combat light

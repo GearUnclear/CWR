@@ -25,6 +25,8 @@ class LightList;
 class Skeleton;
 class WeightInfo;
 class LODShape;
+class IAnimator;   // [glow-gpu]
+struct TLMaterial; // [glow-gpu]
 
 namespace Kaiju
 {
@@ -153,6 +155,19 @@ using StockLightFn = void (*)(const Object& obj, TLVertexTable& dst, const Shape
                               const LightList& lights, int spec, int material, int from, int to);
 bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel,
                  const LightList& lights, int spec, int material, int from, int to, StockLightFn stock);
+
+// [glow-gpu] The same glow on the hardware path (a shape drawn from its vertex buffer, Shape::Draw).
+// Before the sections: hands the backend the per-vertex glow of a unit with glow bands, a rim light,
+// kaiju day light or glow heat (Engine::SetGlowStream). True when the draw has something of it (then
+// call HardwareGlowMaterial for each section's material and EndHardwareGlow after the sections).
+// `source` is the draw's animator (an Object for a unit).
+bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightList& lights, int spec,
+                       const Matrix4& worldToModel);
+// A no-light section of band faces is lit as an ordinary face, as the software path lights it.
+void HardwareGlowMaterial(const Shape& shape, int section, TLMaterial& mat);
+// 1 for such a section, else 0 (sections of different classes are not drawn as one run).
+int HardwareGlowSection(const Shape& shape, int section);
+void EndHardwareGlow();
 
 // ---- aim layer (KaijuAim.cpp, kjVersion 4)
 // Units that carry an aim layer (kjAim or kjAimBones was called on them).

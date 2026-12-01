@@ -298,9 +298,12 @@ limits: `kaiju-notes\garagon\engine\NOTES.md`.
   `delay + i * step`: to `peak` over `rise`, holds `hold`, to `rest` over `fall`. `rest` (default 0),
   the colour and `delay` (default 0) are optional. It only adds to the queues; to stop a wave, give
   each band a `kjGlowSel` with no delay.
-- `kjGlowSelGet [unit, "selection"]` returns `[now, target, [r, g, b], queued, vertices]` or `[]` for
+- `kjGlowSelGet [unit, "selection"]` returns `[now, target, [r, g, b], queued, vertices, path]` or `[]` for
   a band the unit does not have. `vertices`: vertices of the selection in the LOD last drawn (-1
-  before the first draw, 0 when that LOD lacks the selection).
+  before the first draw, 0 when that LOD lacks the selection). `path` (added without a version bump,
+  scripts that read 0..4 are unchanged): how the unit was last drawn, 0 not yet, 1 the software T&L
+  path, 2 the hardware path (a shape with a vertex buffer: the remastered programs light it per pixel
+  and lay the band glow, rim, kaiju day light and glow heat over that light from a per-vertex stream).
 - A selection named `kj_glow...` is a band from the first frame the unit is drawn (strength 0), as
   long as the unit has a kaiju record (a trait from its `class Kaiju` block or any `kj*` command).
   `kjClear` drops the bands.
