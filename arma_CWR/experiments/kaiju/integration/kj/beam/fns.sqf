@@ -270,7 +270,23 @@ KJ_beam_fnIgnite = {
     _go = true;
     if ((_why == "trail") and ((count _this) > 3)) then {
         if (isNil "KJ_beamVisHit") then { KJ_beamVisHit = [] };
-        if ((count KJ_beamVisHit) == 3) then { _p = [KJ_beamVisHit select 0, KJ_beamVisHit select 1] } else { _go = false };
+        if ((count KJ_beamVisHit) == 3) then { _p = [KJ_beamVisHit select 0, KJ_beamVisHit select 1] } else { _go = false; KJ_beamLastGround = [] };
+    };
+    // [beam heat: the ground] with the 99999 degree beam (kjVersion 8, lane on) a trail point is the beam's
+    // ground track since its last hit: the lane sears it (a char furrow, a blast mark at the hit) and lights
+    // only the fuel cells that take the flame (kjBeamGround), never a disc of every cell
+    if (_go and (_why == "trail")) then {
+        if (call KJ_beam_fnHeatLane) then {
+            if (isNil "KJ_beamLastGround") then { KJ_beamLastGround = [] };
+            _r = _p;
+            if ((count KJ_beamLastGround) == 2) then { _r = KJ_beamLastGround };
+            _lit = call compile format ["kjBeamGround [%1, %2, %3, %4, %5, %6, false, %7, %8, %9]", _r select 0, _r select 1, _p select 0, _p select 1, KJ_beamT_coreR, KJ_beamT_hitSplash, KJ_beamT_ground select 0, KJ_beamT_ground select 1, KJ_beamT_ground select 2];
+            KJ_beamLastGround = [_p select 0, _p select 1];
+            if (isNil "KJ_beamLaneCells") then { KJ_beamLaneCells = 0 };
+            if (_lit > 0) then { KJ_beamLaneCells = KJ_beamLaneCells + _lit };
+            if ((((KJ_beamLastIgn select 0) - (_p select 0)) ^ 2 + ((KJ_beamLastIgn select 1) - (_p select 1)) ^ 2) >= (KJ_beamT_igniteGap * KJ_beamT_igniteGap)) then { KJ_beamLastIgn = [_p select 0, _p select 1]; KJ_beamIgnitions = KJ_beamIgnitions + [[_p select 0, _p select 1, _s, time]] };
+            _go = false;
+        };
     };
     if (_go and ((_p select 0) == 0) and ((_p select 1) == 0)) then { _go = false; logInfo format ["KJBEAM ignite refused at [0, 0] (%1)", _why] };
     if (_go and (_why == "trail")) then {
@@ -311,11 +327,12 @@ KJ_beam_fnTouch = {
     if (_t in KJ_beamOwnTypes) exitWith {};
     KJ_beamBurnt = KJ_beamBurnt + [_o];
     if (("Man" countType [_o]) > 0) exitWith {
-        if (alive _o) then { [_o, KJ_beamOwner] call KJ_fnKill; KJ_beamKills = KJ_beamKills + 1 };
+        if (alive _o) then { [_o, _q] call KJ_beam_fnHeatThing; [_o, KJ_beamOwner] call KJ_fnKill; KJ_beamKills = KJ_beamKills + 1 };
         if (KJ_beamT_devastate) then { [[_q select 0, _q select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite };
     };
     if (("AllVehicles" countType [_o]) > 0) exitWith {
         if (alive _o) then {
+            [_o, _q] call KJ_beam_fnHeatThing;
             [_o, KJ_beamOwner] call KJ_fnKill;
             if (("Air" countType [_o]) > 0) then {
                 KJ_beamAirKills = KJ_beamAirKills + 1;
@@ -365,6 +382,35 @@ KJ_beam_fnIgniteLane = {
     KJ_beamIgniteLane
 };
 
+// call KJ_beam_fnHeatLane : [beam heat, kjVersion 8] true when the native fire lane is on and the engine
+// takes the beam as what it is, an object at about 99999 degrees (kjBeamHeat, the lane's NotifyBeamHeat).
+// Asked once and kept in KJ_beamHeatLane.
+KJ_beam_fnHeatLane = {
+    if (isNil "KJ_beamHeatLane") then {
+        KJ_beamHeatLane = false;
+        if (call KJ_beam_fnFireLane) then { KJ_beamHeatLane = KJ_engineVersion >= 8 };
+        if (KJ_beamHeatLane) then { KJ_beam_fnHeatEngine = compile "kjBeamHeat _this" };
+        logInfo format ["KJBEAM heat source: engine %1", KJ_beamHeatLane];
+    };
+    KJ_beamHeatLane
+};
+
+// [object, [x, y, z] where the core touched it] call KJ_beam_fnHeatThing : [beam heat] the beam's core is
+// an object at about 99999 degrees: what it touches (only that) takes its heat for one pass
+// (KJ_beamT_heatDwell s over the core's cross section, KJ_beamT_coreR) and answers by the fire lane's own
+// laws: a building blows out and is fully involved (2), a vehicle's tank flash-boils so it goes up in its
+// whole fuel's fireball when it is wrecked, a man's clothing catches and he burns to death (1). -1 when the
+// lane does not take it (lane off, an engine before kjVersion 8, a thing it does not heat).
+KJ_beam_fnHeatThing = {
+    private ["_r"];
+    _r = -1;
+    if (call KJ_beam_fnHeatLane) then {
+        _r = [_this select 0, _this select 1, KJ_beamT_coreR, KJ_beamT_heatDwell] call KJ_beam_fnHeatEngine;
+        logInfo format ["KJBEAM heat: %1 %2 at %3: %4", _this select 0, typeOf (_this select 0), _this select 1, _r];
+    };
+    _r
+};
+
 // [object, [x, y, z] where the core touched it] call KJ_beam_fnIgniteHouse : [beam devastation] a building
 // the drawn core touches is set alight now, while it stands, with certainty, never a roll. With the native
 // fire lane on (kjBeamIgnite, the lane's NotifyIgniteBuilding) the lane lights it as a big fireball's catch
@@ -379,7 +425,12 @@ KJ_beam_fnIgniteHouse = {
     _o = _this select 0;
     _q = _this select 1;
     _r = -1;
-    if (call KJ_beam_fnIgniteLane) then {
+    // [beam heat] the 99999 degree beam: blown out and fully involved at once (2), alight (1)
+    if (call KJ_beam_fnHeatLane) then {
+        _r = [_o, _q] call KJ_beam_fnHeatThing;
+        if (_r == 2) then { _r = 1 };
+    };
+    if ((_r < 0) and (call KJ_beam_fnIgniteLane)) then {
         _r = [_o, "ignite"] call KJ_beam_fnIgniteEngine;
         logInfo format ["KJBEAM devastate: %1 %2 set alight at %3: %4", _o, typeOf _o, _q, _r];
     } else {
@@ -519,10 +570,17 @@ KJ_beam_fnDue = {
                         // (only where the core touched it near the ground: a crown or a roof the beam passed over
                         // lights no ground fire under it, KJ_beamT_razedLow)
                         _h = 0; if ((count _x) > 3) then { _h = _x select 3 };
+                        // [beam heat: the ground] with the 99999 degree beam the ground under a felled thing is one more
+                        // point of its seared ground: its cell lights only if its fuel takes the flame (kjBeamGround),
+                        // never a disc of every cell (a row of felled roadside trees made a row of fires)
+                        if (call KJ_beam_fnHeatLane) then {
+                            call compile format ["kjBeamGround [%1, %2, %1, %2, %3, 0, false]", _p select 0, _p select 1, KJ_beamT_coreR];
+                        } else {
                         if (_h <= KJ_beamT_razedLow) then {
                             [[_p select 0, _p select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite
                         } else {
                             if (KJ_beamT_devastate and (!(isNull _o))) then { if ((typeOf _o) == "") then { [[_p select 0, _p select 1], KJ_beamT_crownStrength, "razed"] call KJ_beam_fnIgnite } };
+                        };
                         };
                         // [garagon, fix round 2] a building the breath brought down leans over as it goes
                         // ([beam devastation] for every kaiju)
@@ -865,6 +923,7 @@ KJ_beam_fnStrike = {
     };
     if (!(isNull _o)) then {
         if ((getDammage _o) < 1) then {
+            [_o, _tq] call KJ_beam_fnHeatThing;
             [_o, KJ_beamOwner] call KJ_fnKill;
             KJ_beamBurnt = KJ_beamBurnt + [_o];
             if ((("AllVehicles" countType [_o]) > 0) and (("Man" countType [_o]) == 0)) then { KJ_beamWrecks = KJ_beamWrecks + 1 } else { if ((getDammage _o) >= 1) then { KJ_beamRazed = KJ_beamRazed + 1 } }
@@ -878,7 +937,19 @@ KJ_beam_fnStrike = {
         if ((count _tq) == 0) then { KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]] };
     };
     KJ_beamStrikes = KJ_beamStrikes + 1;
-    if ((count _hp) == 2) then { [_hp, 1, _why] call KJ_beam_fnIgnite };
+    // [beam heat: the ground] a ground strike sears a wide blast mark and its fuel-richest cells flare (kjBeamGround)
+    if ((count _hp) == 2) then {
+        // (a struck building, tree or vehicle: its ground is a point of seared ground, its own fire the lane's)
+        if ((!(isNull _o)) and (call KJ_beam_fnHeatLane)) then {
+            call compile format ["kjBeamGround [%1, %2, %1, %2, %3, 0, false]", _hp select 0, _hp select 1, KJ_beamT_coreR];
+        };
+        if ((!(isNull _o)) and (call KJ_beam_fnHeatLane)) then {} else {
+        if ((isNull _o) and (call KJ_beam_fnHeatLane)) then {
+            _s = call compile format ["kjBeamGround [%1, %2, %1, %2, %3, %4, true]", _hp select 0, _hp select 1, KJ_beamT_coreR, KJ_beamT_hitSplash];
+            KJ_beamIgnitions = KJ_beamIgnitions + [[_hp select 0, _hp select 1, 1, time]];
+        } else { [_hp, 1, _why] call KJ_beam_fnIgnite };
+        };
+    };
 };
 
 // [a, b] call KJ_beam_fnDist3 : metres between two [x, y, z] points.
@@ -1215,5 +1286,7 @@ KJ_beam_fnBreak = {
 
 // (the beam devastation's settings, should a caller use these functions before kj\beam\fire.sqs sets them)
 if (isNil "KJ_beamT_devastate") then { KJ_beamT_devastate = true; KJ_beamT_igniteWait = 3; KJ_beamT_crownStrength = 0 };
+if (isNil "KJ_beamT_heatDwell") then { KJ_beamT_heatDwell = 0.1 };
+if (isNil "KJ_beamT_ground") then { KJ_beamT_ground = [0.7, 1.8, 1.5] };
 
 KJ_beamFnsLoaded = true;

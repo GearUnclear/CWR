@@ -240,7 +240,8 @@ void LightBandRun5(TLVertexTable& dst, const Shape& src, const Matrix4& worldToM
 // The rim light (traits rimLight, rimWidth): the sun behind the unit puts a warm line on the edges it
 // sees side-on. Added to the lit colour (it lights the texture) and a share on top of the texture.
 // Band vertices whose band is lit are skipped (they carry their own light).
-void ApplyRim(const Unit& u, const BandMap* map, const BandDraw* draw, int nBands, TLVertexTable& dst, const Shape& src,
+template <class Dst> // TLVertexTable, or the hardware path's scratch ([glow-gpu])
+void ApplyRim(const Unit& u, const BandMap* map, const BandDraw* draw, int nBands, Dst& dst, const Shape& src,
               const Matrix4& worldToModel, int from, int to)
 {
     LightSun* sun = GScene ? GScene->MainLight() : nullptr;
@@ -357,8 +358,9 @@ bool SkipBandVertex(const BandMap* map, const BandDraw* draw, int nBands, int i)
 }
 
 // Adds (sign 1) or takes off (sign -1) the light of `own` with material `temp` on [from, to).
+template <class Dst> // TLVertexTable, or the hardware path's scratch ([glow-gpu])
 void LayLights(Light* const* own, int n, const TLMaterial& temp, float sign, const BandMap* map, const BandDraw* draw,
-               int nBands, TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, int from, int to)
+               int nBands, Dst& dst, const Shape& src, const Matrix4& worldToModel, int from, int to)
 {
     for (int k = 0; k < n; k++)
     {
@@ -384,8 +386,9 @@ void LayLights(Light* const* own, int n, const TLMaterial& temp, float sign, con
     }
 }
 
+template <class Dst> // TLVertexTable, or the hardware path's scratch ([glow-gpu])
 void ApplyKaijuLights(const Object& obj, const Unit& u, const BandMap* map, const BandDraw* draw, int nBands,
-                      TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, const LightList& lights,
+                      Dst& dst, const Shape& src, const Matrix4& worldToModel, const LightList& lights,
                       int spec, int material, int from, int to)
 {
     LightSun* sun = GScene ? GScene->MainLight() : nullptr;
@@ -539,6 +542,39 @@ void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const
                                     std::min(255, s.B8() + addB), std::min(255, std::max(0, a)));
     }
 }
+
+// Every band's look this frame (both paths draw from these). Returns the number of bands drawn.
+int FillBandDraws(Unit& u, const BandMap* map, BandDraw* draw)
+{
+    const float night = GScene && GScene->MainLight() ? GScene->MainLight()->NightEffect() : 0.0f;
+    const int nBands = std::min((int)u.bands.size(), kMaxGlowBands);
+    for (int b = 0; b < nBands; b++)
+    {
+        float s = 0, rgb[3];
+        BandNow(u.bands[b], s, rgb);
+        draw[b].look = GlowBandLookAt(s, night);
+        draw[b].color = Color(rgb[0], rgb[1], rgb[2], 1);
+        draw[b].strength = s;
+        draw[b].night = night;
+        draw[b].look3 = u.traits.glowLook == 1;
+        draw[b].shade = u.traits.glowShade;
+        draw[b].look5 = u.traits.glowLook == 2;
+        if (draw[b].look5)
+        {
+            draw[b].l5 = GlowLook5At(s, u.traits.glowCol, u.traits.glowHot, u.traits.glowGain, night);
+            draw[b].texShare = u.traits.glowTex;
+            draw[b].facetShare = u.traits.glowFacet;
+            if ((int)map->texAvg.size() >= 3 * (b + 1))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    draw[b].texAvg[c] = map->texAvg[3 * b + c];
+                }
+            }
+        }
+    }
+    return nBands;
+}
 } // namespace
 
 GlowBand* FindBand(Object* obj, const char* name, bool create)
@@ -615,6 +651,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
     {
         u->bands[b].lastVerts = b < (int)map->counts.size() ? map->counts[b] : 0;
     }
+    for (GlowBand& b : u->bands)
+    {
+        b.lastPath = 1; // [glow-gpu] the software path drew it
+    }
     const bool inBands = !(map->lo >= map->hi || to <= map->lo || from >= map->hi);
     const bool rim = u->traits.rimLight > 0;
     const bool day = u->traits.lightDay > 0 || u->traits.lightAmb < 1;
@@ -623,35 +663,8 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
         return false;
     }
 
-    // every band's look this frame
-    const float night = GScene && GScene->MainLight() ? GScene->MainLight()->NightEffect() : 0.0f;
     BandDraw draw[kMaxGlowBands];
-    const int nBands = std::min((int)u->bands.size(), kMaxGlowBands);
-    for (int b = 0; b < nBands; b++)
-    {
-        float s = 0, rgb[3];
-        BandNow(u->bands[b], s, rgb);
-        draw[b].look = GlowBandLookAt(s, night);
-        draw[b].color = Color(rgb[0], rgb[1], rgb[2], 1);
-        draw[b].strength = s;
-        draw[b].night = night;
-        draw[b].look3 = u->traits.glowLook == 1;
-        draw[b].shade = u->traits.glowShade;
-        draw[b].look5 = u->traits.glowLook == 2;
-        if (draw[b].look5)
-        {
-            draw[b].l5 = GlowLook5At(s, u->traits.glowCol, u->traits.glowHot, u->traits.glowGain, night);
-            draw[b].texShare = u->traits.glowTex;
-            draw[b].facetShare = u->traits.glowFacet;
-            if ((int)map->texAvg.size() >= 3 * (b + 1))
-            {
-                for (int c = 0; c < 3; c++)
-                {
-                    draw[b].texAvg[c] = map->texAvg[3 * b + c];
-                }
-            }
-        }
-    }
+    const int nBands = FillBandDraws(*u, map, draw);
 
     if (!inBands)
     {
@@ -696,6 +709,339 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
         ApplyRim(*u, map, draw, nBands, dst, src, worldToModel, from, to);
     }
     return true;
+}
+
+// ============================================================================
+// [glow-gpu] The hardware path. Every shape a unit draws has a vertex buffer
+// (graphics-remaster 747ffc86 gives one to shapes loaded at run time too), so
+// a unit is drawn by the remastered object programs (per-pixel light, shadow
+// maps) and never reaches Object::DoLight. Shape::Draw hands such a draw here
+// instead: the bands, looks, rim, kaiju lights and glow heat of the software
+// path above become one GlowStreamVertex per vertex, an affine map of the lit
+// colour (KaijuMath.hpp GlowAffine) that the backend lays over its own light
+// (Engine::SetGlowStream), and a no-light section of band faces is drawn with
+// an ordinary material, as LightBandRun lights it. The looks come from the
+// same BandDraw (FillBandDraws), the per-vertex looks 3 and 5 through
+// GlowLook3Vertex / GlowLook5Vertex, and the rim and kaiju lights through the
+// very ApplyRim / ApplyKaijuLights above, run on a scratch vertex table.
+
+namespace
+{
+// The scratch ApplyRim and ApplyKaijuLights write to: every colour starts at
+// kScratchBase, so what they add (or take off) is read back as the difference.
+constexpr int kScratchBase = 64;
+struct GlowScratch
+{
+    std::vector<TLVertex> v;
+    TLVertex* VertexData() { return v.data(); }
+};
+
+// The draw in progress (between BeginHardwareGlow and EndHardwareGlow).
+struct HwDraw
+{
+    const Object* obj = nullptr;
+    const Shape* shape = nullptr;
+    const BandMap* map = nullptr;
+    bool streamed = false;
+};
+HwDraw GHw;
+std::vector<GlowAffine> GAffine;
+std::vector<GlowStreamVertex> GStream;
+GlowScratch GScratch;
+
+short PackRange(float value)
+{
+    const float s = value / kGlowStreamRange;
+    return (short)toInt(32767.0f * (s < -1.0f ? -1.0f : (s > 1.0f ? 1.0f : s)));
+}
+
+unsigned char PackUnit(float value)
+{
+    return (unsigned char)toInt(255.0f * Clamp01(value));
+}
+
+bool IsIdentity(const GlowAffine& a)
+{
+    return a.fogLift <= 0.0f && a.mul[0] >= 1.0f && a.mul[1] >= 1.0f && a.mul[2] >= 1.0f && a.emit[0] == 0.0f &&
+           a.emit[1] == 0.0f && a.emit[2] == 0.0f && a.top[0] == 0.0f && a.top[1] == 0.0f && a.top[2] == 0.0f;
+}
+
+// The hardware path's extras of a band map, built with it: which sections are
+// no-light faces of bands (more than half of their faces touch a band), and
+// which vertices lie on no-light faces (the whole-body glow's heat).
+void HwExtras(BandMap& map, const Shape& src)
+{
+    if (map.hwShape == &src && map.hwVersion == map.version && (int)map.bandSection.size() == src.NSections() &&
+        (int)map.shiningVertex.size() == map.nVertex)
+    {
+        return;
+    }
+    map.hwShape = &src;
+    map.hwVersion = map.version;
+    map.bandSection.assign(src.NSections(), 0);
+    map.shiningVertex.assign(map.nVertex, 0);
+    for (int s = 0; s < src.NSections(); s++)
+    {
+        const ShapeSection& sec = src.GetSection(s);
+        if (!IsShiningMaterial(sec.material))
+        {
+            continue;
+        }
+        int faces = 0, banded = 0;
+        for (Offset f = sec.beg; f < sec.end; src.NextFace(f))
+        {
+            const Poly& face = src.Face(f);
+            bool inBand = false;
+            for (int k = 0; k < face.N(); k++)
+            {
+                const int v = face.GetVertex(k);
+                if (v >= 0 && v < map.nVertex)
+                {
+                    map.shiningVertex[v] = 1;
+                    inBand = inBand || map.band[v] != 0;
+                }
+            }
+            faces++;
+            banded += inBand ? 1 : 0;
+        }
+        map.bandSection[s] = banded * 2 > faces ? 1 : 0;
+    }
+}
+} // namespace
+
+bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightList& lights, int spec,
+                       const Matrix4& worldToModel)
+{
+    GHw = HwDraw{};
+    const Object* obj = dynamic_cast<const Object*>(source);
+    Unit* u = obj ? FindUnit(obj) : nullptr;
+    const int n = shape.NVertex();
+    if (!u || !GEngine || n <= 0)
+    {
+        return false;
+    }
+    // MapFor hands out the unit's own map (u->bandMaps)
+    BandMap* map = const_cast<BandMap*>(MapFor(*u, shape));
+    if (!map)
+    {
+        return false;
+    }
+    for (int b = 0; b < (int)u->bands.size(); b++)
+    {
+        u->bands[b].lastVerts = b < (int)map->counts.size() ? map->counts[b] : 0;
+        u->bands[b].lastPath = 2;
+    }
+    const bool inBands = map->lo < map->hi;
+    const bool rim = u->traits.rimLight > 0;
+    const bool day = u->traits.lightDay > 0 || u->traits.lightAmb < 1;
+    float glowScale = 1, heat = 0;
+    const bool hot = GetGlow(obj, glowScale, heat) && heat > 0;
+    if (!inBands && !rim && !day && !hot)
+    {
+        return false;
+    }
+    if (inBands || hot)
+    {
+        HwExtras(*map, shape);
+    }
+    // The main light's precalculated colours (GlowLook3At's litMax, ApplyRim's sun colour) are set by
+    // LightSun::SetMaterial, which the software path calls for every face it lights just before the glow.
+    // Nothing on the hardware path does, so they hold whatever the last software-lit draw left (0 under a
+    // material without diffuse: the rim was dark). Set them for this unit's ordinary material, as
+    // StockDoLight would.
+    if (LightSun* sun = GScene ? GScene->MainLight() : nullptr)
+    {
+        TLMaterial mat;
+        obj->GetMaterial(mat, 0);
+        mat.specFlags = spec;
+        sun->SetMaterial(mat);
+    }
+    BandDraw draw[kMaxGlowBands];
+    const int nBands = FillBandDraws(*u, map, draw);
+    GAffine.assign(n, GlowAffine());
+    bool any = false;
+
+    // the bands (LightBandRun, LightBandRun3, LightBandRun5)
+    if (inBands)
+    {
+        LightSun* sun = GScene ? GScene->MainLight() : nullptr;
+        Vector3 sunDir(0, -1, 0);
+        float litMax = 1.0f;
+        if (sun)
+        {
+            sunDir = worldToModel.Rotate(sun->Direction());
+            sunDir.Normalize();
+            const Color litTop = sun->AmbientPrecalc() + sun->DiffusePrecalc();
+            litMax = std::max(litTop.R(), std::max(litTop.G(), litTop.B()));
+        }
+        const Vector3 cam = GScene && GScene->GetCamera() ? worldToModel.FastTransform(GScene->GetCamera()->Position())
+                                                          : Vector3(0, 0, 0);
+        GlowLook3 l3[kMaxGlowBands];
+        for (int b = 0; b < nBands; b++)
+        {
+            if (draw[b].look3)
+            {
+                const float c[3] = {draw[b].color.R(), draw[b].color.G(), draw[b].color.B()};
+                l3[b] = GlowLook3At(draw[b].strength, c, litMax, draw[b].shade, draw[b].night);
+            }
+        }
+        const bool liftFog = (spec & IsAlphaFog) == 0;
+        for (int i = map->lo; i < map->hi && i < n; i++)
+        {
+            const int b = map->band[i];
+            if (!b || b > nBands)
+            {
+                continue;
+            }
+            const BandDraw& bd = draw[b - 1];
+            if (bd.look.emit <= 0 && bd.look.heat <= 0)
+            {
+                continue; // an unlit band: an ordinary face (HardwareGlowMaterial)
+            }
+            const float w = map->weight[i] / 255.0f;
+            GlowAffine a;
+            if (bd.look5)
+            {
+                const Vector3 toCam = cam - shape.Pos(i);
+                const float d2 = toCam.SquareSize();
+                const float cosView = d2 > 1e-6f ? (shape.Norm(i) * toCam) * InvSqrt(d2) : 1.0f;
+                a = GlowAffineLook5(bd.l5, bd.texAvg, bd.texShare, Glow5Facet(cosView, bd.facetShare), w);
+            }
+            else if (bd.look3)
+            {
+                if (!sun)
+                {
+                    continue;
+                }
+                a = GlowAffineLook3(l3[b - 1], GlowFacet(shape.Norm(i) * sunDir), w);
+            }
+            else
+            {
+                const float c[3] = {bd.color.R(), bd.color.G(), bd.color.B()};
+                a = GlowAffineLook2(bd.look, c, w);
+            }
+            if (!liftFog)
+            {
+                a.fogLift = 0;
+            }
+            GAffine[i] = a;
+            any = true;
+        }
+    }
+
+    // the whole-body glow's heat on the no-light faces of no band (StockDoLight)
+    if (hot && (int)map->shiningVertex.size() == n)
+    {
+        const float h[3] = {190.0f / 255.0f * heat, 150.0f / 255.0f * heat, 95.0f / 255.0f * heat};
+        for (int i = 0; i < n; i++)
+        {
+            if (map->shiningVertex[i] && !(i >= map->lo && i < map->hi && map->band[i]))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    GAffine[i].top[c] += h[c];
+                }
+                any = true;
+            }
+        }
+    }
+
+    // the kaiju lights and the rim, through the software path's own code
+    if (day || rim)
+    {
+        const PackedColor base(kScratchBase, kScratchBase, kScratchBase, 255);
+        GScratch.v.resize(n);
+        for (TLVertex& v : GScratch.v)
+        {
+            v.color = base;
+            v.specular = base;
+        }
+        const BandMap* m = inBands ? map : nullptr;
+        if (day)
+        {
+            ApplyKaijuLights(*obj, *u, m, draw, nBands, GScratch, shape, worldToModel, lights, spec, 0, 0, n);
+        }
+        if (rim)
+        {
+            ApplyRim(*u, m, draw, nBands, GScratch, shape, worldToModel, 0, n);
+        }
+        for (int i = 0; i < n; i++)
+        {
+            const PackedColor c = GScratch.v[i].color, s = GScratch.v[i].specular;
+            const int dc[3] = {c.R8() - kScratchBase, c.G8() - kScratchBase, c.B8() - kScratchBase};
+            const int ds[3] = {s.R8() - kScratchBase, s.G8() - kScratchBase, s.B8() - kScratchBase};
+            for (int k = 0; k < 3; k++)
+            {
+                if (dc[k] || ds[k])
+                {
+                    GAffine[i].emit[k] += dc[k] / 255.0f;
+                    GAffine[i].top[k] += ds[k] / 255.0f;
+                    any = true;
+                }
+            }
+        }
+    }
+
+    GHw.obj = obj;
+    GHw.shape = &shape;
+    GHw.map = inBands ? map : nullptr;
+    if (!any)
+    {
+        // nothing to lay on (every band unlit): only the band sections' material
+        return GHw.map != nullptr;
+    }
+    GStream.resize(n);
+    for (int i = 0; i < n; i++)
+    {
+        const GlowAffine& a = GAffine[i];
+        GlowStreamVertex& v = GStream[i];
+        if (IsIdentity(a))
+        {
+            v = GlowStreamVertex{{255, 255, 255}, 0, {0, 0, 0}, 0, {0, 0}};
+            continue;
+        }
+        for (int k = 0; k < 3; k++)
+        {
+            v.mul[k] = PackUnit(a.mul[k]);
+            v.emit[k] = PackRange(a.emit[k]);
+        }
+        v.fogLift = PackUnit(a.fogLift);
+        v.topR = PackRange(a.top[0]);
+        v.topGB[0] = PackRange(a.top[1]);
+        v.topGB[1] = PackRange(a.top[2]);
+    }
+    GHw.streamed = GEngine->SetGlowStream(shape, GStream.data(), n);
+    return GHw.streamed || GHw.map != nullptr;
+}
+
+int HardwareGlowSection(const Shape& shape, int section)
+{
+    const BandMap* map = GHw.map;
+    return map && GHw.shape == &shape && GHw.obj && section >= 0 && section < (int)map->bandSection.size() &&
+                   map->bandSection[section]
+               ? 1
+               : 0;
+}
+
+void HardwareGlowMaterial(const Shape& shape, int section, TLMaterial& mat)
+{
+    if (!HardwareGlowSection(shape, section))
+    {
+        return;
+    }
+    // a no-light face of a band is lit as an ordinary one: the band is stone until it glows (LightBandRun)
+    const Color accom = GEngine->GetAccomodateEye();
+    Color col = GHw.obj->GetConstantColor();
+    CreateMaterial(mat, col * accom, 0);
+}
+
+void EndHardwareGlow()
+{
+    if (GHw.streamed && GEngine)
+    {
+        GEngine->ClearGlowStream();
+    }
+    GHw = HwDraw{};
 }
 
 } // namespace Poseidon::Kaiju

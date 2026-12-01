@@ -160,6 +160,9 @@ enum : int
     SlotLightAmbient = 50, // MaxLocalLights vec4: ambient * nightEffect
     SlotLightDir = 58,     // MaxLocalLights vec4: xyz beam dir (world), w = isSpot
     SlotLightVP = 66,      // 4 vec4s: light view-projection for shadow-map sampling
+    // [glow-gpu] x 1 while a kaiju's glow stream is bound (vertex attributes 3 to 5,
+    // Engine::SetGlowStream), 0 otherwise. Read by both object vertex shaders.
+    SlotGlow = 70,
 };
 
 // Per-draw cap on local lights folded into the vertex shader.
@@ -182,6 +185,7 @@ static_assert(SlotLightDiffuse >= SlotLightPos + MaxLocalLights, "SlotLightDiffu
 static_assert(SlotLightAmbient >= SlotLightDiffuse + MaxLocalLights, "SlotLightAmbient overlaps SlotLightDiffuse");
 static_assert(SlotLightDir >= SlotLightAmbient + MaxLocalLights, "SlotLightDir overlaps SlotLightAmbient");
 static_assert(SlotLightVP >= SlotLightDir + MaxLocalLights, "SlotLightVP overlaps SlotLightDir");
+static_assert(SlotGlow >= SlotLightVP + 4, "SlotGlow overlaps SlotLightVP");
 }; // namespace VSConst
 
 struct TriQueue
@@ -2167,6 +2171,8 @@ class EngineGL33 : public Engine
     void BeginMeshTL(const Shape& sMesh, int spec, bool dynamic = false) override;
     void EndMeshTL(const Shape& sMesh) override;
     void DrawSectionTL(const Shape& sMesh, int beg, int end) override;
+    bool SetGlowStream(const Shape& sMesh, const Poseidon::GlowStreamVertex* data, int count) override;
+    void ClearGlowStream() override;
 
     void InitGL();
     void ShutdownGL();
@@ -2233,6 +2239,7 @@ class EngineGL33 : public Engine
     // Remastered foliage: crown ellipsoid of the shape about to draw. Writes VS
     // slots 22-23 only when the value changes.
     void UploadVSCrown(const float center[3], const float invHalf[3]);
+    void UploadVSGlow(bool on); // [glow-gpu] VSConst::SlotGlow
     // flush false: the caller flushes the VS block itself before the next draw
     // (DoSetMaterial, whose UploadVSLights always does; perf W1-6, S3-23).
     void UploadVSMaterialConstants(const Poseidon::TLMaterial& mat, bool sunEnabled, bool flush = true);

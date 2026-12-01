@@ -26,6 +26,7 @@
 
 #include <Poseidon/World/MapTypes.hpp>
 #include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <stdio.h>
 #include <cmath>
 #include <memory>
@@ -190,6 +191,26 @@ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags 
             // check if shape is dynamic or not
             bool dynamic = matSource->GetAnimated(*this);
             engine->BeginMeshTL(*this, spec, dynamic);
+            // [glow-gpu] A kaiju's glow bands, rim, day light and glow heat (Game/Kaiju/KaijuGlow.cpp),
+            // laid over the per-pixel light; off (one integer test) while no unit has a kaiju record.
+            struct GlowScope
+            {
+                bool on;
+                GlowScope(IAnimator* source, const Shape& shape, const LightList& lights, int spec,
+                          const Matrix4& worldToModel)
+                    : on(Kaiju::GTraitCount && Kaiju::BeginHardwareGlow(source, shape, lights, spec, worldToModel))
+                {
+                }
+                ~GlowScope()
+                {
+                    if (on)
+                    {
+                        Kaiju::EndHardwareGlow();
+                    }
+                }
+                GlowScope(const GlowScope&) = delete;
+                GlowScope& operator=(const GlowScope&) = delete;
+            } glowScope(matSource, *this, lights, spec, invTransform);
             // check first face properties
             int secBeg = -1;
             int secEnd = -1;
@@ -228,7 +249,8 @@ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags 
                     secSurfMat = sec.surfMat;
                 }
                 else if (sec.properties.GetTexture() == secTexture && sec.properties.Special() == secSpecial &&
-                         sec.material == secMaterial && sec.surfMat == secSurfMat && i == secEnd)
+                         sec.material == secMaterial && sec.surfMat == secSurfMat && i == secEnd &&
+                         (!glowScope.on || Kaiju::HardwareGlowSection(*this, i) == Kaiju::HardwareGlowSection(*this, secBeg)))
                 {
                     // extend section
                     secEnd = i + 1;
@@ -238,6 +260,10 @@ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags 
                     // flush section
                     TLMaterial mat;
                     matSource->GetMaterial(mat, GetSection(secBeg).material);
+                    if (glowScope.on)
+                    {
+                        Kaiju::HardwareGlowMaterial(*this, secBeg, mat);
+                    }
                     GetSection(secBeg).PrepareTL(mat, lights, spec);
                     GEngine->DrawSectionTL(*this, secBeg, secEnd);
                     // open another section
@@ -254,6 +280,10 @@ void Shape::Draw(class IAnimator* matSource, const LightList& lights, ClipFlags 
                 int matIndex = GetSection(secBeg).material;
                 TLMaterial mat;
                 matSource->GetMaterial(mat, matIndex);
+                if (glowScope.on)
+                {
+                    Kaiju::HardwareGlowMaterial(*this, secBeg, mat);
+                }
                 // flush section
                 GetSection(secBeg).PrepareTL(mat, lights, spec);
 

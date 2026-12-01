@@ -514,6 +514,13 @@ class HeatShadow
     // (its windows blown out when breakGlass) or the attic alight now at g; a
     // fence's faces alight. False: none, or it already burns.
     bool IgniteBuildingNow(int obj, Growth g, bool attic, bool breakGlass, const char* why);
+    // (kaiju beam heat) An extreme source's heat (energyKJ) into it through
+    // its side's wall (0 +z, 1 -z, 2 +x, 3 -x of its own frame) on a floor
+    // (its floors' count or more: its attic): its compartments answer by
+    // DoseHouseExtreme (a room flashed at once, or the structural blast and
+    // every zone flashed); a fence's faces alight. It is lit (BuildingLit)
+    // at once. False: not a building receptor, gone, or nothing took.
+    bool DoseBuildingNow(int obj, float energyKJ, int side, int floor, const char* why, ExtremeDose* out = nullptr);
     const std::vector<HeatPatch>& Patches() const { return _patches; }
     // (step 14) a plant receptor's ledgers as its look reads them (false:
     // not a plant)

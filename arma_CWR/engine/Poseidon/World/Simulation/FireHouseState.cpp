@@ -165,7 +165,10 @@ float HouseRoomWindowFlameM(const House& h, int zone, float tb)
         return 0.0f;
     if (z.phase != ZonePhase::Flashed && z.phase != ZonePhase::Decaying)
         return 0.0f;
-    float L = WindowFlameHeight(z.winW, z.winH) * Smooth(0.0f, kWindowGrowSec, tb - Rel(h, z.flashT));
+    // (kaiju beam heat) a room flashed at once by a blast's flame front:
+    // its window flames are out within kBlastFlameSec
+    const float grow = ZoneFlashedAtOnce(z) ? kBlastFlameSec : kWindowGrowSec;
+    float L = WindowFlameHeight(z.winW, z.winH) * Smooth(0.0f, grow, tb - Rel(h, z.flashT));
     if (z.phase == ZonePhase::Decaying)
         L *= std::clamp(z.fuelMJ / std::max(0.2f * z.fuel0MJ, 1e-3f), 0.0f, 1.0f);
     const HouseEvents e = HouseEventsOf(h);
@@ -206,7 +209,9 @@ RoomFire HouseRoomFireAt(const House& h, int zone, float tb)
         }
         case ZonePhase::Flashed:
         {
-            const float flash = Smooth(-10.0f, kRoomFlashSec, tb - Rel(h, z.flashT));
+            // (kaiju beam heat) flashed at once: the room is alight within kBlastFlameSec
+            const float flash = ZoneFlashedAtOnce(z) ? Smooth(0.0f, kBlastFlameSec, tb - Rel(h, z.flashT))
+                                                     : Smooth(-10.0f, kRoomFlashSec, tb - Rel(h, z.flashT));
             r.fire = 0.3f + 0.7f * flash;
             r.layer = 1.0f + (kRoomFlashLayer - 1.0f) * flash;
             break;

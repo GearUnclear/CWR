@@ -743,6 +743,146 @@ void StepHouse(House& h, float dt, const float* windowFluxKwM2, const bool* flam
         h.outT = h.t;
 }
 
+// ---- (kaiju beam heat) ----
+float BeamFluxKwM2(float tempK)
+{
+    const float t2 = tempK * tempK;
+    return kStefanBoltzmannKw * t2 * t2;
+}
+
+float ZoneFlashoverEnergyKJ(const House& h, int zone)
+{
+    // what its own fire releases growing to flashover at fast growth:
+    // the integral of alpha t^2 to t_fo = sqrt(Q_fo / alpha)
+    const float qfo = ZoneFlashoverRefKw(h, zone);
+    return qfo * std::sqrt(qfo) / (3.0f * std::sqrt(GrowthAlpha(Growth::Fast)));
+}
+
+float HouseBlastEnergyKJ(const House& h)
+{
+    // its gas volume: the rooms' floors a storey high, the attic half one
+    float v = 0.0f;
+    for (const HouseZone& z : h.zones)
+        v += z.areaM2 * kBlastStoreyM * (z.attic ? 0.5f : 1.0f);
+    return kBlastStructKpa * v / (kBlastGamma - 1.0f); // kPa m3 = kJ
+}
+
+bool ZoneFlashedAtOnce(const HouseZone& z)
+{
+    return z.flashT >= 0.0f && z.growS <= 0.0f;
+}
+
+namespace
+{
+// A zone driven straight past flashover by heat from outside: its openings
+// blown out, flashed now with no growth behind it, burning at once at what
+// its openings (an attic: its roof) let it burn.
+bool FlashAtOnce(House& h, int zi)
+{
+    HouseZone& z = h.zones[static_cast<std::size_t>(zi)];
+    if (z.phase == ZonePhase::Flashed || z.phase == ZonePhase::Decaying || z.phase == ZonePhase::Out)
+        return false;
+    if (!z.attic)
+    {
+        z.glass.out = z.glass.cracked = true;
+        z.shutterGone = true;
+    }
+    z.phase = ZonePhase::Flashed;
+    z.igniteAt = -1.0f;
+    z.alpha = GrowthAlpha(Growth::UltraFast);
+    z.growS = 0.0f;
+    z.capS = 0.0f;
+    if (z.firstFlameT < 0.0f)
+        z.firstFlameT = h.t;
+    if (h.firstFlameT < 0.0f)
+        h.firstFlameT = h.t;
+    if (z.attic)
+    {
+        z.flashT = h.t;
+        if (h.firstFlashT < 0.0f)
+            h.firstFlashT = h.t;
+        if (h.atticInvolvedT < 0.0f)
+            h.atticInvolvedT = h.t;
+        if (h.roofOpenAt < 0.0f)
+            h.roofOpenAt = h.t + 60.0f * h.f.battenFailMin;
+        if (h.collapseAt < 0.0f)
+            h.collapseAt = h.t + 60.0f * h.f.rafterFailMm / h.f.rafterCharMmMin;
+        z.q = h.roofOpenT >= 0.0f ? FuelSurfaceKw(h, z) : 0.5f * FuelSurfaceKw(h, z);
+    }
+    else
+    {
+        OnFlash(h, zi); // its flash time, and the rooms round it lit as a flashed room lights them
+        z.q = std::min(VentLimitedKw(ZoneVentAsqrtH(h, zi)), FuelSurfaceKw(h, z));
+    }
+    return true;
+}
+} // namespace
+
+ExtremeDose DoseHouseExtreme(House& h, int zone, float energyKJ)
+{
+    ExtremeDose r;
+    const int nz = static_cast<int>(h.zones.size());
+    if (nz <= 0 || !(energyKJ > 0.0f))
+        return r;
+    if (zone < 0 || zone >= nz)
+        zone = 0;
+    r.zone = zone;
+    r.energyKJ = energyKJ;
+    r.flashKJ = ZoneFlashoverEnergyKJ(h, zone);
+    r.blastKJ = HouseBlastEnergyKJ(h);
+    // the room it entered is driven past flashover first; what is left over
+    // bursts the building's gas
+    if (energyKJ >= r.flashKJ + r.blastKJ)
+    {
+        // the structural blast: the roof's covering lifted, then every zone
+        // through by the blast's flame front
+        r.blast = true;
+        if (h.roofOpenT < 0.0f)
+        {
+            h.roofOpenT = h.t;
+            h.roofOpenAt = h.t;
+        }
+        // the overpressure the burst raises in its gas: past
+        // kBlastCollapseKpa its roof is blown off and the house is gutted
+        // (falls in now); a timber shed's or barn's boarding does not stand
+        // even the least blast: it falls in and burns as an open heap
+        r.overKpa = (energyKJ - r.flashKJ) / std::max(r.blastKJ, 1.0f) * kBlastStructKpa;
+        if ((IsOpenBuilding(h.spec.kind) || r.overKpa >= kBlastCollapseKpa) && h.collapseT < 0.0f)
+        {
+            h.collapseT = h.collapseAt = h.t;
+            r.collapse = true;
+        }
+        float fuel = 0.0f;
+        for (HouseZone& z : h.zones)
+        {
+            fuel += kBlastFuelShare * z.fuelMJ;
+            z.fuelMJ *= 1.0f - kBlastFuelShare;
+        }
+        r.fireballKg = fuel / kBlastTimberMJkg;
+        for (int i = 0; i < nz; ++i)
+            r.flashed += FlashAtOnce(h, i) ? 1 : 0;
+        return r;
+    }
+    if (energyKJ >= r.flashKJ)
+    {
+        r.flashed = FlashAtOnce(h, zone) ? 1 : 0;
+        return r;
+    }
+    // under flashover: the room's contents alight, its glass out
+    HouseZone& z = h.zones[static_cast<std::size_t>(zone)];
+    if (z.phase == ZonePhase::Idle || z.phase == ZonePhase::Smoulder)
+    {
+        if (!z.attic)
+        {
+            z.glass.out = z.glass.cracked = true;
+            z.shutterGone = true;
+        }
+        IgniteZone(h, zone, Growth::Fast, 0.0f);
+        r.caught = true;
+    }
+    return r;
+}
+
 float HouseHrrKw(const House& h)
 {
     float q = 0.0f;

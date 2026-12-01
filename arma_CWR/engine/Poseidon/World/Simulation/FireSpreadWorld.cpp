@@ -1326,6 +1326,9 @@ class FireWorld
             _wrecks.clear();
             _wreckLooks.clear();
             _fireWrecked.clear();
+            _beamStruck.clear();
+            _beamScorch.clear();
+            _beamCells.clear();
             _tankHoles.clear();
             HeatShadowReset();
         }
@@ -1412,6 +1415,9 @@ class FireWorld
         else
             _wreckLooks.clear();
         _fireWrecked.clear();
+        _beamStruck.clear();
+        _beamScorch.clear();
+        _beamCells.clear();
         _tankHoles.clear();
         HeatShadowReset();
     }
@@ -1640,6 +1646,16 @@ class FireWorld
     void BuildingHeat(float x, float z, float radiusM);
     // (kaiju) NotifyIgniteBuilding: obj set alight now with certainty, or its state
     int IgniteBuilding(Object* obj, bool ignite);
+    // (kaiju beam heat) NotifyBeamHeat: the beam's extreme heat on what its
+    // core touched; a vehicle it struck (its tank flash-boiled: the whole
+    // load in its fireball, a tanker's ripped open)
+    int BeamHeat(Object* obj, Vector3Par contact, float coreRadiusM, float dwellSec);
+    bool BeamStruckOf(const Object* o) const { return o && _beamStruck.count(o) > 0; }
+    // (kaiju beam ground) NotifyBeamGround: the beam's ground track seared
+    // and lit where its fuel takes it; the bounds its scorch marks need
+    int BeamGround(float x0, float z0, float x1, float z1, float coreRadiusM, float splashM, bool strike,
+                   const BeamGroundTune& tune);
+    void PaintBeamScorch(float& bx0, float& bz0, float& bx1, float& bz1, bool& any) const;
     float ObjTime() const { return _objTime; }
     bool LightCells(FlameLightView& out)
     {
@@ -2214,6 +2230,18 @@ class FireWorld
     };
     std::unordered_map<const Object*, TankHole> _tankHoles;
     std::unordered_set<const Object*> _fireWrecked;
+    std::unordered_set<const Object*> _beamStruck; // (kaiju beam heat) vehicles the beam touched
+    // (kaiju beam ground) the char the beam seared into the ground (a furrow
+    // along its track, a blast mark at its hit), painted into the burn map;
+    // the fuel cells its track has crossed (each takes its draw once)
+    struct BeamScorch
+    {
+        float x0 = 0.0f, z0 = 0.0f, x1 = 0.0f, z1 = 0.0f, halfW = 0.5f, discR = 1.0f;
+        std::uint32_t seed = 0;
+    };
+    std::vector<BeamScorch> _beamScorch;
+    std::unordered_set<std::uint64_t> _beamCells;
+    bool _beamScorchDirty = false;
     bool _tankCatch = false;
     // (followups) Each wreck's look for the renderer (WreckLookOf), by its
     // vehicle: its char and its shell's glow, set by UpdateWrecks while it
@@ -6932,10 +6960,14 @@ void FireWorld::UpdateBurnMap(float dt)
                 shell = &sb;
                 break;
             }
-    if (g.burning == 0 && g.burnt == _burnLastBurnt && g.burning == _burnLastBurning && !shell)
+    if (g.burning == 0 && g.burnt == _burnLastBurnt && g.burning == _burnLastBurning && !shell && !_beamScorchDirty)
         return;
     float bx0, bz0, bx1, bz1;
-    if (!_grid->Bounds(bx0, bz0, bx1, bz1))
+    // (kaiju beam ground) the beam's scorch marks need the window too
+    bool haveBounds = _grid->Bounds(bx0, bz0, bx1, bz1);
+    if (!haveBounds && !_beamScorch.empty() && _bldLive.empty() && !shell && _wrecks.empty())
+        PaintBeamScorch(bx0, bz0, bx1, bz1, haveBounds);
+    if (!haveBounds)
     {
         // (buildings builder) a building alight with no grass fire known yet:
         // the map's window round it all the same (the renderer reads its
@@ -6960,6 +6992,11 @@ void FireWorld::UpdateBurnMap(float dt)
         bz0 = cz - 30.0f;
         bx1 = cx + 30.0f;
         bz1 = cz + 30.0f;
+    }
+    if (!_beamScorch.empty())
+    {
+        bool any = true;
+        PaintBeamScorch(bx0, bz0, bx1, bz1, any);
     }
     _burnLastBurnt = g.burnt;
     _burnLastBurning = g.burning;
@@ -7098,6 +7135,49 @@ void FireWorld::UpdateBurnMap(float dt)
         texels(v);
     for (const BurningView& v : _edgeScratch)
         texels(v);
+    // (kaiju beam ground) the beam's seared ground: its furrow black at the
+    // core's track and scorched out to its ragged edge, the hit's blast mark
+    // charred to the ash and scorched at its rim; each edge ragged by the
+    // front's own edge noise (EdgeWarp), so no two marks are alike
+    auto sm = [](float x)
+    {
+        x = std::clamp(x, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    };
+    for (const BeamScorch& s : _beamScorch)
+    {
+        const float r = std::max(s.discR, s.halfW) * 1.4f + _burnTexel;
+        const int i0 = static_cast<int>(std::floor((std::min(s.x0, s.x1) - r - _burnX0) / _burnTexel));
+        const int i1 = static_cast<int>(std::ceil((std::max(s.x0, s.x1) + r - _burnX0) / _burnTexel));
+        const int j0 = static_cast<int>(std::floor((std::min(s.z0, s.z1) - r - _burnZ0) / _burnTexel));
+        const int j1 = static_cast<int>(std::ceil((std::max(s.z0, s.z1) + r - _burnZ0) / _burnTexel));
+        const float sx = s.x1 - s.x0, sz = s.z1 - s.z0, sl2 = sx * sx + sz * sz;
+        for (int j = std::max(j0, 0); j < std::min(j1, size); ++j)
+            for (int i = std::max(i0, 0); i < std::min(i1, size); ++i)
+            {
+                const float wx = _burnX0 + (i + 0.5f) * _burnTexel, wz = _burnZ0 + (j + 0.5f) * _burnTexel;
+                float ex = 0.0f, ez = 0.0f;
+                EdgeWarp(wx * 2.3f + static_cast<float>(s.seed & 1023u), wz * 2.3f, ex, ez);
+                const float n = std::clamp((ex + ez) / (2.0f * kEdgeNoiseM), -1.0f, 1.0f); // -1..1
+                // the furrow
+                const float t =
+                    sl2 > 1e-6f ? std::clamp(((wx - s.x0) * sx + (wz - s.z0) * sz) / sl2, 0.0f, 1.0f) : 1.0f;
+                const float fx = wx - (s.x0 + sx * t), fz = wz - (s.z0 + sz * t);
+                const float df = std::sqrt(fx * fx + fz * fz);
+                const float wf = s.halfW * (1.0f + kBeamScorchRagged * n);
+                float b = 0.0f;
+                if (df < wf)
+                    b = 255.0f - 120.0f * sm(df / std::max(wf, 1e-3f));
+                // the blast mark at the hit
+                const float hx = wx - s.x1, hz = wz - s.z1;
+                const float dh = std::sqrt(hx * hx + hz * hz);
+                const float wd = s.discR * (1.0f + kBeamScorchRagged * n);
+                if (dh < wd)
+                    b = std::max(b, 235.0f - 125.0f * sm(dh / std::max(wd, 1e-3f)));
+                put(i, j, b);
+            }
+    }
+    _beamScorchDirty = false;
     // (the dance fix) Ground once burnt stays burnt: every texel at least
     // what the map before read there (LatchBurnMap), unless the fire was
     // cleared since (the grid's clock went back or it has fewer ignitions).
@@ -10077,6 +10157,298 @@ std::uint32_t PointSeed(float x, float z)
 }
 } // namespace
 
+int FireWorld::BeamHeat(Object* obj, Vector3Par contact, float coreRadiusM, float dwellSec)
+{
+    // (kaiju beam heat) the beam's core is a black body at kBeamTempK: what
+    // it touches takes its radiance over the core's cross section for as
+    // long as the core dwells on it, and answers by the lane's own laws
+    if (Replica() || !obj || !obj->GetShape())
+        return -1;
+    const float r = std::max(coreRadiusM, 0.05f);
+    const float dwell = std::clamp(dwellSec, 0.01f, 1.0f);
+    const float q = BeamFluxKwM2();
+    const float energy = q * 3.14159265f * r * r * dwell; // kJ
+    Ensure();
+    // a man: his burn ledger takes the flux (his clothing alight, burnt past
+    // the lethal line: the lane's burn damage kills him)
+    if (Man* man = dyn_cast<Man>(obj))
+    {
+        if (man->IsDammageDestroyed())
+            return -1;
+        PersonBurn& pb = _people[man];
+        pb.stamp = _burnStamp;
+        const Vector3 mp = man->Position();
+        pb.x = mp.X();
+        pb.z = mp.Z();
+        const BurnStep st = StepBurnLedger(pb.l, q, kFlameGasC, dwell);
+        const float before = man->GetTotalDammage();
+        if (st.delta > 1e-4f)
+        {
+            if (man->IsLocal())
+                man->DoDammage(nullptr, VZero, st.delta, -1.0f, RString(kBurnAmmo));
+            else
+                GetNetworkManager().AskForDammage(man, nullptr, VZero, st.delta, -1.0f, RString(kBurnAmmo));
+        }
+        LOG_INFO(Script,
+                 "UDFIRE;event=beamheat;kind=man;id={};x={:.1f};z={:.1f};q={:.3g};e={:.3g};cloth={};burn={:.3f};"
+                 "delta={:.3f};dmg={:.3f};was={:.3f};dead={};t={:.1f}",
+                 (const char*)man->GetDebugName(), mp.X(), mp.Z(), q, energy, pb.l.clothLit ? 1 : 0, pb.l.damage,
+                 st.delta, man->GetTotalDammage(), before, man->IsDammageDestroyed() ? 1 : 0, _clock);
+        return 1;
+    }
+    // a vehicle: its tank flash-boils (WreckFireballFuelKg: its whole load in
+    // its fireball when it goes; a tanker's load a rupture's)
+    {
+        const WreckRead rd = ReadWreck(obj);
+        if (rd.ok)
+        {
+            if (obj->IsDammageDestroyed())
+                return -1;
+            _beamStruck.insert(obj);
+            const Vector3 vp = obj->Position();
+            LOG_INFO(
+                Script,
+                "UDFIRE;event=beamheat;kind=vehicle;cls={};x={:.1f};z={:.1f};fuel={:.0f};load={:.0f};ballkg={:.1f};"
+                "q={:.3g};e={:.3g};t={:.1f}",
+                WreckClassName(rd.cfg.cls), vp.X(), vp.Z(), rd.fuelL, rd.loadL, BeamFireballKg(rd.fuelL, rd.loadL), q,
+                energy, _clock);
+            return 1;
+        }
+    }
+    // a building
+    const MapType mt = obj->GetShape()->GetMapType();
+    if (mt != MapHouse && mt != MapBuilding && mt != MapChurch && mt != MapChapel && mt != MapBunker &&
+        mt != MapFortress && mt != MapFuelstation && mt != MapHospital && mt != MapFence)
+        return -1;
+    if (!_heat)
+    {
+        // heat off: the drawn timeline's, already past its spread (fully involved)
+        const int was = IgniteBuilding(obj, true);
+        const auto it = _bldByObj.find(obj);
+        if (was >= 0 && it != _bldByObj.end() && it->second >= 0)
+        {
+            Building& b = _bld[static_cast<std::size_t>(it->second)];
+            if (b.live && b.tb < static_cast<double>(b.tl.spreadSec))
+                b.tb = static_cast<double>(b.tl.spreadSec);
+        }
+        return was;
+    }
+    const int idx = RegisterBuilding(obj, obj->GetShape(), mt);
+    if (idx < 0)
+        return -1;
+    if (_bld[static_cast<std::size_t>(idx)].kind == BuildingKind::Never)
+        return -1;
+    if (_bld[static_cast<std::size_t>(idx)].catchAt < 0.0 && (obj->IsDammageDestroyed() || obj->IsGutted()))
+        return -1;
+    HeatRegisterBuildings();
+    if (static_cast<std::size_t>(idx) >= _heatBldObj.size())
+        return -1;
+    const Building& b0 = _bld[static_cast<std::size_t>(idx)];
+    // the wall it came in by (in its own frame) and the floor (over its walls: the roof)
+    float lx, lz;
+    b0.Local(contact.X(), contact.Z(), lx, lz);
+    int side;
+    if (std::fabs(lz) * std::max(b0.hx, 0.1f) >= std::fabs(lx) * std::max(b0.hz, 0.1f))
+        side = lz >= 0.0f ? 0 : 1;
+    else
+        side = lx >= 0.0f ? 2 : 3;
+    const float up = contact.Y() - b0.y;
+    const int floor = up >= b0.wallM ? 99 : std::max(static_cast<int>(up / kBlastStoreyM), 0);
+    ExtremeDose d;
+    const bool took =
+        _heatShadow.DoseBuildingNow(_heatBldObj[static_cast<std::size_t>(idx)], energy, side, floor, "beam", &d);
+    if (took && _bld[static_cast<std::size_t>(idx)].catchAt < 0.0)
+    {
+        _bld[static_cast<std::size_t>(idx)].passAt = _clock;
+        CatchBuilding(idx, 0.0, floor >= 99, "beam");
+    }
+    Building& b = _bld[static_cast<std::size_t>(idx)];
+    float ballR = 0.0f;
+    if (d.blast)
+    {
+        // the burst: its flashed-off contents as a fireball out of it (the
+        // engine's deflagration ball, its light and sound; it hurts nothing),
+        // and its burning debris thrown up as a collapse throws them
+        const lighting::Detonation det = lighting::DeflagrationFromFuel(d.fireballKg, lighting::kMaxFuelKg);
+        ballR = det.radius;
+        if (GLOB_WORLD)
+        {
+            Explosion* ex = new Explosion(nullptr, nullptr, 1.0f);
+            ex->SetDetonation(det);
+            ex->SetPosition(Vector3(contact.X(), std::max(contact.Y(), b.y + 1.0f), contact.Z()));
+            GLOB_WORLD->AddAnimal(ex);
+            GetNetworkManager().CreateVehicle(ex, VLTAnimal, "", -1);
+        }
+        SparkBirth sb;
+        sb.kind = SparkKind::Torch;
+        sb.x = b.cx;
+        sb.z = b.cz;
+        sb.y = b.y + b.wallM;
+        sb.spreadXZ = b.hx + b.hz;
+        sb.spreadY = 1.5f;
+        sb.vy = 12.0f;
+        sb.tipY = b.y + b.wallM + 2.0f * ballR;
+        sb.riseMps = 10.0f;
+        sb.groundY = b.y;
+        _sparks.Emit(sb, std::clamp(static_cast<int>(90.0f * (b.hx + b.hz)), 150, 1200));
+    }
+    const House* h = HeatHouse(b);
+    LOG_INFO(Script,
+             "UDFIRE;event=beamheat;kind=building;shape={};bkind={};x={:.1f};z={:.1f};side={};floor={};q={:.3g};"
+             "e={:.3g};flashkj={:.3g};blastkj={:.3g};blast={};flashed={};zones={};ballkg={:.1f};ballR={:.1f};"
+             "caught={};physics={};mw={:.1f};t={:.1f}",
+             b.name.c_str(), static_cast<int>(b.kind), b.cx, b.cz, side, floor, q, energy, d.flashKJ, d.blastKJ,
+             d.blast ? 1 : 0, d.flashed, h ? static_cast<int>(h->zones.size()) : 0, d.fireballKg, ballR,
+             b.catchAt >= 0.0 ? 1 : 0, b.physics ? 1 : 0, h ? HouseHrrKw(*h) * 1e-3f : 0.0f, _clock);
+    if (!took)
+        return b.catchAt >= 0.0 ? 1 : -1;
+    return d.blast ? 2 : 1;
+}
+
+int FireWorld::BeamGround(float x0, float z0, float x1, float z1, float coreRadiusM, float splashM, bool strike,
+                          const BeamGroundTune& tune)
+{
+    // (kaiju beam ground) the beam's ground track from (x0, z0) to (x1, z1)
+    // this pass (the last ground hit to this one), the hit at (x1, z1).
+    // Everything the core swept is seared (a char furrow, the hit's blast
+    // mark: the burn map), and fire starts only where the ground's own fuel
+    // takes it: each fuel cell the track crosses for the first time flares,
+    // starts as a point fire, or only chars, by what its fuel would put back
+    // into a flame (its propagating flux xi IR, which falls with its load,
+    // cover and moisture: FireSpread.hpp SurfaceFire) and a draw of its own
+    // (the same every run). The lane's spread grows the rest.
+    if (Replica() || !GLandscape)
+        return -1;
+    FireGrid& g = Ensure();
+    const float cellM = g.GetParams().cellM;
+    const float hw = std::max(kBeamFurrowShare * coreRadiusM, tune.furrowMinM);
+    const float dx = x1 - x0, dz = z1 - z0;
+    const float len = std::sqrt(dx * dx + dz * dz);
+    const bool track = len > 0.05f && len < kBeamTrackMaxM;
+    BeamScorch sc;
+    sc.x0 = track ? x0 : x1;
+    sc.z0 = track ? z0 : z1;
+    sc.x1 = x1;
+    sc.z1 = z1;
+    sc.halfW = hw;
+    sc.discR = std::max(strike ? kBeamStrikeMarkShare * splashM : splashM, hw);
+    sc.seed = PointSeed(x1, z1);
+    _beamScorch.push_back(sc);
+    if (_beamScorch.size() > kBeamScorchMax)
+        _beamScorch.erase(_beamScorch.begin());
+    _beamScorchDirty = true;
+    // the fuel cells the swept core (or, for a strike, the blast mark) crossed
+    int lit = 0, flared = 0, seen = 0, charred = 0, bare = 0, caught = 0, lost = 0;
+    float driveSum = 0.0f;
+    auto take = [&](float px, float pz, bool richOnly)
+    {
+        const std::int32_t i = static_cast<std::int32_t>(std::floor(px / cellM)),
+                           j = static_cast<std::int32_t>(std::floor(pz / cellM));
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(static_cast<std::uint32_t>(i)) << 32) | static_cast<std::uint32_t>(j);
+        if (!_beamCells.insert(key).second)
+            return;
+        ++seen;
+        const Cell* c = g.CellAtPoint(px, pz, true);
+        if (!c || !c->model)
+        {
+            ++charred;
+            ++bare;
+            return;
+        }
+        if (c->state != CellState::Unburnt)
+        {
+            ++charred;
+            ++caught; // (already alight or burnt)
+            return;
+        }
+        const SurfaceFire& s = g.Surf(*c);
+        if (!s.burns)
+        {
+            ++charred;
+            ++bare;
+            return;
+        }
+        // what its fuel puts back into a flame: its propagating flux (xi IR,
+        // kW/m2: about 9 for cured grass at 6%), by its cover; heat off has
+        // none solved: the reference
+        const float drive = (s.xiIrKwM2 > 0.0f ? s.xiIrKwM2 : kBeamIgniteRefKwM2) * std::clamp(c->cover, 0.0f, 1.0f);
+        const float p = std::clamp(drive / kBeamIgniteRefKwM2, 0.0f, 1.0f) * (richOnly ? 1.0f : tune.share);
+        const float u = HeatHash01(static_cast<std::uint32_t>(i) * 0x9E3779B1u ^ static_cast<std::uint32_t>(j), 0xBEA7u,
+                                   s_bldRunSeed);
+        driveSum += drive;
+        bool ok = false;
+        if (u < p && drive >= tune.flareKwM2)
+        {
+            // a fuel-rich spot flares: its cell's fire all at once round the track
+            ok = g.IgniteArea(px, pz, kBeamFlareShare * cellM) > 0;
+            flared += ok ? 1 : 0;
+        }
+        else if (u < p && !richOnly)
+            ok = g.Ignite(px, pz); // a point fire on the track: it builds up by the lane's own rules
+        if (ok)
+            ++lit;
+        else
+        {
+            ++charred;
+            ++lost;
+        }
+    };
+    if (track)
+    {
+        const int steps = std::max(1, static_cast<int>(std::ceil(len / (0.5f * cellM))));
+        for (int k = 0; k <= steps; ++k)
+        {
+            const float t = static_cast<float>(k) / static_cast<float>(steps);
+            take(x0 + dx * t, z0 + dz * t, false);
+        }
+    }
+    else
+        take(x1, z1, false);
+    if (strike)
+    {
+        // the strike's blast mark: its few fuel-richest cells flare
+        const float r = sc.discR;
+        for (int a = 0; a < 8; ++a)
+        {
+            const float ang = 0.785398f * static_cast<float>(a);
+            take(x1 + 0.6f * r * std::cos(ang), z1 + 0.6f * r * std::sin(ang), true);
+        }
+    }
+    LOG_INFO(Script,
+             "UDFIRE;event=beamground;x0={:.1f};z0={:.1f};x={:.1f};z={:.1f};len={:.1f};furrow={:.2f};mark={:.2f};"
+             "strike={};cells={};lit={};flared={};charred={};bare={};caught={};lost={};drive={:.1f};t={:.1f}",
+             x0, z0, x1, z1, len, 2.0f * hw, sc.discR, strike ? 1 : 0, seen, lit, flared, charred, bare, caught, lost,
+             seen - bare - caught > 0 ? driveSum / static_cast<float>(seen - bare - caught) : 0.0f, _clock);
+    return lit;
+}
+
+void FireWorld::PaintBeamScorch(float& bx0, float& bz0, float& bx1, float& bz1, bool& any) const
+{
+    // the bounds the beam's scorch marks need in the burn map's window
+    for (const BeamScorch& s : _beamScorch)
+    {
+        const float r = std::max(s.discR, s.halfW) + 2.0f;
+        const float lo0 = std::min(s.x0, s.x1) - r, hi0 = std::max(s.x0, s.x1) + r;
+        const float lo1 = std::min(s.z0, s.z1) - r, hi1 = std::max(s.z0, s.z1) + r;
+        if (!any)
+        {
+            bx0 = lo0;
+            bx1 = hi0;
+            bz0 = lo1;
+            bz1 = hi1;
+            any = true;
+        }
+        else
+        {
+            bx0 = std::min(bx0, lo0);
+            bx1 = std::max(bx1, hi0);
+            bz0 = std::min(bz0, lo1);
+            bz1 = std::max(bz1, hi1);
+        }
+    }
+}
+
 void FireWorld::WreckBox(Wreck& w, const Object* o)
 {
     Vector3 lo, hi;
@@ -10233,7 +10605,8 @@ bool FireWorld::AddWreck(const Object* o, float ballR)
         std::transform(n.begin(), n.end(), n.begin(),
                        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
         const bool canvasTop = n.find("uaz") != std::string::npos || n.find("jeep") != std::string::npos;
-        BuildWreckFuelFor(w, rd.cfg, rd.fuelL, rd.loadL, o, canvasTop, 0.0f);
+        // (kaiju beam heat) a tanker the beam touched is ripped open (its load a rupture's pool)
+        BuildWreckFuelFor(w, rd.cfg, rd.fuelL, rd.loadL, o, canvasTop, BeamStruckOf(o) ? -1.0f : 0.0f);
     }
     _wrecks.push_back(w);
     Wreck& nw = _wrecks.back();
@@ -16980,6 +17353,21 @@ void NotifyBuildingHeat(Vector3Par pos, float radiusM)
     FireWorld::Get().BuildingHeat(pos.X(), pos.Z(), radiusM);
 }
 
+int NotifyBeamHeat(Object* obj, Vector3Par contact, float coreRadiusM, float dwellSec)
+{
+    if (!Enabled() || !GLandscape)
+        return -1;
+    return FireWorld::Get().BeamHeat(obj, contact, coreRadiusM, dwellSec);
+}
+
+int NotifyBeamGround(Vector3Par from, Vector3Par to, float coreRadiusM, float splashM, bool strike,
+                     const BeamGroundTune& tune)
+{
+    if (!Enabled() || !GLandscape)
+        return -1;
+    return FireWorld::Get().BeamGround(from.X(), from.Z(), to.X(), to.Z(), coreRadiusM, splashM, strike, tune);
+}
+
 int NotifyIgniteBuilding(Object* obj, bool ignite)
 {
     if (!Enabled() || !GLandscape)
@@ -17023,6 +17411,10 @@ float WreckFireballFuelKg(const Object* vehicle, float stockKg)
     const WreckRead rd = ReadWreck(vehicle);
     if (!rd.ok)
         return stockKg;
+    // (kaiju beam heat) the beam flash-boiled its tank: all its fuel (and a
+    // tanker's load) in the fireball, a pressure vessel's (BeamFireballKg)
+    if (FireWorld::Get().BeamStruckOf(vehicle))
+        return BeamFireballKg(rd.fuelL, rd.loadL);
     const Vector3 p = vehicle->Position();
     const float u = static_cast<float>(PointSeed(p.X(), p.Z()) & 0xffffU) / 65535.0f;
     return WreckFireballKg(rd.cfg.cls, stockKg, u, rd.fuelL, rd.loadL);
@@ -17033,12 +17425,17 @@ float WreckFireballMaxKg(const Object* vehicle)
     if (!Enabled() || !vehicle)
         return lighting::kMaxFuelKg;
     const WreckRead rd = ReadWreck(vehicle);
+    if (rd.ok && FireWorld::Get().BeamStruckOf(vehicle))
+        return std::max(BeamFireballKg(rd.fuelL, rd.loadL), lighting::kMaxFuelKg); // (kaiju beam heat) its whole load
     return rd.ok && rd.cfg.cls == WreckClass::Tanker ? kTankerBallMaxKg : lighting::kMaxFuelKg;
 }
 
 bool WreckFireballSpray(const Object* vehicle)
 {
     if (!BlastRealism() || !vehicle)
+        return false;
+    // (kaiju beam heat) a flash-boiled tank's vapour: a pressure vessel's fireball, not a spray's
+    if (Enabled() && FireWorld::Get().BeamStruckOf(vehicle))
         return false;
     const WreckRead rd = ReadWreck(vehicle);
     return rd.ok && rd.cfg.cls != WreckClass::Tanker;

@@ -69,4 +69,23 @@ inline void SetupSVertexLayout()
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(SVertex, t0)));
 }
 
+// [glow-gpu] A kaiju's glow stream (Engine::SetGlowStream, Poseidon::GlowStreamVertex), a second
+// buffer on that shape's own VAO: location 3 the lit colour's multiplier and the fog lift (4 x
+// unorm8), 4 the emission and the top's red (4 x snorm16), 5 the top's green and blue (2 x snorm16).
+// Both object vertex shaders read them only while VSConst::SlotGlow is on. Caller must have the VAO
+// bound and the stream's buffer bound to GL_ARRAY_BUFFER.
+inline void SetupGlowStreamLayout()
+{
+    const GLsizei stride = sizeof(Poseidon::GlowStreamVertex);
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(Poseidon::GlowStreamVertex, mul)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_SHORT, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(Poseidon::GlowStreamVertex, emit)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 2, GL_SHORT, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(Poseidon::GlowStreamVertex, topGB)));
+}
+
 } // namespace Poseidon::render::vao

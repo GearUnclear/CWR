@@ -52,6 +52,9 @@ class VertexBufferGL33 : public VertexBuffer
     // the measure2 stand-in (p1-dynonly-invalid).
     bool _uploaded = false;
     std::vector<SVertex> _shadow;
+    // [glow-gpu] a kaiju's glow stream (EngineGL33::SetGlowStream): made on the first one, on this
+    // buffer's own VAO (attributes 3 to 5), filled before each glowing draw.
+    GLuint _glowVbo = 0;
 
   public:
     VertexBufferGL33() = default;
@@ -77,6 +80,8 @@ VertexBufferGL33::~VertexBufferGL33()
         glDeleteBuffers(1, &_vbo);
     if (_ibo)
         glDeleteBuffers(1, &_ibo);
+    if (_glowVbo)
+        glDeleteBuffers(1, &_glowVbo);
 }
 
 void VertexBufferGL33::SetupVertexAttribs()
@@ -295,6 +300,44 @@ VertexBuffer* EngineGL33::CreateVertexBuffer(const Shape& src, VBType type)
         return buf;
     delete buf;
     return nullptr;
+}
+
+// [glow-gpu] A kaiju's glow for the following draws of `sMesh` (Game/Kaiju/KaijuGlow.cpp): the stream
+// goes into a second buffer on the shape's VAO, and the object vertex shaders read it while
+// VSConst::SlotGlow is on (until ClearGlowStream). Draws are emitted inline (DrawSectionTL), so a
+// stream filled here is the one this shape's sections read; the next unit drawing the same shape
+// fills it again. The buffer is orphaned first: a draw still in flight keeps the old contents.
+bool EngineGL33::SetGlowStream(const Shape& sMesh, const Poseidon::GlowStreamVertex* data, int count)
+{
+    if (!_glContext || !data || count <= 0)
+        return false;
+    auto* buf = static_cast<VertexBufferGL33*>(sMesh.GetVertexBuffer());
+    if (!buf || !buf->_vao || buf->_vertexCount <= 0)
+        return false;
+    const GLsizeiptr bytes = static_cast<GLsizeiptr>(buf->_vertexCount) * sizeof(Poseidon::GlowStreamVertex);
+    if (!buf->_glowVbo)
+    {
+        GLint previous = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous);
+        glGenBuffers(1, &buf->_glowVbo);
+        GL33Bind::Vao(buf->_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, buf->_glowVbo);
+        glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+        Poseidon::render::vao::SetupGlowStreamLayout();
+        GL33Bind::Vao(static_cast<unsigned int>(previous));
+    }
+    const int n = std::min(count, buf->_vertexCount);
+    glBindBuffer(GL_ARRAY_BUFFER, buf->_glowVbo);
+    glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(n) * sizeof(Poseidon::GlowStreamVertex), data);
+    UploadVSGlow(true);
+    return true;
+}
+
+void EngineGL33::ClearGlowStream()
+{
+    if (_glContext)
+        UploadVSGlow(false);
 }
 
 int EngineGL33::CompareBuffers(const Shape&, const Shape&)

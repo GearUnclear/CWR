@@ -69,6 +69,7 @@ struct GlowBand
     RString name;
     GlowRamp ramp;
     int lastVerts = -1; // vertices of the selection in the LOD last drawn, -1 before the first draw
+    int lastPath = 0;   // [glow-gpu] path of the last draw: 0 none yet, 1 software T&L, 2 hardware (vertex buffer)
 };
 
 // Which band each vertex of one LOD shape belongs to, built from the shape's
@@ -83,6 +84,11 @@ struct BandMap
     std::vector<int> counts;     // per band: vertices in this shape
     std::vector<float> texAvg;   // per band: 3 floats, the average colour of its faces' textures (look 5)
     int lo = 0, hi = 0;          // vertex range holding any band vertex (empty when lo >= hi)
+    // [glow-gpu] the hardware path's extras (KaijuGlow.cpp HwExtras), built for `hwShape` at `hwVersion`
+    const void* hwShape = nullptr;
+    int hwVersion = -1;
+    std::vector<uint8_t> bandSection;   // per section: 1 = no-light faces of a band (drawn as ordinary faces)
+    std::vector<uint8_t> shiningVertex; // per vertex: 1 = on a no-light face
 };
 
 constexpr int kMaxGlowBands = 16;

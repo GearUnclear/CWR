@@ -265,6 +265,60 @@ float ZoneWindowASqrtH(const HouseZone& z);
 // flame contact (a pilot for the shutters and frames).
 void StepHouse(House& h, float dt, const float* windowFluxKwM2 = nullptr, const bool* flameContact = nullptr);
 float HouseHrrKw(const House& h);
+
+// ---- (kaiju beam heat) An extreme heat source on one building ----
+// The owner (2026-11-30): a kaiju's beam is an object at about 99999
+// degrees; what it touches burning at once is only the effect of that heat.
+// Its core touching a thing gives it a black body's radiance over the core's
+// cross section for as long as the core dwells on it (kBeamTempK; sigma T^4 is
+// about 5.7e9 kW/m2, a few hundred million kJ in a tenth of a second). Only
+// what the drawn core touches takes it (the beam-contact rule): nothing here
+// radiates it out to neighbours. The compartments answer by their own laws:
+//   - a room flashes over once the heat put into it reaches what its own fire
+//     releases growing to flashover at fast growth (ZoneFlashoverEnergyKJ:
+//     Q_fo^1.5 / (3 sqrt(alpha)), Q_fo = 750 A sqrt(H)); below that its
+//     contents catch (fast growth, its glass out);
+//   - what is left past that room's flashover energy, once it reaches what
+//     bursts the building's gas volume to kBlastStructKpa over the outside
+//     (HouseBlastEnergyKJ: dP V / (gamma - 1), severe structural damage),
+//     is a structural blast: every pane and
+//     shutter blown out, the roof's covering lifted (the roof open now), and
+//     the blast's flame front through every room and the attic: every zone
+//     flashed over at once, the fully involved house; past kBlastCollapseKpa
+//     (residential buildings destroyed) its roof is blown off and it falls
+//     in now (the lane's gutted shell), and a timber shed or barn falls in at
+//     once at any blast and burns as an open heap. kBlastFuelShare of its
+//     fuel flashes off as the burst's fireball (its kg returned).
+// A zone flashed at once is marked by its flash with no growth behind it
+// (ZoneFlashedAtOnce: flashT set, growS 0; an ordinary zone has grown at
+// least one step), so the look shows its window flames over kBlastFlameSec
+// instead of kWindowGrowSec. No ordinary fire takes this path.
+constexpr float kBeamTempK = 99999.0f + 273.15f; // the owner's 99999 degrees (C)
+constexpr float kBlastStructKpa = 20.0f;         // severe structural damage to houses (Glasstone and Dolan 1977) [M]
+constexpr float kBlastCollapseKpa = 70.0f; // 10 psi: residential buildings destroyed (Glasstone and Dolan 1977) [M]
+constexpr float kBlastGamma = 1.4f;
+constexpr float kBlastStoreyM = 2.6f;    // a storey's height for its gas volume
+constexpr float kBlastFuelShare = 0.01f; // of its fuel flashed off in the burst's fireball [J]
+constexpr float kBlastFlameSec = 1.0f;   // its window flames out to full height after a blast's flashover [J]
+constexpr float kBlastTimberMJkg = 17.0f;
+// A black body's radiance at tempK (kW/m2).
+float BeamFluxKwM2(float tempK = kBeamTempK);
+float ZoneFlashoverEnergyKJ(const House& h, int zone);
+float HouseBlastEnergyKJ(const House& h);
+bool ZoneFlashedAtOnce(const HouseZone& z);
+struct ExtremeDose
+{
+    int zone = -1;         // the zone the heat entered
+    int flashed = 0;       // zones flashed over by it
+    bool blast = false;    // a structural blast
+    bool caught = false;   // (under flashover) its contents alight
+    bool collapse = false; // the blast brought its roof down (it falls in now)
+    float overKpa = 0.0f;  // the burst's overpressure (kPa)
+    float fireballKg = 0.0f;
+    float energyKJ = 0.0f, flashKJ = 0.0f, blastKJ = 0.0f;
+};
+// energyKJ into `zone` (any zone; out of range: the first ground room).
+ExtremeDose DoseHouseExtreme(House& h, int zone, float energyKJ);
 // The opening factor sum(A sqrt(H)) a zone vents through now.
 float ZoneVentAsqrtH(const House& h, int zone);
 // A zone's window flame height now (m; 0 none).

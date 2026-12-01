@@ -290,6 +290,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     World/Simulation/test_fire_heat.cpp
     World/Simulation/test_fire_heat_world.cpp
     World/Simulation/test_fire_heat_buildings.cpp
+    World/Simulation/test_fire_beam_heat.cpp
     World/Simulation/test_fire_holdover.cpp
     World/Simulation/test_fire_moisture.cpp
     World/Simulation/test_fire_room.cpp

@@ -199,6 +199,22 @@ enum class RemasterSky : int
 Various systems of 2D coordinates.
 */
 
+// One vertex of a kaiju's glow on the hardware path (Engine::SetGlowStream; Game/Kaiju/KaijuGlow.cpp
+// fills it, the GL33 object vertex shaders read it as attributes 3 to 5). The glow is an affine map of
+// the lit colour, in display space as the software path has it: colour = lit * mul + emit (both multiply
+// the texture), `top` added on top of the texture, and the fog visibility lifted by fogLift. 16 bytes.
+struct GlowStreamVertex
+{
+    unsigned char mul[3]; // 0..255 = 0..1 a channel (255 255 255: the lit colour kept)
+    unsigned char fogLift; // 0..255 = 0..1
+    short emit[3];         // signed, normalised: value / kGlowStreamRange
+    short topR;            // top, red
+    short topGB[2];        // top, green and blue
+};
+// The range of GlowStreamVertex::emit and top: a stored short of 32767 is this much.
+constexpr float kGlowStreamRange = 4.0f;
+static_assert(sizeof(GlowStreamVertex) == 16, "GlowStreamVertex is the 16-byte layout the GL33 attributes read");
+
 //! position of point on screen in pixels (absolute)
 /*!
 Onscreen range: x = <0,GEngine-Width()), y = <0,GEngine->Height())
@@ -538,6 +554,11 @@ class Engine : public IGraphicsEngine
     virtual void BeginMeshTL(const Shape& sMesh, int spec, bool dynamic = false) {} // convert all mesh vertices
     virtual void EndMeshTL(const Shape& sMesh) {}                                   // forget mesh
     virtual void DrawSectionTL(const Shape& sMesh, int beg, int end) {}
+    // Kaiju glow bands on the hardware path (Game/Kaiju/KaijuGlow.cpp): one GlowStreamVertex per vertex
+    // of `sMesh`, for its draws until ClearGlowStream. Called between BeginMeshTL and EndMeshTL. False
+    // when the backend cannot apply it (the glow is then not drawn).
+    virtual bool SetGlowStream(const Shape& sMesh, const GlowStreamVertex* data, int count) { return false; }
+    virtual void ClearGlowStream() {}
 
     virtual int HowLongIdle() { return 0; }
     virtual size_t GetDrawItemCount() const { return 0; }
