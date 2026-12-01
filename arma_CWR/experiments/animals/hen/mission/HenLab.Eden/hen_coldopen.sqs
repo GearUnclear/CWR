@@ -1,0 +1,39 @@
+; hen_coldopen.sqs: [hen, start, mark, bolt heading, look side] exec "hen_coldopen.sqs". Written by gen_hen_tests.py.
+; The cold-open order through the hen API (\udhen\hen.sqf): place on the verge, walk to the mark, (stops there
+; through HenStop), look, peck twice, bolt with the flap-hop; then stop, a hop in place. HEN api lines log each
+; call with its return value, sim time and frame. HCO_DONE = true at the end.
+_h = _this select 0
+_s = _this select 1
+_m = _this select 2
+_b = _this select 3
+_side = _this select 4
+HCO_DONE = false
+_face = ((_m select 0) - (_s select 0)) atan2 ((_m select 1) - (_s select 1))
+_r = [_h, _s, _face] call udHenPlace
+logInfo format ["HEN api place %1 %2 ret %3 pos %4 dir %5 move %6", time, triFrameCount, _r, getPosASL _h, getDir _h, getMove _h]
+~1.0
+_r = [_h, _m] call udHenWalkTo
+_tw = time
+logInfo format ["HEN api walkto %1 %2 ret %3 mark %4", time, triFrameCount, _r, _m]
+@ ((time > _tw + 30) || (_h call udHenArrived))
+logInfo format ["HEN api arrived %1 %2 ok %3 pos %4 miss %5 move %6 took %7", time, triFrameCount, _h call udHenArrived, getPosASL _h, [(getPos _h) select 0, (getPos _h) select 1, 0] distance [_m select 0, _m select 1, 0], getMove _h, time - _tw]
+~0.6
+_r = [_h, _side] call udHenLook
+logInfo format ["HEN api look %1 %2 ret %3 side %4 move %5", time, triFrameCount, _r, _side, getMove _h]
+~1.6
+_r = [_h, 2] call udHenPeck
+logInfo format ["HEN api peck %1 %2 ret %3 move %4", time, triFrameCount, _r, getMove _h]
+~2.6
+HCO_BOLT = [time, triFrameCount]
+_r = [_h, _b, true] call udHenBolt
+logInfo format ["HEN api bolt %1 %2 ret %3 heading %4 move %5", time, triFrameCount, _r, _b, getMove _h]
+~2.5
+_r = _h call udHenStop
+logInfo format ["HEN api stop %1 %2 ret %3 move %4 pos %5", time, triFrameCount, _r, getMove _h, getPosASL _h]
+~2.0
+_r = _h call udHenHop
+logInfo format ["HEN api hop %1 %2 ret %3 move %4", time, triFrameCount, _r, getMove _h]
+~2.0
+logInfo format ["HEN api end %1 %2 move %3 pos %4", time, triFrameCount, getMove _h, getPosASL _h]
+HCO_DONE = true
+exit

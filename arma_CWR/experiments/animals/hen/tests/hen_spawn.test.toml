@@ -1,0 +1,8 @@
+# Hen spawn: UDHen and UDCanteenCup create, alive, settle in HenIdle; stills (hen build experiment, not a regression lane). Written by tests/gen_hen_tests.py; edit that, not this file.
+# Run with tools\run-hen.ps1 -Test hen_spawn -Hen. One game, hidden desktop, --nosound.
+tags = ["experiment", "hen"]
+binary = "PoseidonGame"
+mission = "experiments/animals/hen/mission/HenLab.Eden"
+timeout = 900
+assert_timeout = 600
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080"]
