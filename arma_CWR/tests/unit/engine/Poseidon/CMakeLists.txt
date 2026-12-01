@@ -178,6 +178,7 @@ set(POSEIDON_TEST_SOURCES
     Graphics/test_terrain_detail.cpp
     Graphics/test_sun_shadows.cpp
     Graphics/test_frame_lights.cpp
+    Graphics/test_film_lights.cpp
     Graphics/test_world_program_dedupe.cpp
     Graphics/test_sea_waves.cpp
     Graphics/test_shore_ribbons.cpp

@@ -33,6 +33,7 @@
 #include <Poseidon/Graphics/Core/GLDepthStencilState.hpp>
 #include <Poseidon/Graphics/Core/GLPipelineState.hpp>
 #include <Poseidon/Graphics/Remaster/NightLights.hpp>
+#include <Poseidon/Graphics/Rendering/Lighting/FilmLights.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
@@ -40,6 +41,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -255,8 +257,15 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
     struct Candidate
     {
         fl::FrameLight light;
-        const fl::CombatLightRecord* record;
+        const fl::CombatLightRecord* record; // null for a film light
         float score;
+        const fl::FilmLightRecord* film = nullptr;
+        fl::CombatLightSample filmSample;
+        // The light's kind, id in the shadow selection, world position and sample (a film light's own).
+        fl::CombatLightKind Kind() const { return record ? record->kind : fl::CombatLightKind::Flare; }
+        std::uint32_t ShadowId() const { return record ? record->id : (film->id | fl::kFilmShadowIdBit); }
+        const fl::CombatLightSample& Sample() const { return record ? record->sample : filmSample; }
+        double Pos(int i) const { return record ? static_cast<double>(record->pos[i]) : film->pos[i]; }
     };
     std::vector<Candidate> cands;
     float flash = 0.0f;
@@ -369,17 +378,47 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
             continue;
         cands.push_back({f, &r, fl::ShadowScore(s, d2)});
     }
+    // The film lights (FilmLights.hpp): the crew's own, outside every kind's
+    // look (no day scale, no twilight, no photoreal gain), placed by the
+    // resolver this frame (UpdateFeatureGates).
+    int filmCount = 0;
+    if (!fl::GFilmLights().Empty())
+    {
+        const double camD[3] = {cam[0], cam[1], cam[2]};
+        const double now = fl::FilmClock();
+        for (const fl::FilmLightRecord& r : fl::GFilmLights().Records())
+        {
+            fl::FrameLight f;
+            if (!fl::FilmFrameLight(r, now, camD, f))
+                continue;
+            float rect[4];
+            if (!fl::LightScreenRect(f, view, rect))
+                continue;
+            Candidate cd{f, nullptr, 0.0f};
+            cd.film = &r;
+            cd.filmSample = fl::FilmSample(r, now);
+            const float d2 = f.pos[0] * f.pos[0] + f.pos[1] * f.pos[1] + f.pos[2] * f.pos[2];
+            cd.score = fl::ShadowScore(cd.filmSample, d2);
+            cands.push_back(cd);
+            ++filmCount;
+        }
+    }
     std::stable_sort(cands.begin(), cands.end(),
                      [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
-    // Past the list's kMaxCombatFrameLights: the steady lights stay (their classic lights
-    // light nothing now), the weakest bursts and tracers go.
+    // Past the list's kMaxCombatFrameLights: the film lights stay (a reserved
+    // class), then the steady lights (their classic lights light nothing now),
+    // the weakest bursts and tracers go.
     if (static_cast<int>(cands.size()) > fl::kMaxCombatFrameLights)
     {
         std::vector<fl::CombatLightKind> kinds(cands.size());
+        std::unique_ptr<bool[]> film(new bool[cands.size()]);
         for (size_t i = 0; i < cands.size(); ++i)
-            kinds[i] = cands[i].record->kind;
-        const std::vector<int> keep =
-            fl::KeepCombatLights(kinds.data(), static_cast<int>(kinds.size()), fl::kMaxCombatFrameLights);
+        {
+            kinds[i] = cands[i].Kind();
+            film[i] = cands[i].film != nullptr;
+        }
+        const int n = static_cast<int>(kinds.size());
+        const std::vector<int> keep = fl::KeepFrameCombatLights(film.get(), kinds.data(), n, fl::kMaxCombatFrameLights);
         std::vector<Candidate> kept;
         kept.reserve(keep.size());
         for (int i : keep)
@@ -397,11 +436,19 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
     c.flashGain = fl::FlashExposureGain(c.flashHeld, c.night);
 
     // The shadowed lights: tracers and missile motors cast none (too small to
-    // matter); the rest compete for the four channels with hysteresis.
+    // matter); the rest compete for the four channels with hysteresis. A film
+    // light casts one only when its crew asks (castShadow), and then ahead of
+    // every other light at once (FilmShadowScore, ReserveFilmShadowChannels).
     const bool shadows = _featureGates[rm::Feature::CombatShadows].on;
     std::vector<fl::ShadowCandidate> sc(cands.size());
     for (size_t i = 0; i < cands.size(); ++i)
     {
+        if (cands[i].film)
+        {
+            const bool casts = cands[i].film->spec.params.castShadow;
+            sc[i] = {cands[i].ShadowId(), casts ? fl::FilmShadowScore(cands[i].score) : 0.0f};
+            continue;
+        }
         const fl::CombatLightKind k = cands[i].record->kind;
         // (The fire spread's lights stand for many flames over a block: no
         // point-light shadow.)
@@ -410,9 +457,11 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
         sc[i] = {cands[i].record->id, casts ? cands[i].score : 0.0f};
     }
     std::vector<int> channel(cands.size(), -1);
+    const int shadowSlots = fl::kMaxShadowedCombatLights - _xpNight.lampChannels;
+    if (shadows && filmCount > 0)
+        fl::ReserveFilmShadowChannels(c.selection, sc.data(), static_cast<int>(sc.size()), shadowSlots);
     if (shadows)
-        fl::UpdateShadowSelection(c.selection, sc.data(), static_cast<int>(sc.size()), dt,
-                                  fl::kMaxShadowedCombatLights - _xpNight.lampChannels, channel.data());
+        fl::UpdateShadowSelection(c.selection, sc.data(), static_cast<int>(sc.size()), dt, shadowSlots, channel.data());
     else
         c.selection = fl::ShadowSelection{};
     c.shadowed = 0;
@@ -429,13 +478,12 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
         if (ch < 0)
             continue;
         // The light in the view of the depth the mask traces through.
-        const fl::CombatLightRecord& r = *cd.record;
-        const double rel[3] = {r.pos[0] - dc.pos[0], r.pos[1] - dc.pos[1], r.pos[2] - dc.pos[2]};
+        const double rel[3] = {cd.Pos(0) - dc.pos[0], cd.Pos(1) - dc.pos[1], cd.Pos(2) - dc.pos[2]};
         for (int row = 0; row < 3; ++row)
             c.maskLight[ch * 4 + row] =
                 static_cast<float>(dc.rot[row][0] * rel[0] + dc.rot[row][1] * rel[1] + dc.rot[row][2] * rel[2]);
-        c.maskLight[ch * 4 + 3] = r.sample.core;
-        c.maskRange[ch] = r.sample.range;
+        c.maskLight[ch * 4 + 3] = cd.Sample().core;
+        c.maskRange[ch] = cd.Sample().range;
         c.shadowed = std::max(c.shadowed, ch + 1);
     }
 
@@ -446,6 +494,9 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
     {
         if (c.scatterCount >= kMaxScatterLights || gain <= 0.0f)
             break;
+        // (A film light lights no air: nothing of it shows in frame.)
+        if (cd.film)
+            continue;
         const fl::CombatLightRecord& r = *cd.record;
         const float medium = ScatterMedium(r.kind, r.sample.core);
         if (medium <= 0.0f)
@@ -462,15 +513,20 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
         c.scatterMed[i * 4 + 0] = medium;
     }
 
-    // The frame's list: the steady lights first (fires, flares, motors, the
-    // fire spread's), then the bursts and tracers, each strongest first, so a
-    // tile full of combat lights (FrameLights.hpp kMaxCombatLightsPerTile)
-    // cuts a burst before a fire or a flare, as KeepCombatLights does for the
-    // frame.
+    // The frame's list: the film lights first (a reserved class), then the
+    // steady lights (fires, flares, motors, the fire spread's), then the
+    // bursts and tracers, each strongest first, so a tile full of combat
+    // lights (FrameLights.hpp kMaxCombatLightsPerTile) cuts a burst before a
+    // fire or a flare, and never a film light, as KeepFrameCombatLights does
+    // for the frame.
     out.reserve(cands.size());
+    if (filmCount > 0)
+        for (const Candidate& cd : cands)
+            if (cd.film)
+                out.push_back(cd.light);
     for (int pass = 0; pass < 2; ++pass)
         for (const Candidate& cd : cands)
-            if (fl::CombatLightIsSteady(cd.record->kind) == (pass == 0))
+            if (cd.record && fl::CombatLightIsSteady(cd.record->kind) == (pass == 0))
                 out.push_back(cd.light);
 }
 

@@ -249,7 +249,7 @@ void PackFrameLights(const std::vector<FrameLight>& lights, std::vector<float>& 
             t[8] = l.range;
             t[9] = static_cast<float>(l.shadowSlot + 1);
             t[10] = l.spread;
-            t[11] = 0.0f;
+            t[11] = l.cone ? 2.0f + l.coneOuterCos : 0.0f;
         }
         else
         {
@@ -261,7 +261,7 @@ void PackFrameLights(const std::vector<FrameLight>& lights, std::vector<float>& 
         t[12] = l.dir[0];
         t[13] = l.dir[1];
         t[14] = l.dir[2];
-        t[15] = static_cast<float>(static_cast<int>(l.kind));
+        t[15] = l.hdr && l.cone ? 8.0f + l.coneInnerCos : static_cast<float>(static_cast<int>(l.kind));
         t += kTexelsPerLight * 4;
     }
 }

@@ -1593,6 +1593,13 @@ void wetLampStreaks(vec3 n, vec3 v, float roughA, bool wantA, float roughB, bool
                 if (d2 >= r2) continue;
                 float x = d2 / r2;
                 float win = (1.0 - x * x) * (1.0 - x * x);
+                // (A film light's cone, as combatLights takes it.)
+                vec4 ext = frameLights[at + 2];
+                if (ext.w > 0.5) {
+                    vec4 beam = frameLights[at + 3];
+                    win *= smoothstep(ext.w - 2.0, beam.w - 8.0, dot(-L, beam.xyz));
+                    if (win <= 0.0) continue;
+                }
                 vec3 combat = color.rgb * (win / (1.0 + d2 / max(pos.w * pos.w, 1e-4)));
                 if (wantA) combatA += combat * wetLobe(L, d, n, v, nv, aA, kWetSpecCap);
                 if (wantB) combatB += combat * wetLobe(L, d, n, v, nv, aB, kWetSpecCap);

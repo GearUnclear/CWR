@@ -1224,7 +1224,8 @@ TEST_CASE("Combat lights: with the combat light on, the classic lights of its so
     const std::string post = ReadTextFile(EngineDir() / "PoseidonGL33" / "EngineGL33_PostCombat.cpp");
     const std::string gather = FunctionBody(post, "void EngineGL33::GatherCombatLights(");
     REQUIRE_FALSE(gather.empty());
-    CHECK(gather.find("fl::KeepCombatLights(") != std::string::npos);
+    // (KeepFrameCombatLights: the film lights first, then KeepCombatLights on the rest.)
+    CHECK(gather.find("fl::KeepFrameCombatLights(") != std::string::npos);
     CHECK(gather.find("cands.resize(") == std::string::npos);
     const std::string medium = FunctionBody(post, "float ScatterMedium(");
     CHECK(medium.find("case fl::CombatLightKind::Fire:\n            return 2.0f * core + 0.8f;") != std::string::npos);

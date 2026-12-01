@@ -117,6 +117,12 @@ struct FrameLight
     // 0 for every other light: the cosine of the ball `start` from the
     // light's centre).
     float spread = 0.0f;
+    // A film light's cone (FilmLights.hpp, a spot; combat lights have none):
+    // the cosines of the angle off `dir` where the light ends and where it is
+    // whole, blended smoothly between.
+    bool cone = false;
+    float coneOuterCos = -1.0f;
+    float coneInnerCos = -1.0f;
 
     bool IsSpot() const { return kind == FrameLightKind::Spot && !hdr; }
 };
@@ -219,8 +225,12 @@ int TileLightsAt(const TileGrid& grid, int px, int py, int out[kMaxLightsPerTile
 //      2 for a combat light (rgb its linear radiance at the core)
 //   2: rgb ambient, w sort brightness (the classic budget's ranking); a combat
 //      light: x its range, y its shadow mask channel + 1 (0 = none), z its
-//      spread (FrameLight::spread; 0 but for the fire spread's), w 0
-//   3: xyz beam direction, w kind
+//      spread (FrameLight::spread; 0 but for the fire spread's), w 0, or for a
+//      film light with a cone (FrameLight::cone) 2 + the cone's outer cosine
+//      (1 to 3: any w over 0.5 is a cone)
+//   3: xyz beam direction, w kind; a film light with a cone: w 8 + the cone's
+//      inner cosine (7 to 9: never a physical kind, which only lamps (1) and
+//      headlights (2) are, and combatLights reads it only behind a cone)
 void PackFrameLights(const std::vector<FrameLight>& lights, std::vector<float>& texels);
 
 // How strongly the classic budget ranks `light` at camera-relative point `p`,

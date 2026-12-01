@@ -475,6 +475,15 @@ vec3 combatLights(vec3 n, vec3 nLight, bool foliage, vec3 v) {
         float e = win / (1.0 + d2 / max(pos.w * pos.w, 1e-4));
         float invD = inversesqrt(max(d2, 1e-6));
         vec3 l = toLight * invD;
+        // A film light's cone (FilmLights.hpp; ext.w 0 for every other
+        // light): smooth from the outer cosine (ext.w - 2) to the inner
+        // (frameLights[at + 3].w - 8) about its beam (frameLights[at + 3].xyz).
+        float cone = 1.0;
+        vec4 beam = vec4(0.0);
+        if (ext.w > 0.5) {
+            beam = frameLights[at + 3];
+            cone = smoothstep(ext.w - 2.0, beam.w - 8.0, dot(-l, beam.xyz));
+        }
         float nl;
         if (ext.z > 0.0) {
             // The fire spread's lights (FrameLights.hpp spread; 0 for every
@@ -504,6 +513,7 @@ vec3 combatLights(vec3 n, vec3 nLight, bool foliage, vec3 v) {
                 float invG = inversesqrt(max(g2, 1e-6));
                 float eg = wg * wg / (1.0 + g2 / max(pos.w * pos.w, 1e-4)) *
                            combatBallCosine(toG.y * invG, pos.w, g2 * invG);
+                if (ext.w > 0.5) eg *= smoothstep(ext.w - 2.0, beam.w - 8.0, dot(-toG * invG, beam.xyz));
                 // A quarter: the ground beside a burning object is partly in
                 // that object's shadow, which nothing here knows (at full
                 // strength a burning hull read pale, as if lit directly, and
@@ -511,7 +521,8 @@ vec3 combatLights(vec3 n, vec3 nLight, bool foliage, vec3 v) {
                 sum += radiance * g_groundTint * (kXpCombatBounce * eg * g_xpBounceView);
             }
         }
-        if (nl <= 0.0) continue;
+        if (nl <= 0.0 || cone <= 0.0) continue;
+        if (ext.w > 0.5) e *= cone;
         if (ext.y > 0.5) e *= combatShadowVis(int(ext.y + 0.5));
         sum += radiance * (e * nl);
         if (power > 0.0) {

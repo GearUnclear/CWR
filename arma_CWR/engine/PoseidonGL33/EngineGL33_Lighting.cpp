@@ -25,6 +25,7 @@
 #include <Poseidon/Graphics/Remaster/SunShadows.hpp>
 #include <Poseidon/Graphics/Remaster/SurfaceLight.hpp>
 #include <Poseidon/Graphics/Remaster/TerrainDetail.hpp>
+#include <Poseidon/Graphics/Rendering/Lighting/FilmLights.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
@@ -1147,6 +1148,24 @@ void EngineGL33::UpdateFeatureGates(const rm::LightRig* rig)
             if (std::sqrt(dx * dx + dy * dy + dz * dz) - r.sample.range < rm::kGateCombatRange)
                 ++in.combatLightsNear;
         }
+        // The film lights (FilmLights.hpp, video-production): placed once a
+        // frame (their objects, memory points and aims), and one whose reach
+        // comes near the camera opens the combat light gates as a combat
+        // light does. Without film lights nothing here runs.
+        if (!fl::GFilmLights().Empty())
+        {
+            fl::ResolveFilmLights();
+            const double now = fl::FilmClock();
+            for (const fl::FilmLightRecord& r : fl::GFilmLights().Records())
+            {
+                const fl::CombatLightSample s = fl::FilmSample(r, now);
+                if (s.intensity <= 1e-5f)
+                    continue;
+                const double dx = r.pos[0] - cam.X(), dy = r.pos[1] - cam.Y(), dz = r.pos[2] - cam.Z();
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) - s.range < rm::kGateCombatRange)
+                    ++in.combatLightsNear;
+            }
+        }
     }
     const LightList& lights = GScene->ActiveLights();
     for (int i = 0; i < lights.Size(); i++)
@@ -1320,6 +1339,18 @@ void EngineGL33::UploadLitFrameConstants()
     // A burst's flash at the camera opens the exposure for as long as it lasts
     // (1 without one).
     _combat.exposure = rig.exposure * _combat.flashGain;
+    // The film lights' meter (FilmLights.hpp filmLightMeter): read by shoot
+    // scripts only, never by the renderer.
+    {
+        fl::FilmMeter m;
+        m.screenPerRig = _combat.exposure * (_camera.frameOn ? std::exp2(_camera.preExposureLog2) : 1.0f);
+        m.keyLum = 0.2126f * key.radiance.r + 0.7152f * key.radiance.g + 0.0722f * key.radiance.b;
+        const rm::Rgb sky = (rig.skyZenith + rig.skyHorizon + rig.skyHorizonSun + rig.skyGround) * 0.25f;
+        m.skyLum = 0.2126f * sky.r + 0.7152f * sky.g + 0.0722f * sky.b;
+        m.night = _camera.frameOn ? _camera.nightEffect : in.nightEffect;
+        m.frame = GetFrameCounter();
+        fl::PublishFilmMeter(m);
+    }
     // Lit particles take the rig's light under the camera (ParticleRigLight):
     // the world's sky fill share and exposure, at the frame's pre-exposure.
     if (_camera.frameOn)
