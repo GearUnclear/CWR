@@ -59,7 +59,7 @@ triScreenshot "00_warmup_discard"
 triSimFrames 3
 kjGb = kjGlowSelGet [ded, "kj_test"]
 logInfo format ["KJENGINE glow band on a model without it: %1", kjGb]
-[(count kjGb) == 5, "kjGlowSelGet reads the band back"] call kjChk
+[(count kjGb) == 6, "kjGlowSelGet reads the band back (6 fields since the draw path was added)"] call kjChk
 [((kjGb select 1) == 1) && ((kjGb select 0) < 1), "the band ramps toward 1"] call kjChk
 [(kjGb select 4) == 0, "the band has no vertex on this model"] call kjChk
 [(count (kjGlowSelGet [ded, "kj_glow1"])) == 0, "no band is made for a model without kj_glow selections"] call kjChk
