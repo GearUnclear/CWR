@@ -43,7 +43,7 @@ triSimFrames 6
 triScreenshot "00_warmup_discard"
 
 // -- the API is there --------------------------------------------------------
-[(format ["%1", kjVersion]) == (format ["%1", 7]), format ["L43 kjVersion == 7 (got %1; 7 since the beam devastates what it touches: kjBeamIgnite)", kjVersion]] call kjChk
+[(format ["%1", kjVersion]) == (format ["%1", 8]), format ["L43 kjVersion == 8 (got %1; 7 the beam's certain ignition, 8 the beam as a 99999 degree heat source)", kjVersion]] call kjChk
 [(format ["%1", kjGet [ded, "farDraw"]]) == (format ["%1", 0]), format ["L44 kjGet [ded, 'farDraw'] == 0 (got %1)", kjGet [ded, "farDraw"]]] call kjChk
 [(format ["%1", kjShakeGain]) == (format ["%1", 0]), format ["L45 kjShakeGain == 0 (got %1)", kjShakeGain]] call kjChk
 [!(kjSet [ded, "noSuchTrait", 1]), "L46 !(kjSet [ded, 'noSuchTrait', 1])"] call kjChk

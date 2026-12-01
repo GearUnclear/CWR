@@ -38,10 +38,12 @@ namespace
 // kjAimGet, config aimBones[]); 5 = glow look 5 (glowLook 2 and the traits glowColR/G/B,
 // glowHotR/G/B, glowTex, glowFacet, glowGain), the rim light (rimLight, rimWidth) and lightDay;
 // 6 = the beam's fire through the native fire lane (kjFireLane, kjBeamFire);
-// 7 = a building the beam touches set alight with certainty (kjBeamIgnite).
+// 7 = a building the beam touches set alight with certainty (kjBeamIgnite);
+// 8 = the beam as a 99999 degree heat source on what it touches (kjBeamHeat)
+// and on the ground it sweeps (kjBeamGround).
 // (kjBeamTouch, what the drawn beam touches, is asked for by its own nular
 // kjBeamTouchVersion, not by this number: it lands on more than one branch.)
-constexpr float kApiVersion = 7.0f;
+constexpr float kApiVersion = 8.0f;
 
 bool IsNum(GameValuePar v)
 {
@@ -510,6 +512,74 @@ GameValue BeamIgnite(const GameState*, GameValuePar oper)
     return (float)r;
 }
 
+// kjBeamHeat [object, [x, y, z] the contact point (world, z up), core radius
+// (m), seconds the core dwells on it] -> 2 a building blown out and fully
+// involved, 1 taken (a building alight, a vehicle's tank flash-boiled, a
+// man's burns), -1 while the native fire lane is off, on a malformed
+// argument, for a thing it does not heat or one already destroyed. The beam
+// as what it is, an object at about 99999 degrees: the lane's laws answer
+// (firespread::NotifyBeamHeat). Only the object the drawn core touched.
+GameValue BeamHeat(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!firespread::Enabled() || a.Size() < 4 || !IsObj(a[0]) || !IsArr(a[1]) || !IsNum(a[2]) || !IsNum(a[3]))
+    {
+        return -1.0f;
+    }
+    const GameArrayType& q = a[1];
+    if (q.Size() < 3 || !IsNum(q[0]) || !IsNum(q[1]) || !IsNum(q[2]))
+    {
+        return -1.0f;
+    }
+    Object* o = GetObject(a[0]);
+    const Vector3 contact((float)q[0], (float)q[2], (float)q[1]);
+    const int r = firespread::NotifyBeamHeat(o, contact, (float)a[2], (float)a[3]);
+    LOG_INFO(Script, "KJBEAM heat: {} -> {}", o && o->GetShape() ? (const char*)o->GetShape()->GetName() : "none", r);
+    return (float)r;
+}
+
+// kjBeamGround [x0, y0, x1, y1, core radius, splash radius, strike(, share,
+// flare kW/m2, furrow's least half width m)] -> the
+// fuel cells the native fire lane lit, -1 while it is off or on a malformed
+// argument. The beam's ground track this pass, from its last ground hit
+// (x0, y0) to this one (x1, y1): the lane sears it (a char furrow, a blast
+// mark at the hit; a strike's wider, its fuel-richest cells flaring) and
+// lights only the cells whose own fuel takes the flame
+// (firespread::NotifyBeamGround).
+GameValue BeamGround(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!firespread::Enabled() || !GLandscape || a.Size() < 6)
+    {
+        return -1.0f;
+    }
+    for (int k = 0; k < 6; ++k)
+    {
+        if (!IsNum(a[k]))
+        {
+            return -1.0f;
+        }
+    }
+    const bool strike = a.Size() > 6 && a[6].GetType() == GameBool && (bool)a[6];
+    const float x0 = (float)a[0], z0 = (float)a[1], x1 = (float)a[2], z1 = (float)a[3];
+    const Vector3 from(x0, GLandscape->SurfaceY(x0, z0), z0), to(x1, GLandscape->SurfaceY(x1, z1), z1);
+    // optional tuning: [.., ignition share, flare line kW/m2, furrow's least half width m]
+    firespread::BeamGroundTune tune;
+    if (a.Size() > 7 && IsNum(a[7]))
+    {
+        tune.share = std::clamp((float)a[7], 0.0f, 1.0f);
+    }
+    if (a.Size() > 8 && IsNum(a[8]))
+    {
+        tune.flareKwM2 = std::max((float)a[8], 0.0f);
+    }
+    if (a.Size() > 9 && IsNum(a[9]))
+    {
+        tune.furrowMinM = std::clamp((float)a[9], 0.1f, 10.0f);
+    }
+    return (float)firespread::NotifyBeamGround(from, to, (float)a[4], (float)a[5], strike, tune);
+}
+
 // kjSteps unit -> [count, last was left foot, position of the last footfall]
 GameValue Steps(const GameState* state, GameValuePar oper)
 {
@@ -866,6 +936,8 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewNularOp(GameNular(GameBool, "kjFireLane", FireLane));
     GGameState.NewFunction(GameFunction(GameScalar, "kjBeamFire", BeamFire, GameArray));
     GGameState.NewFunction(GameFunction(GameScalar, "kjBeamIgnite", BeamIgnite, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjBeamHeat", BeamHeat, GameArray));
+    GGameState.NewFunction(GameFunction(GameScalar, "kjBeamGround", BeamGround, GameArray));
     GGameState.NewNularOp(GameNular(GameScalar, "kjBeamTouchVersion", Poseidon::Kaiju::BeamTouchVersion));
     GGameState.NewFunction(GameFunction(GameArray, "kjBeamTouch", Poseidon::Kaiju::BeamTouch, GameArray));
 }

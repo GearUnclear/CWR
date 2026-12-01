@@ -84,6 +84,16 @@ KJ_beamT_igniteWait = 3
 ; The fire at a tree or bush the core touched higher than KJ_beamT_razedLow: at the contact point, with this
 ; strength (0: a 2 m disc, the cell of the crown it touched).
 KJ_beamT_crownStrength = 0
+; [beam heat, 2026-11-30, owner: "the beam should represent a 99999 degrees object ... a house must blow up and
+; burn"] With the native fire lane on (kjVersion 8) the beam's core is a black body at about 99999 degrees:
+; what the drawn core touches (and only that) takes its radiance over the core's cross section for this many
+; seconds (one pass, KJ_beamT_fxTick) and the lane's laws answer (kjBeamHeat): a house blows out and is fully
+; involved at once, a vehicle's tank flash-boils, a man burns to death.
+KJ_beamT_heatDwell = 0.1
+; [beam heat: the ground] the trail's ground (kjBeamGround): [the share of a fuel cell's chance to light, the flare
+; line (its fuel's propagating flux, kW/m2: a richer cell flares, a poorer one starts a point fire), the seared
+; furrow's least half width m]. The lane's own spread grows the fires from there.
+KJ_beamT_ground = [0.7, 1.8, 1.5]
 ; Aircraft: how far he hunts, the least height that counts as flying, the longest hunt, degrees
 ; a second the beam swings in the sky. (An aircraft is hit when the drawn core touches it.)
 KJ_beamT_skyRange = 900
@@ -318,6 +328,7 @@ KJ_beamOwnTypes = ["KJBeamSeg", "KJBeamProbe", "KJBeamGlowA", "KJBeamGlowB", "KJ
 ; Every ignition point of this beam: [x, y, strength, time].
 KJ_beamIgnitions = []
 KJ_beamLastIgn = [-100000, -100000]
+KJ_beamLastGround = []
 ? isNil "KJ_beamFnsLoaded" : call compile preprocessFile "kj\beam\fns.sqf"
 ; [integration] the shared core and the roar feature's sound and shake
 ? isNil "KJ_coreReady" : call compile preprocessFile "kj\init.sqf"

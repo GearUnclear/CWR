@@ -1006,6 +1006,18 @@ inline float WreckFireballKg(WreckClass c, float stockKg, float u, float fuelL, 
     }
 }
 
+// (kaiju beam heat) A tank the kaiju beam touched (FireSpreadWorld.hpp
+// NotifyBeamHeat): its fuel boiled by a source of about 1e5 K bursts the tank
+// once its vapour pressure passes the tank's strength; kBeamFlashShare of the
+// load (petrol, 0.74 kg/l; a tanker's load too) has flashed to vapour by then
+// and goes up in the burst's fireball, the rest pours out and burns as the
+// wreck's pool [J].
+constexpr float kBeamFlashShare = 0.35f;
+inline float BeamFireballKg(float fuelL, float loadL)
+{
+    return kBeamFlashShare * 0.74f * (std::max(fuelL, 0.0f) + std::max(loadL, 0.0f));
+}
+
 // ---- A fuel tanker's spill: its draws (tanker fix) ----
 // The ground round the truck as it dies (world m): its middle, its axis
 // (unit, toward its front), its half sizes, the fall (unit, downhill) and its

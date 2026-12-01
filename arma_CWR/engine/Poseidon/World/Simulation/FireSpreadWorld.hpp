@@ -192,6 +192,49 @@ int NotifyIgniteArea(Vector3Par pos, float radiusM);
 // nothing done while the lane is off, for an object the lane never burns, or
 // for one already destroyed before it caught.
 int NotifyIgniteBuilding(Object* obj, bool ignite);
+// (kaiju beam heat) The beam as what it is: an object at about 99999 degrees
+// (the owner, 2026-11-30; FireHeat.hpp kBeamTempK). Its core touched obj at
+// contact (world) for dwellSec: obj takes a black body's radiance over the
+// core's cross section (coreRadiusM) for that long, and the lane's laws
+// answer: a building's compartments by DoseHouseExtreme (with heat physics:
+// the structural blast, every room and the attic flashed over at once, a
+// fireball of its flashed-off contents and its burning debris; it is caught
+// at once), a vehicle's tank flash-boils (its whole fuel load in its
+// fireball when it goes, a pressure vessel's; a tanker's load ripped open),
+// a man's burn ledger takes the flux (his clothing alight, burnt past the
+// lethal line by the lane's burn damage). Only obj takes it: nothing
+// radiates to its neighbours. 2 blast, 1 alight or taken, -1 lane off,
+// replica, not a thing it heats, or destroyed. Heat physics off: a building
+// is caught on its drawn timeline already past its spread.
+int NotifyBeamHeat(Object* obj, Vector3Par contact, float coreRadiusM, float dwellSec);
+// (kaiju beam ground) The beam's ground track this pass, from (the last
+// ground hit) to (this one): the ground it swept is seared (a char furrow
+// kBeamFurrowShare x the core radius wide, at least kBeamFurrowMinM, and a
+// blast mark of splashM at the hit; a strike's kBeamStrikeMarkShare times
+// that), painted into the burn map with ragged edges. Fire starts only where
+// the ground's fuel takes it: each fuel cell the track crosses for the first
+// time takes one draw against its fuel's propagating flux (SurfaceFire xi
+// IR, by its cover and moisture) over kBeamIgniteRefKwM2 (times
+// kBeamIgniteShare): a rich one (kBeamFlareKwM2 or more) flares (its cell
+// alight round the track), a lesser one starts a point fire on the track,
+// the rest (bare ground, roads, wet or sparse fuel, a losing draw) only char.
+// A strike also lets the fuel-richest cells of its blast mark flare. The
+// lane's own spread grows the fires. The cells lit; -1 lane off or a replica.
+constexpr float kBeamFurrowShare = 1.0f, kBeamFurrowMinM = 1.5f, kBeamStrikeMarkShare = 1.6f;
+// (cured grass on an Everon summer afternoon gives 1.5 to 3 kW/m2 by its
+// cover; the reference and the flare line are fitted to that range [J])
+constexpr float kBeamIgniteRefKwM2 = 4.0f, kBeamIgniteShare = 0.7f, kBeamFlareKwM2 = 1.8f, kBeamFlareShare = 0.45f;
+constexpr float kBeamScorchRagged = 0.35f; // its edges' wander (a share of their radius)
+constexpr float kBeamTrackMaxM = 40.0f;    // a longer jump between two hits is two hits, not a track
+constexpr std::size_t kBeamScorchMax = 4096;
+// The tuning a caller may give (kjBeamGround's optional arguments): the share
+// of a cell's ignition chance, the flare line, the furrow's least half width.
+struct BeamGroundTune
+{
+    float share = kBeamIgniteShare, flareKwM2 = kBeamFlareKwM2, furrowMinM = kBeamFurrowMinM;
+};
+int NotifyBeamGround(Vector3Par from, Vector3Par to, float coreRadiusM, float splashM, bool strike,
+                     const BeamGroundTune& tune = BeamGroundTune());
 
 // The plume's puffs (Smokes.hpp PlumePuff; FirePlume.hpp): the fire's 10 m
 // wind (world m/s, x east and z north), and the light the flames below throw

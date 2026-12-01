@@ -562,6 +562,22 @@ The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while
   The beam's devastation (`KJ_beamT_devastate`, on for every kaiju) uses it for every building its
   drawn core touches.
 
+## The beam is a 99999 degree heat source (kjBeamHeat, version 8)
+
+- `kjBeamHeat [object, [x, y, z] contact point (world, z up), core radius m, dwell s]` returns 2 when a
+  building blew out and is fully involved, 1 when the thing took the heat (a building alight, a
+  vehicle's tank flash-boiled, a man burnt), -1 while the fire lane is off, on a malformed argument, for
+  a thing it does not heat or one already destroyed. The owner's model (2026-11-30): the beam is an
+  object at about 99999 degrees, and burning at once is only the effect of that heat. The lane's entry
+  `firespread::NotifyBeamHeat` gives the touched object (only that one) a black body's radiance (sigma T^4,
+  about 5.7e9 kW/m2) over the core's cross section for the dwell, and its own laws answer
+  (`FireHeat.hpp` `DoseHouseExtreme`): the room it entered past flashover, and with what is left a
+  structural blast (every pane out, the roof's covering lifted, every room and the attic flashed over at
+  once, a fireball of 1% of its fuel and its burning debris), caught at once; a vehicle's whole fuel load
+  in its fireball when it is wrecked (a pressure vessel's, a tanker's load ripped open); a man's burn
+  ledger past the lethal line (his clothing alight). `kjeamns.sqf` `KJ_beam_fnHeatThing` calls it for
+  everything the drawn core (and its ground splash) touches, before the kill; `KJ_beamT_heatDwell` 0.1 s.
+
 ## Not built
 
 - A beam primitive, burning objects, heat haze, looping sounds, object scale.

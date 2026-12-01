@@ -2040,6 +2040,71 @@ bool HeatShadow::IgniteBuildingNow(int obj, Growth g, bool attic, bool breakGlas
     return true;
 }
 
+bool HeatShadow::DoseBuildingNow(int obj, float energyKJ, int side, int floor, const char* why, ExtremeDose* out)
+{
+    if (obj < 0 || obj >= static_cast<int>(_obj.size()) || !(energyKJ > 0.0f))
+        return false;
+    Obj& o = _obj[static_cast<std::size_t>(obj)];
+    if (o.kind != ReceptorKind::Building || o.gone)
+        return false;
+    if (o.fence)
+    {
+        // a fence's faces: all alight (nothing of a fence stands such a dose)
+        if (!o.lit)
+        {
+            for (int m = 0; m < o.patches; ++m)
+                _patches[static_cast<std::size_t>(o.firstPatch + m)].ignited = true;
+            o.lit = true;
+            o.litRoute = why;
+            o.ignClock = _clock;
+            o.ignSim = _simT;
+            _stats.bWould++;
+            Emit(o, -1, "ignite", why, 0.0f, 100.0f, _clock, o.todayFlame);
+        }
+        return true;
+    }
+    if (!o.hasHouse)
+        return false;
+    House& h = o.house;
+    const bool open =
+        h.spec.kind == HouseKind::Shed || h.spec.kind == HouseKind::Barn || h.spec.kind == HouseKind::FuelStation;
+    int zone = 0;
+    if (!open)
+        zone = floor >= h.floors && h.atticZone >= 0 ? h.atticZone : HouseZoneOfWall(h, side, floor);
+    const float flameBefore = h.firstFlameT, flashBefore = h.firstFlashT;
+    const ExtremeDose d = DoseHouseExtreme(h, zone, energyKJ);
+    if (out)
+        *out = d;
+    if (d.flashed == 0 && !d.caught)
+        return false;
+    if (o.zoneCause.size() != h.zones.size())
+    {
+        o.zoneCause.assign(h.zones.size(), -1);
+        o.zoneRoute.assign(h.zones.size(), nullptr);
+    }
+    for (std::size_t k = 0; k < h.zones.size(); ++k)
+        if (!o.zoneRoute[k] && h.zones[k].phase != ZonePhase::Idle)
+            o.zoneRoute[k] = why;
+    o.houseOn = true;
+    if (!o.lit)
+    {
+        o.lit = true;
+        o.litRoute = why;
+        o.litSide = "-";
+    }
+    if (o.ignClock < 0.0)
+    {
+        o.ignClock = _clock;
+        o.ignSim = _simT;
+        _stats.bWould++;
+    }
+    if (flameBefore < 0.0f && h.firstFlameT >= 0.0f)
+        Emit(o, -1, "ignite", why, d.energyKJ, 100.0f, _clock, o.todayFlame);
+    if (flashBefore < 0.0f && h.firstFlashT >= 0.0f)
+        Emit(o, -1, "flash", why, HouseHrrKw(h) * 1e-3f, 0.0f, _clock, o.todayFlame);
+    return true;
+}
+
 void HeatShadow::StepVehicle(Obj& o, float dt, bool sampled)
 {
     VehicleFire& v = o.veh;
