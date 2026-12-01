@@ -615,36 +615,52 @@ TEST_CASE("Combat lights: the frame's list never cuts a fire, a flare or a motor
           "[remaster][CombatLights]")
 {
     // While combat light is on the classic light of a fire's source lights
-    // nothing, so a fire cut from the twelve went dark: a camp fire 100 m off
-    // (score 0.00175) behind twelve tracers 10 m off (0.0025 each).
+    // nothing, so a fire cut from the list went dark: a camp fire 100 m off
+    // (score 0.00175) behind a list full of tracers 10 m off (0.0025 each).
     const CombatLightSample tracer = At(CombatLightKind::Tracer, 0.5f);
     const CombatLightSample fire = At(CombatLightKind::Fire, 1.0f);
     CHECK(ShadowScore(tracer, 100.0f) > ShadowScore(fire, 100.0f * 100.0f));
-    std::vector<CombatLightKind> kinds(12, CombatLightKind::Tracer);
+    const int cap = kMaxCombatFrameLights;
+    std::vector<CombatLightKind> kinds(static_cast<size_t>(cap), CombatLightKind::Tracer);
     kinds.push_back(CombatLightKind::Fire); // strongest first: the fire last
-    std::vector<int> keep = KeepCombatLights(kinds.data(), static_cast<int>(kinds.size()), kMaxCombatFrameLights);
-    REQUIRE(static_cast<int>(keep.size()) == kMaxCombatFrameLights);
-    CHECK(std::find(keep.begin(), keep.end(), 12) != keep.end());
-    CHECK(std::find(keep.begin(), keep.end(), 11) == keep.end()); // the weakest tracer goes
-    CHECK(std::is_sorted(keep.begin(), keep.end()));              // strongest first still
+    std::vector<int> keep = KeepCombatLights(kinds.data(), static_cast<int>(kinds.size()), cap);
+    REQUIRE(static_cast<int>(keep.size()) == cap);
+    CHECK(std::find(keep.begin(), keep.end(), cap) != keep.end());
+    CHECK(std::find(keep.begin(), keep.end(), cap - 1) == keep.end()); // the weakest tracer goes
+    CHECK(std::is_sorted(keep.begin(), keep.end()));                   // strongest first still
     // Flares and missile motors too; bursts are cut by strength.
     for (CombatLightKind k : {CombatLightKind::Flare, CombatLightKind::Motor})
     {
         INFO(CombatLightKindName(k));
         CHECK(CombatLightIsSteady(k));
-        std::vector<CombatLightKind> ks(13, CombatLightKind::Muzzle);
+        std::vector<CombatLightKind> ks(static_cast<size_t>(cap + 1), CombatLightKind::Muzzle);
         ks.back() = k;
-        keep = KeepCombatLights(ks.data(), 13, kMaxCombatFrameLights);
-        CHECK(std::find(keep.begin(), keep.end(), 12) != keep.end());
+        keep = KeepCombatLights(ks.data(), cap + 1, cap);
+        CHECK(std::find(keep.begin(), keep.end(), cap) != keep.end());
     }
+    // A night battle (2026-11-30, the trailer's money shot): the fire spread's
+    // dozen lights and 35 flares over a firefight all keep their place, and the
+    // bursts take what is left, strongest first.
+    std::vector<CombatLightKind> battle;
+    for (int i = 0; i < 12; ++i)
+        battle.push_back(CombatLightKind::Wildfire);
+    for (int i = 0; i < 35; ++i)
+        battle.push_back(CombatLightKind::Flare);
+    for (int i = 0; i < 40; ++i)
+        battle.push_back(i % 2 ? CombatLightKind::Muzzle : CombatLightKind::Tracer);
+    keep = KeepCombatLights(battle.data(), static_cast<int>(battle.size()), cap);
+    REQUIRE(static_cast<int>(keep.size()) == cap);
+    for (int i = 0; i < 47; ++i)
+        CHECK(keep[static_cast<size_t>(i)] == i);
+    CHECK(keep.back() == cap - 1);
     for (CombatLightKind k :
          {CombatLightKind::Muzzle, CombatLightKind::Cannon, CombatLightKind::Explosion, CombatLightKind::Tracer})
         CHECK_FALSE(CombatLightIsSteady(k));
     // Under the cap all stay; over it in fires alone, the strongest fires.
     keep = KeepCombatLights(kinds.data(), 5, kMaxCombatFrameLights);
     CHECK(keep.size() == 5);
-    std::vector<CombatLightKind> fires(14, CombatLightKind::Fire);
-    keep = KeepCombatLights(fires.data(), 14, kMaxCombatFrameLights);
+    std::vector<CombatLightKind> fires(static_cast<size_t>(cap + 2), CombatLightKind::Fire);
+    keep = KeepCombatLights(fires.data(), cap + 2, kMaxCombatFrameLights);
     REQUIRE(static_cast<int>(keep.size()) == kMaxCombatFrameLights);
     CHECK(keep.back() == kMaxCombatFrameLights - 1);
 }
@@ -936,7 +952,7 @@ TEST_CASE("Combat lights: the mask mapping follows a moving camera and a pillarb
     CHECK_FALSE(CombatMaskUv(rows, behind, uv));
 }
 
-TEST_CASE("Combat lights: they lead the frame list, at most twelve, as HDR entries", "[remaster][CombatLights]")
+TEST_CASE("Combat lights: they lead the frame list, at most kMaxCombatFrameLights, as HDR entries", "[remaster][CombatLights]")
 {
     std::vector<FrameLight> classic(20);
     for (size_t i = 0; i < classic.size(); ++i)
@@ -946,7 +962,7 @@ TEST_CASE("Combat lights: they lead the frame list, at most twelve, as HDR entri
         classic[i].sortBrightness = 1.0f;
         classic[i].pos[2] = 10.0f + static_cast<float>(i);
     }
-    std::vector<FrameLight> combat(15);
+    std::vector<FrameLight> combat(static_cast<size_t>(kMaxCombatFrameLights) + 3);
     for (size_t i = 0; i < combat.size(); ++i)
     {
         combat[i].kind = FrameLightKind::Combat;
@@ -1091,8 +1107,12 @@ TEST_CASE("Combat lights: the shaders read the combat entries, the mask and the 
     // the combat head.
     CHECK(lights.find("while (head < count && tileEntry(head) <= nCombat) ++head;") != std::string::npos);
     CHECK(lights.find("int classic = count - head;") != std::string::npos);
-    CHECK(lights.find("if (k < head) continue;\n            int id = tileEntry(k);\n"
+    CHECK(lights.find("for (int k = head; k < count; ++k) {\n            int id = tileEntry(k);\n"
                       "            if (physicalKind(id)) physicalLight(id, n, kd, ka);") != std::string::npos);
+    // Every loop over a tile runs to its own count, never to the capacity
+    // (light-cap perf run 2026-11-30: 4 ms a frame at 2560x1440 otherwise).
+    CHECK(lights.find("k < kMaxTileLights") == std::string::npos);
+    CHECK(lights.find("for (int k = 0; k < g_combatHead; ++k) {") != std::string::npos);
     // The mapping is CombatMaskUv's.
     CHECK(lights.find("float z = dot(combatPrevZ.xyz, vWorldRel) + combatPrevZ.w;") != std::string::npos);
     CHECK(lights.find("vec2 uv = vec2(dot(combatPrevU.xyz, vWorldRel) + combatPrevU.w, dot(combatPrevV.xyz, "
@@ -1130,6 +1150,10 @@ TEST_CASE("Combat lights: the shaders read the combat entries, the mask and the 
     CHECK(streakCombat < surface.find("bool spot = color.w > 0.5;"));
     CHECK(surface.find("streakA = sumA * litLightCount.z + combatA;") != std::string::npos);
     CHECK(surface.find("streakB = sumB * litLightCount.z + combatB;") != std::string::npos);
+    // The streak loop runs to the tile's own count too, never to the capacity
+    // (light-cap loop-bound review, should-fix 1).
+    CHECK(surface.find("kMaxTileLights") == std::string::npos);
+    CHECK(surface.find("for (int k = 0; k < count; ++k) {\n            int id = tileEntry(k);") != std::string::npos);
     const std::string finish = gl::RemasterFragmentPiece(gl::FragmentPiece::Finish);
     CHECK(finish.find("nightBlend = max(nightBlend, sqrt(g_combatShare));") != std::string::npos);
     // The mask pass: the receiver at the centre of its texel's 2x2 block, the
@@ -1195,7 +1219,7 @@ TEST_CASE("Combat lights: with the combat light on, the classic lights of its so
           std::string::npos);
     CHECK(litParticle.find("if (ownGlow && r.detonation)") != std::string::npos);
     CHECK(litParticle.find("lighting::CombatFlameEmission(r.kind, r.sample, d, flame);") != std::string::npos);
-    // The frame's list keeps the steady lights past the twelve, and a fire's
+    // The frame's list keeps the steady lights past its cap, and a fire's
     // lit air is a small halo, not a 4.4 m ball over its smoke.
     const std::string post = ReadTextFile(EngineDir() / "PoseidonGL33" / "EngineGL33_PostCombat.cpp");
     const std::string gather = FunctionBody(post, "void EngineGL33::GatherCombatLights(");

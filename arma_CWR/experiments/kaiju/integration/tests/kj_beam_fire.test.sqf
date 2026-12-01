@@ -5,8 +5,9 @@
 //  first house (Garagon: the house, then a stop in the field between him and
 //  the row). With POSEIDON_XP_FIRESPREAD set, every fire the beam starts must be
 //  the fire lane's: the grass it cuts is lit by the lane (KJ_beamLaneCells), the
-//  house it hits takes a fireball's pass from the lane before it falls (passes
-//  in fireSpreadBuilding's state), some ignition point is burning or burnt in
+//  house it hits is caught by the lane before it falls (since kjVersion 8 the
+//  beam's heat sets it alight directly, caught=1; before that a fireball pass,
+//  passes in fireSpreadBuilding's state), some ignition point is burning or burnt in
 //  the lane (fireSpreadState), nothing is lit at [0, 0], and none of the beam's
 //  own Fire objects (KJBeamFlame, KJBeamFlameBig, KJBeamSmoke) exists.
 //  Soft checks, summed in one line: "KJF RESULT: n checks failed: [...]".
@@ -113,7 +114,7 @@ if (kjbLane) then { { kjbS = call compile format ["fireSpreadState [%1, %2]", _x
 kjbHs = ""
 if (kjbLane) then { kjbHs = call compile format ["fireSpreadBuilding [[%1, %2], ""state""]", kjbHp select 0, kjbHp select 1] }
 logInfo format ["KJF house after: %1 (damage %2)", kjbHs, getDammage kjbHouse]
-[([kjbHs, "passes="] call kjbHas) && !([kjbHs, "passes=0;"] call kjbHas), "F11 the house took the beam's heat in the fire lane (passes 1 or more)"] call kjbChk
+[([kjbHs, "caught=1"] call kjbHas) || (([kjbHs, "passes="] call kjbHas) && !([kjbHs, "passes=0;"] call kjbHas)), "F11 the house took the beam's heat in the fire lane (caught by it since kjVersion 8, or passes 1 or more)"] call kjbChk
 if (kjbLane) then { logInfo format ["KJF stats: %1", call compile "fireSpreadStats"] }
 logInfo format ["KJF RESULT: %1 checks failed: %2", count kjbFails, kjbFails]
 if (true) then { KJT_on = false; KJ_brainOn = false; KJ_furnaceOn = false; KJ_presenceOn = false; KJ_crushOn = false; KJ_combatOn = false }

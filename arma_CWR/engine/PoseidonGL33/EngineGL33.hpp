@@ -1024,7 +1024,7 @@ class EngineGL33 : public Engine
         std::vector<float> uploadedTexels;         // what the buffer holds
         std::vector<std::uint8_t> uploadedIndices; // what the tile texture holds
         unsigned int dataBuf = 0;                  // uniform block (kLightListBinding), kMaxFrameLights lights
-        unsigned int tileTex = 0;                  // RGBA8UI, kTileTexels texels per tile
+        unsigned int tileTex = 0;                  // RGBA32UI, kTileTexels texels per tile
         int texW = 0, texH = 0;                    // tile texture size
         std::uint32_t frame = 0xffffffffu;         // frame counter of the last build
     } _lightTiles;

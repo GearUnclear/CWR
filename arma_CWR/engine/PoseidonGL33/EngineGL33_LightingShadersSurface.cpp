@@ -1577,8 +1577,7 @@ void wetLampStreaks(vec3 n, vec3 v, float roughA, bool wantA, float roughB, bool
     float aB = max(roughB * roughB, 0.002);
     if (litLightCount.y > 0.5) {
         int count = g_tileCount >= 0 ? g_tileCount : loadTileList();
-        for (int k = 0; k < kMaxTileLights; ++k) {
-            if (k >= count) break;
+        for (int k = 0; k < count; ++k) {
             int id = tileEntry(k);
             int at = (id - 1) * kTexelsPerLight;
             vec4 pos = frameLights[at];

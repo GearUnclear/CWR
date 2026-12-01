@@ -1706,13 +1706,11 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
                 const LightList& lights = GScene->ActiveLights();
                 if (lights.Size() > 0)
                 {
+                    // Only the lights that light the puff are prepared: a
+                    // night battle's active list (up to ENGINE_CONFIG.maxLights)
+                    // is mostly the classic lights of its flares, flashes and
+                    // fires, which light nothing here while combat light is on.
                     Matrix4 worldToModel(MTranslation, -pos.Position());
-                    for (int index = 0; index < lights.Size(); index++)
-                    {
-                        lights[index]->Prepare(worldToModel);
-                        lights[index]->SetMaterial(mat);
-                    }
-
                     for (int index = 0; index < lights.Size(); index++)
                     {
                         const lighting::FrameLightKind kind = lights[index]->Kind();
@@ -1721,6 +1719,8 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
                             continue;
                         if (night && IsPhysicalNightLight(*lights[index]))
                             continue;
+                        lights[index]->Prepare(worldToModel);
+                        lights[index]->SetMaterial(mat);
                         colorI += lights[index]->Apply(VZero, VForward);
                     }
                 }

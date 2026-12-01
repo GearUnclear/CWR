@@ -546,11 +546,11 @@ void EngineGL33::InitLightTiles()
     // unit, one tile with no light until the first build sizes it for the frame
     // target. Integer textures sample only with NEAREST filtering.
     GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
-    const std::uint8_t empty[fl::kTileTexels * 4] = {};
+    const std::uint32_t empty[fl::kTileTexels * 4] = {};
     glGenTextures(1, &t.tileTex);
     glBindTexture(GL_TEXTURE_2D, t.tileTex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, fl::kTileTexels, 1, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, empty);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, fl::kTileTexels, 1, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, empty);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -767,14 +767,16 @@ void EngineGL33::UpdateLightTiles()
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         if (texW != t.texW || texH != t.texH)
         {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8UI, texW, texH, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE,
+            // The tile's bytes as they lie: each channel packs four indices,
+            // the first in its low byte (FrameLights.hpp kIndicesPerTexel).
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, texW, texH, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
                          t.grid.indices.data());
             t.texW = texW;
             t.texH = texH;
         }
         else
         {
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texW, texH, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE,
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texW, texH, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
                             t.grid.indices.data());
         }
         GL33Bind::ActiveUnit(0);
