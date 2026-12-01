@@ -174,6 +174,11 @@ void BinLightsToTiles(const std::vector<FrameLight>& lights, const TileView& vie
         return;
     const int n = std::min(static_cast<int>(lights.size()), kMaxFrameLights);
     const float ts = static_cast<float>(grid.tileSize);
+    // Each tile's fill, kept beside the grid so a light appends without
+    // walking the tile (64 entries a tile, up to 56 of them combat lights, out
+    // of 64 that may each cover the whole frame).
+    std::vector<std::uint8_t> fill(static_cast<size_t>(grid.tilesX) * grid.tilesY, std::uint8_t{0});
+    std::vector<std::uint8_t> combatFill(fill.size(), std::uint8_t{0});
     for (int i = 0; i < n; ++i)
     {
         float rect[4];
@@ -187,12 +192,11 @@ void BinLightsToTiles(const std::vector<FrameLight>& lights, const TileView& vie
         {
             for (int tx = tx0; tx <= tx1; ++tx)
             {
-                std::uint8_t* tile =
-                    grid.indices.data() + (static_cast<size_t>(ty) * grid.tilesX + tx) * kMaxLightsPerTile;
-                int k = 0;
-                while (k < kMaxLightsPerTile && tile[k] != 0)
-                    ++k;
-                if (k == kMaxLightsPerTile)
+                const size_t at = static_cast<size_t>(ty) * grid.tilesX + tx;
+                std::uint8_t* tile = grid.indices.data() + at * kMaxLightsPerTile;
+                const int k = fill[at];
+                const bool combat = lights[static_cast<size_t>(i)].hdr;
+                if (k == kMaxLightsPerTile || (combat && combatFill[at] >= kMaxCombatLightsPerTile))
                 {
                     ++grid.dropped;
                     continue;
@@ -200,6 +204,9 @@ void BinLightsToTiles(const std::vector<FrameLight>& lights, const TileView& vie
                 if (k == 0)
                     ++grid.litTiles;
                 tile[k] = static_cast<std::uint8_t>(i + 1);
+                fill[at] = static_cast<std::uint8_t>(k + 1);
+                if (combat)
+                    ++combatFill[at];
                 ++grid.refs;
             }
         }

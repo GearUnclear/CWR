@@ -6,7 +6,7 @@
 // While their gate is on, this file:
 //   - puts them into the frame's tiled light list (GatherCombatLights, from
 //     UpdateLightTiles) as HDR entries at the head of the list, the strongest
-//     at the camera first, at most twelve, never cutting a fire, a flare or a
+//     at the camera first, at most kMaxCombatFrameLights (64), never cutting a fire, a flare or a
 //     missile motor (KeepCombatLights), and picks up to four of them for
 //     shadows with hysteresis (UpdateShadowSelection); the classic lights of
 //     the same sources then light nothing (UpdateLightTiles,
@@ -371,7 +371,7 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
     }
     std::stable_sort(cands.begin(), cands.end(),
                      [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
-    // Past the list's twelve: the steady lights stay (their classic lights
+    // Past the list's kMaxCombatFrameLights: the steady lights stay (their classic lights
     // light nothing now), the weakest bursts and tracers go.
     if (static_cast<int>(cands.size()) > fl::kMaxCombatFrameLights)
     {
@@ -462,9 +462,16 @@ void EngineGL33::GatherCombatLights(const fl::TileView& view, std::vector<fl::Fr
         c.scatterMed[i * 4 + 0] = medium;
     }
 
+    // The frame's list: the steady lights first (fires, flares, motors, the
+    // fire spread's), then the bursts and tracers, each strongest first, so a
+    // tile full of combat lights (FrameLights.hpp kMaxCombatLightsPerTile)
+    // cuts a burst before a fire or a flare, as KeepCombatLights does for the
+    // frame.
     out.reserve(cands.size());
-    for (const Candidate& cd : cands)
-        out.push_back(cd.light);
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Candidate& cd : cands)
+            if (fl::CombatLightIsSteady(cd.record->kind) == (pass == 0))
+                out.push_back(cd.light);
 }
 
 void EngineGL33::UploadCombatFrame()

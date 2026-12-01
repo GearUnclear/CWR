@@ -318,7 +318,7 @@ constexpr int kCloudNoiseUnit = 5;
 constexpr int kShadowRawUnit = 6;
 constexpr int kSkyLutUnit = 8;     // sky-view table (the sky table, EngineGL33_SkyTable.cpp); a stand-in until built
 constexpr int kSkyDensityUnit = 9; // the weather sky's cloud density (EngineGL33_SkyClouds.cpp); a stand-in
-constexpr int kLightTileUnit = 13; // per-tile light indices, usampler2D RGBA8UI (light list)
+constexpr int kLightTileUnit = 13; // per-tile light indices, usampler2D RGBA32UI (light list)
 // The sea animation frame the water program cross-fades into (the sea,
 // EngineGL33_Sea.cpp); a white stand-in outside the sea's draws.
 constexpr int kSeaNextFrameUnit = 11;

@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -370,17 +372,18 @@ TEST_CASE("Frame lights: a full tile keeps the strongest lights, in rank order",
 {
     const TileView view = MakeView(0.0f, 0.0f);
     std::vector<FrameLight> lights;
-    for (int i = 0; i < 20; ++i)
+    const int count = kMaxLightsPerTile + 4;
+    for (int i = 0; i < count; ++i)
         lights.push_back(Point(static_cast<float>(i % 5) - 2.0f, 1.0f, 3.0f, 10.0f, 100.0f - static_cast<float>(i)));
     TileGrid grid;
     ResizeTileGrid(grid, 1920, 1080);
     BinLightsToTiles(lights, view, grid);
-    // Every reach holds the eye: every tile of the viewport lists the first 16.
+    // Every reach holds the eye: every tile of the viewport lists the first kMaxLightsPerTile.
     REQUIRE(grid.tilesX == 60);
     REQUIRE(grid.tilesY == 34);
     CHECK(grid.litTiles == 60 * 34);
     CHECK(grid.refs == 60 * 34 * kMaxLightsPerTile);
-    CHECK(grid.dropped == 60 * 34 * (20 - kMaxLightsPerTile));
+    CHECK(grid.dropped == 60 * 34 * (count - kMaxLightsPerTile));
     for (int py : {0, 540, 1079})
         for (int px : {0, 960, 1919})
         {
@@ -393,6 +396,89 @@ TEST_CASE("Frame lights: a full tile keeps the strongest lights, in rank order",
     int ids[kMaxLightsPerTile];
     CHECK(TileLightsAt(grid, 1920 + kTileSize * 2, 0, ids) == 0);
     CHECK(TileLightsAt(grid, -1, 5, ids) == 0);
+}
+
+TEST_CASE("Frame lights: a tile keeps room for the classic lights past its combat cap", "[Graphics][remaster][FrameLights]")
+{
+    // A night battle: more combat lights over the whole frame (flares, the fire
+    // spread's) than a tile takes, then classic lights. The tile lists the
+    // strongest kMaxCombatLightsPerTile combat lights and fills the rest with
+    // the classic ones, in rank order.
+    const TileView view = MakeView(0.0f, 0.0f);
+    std::vector<FrameLight> lights;
+    const int combat = kMaxCombatLightsPerTile + 6;
+    const int classic = kMaxLightsPerTile;
+    for (int i = 0; i < combat + classic; ++i)
+    {
+        FrameLight l = Point(static_cast<float>(i % 5) - 2.0f, 1.0f, 3.0f, 10.0f, 100.0f - static_cast<float>(i));
+        if (i < combat)
+        {
+            l.hdr = true;
+            l.kind = FrameLightKind::Combat;
+            l.range = 100.0f;
+        }
+        lights.push_back(l);
+    }
+    TileGrid grid;
+    ResizeTileGrid(grid, 1920, 1080);
+    BinLightsToTiles(lights, view, grid);
+    for (int py : {0, 540, 1079})
+        for (int px : {0, 960, 1919})
+        {
+            int ids[kMaxLightsPerTile];
+            REQUIRE(TileLightsAt(grid, px, py, ids) == kMaxLightsPerTile);
+            for (int k = 0; k < kMaxCombatLightsPerTile; ++k)
+                CHECK(ids[k] == k);
+            for (int k = kMaxCombatLightsPerTile; k < kMaxLightsPerTile; ++k)
+                CHECK(ids[k] == combat + (k - kMaxCombatLightsPerTile));
+        }
+    CHECK(grid.dropped == 60 * 34 * (6 + (classic - (kMaxLightsPerTile - kMaxCombatLightsPerTile))));
+}
+
+TEST_CASE("Frame lights: the packed tile texels decode as the shader reads them", "[Graphics][remaster][FrameLights]")
+{
+    // The tile's bytes go up as RGBA32UI texels (EngineGL33_Lighting.cpp
+    // UpdateLightTiles); the shader's tileEntry takes channel (k >> 2) & 3 of
+    // texel k / 16 and its byte k & 3 from the low end, and loadTileList counts
+    // the set bytes, reading a texel only while the one before is full.
+    const TileView view = MakeView(0.0f, 0.0f);
+    for (int count : {0, 1, 3, 4, 15, 16, 17, 31, 32, 33, 47, 48, 49, kMaxLightsPerTile, kMaxLightsPerTile + 5})
+    {
+        INFO(count);
+        std::vector<FrameLight> lights;
+        for (int i = 0; i < count; ++i)
+            lights.push_back(Point(static_cast<float>(i % 5) - 2.0f, 1.0f, 3.0f, 10.0f, 100.0f - static_cast<float>(i)));
+        TileGrid grid;
+        ResizeTileGrid(grid, 1920, 1080);
+        BinLightsToTiles(lights, view, grid);
+        const size_t tile = (static_cast<size_t>(17) * grid.tilesX + 30) * kMaxLightsPerTile;
+        std::uint32_t texels[kTileTexels][4];
+        std::memcpy(texels, grid.indices.data() + tile, sizeof(texels)); // the upload's view of the bytes
+        auto setBytes = [](const std::uint32_t* t)
+        {
+            int n = 0;
+            for (int c = 0; c < 4; ++c)
+                for (int b = 0; b < 4; ++b)
+                    n += ((t[c] >> (8 * b)) & 0xffu) != 0u ? 1 : 0;
+            return n;
+        };
+        int shaderCount = 0;
+        for (int t = 0; t < kTileTexels; ++t)
+        {
+            shaderCount += setBytes(texels[t]);
+            if ((texels[t][3] >> 24) == 0u)
+                break;
+        }
+        int ids[kMaxLightsPerTile];
+        const int n = TileLightsAt(grid, 30 * kTileSize, 17 * kTileSize, ids);
+        CHECK(n == std::min(count, kMaxLightsPerTile));
+        REQUIRE(shaderCount == n);
+        for (int k = 0; k < n; ++k)
+        {
+            const std::uint32_t v = texels[k / kIndicesPerTexel][(k >> 2) & 3];
+            CHECK(static_cast<int>((v >> ((k & 3) * 8)) & 0xffu) == ids[k] + 1);
+        }
+    }
 }
 
 TEST_CASE("Frame lights: reaches behind the eye or beside the view are not binned", "[Graphics][remaster][FrameLights]")
@@ -539,8 +625,9 @@ TEST_CASE("Frame lights: the shaders read the list with the model and sizes of F
     // Capacities and layout.
     CHECK(lights.find("const int kTexelsPerLight = " + std::to_string(kTexelsPerLight) + ";") != std::string::npos);
     CHECK(lights.find("const int kTileTexels = " + std::to_string(kTileTexels) + ";") != std::string::npos);
-    CHECK(kIndicesPerTexel == 4); // RGBA8UI: the shader reads ids[0..3] of each texel
-    CHECK(kTileTexels == 4);      // loadTileList keeps a tile's texels in four registers
+    CHECK(kIndicesPerTexel == 16); // RGBA32UI: four byte-packed indices per channel (tileEntry)
+    CHECK(kTileTexels == 4);       // loadTileList keeps a tile's texels in four registers
+    CHECK(lights.find("return int((v >> uint((k & 3) * 8)) & 0xffu);") != std::string::npos);
     CHECK(lights.find("int count = loadTileList();") != std::string::npos);
     CHECK(lights.find("layout(std140) uniform FrameLights {") != std::string::npos);
     CHECK(lights.find("vec4 frameLights[" + std::to_string(kMaxFrameLights * kTexelsPerLight) + "];") !=

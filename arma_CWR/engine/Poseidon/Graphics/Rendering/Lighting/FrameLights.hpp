@@ -62,14 +62,30 @@ constexpr int kClassicLightsPerSurface = 7;
 constexpr float kClassicBudgetSoftness = 0.25f;
 
 // Capacities. The GL buffer and texture are sized from these.
-constexpr int kMaxFrameLights = 64;   // lights in the frame's buffer; an index + 1 fits one byte
+// A night battle carries 30 or more flares over a burning field: the fire
+// spread's dozen lights, the flares, burning wrecks and the bursts. Sixteen
+// indices per tile and twelve combat lights in the frame left the flares out
+// altogether (the fire's lights rank first at the camera), so the frame holds
+// 128 lights (64 of them combat lights) and a tile lists 64, at most 56 of them
+// combat lights so a tile keeps room for the classic budget: 8 KB of light
+// block, under the 16 KB every GL 3.3 driver gives a uniform block.
+constexpr int kMaxFrameLights = 128;  // lights in the frame's buffer; an index + 1 fits one byte
 constexpr int kTexelsPerLight = 4;    // vec4s (four floats) per light in the light block
-constexpr int kMaxLightsPerTile = 16; // light indices per tile
-constexpr int kIndicesPerTexel = 4;   // RGBA8UI tile texture: four indices per texel
+constexpr int kMaxLightsPerTile = 64; // light indices per tile
+// At most this many of a tile's entries are combat lights (they lead the list):
+// the rest stays for the classic lights, the classic budget (7) and its blend.
+constexpr int kMaxCombatLightsPerTile = 56;
+static_assert(kMaxLightsPerTile - kMaxCombatLightsPerTile > 7, "a tile keeps the classic budget and its blend");
+// RGBA32UI tile texture: each channel packs four indices, one byte each, the
+// first in the low byte (the tile's bytes uploaded as they lie, little-endian),
+// so a tile's 64 indices are four texels the shader keeps in four registers
+// (as many as the 16 single-index texels of the RGBA8UI layout before).
+constexpr int kIndicesPerTexel = 16;
 constexpr int kTileTexels = kMaxLightsPerTile / kIndicesPerTexel; // texels per tile, side by side in a row
 constexpr int kTileSize = 32;                                     // tile side in frame-target pixels
 static_assert(kMaxFrameLights <= 255, "a light index + 1 must fit the tile texture's byte");
 static_assert(kMaxLightsPerTile % kIndicesPerTexel == 0, "whole texels per tile");
+static_assert(kMaxFrameLights * kTexelsPerLight * 16 + 64 <= 16384, "the light block fits GL 3.3's minimum block size");
 
 // LightingTuning::debugView value that shows the number of lights per tile over
 // the frame (shadeRemastered), with the tile grid.
@@ -136,8 +152,12 @@ void RankFrameLights(std::vector<FrameLight>& lights, int capacity = kMaxFrameLi
 // Combat lights in the frame's buffer: at most this many, the strongest at the
 // camera (CombatLights.hpp ShadowScore), and always first, so a tile lists them
 // before its classic lights (a full tile drops a far classic light, never a
-// fire) and the classic budget sees the same lights as without them.
-constexpr int kMaxCombatFrameLights = 12;
+// fire, unless more than kMaxCombatLightsPerTile steady lights cover it: then
+// the weakest at the camera) and the classic budget sees the same lights as without them. Half the
+// buffer: the fire spread's dozen, 30 or more flares and the bursts of a night
+// battle all fit, and the classic lights keep the other half.
+constexpr int kMaxCombatFrameLights = 64;
+static_assert(kMaxCombatFrameLights < kMaxFrameLights, "the classic lights keep room in the frame's buffer");
 
 // The frame's buffer with combat lights: `combat` (ranked by the caller,
 // strongest first, at most kMaxCombatFrameLights kept) followed by the ranked
@@ -184,7 +204,8 @@ bool LightScreenRect(const FrameLight& light, const TileView& view, float rect[4
                      const PhysicalLightParams* physical = nullptr);
 
 // Bins the ranked lights into the grid (sized beforehand): every tile lists
-// the lights whose reach covers it, in rank order, up to kMaxLightsPerTile.
+// the lights whose reach covers it, in rank order, up to kMaxLightsPerTile, of
+// them at most kMaxCombatLightsPerTile combat lights (FrameLight::hdr).
 void BinLightsToTiles(const std::vector<FrameLight>& lights, const TileView& view, TileGrid& grid,
                       const PhysicalLightParams* physical = nullptr);
 

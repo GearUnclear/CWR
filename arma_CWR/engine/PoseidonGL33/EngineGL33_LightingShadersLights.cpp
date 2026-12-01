@@ -29,7 +29,7 @@ const char kRemasterLightsGLSL[] = R"(
 // buffer texture: the fragments of a tile read the same lights, and at a
 // 10-light town view the block cost less GPU time than texel fetches.
 layout(std140) uniform FrameLights {
-    vec4 frameLights[256]; // kMaxFrameLights * kTexelsPerLight
+    vec4 frameLights[512]; // kMaxFrameLights * kTexelsPerLight
     // Combat light (CombatLights.hpp): x the combat lights at the head of
     // the list (light indices 1 to x), y the shadow mask's strength (0 = no
     // mask this frame).
@@ -41,11 +41,11 @@ layout(std140) uniform FrameLights {
     vec4 combatPrevV;
     vec4 combatPrevZ;
 };
-uniform usampler2D lightTiles; // unit 13: per tile kTileTexels texels of 4 light indices + 1, 0 after the last
+uniform usampler2D lightTiles; // unit 13: per tile kTileTexels texels of 16 light indices + 1 (a byte each), 0 after the last
 uniform sampler2D combatMask;  // unit 14: the combat shadow mask, one shadowed light per channel (last frame's screen)
 const int kTexelsPerLight = 4;
 const int kTileTexels = 4;
-const int kMaxTileLights = 16;
+const int kMaxTileLights = 64;
 // The classic engine's budget of local lights per surface (FrameLights.hpp
 // kClassicLightsPerSurface and ClassicBudgetWeights, its C++ mirror), kept per
 // fragment by the tiled list.
@@ -80,28 +80,42 @@ vec3 localLight(vec4 pos, vec4 color, vec3 amb, vec3 dir, vec3 n, vec3 kd, vec3 
 }
 
 // This fragment's tile list, its kTileTexels (4) texels read once
-// (loadTileList), and entry k of it: a light index + 1, 0 past the last.
+// (loadTileList), and entry k of it: a light index + 1, 0 past the last. Each
+// channel packs four entries, a byte each, the first in the low byte
+// (FrameLights.hpp kIndicesPerTexel), so the 64 entries sit in four registers.
 uvec4 g_tileIds0 = uvec4(0u), g_tileIds1 = uvec4(0u), g_tileIds2 = uvec4(0u), g_tileIds3 = uvec4(0u);
 // The list's length as localLightsTiled read it (-1 before it has; the lamp
 // streaks reuse the list instead of reading it again).
 int g_tileCount = -1;
 
+// How many of a texel's 16 packed entries are set (a tile fills from its
+// first byte on, so the set ones lead).
+int tileTexelCount(uvec4 ids) {
+    uvec4 b0 = uvec4(notEqual(ids & uvec4(0xffu), uvec4(0u)));
+    uvec4 b1 = uvec4(notEqual(ids & uvec4(0xff00u), uvec4(0u)));
+    uvec4 b2 = uvec4(notEqual(ids & uvec4(0xff0000u), uvec4(0u)));
+    uvec4 b3 = uvec4(notEqual(ids & uvec4(0xff000000u), uvec4(0u)));
+    uvec4 n = b0 + b1 + b2 + b3;
+    return int(n.x + n.y + n.z + n.w);
+}
+
 int loadTileList() {
     ivec2 tile = ivec2(gl_FragCoord.xy) / int(litLightCount.y);
     int x = tile.x * kTileTexels;
     g_tileIds0 = texelFetch(lightTiles, ivec2(x, tile.y), 0);
-    if (g_tileIds0.w == 0u) return int(g_tileIds0.x != 0u) + int(g_tileIds0.y != 0u) + int(g_tileIds0.z != 0u);
+    if ((g_tileIds0.w >> 24u) == 0u) return tileTexelCount(g_tileIds0);
     g_tileIds1 = texelFetch(lightTiles, ivec2(x + 1, tile.y), 0);
-    if (g_tileIds1.w == 0u) return 4 + int(g_tileIds1.x != 0u) + int(g_tileIds1.y != 0u) + int(g_tileIds1.z != 0u);
+    if ((g_tileIds1.w >> 24u) == 0u) return 16 + tileTexelCount(g_tileIds1);
     g_tileIds2 = texelFetch(lightTiles, ivec2(x + 2, tile.y), 0);
-    if (g_tileIds2.w == 0u) return 8 + int(g_tileIds2.x != 0u) + int(g_tileIds2.y != 0u) + int(g_tileIds2.z != 0u);
+    if ((g_tileIds2.w >> 24u) == 0u) return 32 + tileTexelCount(g_tileIds2);
     g_tileIds3 = texelFetch(lightTiles, ivec2(x + 3, tile.y), 0);
-    return 12 + int(g_tileIds3.x != 0u) + int(g_tileIds3.y != 0u) + int(g_tileIds3.z != 0u) + int(g_tileIds3.w != 0u);
+    return 48 + tileTexelCount(g_tileIds3);
 }
 
 int tileEntry(int k) {
-    uvec4 ids = k < 4 ? g_tileIds0 : (k < 8 ? g_tileIds1 : (k < 12 ? g_tileIds2 : g_tileIds3));
-    return int(ids[k & 3]);
+    uvec4 ids = k < 16 ? g_tileIds0 : (k < 32 ? g_tileIds1 : (k < 48 ? g_tileIds2 : g_tileIds3));
+    uint v = ids[(k >> 2) & 3];
+    return int((v >> uint((k & 3) * 8)) & 0xffu);
 }
 
 // How strongly the classic selection ranks the light with index + 1 `id` at
@@ -310,6 +324,9 @@ bool physicalKind(int id) {
 }
 
 // The frame's tiled list: the lights whose reach covers this fragment's tile
+// (every loop over it runs to the tile's own count, never to kMaxTileLights:
+// bounded at the 64-entry capacity with a break, the loops cost 4 ms a frame at
+// 2560x1440 with only a dozen lights in the tiles, light-cap perf run 2026-11-30)
 // (an empty tile costs one fetch), within the classic budget. The classic
 // selection (Scene::SelectLights) ranks lights by their sort brightness over
 // the squared distance and keeps kClassicBudget of them per object; here the
@@ -339,9 +356,7 @@ vec3 localLightsTiled(vec3 n, vec3 kd, vec3 ka) {
     int classic = count - head;
     if (litNight.x > 0.5) {
         classic = 0;
-        for (int k = 0; k < kMaxTileLights; ++k) {
-            if (k >= count) break;
-            if (k < head) continue;
+        for (int k = head; k < count; ++k) {
             int id = tileEntry(k);
             if (physicalKind(id)) physicalLight(id, n, kd, ka);
             else ++classic;
@@ -355,9 +370,7 @@ vec3 localLightsTiled(vec3 n, vec3 kd, vec3 ka) {
     float edgeOut = 0.0;
     if (classic > kClassicBudget) {
         float t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0, t4 = 0.0, t5 = 0.0, t6 = 0.0, t7 = 0.0;
-        for (int k = 0; k < kMaxTileLights; ++k) {
-            if (k >= count) break;
-            if (k < head) continue;
+        for (int k = head; k < count; ++k) {
             if (physicalKind(tileEntry(k))) continue;
             float v = lightImportance(tileEntry(k));
             float m;
@@ -376,9 +389,7 @@ vec3 localLightsTiled(vec3 n, vec3 kd, vec3 ka) {
     float mid = 0.5 * (edgeIn + edgeOut);
     float band = max(edgeIn - edgeOut, 0.25 * edgeIn);
     vec3 sum = vec3(0.0);
-    for (int k = 0; k < kMaxTileLights; ++k) {
-        if (k >= count) break;
-        if (k < head) continue;
+    for (int k = head; k < count; ++k) {
         int id = tileEntry(k);
         if (physicalKind(id)) continue;
         float w = classic > kClassicBudget ? clamp(0.5 + (lightImportance(id) - mid) / band, 0.0, 1.0) : 1.0;
@@ -449,8 +460,7 @@ vec3 combatLights(vec3 n, vec3 nLight, bool foliage, vec3 v) {
     vec3 sum = vec3(0.0);
     if (litLightCount.y < 0.5) return sum;
     float power = litMatSpecular.w;
-    for (int k = 0; k < kMaxTileLights; ++k) {
-        if (k >= g_combatHead) break;
+    for (int k = 0; k < g_combatHead; ++k) {
         int at = (tileEntry(k) - 1) * kTexelsPerLight;
         vec4 pos = frameLights[at];
         vec3 radiance = frameLights[at + 1].rgb;
@@ -527,7 +537,7 @@ vec3 localLights(vec3 n, vec3 kd, vec3 ka) {
 }
 
 // Debug view 6 (FrameLights.hpp kDebugViewLightTiles): how many lights the
-// fragment's tile lists, blue for one to red for eight or more, over half of
+// fragment's tile lists, blue for one to red for 32 or more, over half of
 // the shaded colour, with the tile grid. Without the tiled list the frame
 // shows as it is.
 vec3 lightTileView(vec3 display) {
@@ -536,11 +546,9 @@ vec3 lightTileView(vec3 display) {
     ivec2 px = ivec2(gl_FragCoord.xy);
     ivec2 tile = px / size;
     int count = 0;
-    for (int t = 0; t < kTileTexels; ++t) {
-        uvec4 ids = texelFetch(lightTiles, ivec2(tile.x * kTileTexels + t, tile.y), 0);
-        count += int(ids.x != 0u) + int(ids.y != 0u) + int(ids.z != 0u) + int(ids.w != 0u);
-    }
-    vec3 heat = mix(vec3(0.0, 0.35, 1.0), vec3(1.0, 0.1, 0.0), clamp(float(count - 1) / 7.0, 0.0, 1.0));
+    for (int t = 0; t < kTileTexels; ++t)
+        count += tileTexelCount(texelFetch(lightTiles, ivec2(tile.x * kTileTexels + t, tile.y), 0));
+    vec3 heat = mix(vec3(0.0, 0.35, 1.0), vec3(1.0, 0.1, 0.0), clamp(float(count - 1) / 31.0, 0.0, 1.0));
     vec3 c = count > 0 ? mix(display, heat, 0.5) : display;
     ivec2 edge = px - tile * size;
     return (edge.x == 0 || edge.y == 0) ? c * 0.6 : c;

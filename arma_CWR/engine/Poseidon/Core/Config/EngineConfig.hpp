@@ -68,7 +68,11 @@ public:
 	// --- Lighting ---
 	// lights is a bitmask: LIGHT_EXPLO(1) | LIGHT_MISSILE(2) | LIGHT_STATIC(4)
 	int lights = 7;
-	int maxLights = 16;
+	// The scene's active lights, the strongest at the camera (Scene::SelectActiveLights).
+	// The remastered frame list (FrameLights.hpp) takes 64 classic lights besides its
+	// combat lights; 16 dropped lamps and headlights behind the classic lights of a
+	// night battle's flares, flashes and fires (76 candidates in a flare-lit firefight).
+	int maxLights = 64;
 
 	// --- Audio ---
 	int maxSounds = 6;
