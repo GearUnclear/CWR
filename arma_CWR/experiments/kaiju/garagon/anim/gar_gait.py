@@ -1,6 +1,20 @@
-"""Garagon's feet (fix round 2, 2026-11-26): the walk, the turns on the spot, the walk start and stop.
+"""Garagon's feet (fix round 2, 2026-11-26; walk redone in fix round 3, 2026-11-30): the walk, the turns on
+the spot, the walk start and stop.
 
-Imported by gen_gar_anim.py (see MODULES there for the hooks). Item 1 of FIX2-BRIEF.md.
+Imported by gen_gar_anim.py (see MODULES there for the hooks). Item 1 of FIX2-BRIEF.md, item M5 of
+round3\\ROUND3-BRIEF.md.
+
+Fix round 3 (M5, critique-v3 item 4: "about 2 steps and 9 m in 8 s reads as a shuffle; stiff zombie arms;
+no hip roll, no stomp and settle; the near foot slides 3.3 to 4.2 s"). The walk is a heavy suit-actor walk
+shot slow: a longer stride for more ground per step (walk_secs, stride, duty below), every step a clear
+lift, carry and stomp (swing_walk: the foot goes up fast, is carried forward high, hangs over its spot
+and drops straight down, so it never travels while it is low: the v3 "slide" was the swing coming in
+low over its last 0.6 m of travel), the arms hang lower and swing against the legs with the elbows and
+hands following late, the pelvis rolls and turns with each step, and every footfall drops the weight
+into the body (a damped jolt: the pelvis gives, the chest and head nod, the arms dip, then all settle).
+Only the walk_* and stop_* keys below are new; the shared keys (roll, shock, jolt, ...) stay as they
+were, because the turns and other clips read them. The stop ends on a shorter last step (stop_last),
+so the body's speed at the end (the uniform root speed of the clip) stays low.
 
 Why the v2 walk read as a slide (critique-v2 item 1, v2 1.6 to 2.6 s and 7.6 to 8.2 s): the near foot in
 those frames is the SWINGING foot (the far one is planted, which is why it stays put). The round 1 swing
@@ -53,7 +67,7 @@ def defaults(rig):
         "heel_off": 14.0,           # the heel peels up about the toe joint at the end of the stance
         "toe_hang": 6.0,            # just after toe-off the toes hang down
         "toe_up": 7.0,              # carried forward, the toes are cocked up; flat again before the drop
-        "walk_keys": 62,
+        "walk_keys": 58,            # fix round 3: 58 (was 62), so the stop may add keys in its steps (RTM budget)
         "walk_shift": 0.20,         # phase 0 of the new walk = phase 0.20 of round 1's (right foot just down)
         # the turns on the spot
         "turn_deg": 30.0, "turn_secs": 5.6, "turn_keys": 36,
@@ -63,6 +77,49 @@ def defaults(rig):
         "turn_rate": math.radians(30.0) / 5.6,
         # walk start and stop
         "start_secs": 2.6, "start_keys": 30, "stop_keys": 40,
+        # ---- fix round 3 (M5): the walk itself (these replace gen_gar_anim's walk numbers) ----
+        "walk_secs": 4.8,           # one cycle (two steps); round 2: 5.8
+        "stride": 1.04,             # metres per cycle as a share of leg length (15.1 m); round 2: 0.64 (9.3 m)
+        "duty": 0.64,               # share of the cycle each foot is down; round 2: 0.66
+        # the swing (lift, carry, stomp), shares of the swing and of the leg
+        "walk_lift": 0.24,          # the swinging foot's top height (3.5 m)
+        "walk_hover": 0.10,         # over its spot it hangs this high, flat, before the stomp (1.45 m)
+        "walk_up_at": 0.30,         # fully up by here
+        "walk_hold": 0.44,          # held up to here, then lowered toward the hover while the carry ends
+        "walk_carry": [0.04, 0.68], # it travels forward between these (smootherstep): done before it is low
+        "walk_stomp_at": 0.75,      # the straight, speeding drop begins here
+        # the body
+        "walk_roll": -5.0,          # degrees the pelvis tilts down to the swinging side (round 2: -2.5)
+        "walk_chest_roll": 11.0,    # the chest rocks over the standing leg on top of that (round 2: 10)
+        "walk_hip_yaw": 10.0,       # degrees the pelvis turns to carry the stepping leg forward (round 2: 6)
+        "walk_body_lag": 0.020,     # the trunk surges and hangs back twice a cycle, share of leg length
+        "walk_shock": 0.030,        # the pelvis gives this much (share of leg) as the weight lands (0.44 m)
+        "walk_settle_hz": 1.0,      # the jolt and settle after each footfall: a damped spring, this rate
+        "walk_settle_damp": 0.40,   # and this damping (the first rebound is about a quarter of the drop)
+        "walk_jolt": 4.0,           # degrees the chest drops forward with the weight (round 2: 2.6)
+        "walk_head_bob": 7.0,       # degrees the head nods after each footfall (round 2: 6.5)
+        # the arms: lower than the idle's held-forward arms, swinging late against the legs (preview wpv3: at 15
+        # deg forward and 7 down the forward arm read as held out level; now lower and a smaller forward reach,
+        # the forearm hanging as it trails)
+        "walk_arm_swing": 10.0,     # degrees forward at the shoulder (round 2: 4 each way)
+        "walk_arm_lag": 0.08,       # share of a cycle the arm swing runs behind the legs
+        "walk_arm_drop": -13.0,     # degrees the arms hang lower than in the idle
+        "walk_arm_back": 0.8,       # the swing back is this share of the swing forward
+        "walk_arm_out": 7.0,        # and further out to the side (clear of the thighs)
+        "walk_arm_out_back": 5.0,   # and further out still as it swings back
+        "walk_elbow": 9.0,          # degrees the elbow bends and opens with the swing, later still
+        "walk_elbow_lag": 1.6,      # radians the elbow runs behind the shoulder's swing (the hand 0.5 more)
+        "walk_elbow_open": -4.0,    # the forearms hang lower than in the idle (negative opens the elbow)
+        "walk_hand": 7.0,           # the hands flop, last of all
+        "walk_arm_dip": 5.0,        # degrees the forearms drop with each footfall's jolt
+        "walk_shoulder": 3.0,       # degrees the shoulder girdle reaches forward with its arm
+        # the stop: the last left step is this share of a normal step, then the right closes up beside it (a
+        # full last step keeps the stop's uniform root speed near the walk's: see make_stop)
+        "stop_last": 1.0,
+        "stop_close_at": 0.80,      # share of the stop at which the closing foot lands
+        "stop_slow_lead": 0.12,     # the body starts to slow this share of the stop before the left foot lands
+        "stop_lift": 0.85,          # the stop's two steps lift this share of the walk's height
+        "stop_up_at": 0.40,         # and are fully up this late in their swing (the stop has fewer keys a second)
     }
 
 
@@ -116,6 +173,47 @@ def swing(prof, leg, u, lift=None):
     return travel, y, heel, pitch
 
 
+def swing_walk(prof, leg, u, lift=1.0, up=None):
+    """Fix round 3: the walk's swinging foot, u 0..1 over the swing: (travel 0..1, height m, heel deg,
+    pitch deg). Lift, carry, stomp: the heel is already up and the toes leave; the foot goes up fast to
+    walk_lift (a knee raise), is carried forward high, is lowered to walk_hover while the carry ends, hangs
+    flat over its spot for a beat, then drops straight down, speeding up, onto a flat sole. It never
+    travels while it is low (round 2's foot came in low over the last of its travel: the v3 "slide")."""
+    H = lift * prof["walk_lift"] * leg
+    D = min(prof["walk_hover"] * leg, 0.6 * H)
+    c0, c1 = prof["walk_carry"]
+    hold, st = prof["walk_hold"], prof["walk_stomp_at"]
+    up = prof["walk_up_at"] if up is None else up
+    travel = _smr((u - c0) / (c1 - c0))
+    if u < up:
+        y = H * _sm(u / up)
+    elif u < hold:
+        y = H
+    elif u < c1:
+        y = H + (D - H) * _sm((u - hold) / (c1 - hold))
+    elif u < st:
+        y = D
+    else:
+        f = (u - st) / (1.0 - st)
+        y = D * (1.0 - f * f)
+    heel = prof["heel_off"] * (1.0 - _sm((u - 0.02) / 0.24))
+    pitch = (-prof["toe_hang"] * _bump(u, 0.0, 0.42)
+             + prof["toe_up"] * _sm((u - 0.34) / 0.14) * (1.0 - _sm((u - (c1 - 0.06)) / (st - c1 + 0.04))))
+    return travel, y, heel, pitch
+
+
+def settle(t, hz, damp):
+    """Fix round 3: the body's answer to a footfall, t seconds after it: 0 before, a quick give to 1, then
+    a smaller rebound past 0 and a fade (a damped spring kicked at t 0, scaled to a first peak of 1)."""
+    if t <= 0.0:
+        return 0.0
+    w = TAU * hz
+    wd = w * math.sqrt(1.0 - damp * damp)
+    tp = math.atan2(math.sqrt(1.0 - damp * damp), damp) / wd
+    peak = math.exp(-damp * w * tp) * math.sin(wd * tp)
+    return math.exp(-damp * w * t) * math.sin(wd * t) / peak
+
+
 # ---------------------------------------------------------------------------------------------------------
 # The walk
 def make_walk(ctx):
@@ -138,7 +236,6 @@ def make_walk(ctx):
     land_new = {s: (land[s] - shift) % 1.0 for s in A.SIDES}
     spacing = abs(float(rig.points["foot_l"][0] - rig.points["foot_p"][0]))
     wide = prof["foot_wide"] * leg
-    lag = prof["body_lag"] * leg
     e = prof["sway_dwell"]
     zc = 0.5 * sum(float(rig.legs[s]["contact"][2]) for s in A.SIDES)
     centre = {s: zc - float(rig.legs[s]["contact"][2]) for s in A.SIDES}
@@ -153,7 +250,7 @@ def make_walk(ctx):
                 fwd = reach - stride * duty * u
                 pose[k + ".heel"] = prof["heel_off"] * _sm((u - 0.72) / 0.28)
             else:
-                travel, y, heel, pitch = swing(prof, leg, u)
+                travel, y, heel, pitch = swing_walk(prof, leg, u)
                 fwd = -reach + stride * travel - stride * (1.0 - duty) * u
                 pose[k + ".y"] = y
                 pose[k + ".x"] = side * wide * math.sin(math.pi * travel) ** 2
@@ -163,53 +260,74 @@ def make_walk(ctx):
             pose[k + ".z"] = -fwd + centre[s]
         return pose
 
+    hz, dmp = prof["walk_settle_hz"], prof["walk_settle_damp"]
+
     def fn_old(p):
-        """Round 1's body motion (the suit walk, kept) with the new feet; p in round 1's phase frame."""
+        """Fix round 3: the heavy suit walk; p in round 1's phase frame (fn below re-phases it)."""
         pose = feet(dict(n), p)
         sl = prof["shoulder_lead"]
         over = flat(math.cos(TAU * (p - 0.02)), e)
         over_ch = flat(math.cos(TAU * (p - 0.02 + sl)), e)
         over_head = flat(math.cos(TAU * (p - 0.02 + sl - 0.10)), e)
         sway_x = prof["sway"] * spacing * 0.5
+        roll, croll, hy = prof["walk_roll"], prof["walk_chest_roll"], prof["walk_hip_yaw"]
+        # the weight over the standing leg: the pelvis shifts and rolls (down to the swinging side), the
+        # chest rocks the other way over it, the head stays nearly level
         pose["root.x"] = sway_x * over
-        pose["root.roll"] = prof["roll"] * over
-        pose["zebra.roll"] = 0.35 * prof["chest_roll"] * over_ch
-        pose["hrudnik.roll"] = 0.65 * prof["chest_roll"] * over_ch
-        pose["hlava.roll"] = -prof["head_level"] * (prof["roll"] + prof["chest_roll"]) * over_head
+        pose["root.roll"] = roll * over
+        pose["zebra.roll"] = 0.35 * croll * over_ch
+        pose["hrudnik.roll"] = 0.65 * croll * over_ch
+        pose["hlava.roll"] = -prof["head_level"] * (roll + croll) * over_head
         pose["lrameno.roll"] = 1.5 * over_ch
         pose["prameno.roll"] = 1.5 * over_ch
+        # the pelvis turns to carry the stepping leg forward; the chest turns against it (the arms swing
+        # with the chest), the head holds its line
         lead = math.cos(TAU * (p - land["p"]))
-        pose["root.yaw"] = prof["hip_yaw"] * lead
-        pose["zebra.yaw"] = -0.4 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.05))
-        pose["hrudnik.yaw"] = -0.7 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.09))
-        pose["hlava.yaw"] = 0.4 * prof["hip_yaw"] * math.cos(TAU * (p - land["p"] - 0.14))
+        pose["root.yaw"] = hy * lead
+        pose["zebra.yaw"] = -0.4 * hy * math.cos(TAU * (p - land["p"] - 0.05))
+        pose["hrudnik.yaw"] = -0.7 * hy * math.cos(TAU * (p - land["p"] - 0.09))
+        pose["hlava.yaw"] = 0.4 * hy * math.cos(TAU * (p - land["p"] - 0.14))
         two = 2.0 * TAU * (p - land["p"])
-        pose["root.z"] = n.get("root.z", 0.0) + lag * math.cos(two - 0.5)
+        pose["root.z"] = n.get("root.z", 0.0) + prof["walk_body_lag"] * leg * math.cos(two - 0.5)
         pose["zebra.pitch"] = n["zebra.pitch"] - 0.8 * math.cos(two - 1.4)
         pose["hrudnik.pitch"] = n["hrudnik.pitch"] - 1.2 * math.cos(two - 1.7)
+        # stomp and settle: each footfall drops the weight into the body; it gives, rebounds and settles,
+        # each part a little after the one below it (pelvis, belly, chest, neck, head, arms)
         shock = 0.0
-        q = prof["shock_secs"] / 0.26
-        j = prof["jolt"]
+        j, hb = prof["walk_jolt"], prof["walk_head_bob"]
+        dip = {"l": 0.0, "p": 0.0}
         for s in A.SIDES:
             t = ((p - land[s]) % 1.0) * secs
-            shock += A.pulse(t, 0.26 * q)
-            pose["zebra.pitch"] -= 0.4 * j * A.pulse(t - 0.06 * q, 0.26 * q)
-            pose["hrudnik.pitch"] -= 0.6 * j * A.pulse(t - 0.12 * q, 0.28 * q)
-            pose["krk.pitch"] = pose.get("krk.pitch", 0.0) - 0.45 * prof["head_bob"] * A.pulse(t - 0.20 * q, 0.30 * q)
-            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - prof["head_bob"] * A.pulse(t - 0.28 * q, 0.32 * q)
-            # item 6: the jaw stays shut in the walk (jaw_rest); only a small knock after each footfall
-            pose["ded_jaw.pitch"] = pose.get("ded_jaw.pitch", 0.0) - 1.5 * A.pulse(t - 0.36 * q, 0.30 * q)
-            pose["lrameno.roll"] = pose.get("lrameno.roll", 0.0) + 1.5 * A.pulse(t - 0.16 * q, 0.3 * q)
-            pose["prameno.roll"] = pose.get("prameno.roll", 0.0) - 1.5 * A.pulse(t - 0.16 * q, 0.3 * q)
+            shock += settle(t, hz, dmp)
+            pose["zebra.pitch"] -= 0.4 * j * settle(t - 0.05, hz, dmp)
+            pose["hrudnik.pitch"] -= 0.6 * j * settle(t - 0.10, hz, dmp)
+            pose["krk.pitch"] = pose.get("krk.pitch", 0.0) - 0.45 * hb * settle(t - 0.16, hz, dmp)
+            pose["hlava.pitch"] = pose.get("hlava.pitch", 0.0) - hb * settle(t - 0.22, hz, dmp)
+            # the jaw stays shut in the walk (jaw_rest); only a small knock after each footfall
+            pose["ded_jaw.pitch"] = pose.get("ded_jaw.pitch", 0.0) - 1.5 * settle(t - 0.28, hz, dmp)
+            # both shoulders drop with the weight
+            pose["lrameno.roll"] = pose.get("lrameno.roll", 0.0) + 2.0 * settle(t - 0.12, hz, dmp)
+            pose["prameno.roll"] = pose.get("prameno.roll", 0.0) - 2.0 * settle(t - 0.12, hz, dmp)
+            for a_ in A.SIDES:
+                dip[a_] += settle(t - 0.14, hz, dmp)
         pose["root.y"] = (A.solve_height(rig, pose, A.stiff_targets(prof, p, land, duty))
-                          + prof["bob"] * leg * math.cos(two - math.pi - 0.3) - prof["shock"] * leg * shock)
-        a = prof["arm_swing"]
-        pose["larm.swing"] = n["larm.swing"] + a * math.cos(TAU * (p - land["p"] - 0.12))
-        pose["parm.swing"] = n["parm.swing"] + a * math.cos(TAU * (p - land["l"] - 0.12))
-        pose["lloket.pitch"] = n["lloket.pitch"] + 3.0 * math.cos(TAU * (p - land["p"] - 0.2))
-        pose["ploket.pitch"] = n["ploket.pitch"] + 3.0 * math.cos(TAU * (p - land["l"] - 0.2))
-        pose["lruka.pitch"] = n["lruka.pitch"] + 3.0 * math.cos(TAU * (p - land["p"] - 0.28))
-        pose["pruka.pitch"] = n["pruka.pitch"] + 3.0 * math.cos(TAU * (p - land["l"] - 0.28))
+                          - prof["walk_shock"] * leg * shock)
+        # the arms: hung lower and a little out, swinging against the legs (left arm forward as the right
+        # foot lands), the elbows and the hands following late; the forearms dip with each footfall
+        sw, lg = prof["walk_arm_swing"], prof["walk_arm_lag"]
+        for s, other in (("l", "p"), ("p", "l")):
+            ph = TAU * (p - land[other] - lg)
+            c = math.cos(ph)
+            # a smooth swing that goes further forward than back (back, the forearm would meet the thigh
+            # that is then swinging forward), and further out as it goes back
+            fb = 0.5 * (1.0 + prof["walk_arm_back"]) + 0.5 * (1.0 - prof["walk_arm_back"]) * c
+            pose[s + "arm.swing"] = n[s + "arm.swing"] + prof["walk_arm_drop"] + sw * fb * c
+            pose[s + "arm.out"] = n.get(s + "arm.out", 0.0) + prof["walk_arm_out"] + prof["walk_arm_out_back"] * 0.5 * (1.0 - c)
+            pose[s + "loket.pitch"] = (n[s + "loket.pitch"] + prof["walk_elbow_open"]
+                                       + prof["walk_elbow"] * math.cos(ph - prof["walk_elbow_lag"]) + prof["walk_arm_dip"] * dip[s])
+            pose[s + "ruka.pitch"] = n[s + "ruka.pitch"] + prof["walk_hand"] * math.cos(ph - prof["walk_elbow_lag"] - 0.5)
+            sg = 1.0 if s == "l" else -1.0
+            pose[s + "rameno.yaw"] = n.get(s + "rameno.yaw", 0.0) + sg * prof["walk_shoulder"] * math.cos(ph - 0.2)
         tip_x = prof["tail_tip_follow"] * sway_x * flat(math.cos(TAU * (p - 0.02 - prof["tail_tip_lag"])), e)
         pose = A.tail_hang(rig, A.tail_follow(rig, pose, tip_x), prof["tail_walk_drag"], 12.0)
         return A.tail_follow(rig, pose, tip_x)
@@ -281,7 +399,7 @@ def make_start(ctx, walk_fn, W):
             pose[k + ".z"] = 0.0 - o
         elif t < t_land:
             u = (t - t_lift) / (t_land - t_lift)
-            travel, y, heel, pitch = swing(prof, leg, u)
+            travel, y, heel, pitch = swing_walk(prof, leg, u)
             pose[k + ".z"] = world_end * travel - o
             pose[k + ".y"] = y
             pose[k + ".heel"] = heel
@@ -301,84 +419,113 @@ def make_start(ctx, walk_fn, W):
 
 
 def make_stop(ctx, walk_fn, W):
-    """GarWalkStop: the LAST walk cycle, coming to rest (fix round 2, second version, 2026-11-26 22:45).
+    """GarWalkStop: the LAST walk cycle, coming to rest (fix round 2, second version, 2026-11-26 22:45;
+    fix round 3: a shorter last step, the walk's lift, carry and stomp, and a settle on the closing foot).
 
     It is as long as a walk cycle and starts on the walk's own phase: it comes in from DedStride / DedWalk
     by an interpolate edge with interpolationRestart = 0, so it takes over at the walk's phase whenever the
     engine gets to it (a frame or more after the cycle ends), and for its first part it IS the walk in
-    world space; nothing jumps. The left foot swings and lands as in the walk; the right one then closes up
-    beside it; the body slows to rest over them. It ends on the idle stance and hands over by connectTo (no
-    blend). The first version (a 1.7 s clip after a whole extra cycle, by connectFrom) let the planted
-    foot jump 0.06 to 0.08 m when the walk wrapped (the engine starts a connectTo move at time 0 and drops
-    the rest of the frame) and 0.08 m ahead and back at its blend out (gate runs gait-1126-213313, -213744,
-    -214514; anim runs gait-1126-222130, -222715)."""
+    world space; nothing jumps. The left foot lifts as in the walk but takes a shorter last step
+    (stop_last of a normal one), landing when the walk's would; the right one then closes up beside it
+    (stop_close_at); the body slows to rest over them, standing on the left while the right is up, and
+    the closing stomp settles into the idle stance. It hands over by connectTo (no blend). Its root moves
+    at D / T all through (the engine's uniform step), so a short last step keeps the speed at the hand-over
+    low (the stop into the idle or GarBeat shows a frame or so of that speed: REPORT fix round 2 item 1).
+    Round 2's first version (a 1.7 s clip after a whole extra cycle, by connectFrom) let the planted foot
+    jump 0.06 to 0.08 m when the walk wrapped (gate runs gait-1126-213313, -213744, -214514)."""
     A, rig, prof, n = ctx.A, ctx.rig, ctx.prof, ctx.n
     leg = rig.leg_len
     secs, v, duty = W["secs"], W["v"], W["duty"]
     land = W["land"]
     h = 1e-3
-    t_landL = land["l"] * secs                        # the left foot lands as in the walk
-    # the root's travel: where the left foot comes down (world, forward +); the feet end side by side there
-    zL_land_clip = float(walk_fn(land["l"])["lfoot.z"])
-    D = v * t_landL - zL_land_clip
-    # As long as a walk cycle, so it takes over at the walk's own phase exactly. Its root is slower than the
-    # walk's (1.28 against 1.6 m/s: the body must slow to rest within the cycle); the blend in is kept very
-    # short (interpolationSpeed 30) because a slower root drags the planted foot by the speed difference
-    # over the blend (0.08 m at speed 10, anim run gait-1126-224315)
     T = secs
-    vs = D / T
     W0 = walk_fn(0.0)
-    rz0 = float(W0["pfoot.z"])
+    zR0 = float(W0["pfoot.z"])                        # the right foot, just down at t 0 (world = clip at t 0)
+    t_liftL = ((land["l"] + duty) % 1.0) * secs       # the left foot lifts as in the walk
+    t_landL = land["l"] * secs                        # and lands when the walk's would
+    zL_walk = float(walk_fn(land["l"])["lfoot.z"]) - v * t_landL      # where the walk would put it (world)
+    zL0 = float(W0["lfoot.z"])                        # where it stands until it lifts
+    zL_end = zR0 + prof["stop_last"] * (zL_walk - zR0)
+    D = -zL_end                                       # the body ends over the feet, side by side there
+    vs = D / T
     nz = float(n.get("root.z", 0.0))
-    t_a = 0.30 * T                                     # the body starts to slow from here
+    # the body walks on at the walk's pace until the left foot is about to land, then slows to rest over the
+    # feet (a stop the length of the walk's cycle with its uniform root speed D / T kept near the walk's: the
+    # engine's first blend frame moves the body at the walk's speed while the pose is already the stop's, so
+    # the planted foot jumps by the speed difference times a frame or two; round 3 run gait-1130-070938 at
+    # half the walk's speed: 0.29 to 0.38 m)
+    t_a = t_landL - prof["stop_slow_lead"] * T
     Wa, Wa2 = walk_fn(t_a / secs), walk_fn(t_a / secs + h)
     pa = float(Wa.get("root.z", 0.0)) - v * t_a        # pelvis world z (back +) in the walk at t_a
     va = (float(Wa2.get("root.z", 0.0)) - float(Wa.get("root.z", 0.0))) / (h * secs) - v
+    t_rest = 0.94 * T                                  # at rest from here
     t_lift = t_landL + 0.04 * T                        # the right foot lifts just after the left is down
-    t_land = 0.86 * T
-    zR_world = rz0                                      # planted at the start (world = clip at t 0)
+    t_land = prof["stop_close_at"] * T
+    hz, dmp = prof["walk_settle_hz"], prof["walk_settle_damp"]
+    spacing = abs(float(rig.points["foot_l"][0] - rig.points["foot_p"][0]))
+    sway_x = prof["sway"] * spacing * 0.5
+    wide = prof["foot_wide"] * leg
+    jolt = {"zebra.pitch": -0.4 * prof["walk_jolt"], "hrudnik.pitch": -0.6 * prof["walk_jolt"],
+            "krk.pitch": -0.3 * prof["walk_head_bob"], "hlava.pitch": -0.6 * prof["walk_head_bob"],
+            "lrameno.roll": 2.0, "prameno.roll": -2.0, "lloket.pitch": prof["walk_arm_dip"],
+            "ploket.pitch": prof["walk_arm_dip"], "root.y": -prof["walk_shock"] * leg}
 
     def fn(p):
         t = p * T
         o = -vs * t
         wpose = walk_fn((t / secs) % 1.0)
-        w = _smr((t - t_a) / (0.92 * T - t_a))
+        w = _smr((t - (t_a - 0.12 * T)) / (t_rest - t_a + 0.12 * T))
         pose = _body_mix(A, wpose, n, w)
         # the pelvis: the walk's, then slowing to rest over the feet
         if t <= t_a:
             P = float(wpose.get("root.z", 0.0)) - v * t
+        elif t < t_rest:
+            P = hermite(pa, va, nz - D, 0.0, t_rest - t_a, t - t_a)
         else:
-            P = hermite(pa, va, nz - D, 0.0, T - t_a, t - t_a)
+            P = nz - D
         pose["root.z"] = P - o
-        # the left foot: the walk's own swing and landing in world space, then planted
-        for c in (".x", ".y", ".pitch", ".roll", ".heel"):
-            if "lfoot" + c in wpose and t < t_landL:
-                pose["lfoot" + c] = wpose["lfoot" + c]
-        if t < t_landL:
+        # standing on the left while the right closes up: the weight goes over it and back to the middle
+        st = _bump(t, t_landL - 0.15 * T, t_land + 0.12 * T) * w
+        pose = A.add(pose, {"root.x": 0.8 * sway_x, "root.roll": 0.8 * prof["walk_roll"],
+                            "zebra.roll": 0.3 * prof["walk_chest_roll"], "hrudnik.roll": 0.5 * prof["walk_chest_roll"],
+                            "hlava.roll": -prof["head_level"] * 0.8 * (prof["walk_roll"] + prof["walk_chest_roll"])}, st)
+        # the left foot: as in the walk until it lifts, then a shorter last step, then planted
+        if t < t_liftL:
+            for c in (".x", ".y", ".pitch", ".roll", ".heel"):
+                if "lfoot" + c in wpose:
+                    pose["lfoot" + c] = wpose["lfoot" + c]
             pose["lfoot.z"] = float(wpose["lfoot.z"]) - v * t - o
+        elif t < t_landL:
+            u = (t - t_liftL) / (t_landL - t_liftL)
+            travel, y, heel, pitch = swing_walk(prof, leg, u, prof["stop_lift"], prof["stop_up_at"])
+            pose["lfoot.z"] = zL0 + (zL_end - zL0) * travel - o
+            pose["lfoot.y"] = y
+            pose["lfoot.heel"] = heel
+            pose["lfoot.pitch"] = pitch
+            pose["lfoot.x"] = wide * math.sin(math.pi * travel) ** 2
+            pose["lfoot.roll"] = 3.0 * math.sin(math.pi * travel) ** 2
         else:
-            pose["lfoot.z"] = -D - o
+            pose["lfoot.z"] = zL_end - o
         # the right foot: planted (its heel peels as in the walk), then the closing step beside the left
         k = "pfoot"
         if t < t_lift:
-            pose[k + ".z"] = zR_world - o
+            pose[k + ".z"] = zR0 - o
             pose[k + ".heel"] = prof["heel_off"] * _sm((t - (t_lift - 0.10 * T)) / (0.10 * T))
         elif t < t_land:
             u = (t - t_lift) / (t_land - t_lift)
-            travel, y, heel, pitch = swing(prof, leg, u)
-            pose[k + ".z"] = zR_world + (-D - zR_world) * travel - o
+            travel, y, heel, pitch = swing_walk(prof, leg, u, prof["stop_lift"], prof["stop_up_at"])
+            pose[k + ".z"] = zR0 + (zL_end - zR0) * travel - o
             pose[k + ".y"] = y
             pose[k + ".heel"] = heel
             pose[k + ".pitch"] = pitch
-            pose[k + ".x"] = -prof["foot_wide"] * leg * math.sin(math.pi * travel) ** 2
+            pose[k + ".x"] = -wide * math.sin(math.pi * travel) ** 2
             pose[k + ".roll"] = -3.0 * math.sin(math.pi * travel) ** 2
         else:
-            pose[k + ".z"] = -D - o
-        # the closing footfall lands in the body
-        tt = t - t_land
-        if tt > 0.0:
-            pose = A.add(pose, {"zebra.pitch": -1.2, "hrudnik.pitch": -1.8, "krk.pitch": -2.0, "hlava.pitch": -3.5,
-                                "root.y": -0.006 * leg}, A.pulse(tt, 0.35) * (1.0 - _sm((t - 0.97 * T) / (0.03 * T))))
+            pose[k + ".z"] = zL_end - o
+        # the two stomps land in the body and settle (the walk's own jolt fades out with w); the last one
+        # has died away by the end of the clip, which is the idle stance exactly
+        fade = 1.0 - _sm((t - 0.90 * T) / (0.10 * T))
+        pose = A.add(pose, jolt, 0.8 * w * settle(t - t_landL, hz, dmp) * fade + settle(t - t_land, hz, dmp) * fade)
         return pose
 
     return {"move": "GarWalkStop", "file": "gar_walkstop", "secs": T, "looped": False,
@@ -387,7 +534,7 @@ def make_stop(ctx, walk_fn, W):
                        ("foot_r_down", t_land / T, "foot_p")],
             "start_ref": _ref(ctx, W0),
             "planted": {"p": [(0.0, t_lift / T), (t_land / T + 0.01, 1.0)],
-                        "l": [(0.0, ((land["l"] + duty) % 1.0) - 0.01), (t_landL / T + 0.01, 1.0)]},
+                        "l": [(0.0, t_liftL / T - 0.01), (t_landL / T + 0.01, 1.0)]},
             "root_world": ("line", D)}
 
 

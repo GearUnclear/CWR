@@ -198,6 +198,12 @@ _bm = KJB_mBeat
 ? KJB_wide or KJB_beatOn : ["start", format ["[garagon] fix round 2: decide %1 of the cycle before its end, wide turn %2 (%3 deg a cycle, steps %4, within %5 deg no turn)", KJB_decideLeft, KJB_turnMatch, KJB_turnDeg, KJB_gTurn, KJB_turnHalf]] call KJB_fnLog
 ? KJB_wide or KJB_beatOn : ["start", format ["[garagon] fix round 2: start clip %1 (%2 m, %3 s), stop clip %4 (%5 m), closing hold %6 (%7 s, looped %8)", KJB_mStart, KJB_startDist, KJB_startSecs, KJB_mStop, KJB_stopDist, KJB_mHold, KJB_holdSecs, KJB_holdLoop]] call KJB_fnLog
 ? KJB_wide or KJB_beatOn : ["start", format ["[garagon] wide stance %1 (feet %2 m out, %3 of his height; steer budget %4 m a planted foot), beat %5 (clip %6, %7 s, roar heard %8 s in)", KJB_wide, KJB_stanceHalf, KJB_stanceHalf / KJB_H, KJB_STEER_SLIDE, KJB_beatOn, KJB_mBeat, KJB_beatSecs, KJB_beatRoar]] call KJB_fnLog
+; ---- [garagon round 3, MOTION] M6: the engine's move switch does not pop his body (trait cleanSwitch: his
+; ---- non-looped clips keep their last key, a blend never ends on a shrunk frame). Wide stance only, so A
+; ---- and D are unchanged; on a binary without the trait kjSet answers false and nothing changes.
+KJB_cleanSwitch = false
+? KJ_native and KJB_wide : KJB_cleanSwitch = kjSet [_k, "cleanSwitch", 1]
+? KJB_wide : ["start", format ["[garagon] round 3: engine cleanSwitch %1", KJB_cleanSwitch]] call KJB_fnLog
 
 ; ---- the ground probe (dry land or sea)
 KJB_probe = "HeliHEmpty" createVehicle [60, 60, 0]

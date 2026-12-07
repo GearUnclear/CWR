@@ -231,7 +231,8 @@ triSimUntil { time > kjsFT2 + 2.50 }
 triSetView (kjsCam call kjsView)
 triSimFrames 1
 triScreenshot "w2b_at_2.50s"
-triSimUntil { ((KJ_footfall select 1) > (kjsFT2 + 1)) || (time > kjsFT2 + 12) }
+if (true) then { kjsG2W = time }
+triSimUntil { (((KJ_footfall select 1) > (kjsFT2 + 1)) && ((KJ_footfall select 1) > kjsG2W)) || (time > kjsFT2 + 12) }
 if (true) then { kjsG2T = KJ_footfall select 1; kjsG2 = [] }
 triSetView (kjsCam call kjsView)
 triSimFrames 1

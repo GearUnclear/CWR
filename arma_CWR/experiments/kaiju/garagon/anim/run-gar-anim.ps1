@@ -22,7 +22,9 @@ param(
     [int]$TimeoutSec = 1500,
     [int]$MaxWaitSec = 7200,
     [string]$Notes = 'D:\Arma_CWA_worktrees\kaiju-notes\garagon\anim',
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    # [garagon round 3, MOTION] another game folder (for example dist\gar3-motion); default dist\kaiju-rwdi
+    [string]$GameDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -85,7 +87,7 @@ Write-Host "private copy: $copyRoot (mount ${Mount}: $($pbos -join ', '); timing
 
 # ---- the run ------------------------------------------------------------------------------------------
 $out = Join-Path $Notes "runs\$Test-$stamp"
-$gameDir = Join-Path $work 'dist\kaiju-rwdi'
+$gameDir = if ($GameDir) { $GameDir } else { Join-Path $work 'dist\kaiju-rwdi' }
 powershell -NoProfile -File (Join-Path $kaiju 'run-tri.ps1') -Test $relTest -Tag $tag -OutDir $out -LogDir (Join-Path $Notes 'logs') `
     -GameDir $gameDir -TimeoutSec $TimeoutSec -MaxWaitSec $MaxWaitSec | ForEach-Object { Write-Host "  $_" }
 $tri = $LASTEXITCODE

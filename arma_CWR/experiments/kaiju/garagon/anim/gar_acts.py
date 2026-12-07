@@ -31,10 +31,78 @@ import numpy as np
 TAU = 2.0 * math.pi
 
 # Clip lengths and the moments inside them (seconds). The defaults() keys may override the lengths.
-BEAT = {"secs": 3.0, "planted": 0.40, "roar_start": 0.62, "roar_full": 1.05, "roar_end": 2.15, "settled": 2.95}
+# [garagon round 3, MOTION] M1: the roars come in and go out over 0.6 to 1.0 s, part by part (hips first, then
+# chest, head, arms last), each with an overshoot and a settle (settle_in below), so the turn toward the camera
+# side is carried by the body. GarBeat 3.0 -> 4.0 s, GarRoarEnd 5.4 -> 5.8 s.
+BEAT = {"secs": 4.0, "planted": 0.40, "roar_start": 0.8, "roar_full": 1.45, "roar_end": 2.35, "settled": 3.95}
 RISE_WAVES = (1.0, 2.2, 3.4)       # the three chest heaves (BREATH lights a fin wave on each)
-RISE = {"secs": 6.6, "inhale_start": 3.7, "inhale_full": 5.35, "thrust": 5.55, "snap": 0.6}
-ROAREND = {"secs": 5.4, "gather": 0.8, "roar_start": 1.05, "roar_full": 1.6, "roar_end": 3.5, "spent": 4.7}
+# M2: the inhale no longer throws the head back; the head LOWERS into the fire pose over 0.75 s (lower .. thrust)
+# and arrives on the thrust (KJ_animGarThrust, the ignition), pushing a little past it and settling.
+RISE = {"secs": 6.6, "inhale_start": 3.6, "inhale_full": 4.8, "thrust": 5.55, "snap": 0.75}
+ROAREND = {"secs": 5.8, "gather": 0.8, "roar_start": 1.15, "roar_full": 1.9, "roar_end": 3.6, "spent": 5.0}
+
+# body parts of a pose offset, by channel prefix (M1 staging)
+PARTS = {
+    "hips": ("root.", "zebra."),
+    "chest": ("hrudnik.", "lrameno.", "prameno."),
+    "head": ("krk.", "hlava."),
+    "arms": ("larm.", "parm.", "lbiceps.", "pbiceps.", "lloket.", "ploket.", "lruka.", "pruka."),
+    "tail": ("ded_tail",),
+}
+
+
+def split_parts(pose):
+    """{part: sub-offset}; channels of no part go to "hips"."""
+    out = {k: {} for k in PARTS}
+    for ch, v in pose.items():
+        part = "hips"
+        for nm, pre in PARTS.items():
+            if ch.startswith(pre):
+                part = nm
+                break
+        out[part][ch] = v
+    return out
+
+
+def settle_in(t, t0, dur, zeta=0.55, tail=2.2):
+    """0 before t0; a damped step that reaches 1 at t0 + dur with zero speed at its start, overshoots by about
+    exp(-zeta pi / sqrt(1 - zeta^2)) (12% at 0.55), swings back and settles; EXACTLY 1 from t0 + tail * dur on
+    (the last stretch is blended onto 1), so a clip's end pose stays exact."""
+    if t <= t0:
+        return 0.0
+    u = (t - t0) / dur
+    if u >= tail:
+        return 1.0
+    q = math.sqrt(1.0 - zeta * zeta)
+    wn = math.pi / q
+    r = 1.0 - math.exp(-zeta * wn * u) * (math.cos(math.pi * u) + (zeta / q) * math.sin(math.pi * u))
+    s = _smoother((u - (tail - 0.7)) / 0.7)
+    return r * (1.0 - s) + s
+
+
+def staged(A, pose, offset, weights):
+    """Lay an offset on a pose part by part, each part at its own weight (weights {part: w})."""
+    for nm, sub in split_parts(offset).items():
+        if sub:
+            pose = A.add(pose, sub, weights.get(nm, 0.0))
+    return pose
+
+
+def part_weights(t, t_in, t_out, dur_in, dur_out, lag_in=None, lag_out=None):
+    """M1: the weight of each part of a roar: in from t_in (hips first, the arms last and slowest), out from
+    t_out in the same order; each a settle_in (overshoot and settle), so nothing snaps."""
+    lag_in = lag_in or {"hips": 0.0, "tail": 0.05, "chest": 0.10, "head": 0.20, "arms": 0.15}
+    lag_out = lag_out or {"hips": 0.0, "tail": 0.05, "chest": 0.05, "head": 0.10, "arms": 0.15}
+    zin = {"hips": 0.62, "tail": 0.5, "chest": 0.58, "head": 0.5, "arms": 0.5}
+    out = {}
+    for nm in PARTS:
+        dur_i = dur_in * (1.2 if nm == "arms" else 1.0)
+        w = settle_in(t, t_in + lag_in[nm], dur_i, zin[nm])
+        if t_out is not None:
+            dur_o = dur_out * (1.1 if nm == "arms" else 1.0)
+            w -= settle_in(t, t_out + lag_out[nm], dur_o, zin[nm], tail=1.8)
+        out[nm] = w
+    return out
 ENDHOLD_SECS = 5.0                 # two heavy breaths per cycle
 ACTS_BLEND = 2.0                   # 1 / seconds: GarBeat and GarRoarEnd blend in over 0.5 s
 ENDHOLD_BLEND = 1.0                # 1 / seconds: GarEndHold into DedIdle when left alone
@@ -57,8 +125,16 @@ def defaults(rig):
         "idle_breath": 2.6,
         "hold_breath": 2.0,         # in the beam holds (on top of the recoil)
         "end_breath": 3.6,          # the closing hold: spent, heaving
-        "recoil": 1.7,              # scales the body recoil in the beam holds (1.0 read too small in game)
+        "recoil": 2.6,              # scales the body recoil in the beam holds (round 2: 1.7, frozen on film)
         "face_turn": 12.0,          # degrees the head turns to his LEFT in the roars (the v2/v3 camera side)
+        # [garagon round 3, MOTION] M1: the roar is a turn of the whole body toward his left (the camera side):
+        # degrees the hips, the lower and the upper chest add (the neck and head keep face_turn on top)
+        "roar_turn": [5.0, 4.0, 5.0],
+        # M3: the charge. Chest heave depth (gen_gar_anim breath() units; round 2 2.4 read frozen at 105 m),
+        # the weight rocked foot to foot (share of the foot spacing either side), the growl's head shake (deg)
+        "rise_heave": 6.0,
+        "charge_rock": 0.065,
+        "charge_shake": 6.0,
     }
 
 
@@ -202,7 +278,10 @@ def roar_pose(ctx, depth=1.0):
     (the face reads from his left side), arms out wide and low, claws spread. The jaw is set by the clip."""
     leg = ctx.rig.leg_len
     ft = ctx.prof["face_turn"]
+    rt = ctx.prof.get("roar_turn", [0.0, 0.0, 0.0])
     return {"zebra.pitch": 4.0, "hrudnik.pitch": 7.0, "krk.pitch": 5.0, "hlava.pitch": 7.0,
+            # [garagon round 3, MOTION] M1: the body turns toward his left with the head (hips, belly, chest)
+            "root.yaw": rt[0], "zebra.yaw": rt[1], "hrudnik.yaw": rt[2],
             "krk.yaw": 0.35 * ft, "hlava.yaw": 0.65 * ft, "hlava.roll": -3.0,
             "root.z": -0.012 * leg, "root.y": 0.004 * leg, "root.pitch": -1.5,
             "lrameno.roll": -6.0, "prameno.roll": 6.0, "lrameno.yaw": 7.0, "prameno.yaw": -7.0,
@@ -229,18 +308,20 @@ def clip_beat(ctx):
 
     def fn(p):
         t = p * secs / sc
-        w_p = A.ramp(t, 0.0, 0.45) * (1.0 - A.ramp(t, 0.5, 0.95))
-        w_r = A.ramp(t, 0.5, 1.05) * (1.0 - A.ramp(t, 2.1, 2.95))
-        pose = A.add(A.add(n, plant, w_p), roar, w_r)
+        # [garagon round 3, MOTION] M1: the gather, then the roar laid on part by part (hips lead, arms last),
+        # each over about 0.6 s to arrive plus an overshoot and settle; out the same way from roar_end
+        w_p = A.ramp(t, 0.0, 0.6) * (1.0 - A.ramp(t, 0.5, 1.2))
+        wr = part_weights(t, 0.45, BEAT["roar_end"], 0.75, 0.72)
+        pose = staged(A, A.add(n, plant, w_p), roar, wr)
         # the jaw: clamped shut in the plant, thrown wide in the roar, shut again as he settles
-        jopen = A.ramp(t, 0.55, 1.0) * (1.0 - A.ramp(t, 2.05, 2.8))
+        jopen = A.ramp(t, 0.7, 1.25) * (1.0 - A.ramp(t, 2.2, 2.95))
         pose["ded_jaw.pitch"] = jr + 2.0 * w_p + (jroar - jr) * jopen
         # the cry shakes the head, the jaw and the hands; he leans into it as it goes on
-        shake = jopen * A.ramp(t, 0.9, 1.2)
+        shake = jopen * A.ramp(t, 1.0, 1.35)
         pose = A.add(pose, {"hlava.roll": 2.2 * math.sin(TAU * 2.3 * t), "ded_jaw.pitch": 2.0 * math.sin(TAU * 3.6 * t),
                             "hrudnik.roll": 0.8 * math.sin(TAU * 2.7 * t + 1.0), "lruka.pitch": 4.0 * math.sin(TAU * 2.5 * t),
                             "pruka.pitch": 4.0 * math.sin(TAU * 2.5 * t + 2.0), "ded_tail3.yaw": 6.0 * math.sin(TAU * 0.8 * t),
-                            "krk.pitch": -3.0 * A.ramp(t, 1.3, 2.1), "hrudnik.pitch": -2.0 * A.ramp(t, 1.3, 2.1)}, shake)
+                            "krk.pitch": -3.0 * A.ramp(t, 1.4, 2.2), "hrudnik.pitch": -2.0 * A.ramp(t, 1.4, 2.2)}, shake)
         # breathing under it all (eased off at both ends, so the clip starts and ends on the carriage)
         lf, _br = life(A, leg, t, 2.6, 6.0, 1.6, head=0.5)
         pose = A.add(pose, lf, env(t, BEAT["secs"], 0.45))
@@ -248,7 +329,7 @@ def clip_beat(ctx):
     ev = [("planted", BEAT["planted"], "mouth"), ("roar_start", BEAT["roar_start"], "mouth"),
           ("roar_full", BEAT["roar_full"], "mouth"), ("roar_end", BEAT["roar_end"], "mouth"),
           ("settled", BEAT["settled"], "mouth")]
-    return {"move": "GarBeat", "file": "gar_beat", "secs": secs, "looped": False, "keys": 28, "fn": fn,
+    return {"move": "GarBeat", "file": "gar_beat", "secs": secs, "looped": False, "keys": 26, "fn": fn,
             "key_step_max": prof["key_step_max"],
             "events": [(nm, tt * sc / secs, wh) for nm, tt, wh in ev]}
 
@@ -273,48 +354,79 @@ def clip_rise(ctx):
         c[sd + "loket.pitch"] = n[sd + "loket.pitch"] + 8.0
         c[sd + "ruka.pitch"] = n.get(sd + "ruka.pitch", 0.0) + 4.0
     # the rear-back inhale, on top of the charge: chest swelling, head and shoulders back, arms drawn back
+    # the inhale, on top of the charge: chest swelling, shoulders up and back, arms drawn back. [garagon round 3,
+    # MOTION] M2: the head no longer tips back to the sky (round 2: krk 7, hlava 18 deg up): it lifts only a
+    # little and stays near level (the neck and head take back most of the chest's swell; acts1 showed the
+    # muzzle 16 deg up with krk 1 / hlava 2), so the face shows from the side all through the wind-up
     rear = {"root.z": 0.018 * leg, "root.y": -0.012 * leg, "root.pitch": 2.0,
-            "zebra.pitch": 5.0, "hrudnik.pitch": 10.0, "krk.pitch": 7.0, "hlava.pitch": 18.0,
-            "lrameno.roll": -9.0, "prameno.roll": 9.0, "lrameno.yaw": 6.0, "prameno.yaw": -6.0,
+            "zebra.pitch": 5.0, "hrudnik.pitch": 12.0, "krk.pitch": -5.0, "hlava.pitch": -8.0,
+            "lrameno.roll": -12.0, "prameno.roll": 12.0, "lrameno.yaw": 7.0, "prameno.yaw": -7.0,
             "larm.swing": -16.0, "parm.swing": -16.0, "larm.out": 16.0, "parm.out": 16.0,
             "lbiceps.yaw": 12.0, "pbiceps.yaw": -12.0,
             "lloket.pitch": 10.0, "ploket.pitch": 10.0, "lruka.pitch": -10.0, "pruka.pitch": -10.0,
             "ded_tail1.pitch": -3.0, "ded_tail2.pitch": -2.0, "ded_jaw.pitch": 2.0}
-    # the snap overshoots the fire pose a little (head and chest further forward), then settles on it
-    over = {"root.z": -0.010 * leg, "hrudnik.pitch": -3.0, "zebra.pitch": -1.5, "krk.pitch": -4.0, "hlava.pitch": -3.0,
-            "larm.swing": 6.0, "parm.swing": 6.0}
+    spacing = abs(float(rig.points["foot_l"][0] - rig.points["foot_p"][0]))
+    rock_m = prof["charge_rock"] * spacing
+    shake_d = prof["charge_shake"]
 
     def fn(p):
         t = p * secs / sc
         w_c = A.ramp(t, 0.0, 1.0)                     # into the charge, straight out of the beat
         w_rear = A.ramp(t, t_in0, t_in1)              # the long inhale
-        # the thrust: head and chest snap forward from the rear-back onto the fire pose, overshoot, settle
-        u = (t - t_th) / snap
-        w_f = 0.0 if u <= 0.0 else (1.0 if u >= 1.0 else 1.0 - (1.0 - u) ** 2.2)
-        w_o = A.ramp(t, t_th + 0.5 * snap, t_th + snap) * (1.0 - A.ramp(t, t_th + snap, RISE["secs"] - 0.05))
-        base = A.mix(A.add(A.mix(n, c, w_c), rear, w_rear), fire, w_f)
-        pose = A.add(base, over, w_o)
-        # each wave: a deep heave of the chest; the last ones bigger
+        # M2: the head and chest LOWER onto the fire pose over `snap` seconds, arriving on the thrust (the
+        # ignition), overshooting a little forward and settling (settle_in: zero speed at its start, no snap)
+        # (one S over `snap` + 0.05 s, arriving on the thrust, then a small push past it at the ignition that
+        # settles by 6.1 s; the round 2 snap 1 - (1 - u)^2.2 moved most of it in 3 frames)
+        w_f = A.ramp(t, t_th - snap, t_th + 0.05)
+        jab = math.sin(math.pi * min(1.0, max(0.0, (t - t_th + 0.05) / 0.55))) ** 2
+        base = A.mix(A.add(A.mix(n, c, w_c), rear, w_rear), fire, w_f + 0.07 * jab)
+        pose = base
+        live = max(0.0, 1.0 - min(1.0, w_f))
+        # the breath's kick: a shudder through chest, head and arms after the ignition, gone by the hold
+        kick = math.sin(math.pi * min(1.0, max(0.0, (t - t_th) / (RISE["secs"] - t_th)))) * (1.0 if t > t_th else 0.0)
+        pose = A.add(pose, {"hrudnik.pitch": 1.5 * math.sin(TAU * 4.0 * t), "hlava.roll": 1.2 * math.sin(TAU * 3.3 * t + 0.4),
+                            "lruka.pitch": 3.0 * math.sin(TAU * 3.7 * t), "pruka.pitch": 3.0 * math.sin(TAU * 3.7 * t + 1.5),
+                            "lrameno.roll": -2.0 * math.sin(TAU * 2.0 * t), "prameno.roll": 2.0 * math.sin(TAU * 2.0 * t)}, kick)
+        # M3: the charge is never still. Each wave a deep heave (chest up, shoulders up, the pelvis lifting), a
+        # growl that shakes the head side to side on its top, and the weight rocked from foot to foot between
+        # the heaves (pelvis over one foot, the chest leaning after it), all eased in from the beat and out
+        # into the inhale
         heave = 0.0
+        growl = 0.0
         for i, tw in enumerate(RISE_WAVES):
-            heave += (0.75 + 0.2 * i) * A.pulse(t - tw + 0.18, 0.5)
-        live = 1.0 - w_f
+            x = (t - tw + 0.25) / 0.95
+            if 0.0 < x < 1.0:
+                b = math.sin(math.pi * x) ** 2
+                heave += (1.0 + 0.15 * i) * b
+                growl += b * (1.0 if x > 0.25 else x / 0.25)
+        on = A.ramp(t, 0.3, 1.0) * (1.0 - A.ramp(t, t_in0, t_in1)) * live
         pose = A.add(pose, A.breath(1.0, prof["rise_heave"] * heave * live * (1.0 - 0.7 * w_rear)))
-        pose = A.add(pose, {"root.y": -0.006 * leg * heave * live * (1.0 - w_rear)})
+        pose = A.add(pose, {"root.y": 0.008 * leg * heave * live * (1.0 - w_rear)})
+        rk = math.sin(math.pi * (t - 0.4) / 1.2)       # over the left foot, then the right, a full rock per 2.4 s
+        lag = math.sin(math.pi * (t - 0.6) / 1.2)
+        pose = A.add(pose, {"root.x": rock_m * rk, "root.roll": 2.5 * rk, "zebra.roll": 1.0 * lag,
+                            "hrudnik.roll": 2.0 * lag, "hlava.roll": -2.5 * lag, "root.yaw": 3.5 * rk, "hrudnik.yaw": 2.0 * lag,
+                            "root.z": 0.025 * leg * math.sin(math.pi * (t - 0.4) / 0.6),
+                            "lrameno.roll": -2.0 * max(0.0, lag), "prameno.roll": 2.0 * max(0.0, -lag),
+                            "ded_tail1.yaw": -3.0 * lag, "ded_tail2.yaw": -4.0 * lag, "ded_tail3.yaw": -5.0 * lag}, on)
+        sh = growl * on
+        pose = A.add(pose, {"hlava.yaw": shake_d * math.sin(TAU * 2.6 * t), "krk.yaw": 0.4 * shake_d * math.sin(TAU * 2.6 * t - 0.6),
+                            "hlava.roll": 0.6 * shake_d * math.sin(TAU * 2.6 * t + 1.1), "ded_jaw.pitch": -6.0,
+                            "lruka.pitch": 4.0 * math.sin(TAU * 3.1 * t), "pruka.pitch": 4.0 * math.sin(TAU * 3.1 * t + 1.9)}, sh)
         # breathing hard between the heaves, and the strain: chest, head and hands tremble
-        lf, _br = life(A, leg, t, 1.5, 4.0, 1.4, head=0.6, shift=0.6)
+        lf, _br = life(A, leg, t, 1.5, 4.0, 1.4, head=0.6, shift=0.3)
         pose = A.add(pose, lf, env(t, RISE["secs"], 0.5) * live * (1.0 - 0.6 * w_rear))
         effort = A.ramp(t, 0.6, 2.4) * live
         pose = A.add(pose, {"hrudnik.roll": 0.5 * math.sin(TAU * 1.9 * t), "hlava.roll": 0.8 * math.sin(TAU * 2.3 * t + 0.7),
                             "lruka.pitch": 2.5 * math.sin(TAU * 2.1 * t), "pruka.pitch": 2.5 * math.sin(TAU * 2.1 * t + 1.9),
                             "ded_tail3.yaw": 4.0 * math.sin(TAU * 0.9 * t)}, effort)
-        # the inhale shudders at its top, just before the snap
+        # the inhale shudders at its top, just before the head comes down
         top = A.ramp(t, t_in1 - 0.6, t_in1) * live
         pose = A.add(pose, {"hrudnik.pitch": 0.8 * math.sin(TAU * 6.0 * t), "hlava.pitch": 0.8 * math.sin(TAU * 6.0 * t + 1.0)}, top)
         return pose
     ev = [("wave%d" % (i + 1), tw, "throat") for i, tw in enumerate(RISE_WAVES)]
     ev += [("inhale_start", t_in0, "throat"), ("inhale_full", t_in1, "mouth"), ("thrust", t_th, "mouth"),
-           ("snap_done", t_th + snap, "mouth"), ("fire_ready", RISE["secs"], "mouth")]
+           ("snap_done", t_th + 0.45, "mouth"), ("fire_ready", RISE["secs"], "mouth")]
     return {"move": "DedBeamRise", "file": "ded_beamrise", "secs": secs, "looped": False, "keys": 50, "fn": fn,
             "key_step_max": prof["key_step_max"], "end_ref": ctx.f_mats,
             "events": [(nm, tt * sc / secs, wh) for nm, tt, wh in ev]}
@@ -347,6 +459,13 @@ def clip_hold(ctx, fire, move, file, aim):
         # k: 1 = shoved back (at the loop start: the kick as the hold takes over from the rise), 0.2 = driven in
         k = 0.6 + 0.4 * math.cos(TAU * 2.0 * p)
         pose = A.add(fire, shove, rc * k)
+        # [garagon round 3, MOTION] M4: the shoulders PUSH the breath out each time he drives in (shoulders
+        # forward and down, chest down onto it, arms braced forward), and the weight shifts a little side to side
+        dr = (0.6 - k) / 0.4
+        pose = A.add(pose, {"lrameno.yaw": -7.0 * dr, "prameno.yaw": 7.0 * dr, "lrameno.roll": 3.0 * dr,
+                            "prameno.roll": -3.0 * dr, "hrudnik.pitch": -2.5 * dr, "larm.swing": 6.0 * dr,
+                            "parm.swing": 6.0 * dr, "root.x": 0.012 * leg * math.sin(TAU * p),
+                            "root.roll": 1.2 * math.sin(TAU * p), "hrudnik.roll": -0.8 * math.sin(TAU * p - 0.5)})
         lf, _br = life(A, leg, p * secs, secs, secs, prof["hold_breath"], head=0.0, shift=0.4)
         pose = A.add(pose, lf)
         pose = A.add(pose, {"hrudnik.roll": 0.35 * math.sin(TAU * 5 * p + 1.0), "zebra.roll": 0.2 * math.sin(TAU * 4 * p + 0.3),
@@ -424,19 +543,21 @@ def clip_roarend(ctx, end_first):
     def fn(p):
         t = p * secs / sc
         # out of the breath: the fire pose lets go over the first 0.9 s
-        w_off = A.ramp(t, 0.0, 0.9)
+        # [garagon round 3, MOTION] M1: the fire pose lets go over 1.1 s, the gather, then the roar part by
+        # part (hips lead, arms last), each arriving over about 0.7 s with an overshoot and settle; out the same
+        w_off = A.ramp(t, 0.0, 1.1)
         base = A.mix(fire, n, w_off)
-        w_g = A.ramp(t, 0.15, 0.8) * (1.0 - A.ramp(t, 0.85, 1.45))
-        w_r = A.ramp(t, 0.85, 1.6) * (1.0 - A.ramp(t, ROAREND["roar_end"], ROAREND["spent"]))
-        pose = A.add(A.add(base, gather, w_g), roar, w_r)
+        w_g = A.ramp(t, 0.15, 0.85) * (1.0 - A.ramp(t, 0.85, 1.7))
+        wr = part_weights(t, 0.8, ROAREND["roar_end"], 0.8, 0.75)
+        pose = staged(A, A.add(base, gather, w_g), roar, wr)
         # into the closing hold's first pose
-        w_e = A.ramp(t, ROAREND["roar_end"] - 0.2, ROAREND["secs"] - 0.05)
+        w_e = A.ramp(t, 4.2, ROAREND["secs"] - 0.05)
         pose = A.mix(pose, end_first, w_e)
-        jopen = A.ramp(t, 0.9, 1.5) * (1.0 - A.ramp(t, ROAREND["roar_end"], ROAREND["spent"] - 0.3))
-        jaw_base = fire["ded_jaw.pitch"] + (jr - fire["ded_jaw.pitch"]) * A.ramp(t, 0.1, 0.8)
+        jopen = A.ramp(t, 1.0, 1.65) * (1.0 - A.ramp(t, ROAREND["roar_end"], ROAREND["spent"] - 0.4))
+        jaw_base = fire["ded_jaw.pitch"] + (jr - fire["ded_jaw.pitch"]) * A.ramp(t, 0.1, 0.9)
         jaw = jaw_base + (jroar - jaw_base) * jopen
         pose["ded_jaw.pitch"] = jaw + (end_first["ded_jaw.pitch"] - jaw) * w_e
-        shake = jopen * A.ramp(t, 1.4, 1.8)
+        shake = jopen * A.ramp(t, 1.5, 1.9)
         pose = A.add(pose, {"hlava.roll": 2.4 * math.sin(TAU * 2.2 * t), "ded_jaw.pitch": 2.0 * math.sin(TAU * 3.5 * t),
                             "hrudnik.roll": 0.9 * math.sin(TAU * 2.6 * t + 1.0), "lruka.pitch": 5.0 * math.sin(TAU * 2.4 * t),
                             "pruka.pitch": 5.0 * math.sin(TAU * 2.4 * t + 2.0), "lloket.pitch": 3.0 * math.sin(TAU * 1.9 * t),
@@ -451,7 +572,7 @@ def clip_roarend(ctx, end_first):
     ev = [("gather", ROAREND["gather"], "mouth"), ("roar_start", ROAREND["roar_start"], "mouth"),
           ("roar_full", ROAREND["roar_full"], "mouth"), ("roar_end", ROAREND["roar_end"], "mouth"),
           ("spent", ROAREND["spent"], "mouth")]
-    return {"move": "GarRoarEnd", "file": "gar_roarend", "secs": secs, "looped": False, "keys": 40, "fn": fn,
+    return {"move": "GarRoarEnd", "file": "gar_roarend", "secs": secs, "looped": False, "keys": 34, "fn": fn,
             "key_step_max": prof["key_step_max"], "start_ref": ctx.f_mats,
             "events": [(nm, tt * sc / secs, wh) for nm, tt, wh in ev]}
 
@@ -533,10 +654,10 @@ def check(ctx, clip, keys, report, failures):
     if least_sh < 0.08:
         failures.append("%s: nearly still for a second (shoulders move %.2f m)" % (mv, least_sh))
     if mv == MINE[-1] or len(_KEYS) == len(MINE):
-        lines.append("acts: keys written by the acts clips so far %d (budget 285): %s"
+        lines.append("acts: keys written by the acts clips so far %d (budget 295; round 3: DedBeamLower gave 12 keys): %s"
                      % (sum(_KEYS.values()), ", ".join("%s %d" % kv for kv in _KEYS.items())))
-        if len(_KEYS) == len(MINE) and sum(_KEYS.values()) > 285:
-            failures.append("acts clips write %d keys (budget 285)" % sum(_KEYS.values()))
+        if len(_KEYS) == len(MINE) and sum(_KEYS.values()) > 295:
+            failures.append("acts clips write %d keys (budget 295; round 3: DedBeamLower gave 12 keys)" % sum(_KEYS.values()))
     for ln in lines:
         report.append("    [%s] %s" % (mv, ln))
 
