@@ -42,8 +42,12 @@ KJ_beam_fnTurn = {
 
 // [chest, aim, length]: lays the beam pieces from the chest along the line to
 // the aim point, as far as length. Pieces past the end go under the ground.
+// [beam contact] It also keeps the beam it drew, KJ_beamGeo = [mouth, unit direction, drawn length]:
+// the far end of the last piece laid (the spine breath's is pulled back to exactly length; with no piece
+// laid, 0). That is the one beam everything else reads: what it touches (KJ_beam_fnBurn), where it meets
+// the ground and so where its trail burns (KJ_beam_fnIgnite), what a strike takes (KJ_beam_fnStrike).
 KJ_beam_fnDraw = {
-    private ["_c", "_a", "_len", "_dx", "_dy", "_dz", "_l", "_ux", "_uy", "_uz", "_s", "_up", "_dir", "_i", "_n", "_m", "_seg", "_used"];
+    private ["_c", "_a", "_len", "_dx", "_dy", "_dz", "_l", "_ux", "_uy", "_uz", "_s", "_up", "_dir", "_i", "_n", "_m", "_seg", "_used", "_end"];
     _c = _this select 0;
     _a = _this select 1;
     _len = _this select 2;
@@ -85,6 +89,9 @@ KJ_beam_fnDraw = {
     KJ_beamDrawn = _used;
     KJ_beamDir = _dir;
     KJ_beamLen = _len;
+    _end = KJ_beamSegLen * _used;
+    if (KJ_beamClamp and (_used > 0)) then { _end = _len };
+    KJ_beamGeo = [[_c select 0, _c select 1, _c select 2], _dir, _end];
 };
 
 // Puts every beam piece out of sight.
@@ -93,6 +100,7 @@ KJ_beam_fnHide = {
     _p = getPosASL KJ_beamOwner;
     { _x setPosASL [_p select 0, _p select 1, -400] } forEach KJ_beamSegs;
     KJ_beamDrawn = 0;
+    if (!(isNil "KJ_beamGeo")) then { KJ_beamGeo = [KJ_beamGeo select 0, KJ_beamGeo select 1, 0] };
 };
 
 // [x, y, z above sea level] -> the same point as `drop` wants it. In the game
@@ -173,13 +181,22 @@ KJ_beam_fnSite = {
 // that radius and returns how many it lit. The command is compiled from a string
 // so a stock binary, which does not know it, never parses it. Where the native
 // fire finds nothing to burn (sand, a road) the scripted fire is lit as before.
+// [beam contact] A trail point given with the point the beam leaves from ([pos, strength, "trail", from])
+// is lit where the drawn beam meets the ground (KJ_beamVisHit, from the touch pass KJ_beam_fnBurn made this
+// tick), and not at all when the drawn beam does not reach the ground. A point at [0, 0] (the position of
+// an object already gone) is never lit.
 KJ_beam_fnIgnite = {
     private ["_p", "_s", "_why", "_lit", "_go"];
     _p = _this select 0;
     _s = _this select 1;
     _why = _this select 2;
     _go = true;
-    if (_why == "trail") then {
+    if ((_why == "trail") and ((count _this) > 3)) then {
+        if (isNil "KJ_beamVisHit") then { KJ_beamVisHit = [] };
+        if ((count KJ_beamVisHit) == 3) then { _p = [KJ_beamVisHit select 0, KJ_beamVisHit select 1] } else { _go = false };
+    };
+    if (_go and ((_p select 0) == 0) and ((_p select 1) == 0)) then { _go = false; logInfo format ["KJBEAM ignite refused at [0, 0] (%1)", _why] };
+    if (_go and (_why == "trail")) then {
         if ((((KJ_beamLastIgn select 0) - (_p select 0)) ^ 2 + ((KJ_beamLastIgn select 1) - (_p select 1)) ^ 2) < (KJ_beamT_igniteGap * KJ_beamT_igniteGap)) then { _go = false } else { KJ_beamLastIgn = [_p select 0, _p select 1] };
     };
     if (_go) then {
@@ -191,101 +208,154 @@ KJ_beam_fnIgnite = {
 };
 // ================================================================================
 
-// [object, height of the beam above the ground there, x, y of the point on the line]:
-// what the beam does to one thing.
+// [object, [x, y, z] the point of it the drawn core touched]: what the beam does to one thing it
+// touches (KJ_beam_fnBurn). A man dies, a vehicle is wrecked (an aircraft too), a building, a tree, a
+// wall stands a beat longer, then goes (KJ_beam_fnDue); its contact point is kept, and there its ground
+// burns when it falls. A forest block (a whole stand of trees in one object) is never brought down whole.
 KJ_beam_fnTouch = {
-    private ["_o", "_h", "_t", "_p"];
+    private ["_o", "_q", "_t"];
     _o = _this select 0;
-    _h = _this select 1;
+    _q = _this select 1;
     if (_o == KJ_beamOwner) exitWith {};
     _t = typeOf _o;
     if (_t in KJ_beamOwnTypes) exitWith {};
+    KJ_beamBurnt = KJ_beamBurnt + [_o];
     if (("Man" countType [_o]) > 0) exitWith {
-        _p = getPos _o;
-        if (_h < KJ_beamT_reachMan && (((_p select 0) - (_this select 2)) ^ 2 + ((_p select 1) - (_this select 3)) ^ 2) < (KJ_beamT_manRadius * KJ_beamT_manRadius)) then {
-            KJ_beamBurnt = KJ_beamBurnt + [_o];
-            if (alive _o) then { [_o, KJ_beamOwner] call KJ_fnKill; KJ_beamKills = KJ_beamKills + 1 };
-        };
+        if (alive _o) then { [_o, KJ_beamOwner] call KJ_fnKill; KJ_beamKills = KJ_beamKills + 1 };
     };
     if (("AllVehicles" countType [_o]) > 0) exitWith {
-        if (_h < KJ_beamT_reachVeh) then {
-            KJ_beamBurnt = KJ_beamBurnt + [_o];
-            if (alive _o) then {
-                [_o, KJ_beamOwner] call KJ_fnKill;
+        if (alive _o) then {
+            [_o, KJ_beamOwner] call KJ_fnKill;
+            if (("Air" countType [_o]) > 0) then {
+                KJ_beamAirKills = KJ_beamAirKills + 1;
+                KJ_beamLastAirKill = time;
+                [getPosASL _o, 30, 4, 1.2, [1, 0.9, 0.7], 1] call KJ_beam_fnGlow;
+            } else {
                 KJ_beamWrecks = KJ_beamWrecks + 1;
-                _p = getPos _o;
-                [[_p select 0, _p select 1], 0.7, "wreck"] call KJ_beam_fnIgnite;
+                [[_q select 0, _q select 1], 0.7, "wreck"] call KJ_beam_fnIgnite;
             };
         };
     };
-    // A building, a tree, a wall: it stands a beat longer, then it goes.
-    if (_h < KJ_beamT_reachUp) then {
-        KJ_beamBurnt = KJ_beamBurnt + [_o];
-        if ((damage _o) < 1) then { KJ_beamQueue = KJ_beamQueue + [[_o, time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread]] };
+    if (("Forest" countType [_o]) > 0) exitWith {};
+    if ((damage _o) < 1) then {
+        KJ_beamQueue = KJ_beamQueue + [[_o, time + KJ_beamT_fallDelay + random KJ_beamT_fallSpread, [_q select 0, _q select 1], (_q select 2) - ([_q select 0, _q select 1] call KJ_beam_fnGround)]];
     };
 };
 
-// [chest, unit direction, length of the drawn beam, ground too]: everything the
-// line touches right now. With "ground too" it walks back from the far end for as
-// long as the beam is low enough to reach things on the ground. Then it tests
-// every aircraft against the line.
-KJ_beam_fnBurn = {
-    private ["_c", "_u", "_len", "_m", "_go", "_steps", "_px", "_py", "_pz", "_g", "_h", "_wx", "_wy", "_wz", "_t", "_d2", "_p", "_r2"];
-    _c = _this select 0;
-    _u = _this select 1;
-    _len = _this select 2;
-    _m = _len;
-    _go = _this select 3;
-    _steps = 0;
-    while { _go } do {
-        _px = (_c select 0) + (_u select 0) * _m;
-        _py = (_c select 1) + (_u select 1) * _m;
-        _pz = (_c select 2) + (_u select 2) * _m;
-        _g = [_px, _py] call KJ_beam_fnGround;
-        _h = _pz - _g;
-        if (_h > KJ_beamT_reachUp || _m < 15 || _steps >= KJ_beamT_burnSteps) then {
-            _go = false;
-        } else {
-            { if (!(_x in KJ_beamBurnt)) then { [_x, _h, _px, _py] call KJ_beam_fnTouch } } forEach (nearestObjects [[_px, _py, 3], [], KJ_beamT_burnRadius]);
-        };
-        _m = _m - KJ_beamT_burnStep;
-        _steps = _steps + 1;
+// [[mouth, unit direction, drawn length] (KJ_beamGeo), the same of the pass before or [], aircraft only]
+// call KJ_beam_fnTouchList : [visible length, [x, y, z] where the drawn core first meets the ground or [],
+// [[object, [x, y, z] its point nearest the core], ...]]: everything the drawn beam touches: the core
+// (KJ_beamT_coreR round the line, cut at its first ground contact) passing through a thing's box, swept
+// from the pass before, and the splash (KJ_beamT_hitSplash) where it meets the ground. On the kaiju binary
+// the engine answers (kjBeamTouch, Game/Kaiju/KaijuBeamMath.hpp); without it, KJ_beam_fnTouchStock.
+KJ_beam_fnTouchList = {
+    private ["_g", "_r"];
+    if (isNil "KJ_beamTouchNative") then {
+        KJ_beamTouchNative = false;
+        if (isNil "KJ_native") then { KJ_native = false };
+        if (KJ_native) then { KJ_beamTouchNative = (format ["%1", kjBeamTouchVersion]) != (format ["%1", KJ_noSuchVariable_]) };
+        if (KJ_beamTouchNative) then { KJ_beam_fnTouchEngine = compile "kjBeamTouch _this" };
+        logInfo format ["KJBEAM touch: engine %1", KJ_beamTouchNative];
     };
-    _r2 = KJ_beamT_airRadius * KJ_beamT_airRadius;
-    {
-        if (alive _x) then {
-            _p = getPosASL _x;
-            _wx = (_p select 0) - (_c select 0);
-            _wy = (_p select 1) - (_c select 1);
-            _wz = (_p select 2) - (_c select 2);
-            _t = _wx * (_u select 0) + _wy * (_u select 1) + _wz * (_u select 2);
-            if (_t > 0 && _t < _len + 20) then {
-                _d2 = _wx * _wx + _wy * _wy + _wz * _wz - _t * _t;
-                if (_d2 < _r2) then {
-                    [_x, KJ_beamOwner] call KJ_fnKill;
-                    KJ_beamAirKills = KJ_beamAirKills + 1;
-                    KJ_beamLastAirKill = time;
-                    [_p, 30, 4, 1.2, [1, 0.9, 0.7], 1] call KJ_beam_fnGlow;
+    _g = _this select 0;
+    _r = [];
+    if (KJ_beamTouchNative) then {
+        _r = [KJ_beamOwner, _g select 0, _g select 1, _g select 2, KJ_beamT_coreR, KJ_beamT_hitSplash, _this select 1, _this select 2] call KJ_beam_fnTouchEngine;
+        if ((count _r) != 3) then { _r = [0, [], []] };
+    } else {
+        _r = [_g, _this select 2] call KJ_beam_fnTouchStock;
+    };
+    _r
+};
+
+// [[mouth, unit direction, drawn length], aircraft only] call KJ_beam_fnTouchStock : KJ_beam_fnTouchList
+// without the engine (the stock binary): the visible beam walked out in 4 m steps to the ground, and only
+// the things whose position lies within the core and a metre of it.
+KJ_beam_fnTouchStock = {
+    private ["_g", "_m", "_u", "_len", "_vis", "_hit", "_out", "_s", "_px", "_py", "_pz", "_p", "_wx", "_wy", "_wz", "_t", "_d2", "_seen"];
+    _g = _this select 0;
+    _m = _g select 0;
+    _u = _g select 1;
+    _len = _g select 2;
+    _vis = _len;
+    _hit = [];
+    _s = 4;
+    while { ((count _hit) == 0) && (_s < (_len + 4)) } do {
+        if (_s > _len) then { _s = _len };
+        _px = (_m select 0) + (_u select 0) * _s;
+        _py = (_m select 1) + (_u select 1) * _s;
+        _pz = (_m select 2) + (_u select 2) * _s;
+        if (_pz <= ([_px, _py] call KJ_beam_fnGround)) then { _vis = _s; _hit = [_px, _py, _pz] };
+        _s = _s + 4;
+    };
+    _out = [];
+    _seen = [];
+    if (!(_this select 1)) then {
+        _s = 0;
+        while { _s <= _vis } do {
+            _px = (_m select 0) + (_u select 0) * _s;
+            _py = (_m select 1) + (_u select 1) * _s;
+            _pz = (_m select 2) + (_u select 2) * _s;
+            {
+                if (!(_x in _seen)) then {
+                    _p = getPosASL _x;
+                    _wx = (_p select 0) - (_m select 0);
+                    _wy = (_p select 1) - (_m select 1);
+                    _wz = (_p select 2) + 1 - (_m select 2);
+                    _t = _wx * (_u select 0) + _wy * (_u select 1) + _wz * (_u select 2);
+                    if ((_t > 0) and (_t <= _vis)) then {
+                        _d2 = _wx * _wx + _wy * _wy + _wz * _wz - _t * _t;
+                        if (_d2 < ((KJ_beamT_coreR + 1) ^ 2)) then { _seen = _seen + [_x]; _out = _out + [[_x, _p]] };
+                    };
                 };
-            };
+            } forEach (nearestObjects [[_px, _py, _pz - ([_px, _py] call KJ_beam_fnGround)], [], 4]);
+            _s = _s + 4;
         };
-    } forEach KJ_beamAir;
+    };
+    [_vis, _hit, _out]
 };
 
-// Brings down whatever is due to fall, and lights what it leaves.
+// [chest, unit direction, length, ground too]: everything the drawn beam touches right now
+// (KJ_beam_fnTouch on each). [beam contact] The beam is the one KJ_beam_fnDraw last drew (KJ_beamGeo),
+// not the arguments (kept for the callers, which pass what was just drawn); it is swept from the last pass
+// (KJ_beamGeoPrev, when that pass is under half a second old). Without "ground too" (the sky phase) only
+// aircraft are tested. Keeps KJ_beamVisLen and KJ_beamVisHit (where the drawn core meets the ground, or
+// []) for the trail fire of this tick.
+KJ_beam_fnBurn = {
+    private ["_g", "_prev", "_res"];
+    if (isNil "KJ_beamGeo") exitWith { KJ_beamVisHit = [] };
+    _g = KJ_beamGeo;
+    _prev = [];
+    if (!(isNil "KJ_beamGeoPrev")) then { if ((time - KJ_beamGeoPrevT) < 0.5) then { _prev = KJ_beamGeoPrev } };
+    _res = [_g, _prev, !(_this select 3)] call KJ_beam_fnTouchList;
+    KJ_beamGeoPrev = _g;
+    KJ_beamGeoPrevT = time;
+    KJ_beamVisLen = _res select 0;
+    KJ_beamVisHit = _res select 1;
+    { if (!((_x select 0) in KJ_beamBurnt)) then { [_x select 0, _x select 1] call KJ_beam_fnTouch } } forEach (_res select 2);
+};
+
+// Brings down whatever is due to fall, and lights what it leaves: at the place kept when the beam
+// touched it, the point of it the core touched (an object that is gone by now is dropped, never lit at
+// [0, 0]), with KJ_beamT_razedStrength.
 KJ_beam_fnDue = {
-    private ["_keep", "_o", "_p", "_big"];
+    private ["_keep", "_o", "_p", "_h"];
     if ((count KJ_beamQueue) > 0) then {
         _keep = [];
         {
             if ((_x select 1) <= time) then {
                 _o = _x select 0;
-                if ((damage _o) < 1) then {
+                _p = [0, 0];
+                if ((count _x) > 2) then { _p = _x select 2 };
+                if (!(isNull _o)) then { if (((_p select 0) == 0) and ((_p select 1) == 0)) then { _p = getPos _o } };
+                if ((!(isNull _o)) and ((damage _o) < 1)) then {
                     [_o, KJ_beamOwner] call KJ_fnKill;
                     if ((damage _o) >= 1) then {
                         KJ_beamRazed = KJ_beamRazed + 1;
-                        _p = getPos _o;
-                        _big = 0.6; if ((KJ_beamRazed mod 3) == 0) then { _big = 1 }; [[_p select 0, _p select 1], _big, "razed"] call KJ_beam_fnIgnite;
+                        // (only where the core touched it near the ground: a crown or a roof the beam passed over
+                        // lights no ground fire under it, KJ_beamT_razedLow)
+                        _h = 0; if ((count _x) > 3) then { _h = _x select 3 };
+                        if (_h <= KJ_beamT_razedLow) then { [[_p select 0, _p select 1], KJ_beamT_razedStrength, "razed"] call KJ_beam_fnIgnite };
                         // [garagon, fix round 2] a building the breath brought down leans over as it goes
                         if (isNil "KJ_beamSpine") then { KJ_beamSpine = false };
                         if (KJ_beamSpine and (!(isNull _o))) then { [_o, 0.6] call KJ_beam_fnBreak };
@@ -545,13 +615,28 @@ KJ_beam_fnStreet = {
 // [[x, y, z above sea level], object or objNull] call KJ_beam_fnStrike : the breath lands. A white-blue
 // flash, a burst of fire, debris thrown out and falling, a cloud of smoke, the ground shakes, and the
 // thing it hit goes: a building collapses on the spot (the engine's own destruction), a vehicle is
-// wrecked; a fire is left where it stood. KJ_beamStrikes counts them; KJ_beamStrikeLog has
+// wrecked; a fire is left where the core touched it. KJ_beamStrikes counts them; KJ_beamStrikeLog has
 // [time, type, damage after].
+// [beam contact] The stop's object is taken only when the beam drawn now touches it (KJ_beam_fnTouchList on
+// KJ_beamGeo): a vehicle that drove off while the breath hopped to where it stood, or a building the core
+// passes over, is spared, and the strike is a ground strike. A ground strike lights its fire where the drawn
+// beam meets the ground (none when it does not reach the ground).
 KJ_beam_fnStrike = {
-    private ["_p", "_o", "_g", "_i", "_v", "_a", "_s", "_big"];
+    private ["_p", "_o", "_g", "_i", "_v", "_a", "_s", "_big", "_hp", "_res", "_tq"];
     _p = _this select 0;
     _o = _this select 1;
     _big = 1;
+    _res = [0, [], []];
+    if (!(isNil "KJ_beamGeo")) then { _res = [KJ_beamGeo, [], false] call KJ_beam_fnTouchList };
+    _tq = [];
+    if (!(isNull _o)) then {
+        { if ((_x select 0) == _o) then { _tq = _x select 1 } } forEach (_res select 2);
+        if ((count _tq) == 0) then { logInfo format ["KJBEAM strike: the drawn breath does not touch %1 at %2: spared", typeOf _o, getPos _o]; _o = objNull };
+    };
+    // the place it hit: where the core touched the object, or where the drawn beam meets the ground
+    _hp = [];
+    if ((count (_res select 1)) == 3) then { _hp = [(_res select 1) select 0, (_res select 1) select 1] };
+    if (!(isNull _o)) then { _hp = [_tq select 0, _tq select 1] };
     [_p, 36, 14, 0.35, KJ_beamC_impact, 1] call KJ_beam_fnGlow;
     [_p, 22, 30, 0.9, [1, 0.8, 0.55], 0.75] call KJ_beam_fnGlow;
     // the fire burst: hot white to orange, rising and spreading
@@ -608,7 +693,7 @@ KJ_beam_fnStrike = {
         KJ_beamStrikeLog = KJ_beamStrikeLog + [[time, "ground", -1]]
     };
     KJ_beamStrikes = KJ_beamStrikes + 1;
-    [[_p select 0, _p select 1], 1, "razed"] call KJ_beam_fnIgnite;
+    if ((count _hp) == 2) then { [_hp, 1, "razed"] call KJ_beam_fnIgnite };
 };
 
 // [a, b] call KJ_beam_fnDist3 : metres between two [x, y, z] points.
@@ -687,7 +772,7 @@ KJ_beam_fnSpineFx = {
         // share of the way along the breath (the ground under it and his body)
         if (KJ_native and (!(isNil "KJ_beamT_lights"))) then { [_k, _c, _d, _a] call KJ_beam_fnLights };
         if (!(isNil "KJ_beamT_groundGlow")) then { [_k, _c, _a] call KJ_beam_fnGroundGlow };
-        [[_a select 0, _a select 1], 0.4, "trail"] call KJ_beam_fnIgnite
+        [_a, 0.4, "trail", _c] call KJ_beam_fnIgnite
     };
 };
 

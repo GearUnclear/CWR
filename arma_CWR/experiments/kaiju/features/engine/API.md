@@ -510,9 +510,60 @@ Use from a script, inside a block the stock binary never parses:
 if (kjVersion >= 5) then { kjSet [_g, "glowLook", 2]; kjSet [_g, "rimLight", 1] } else { if (kjVersion >= 4) then { kjSet [_g, "glowLook", 1] } }
 ```
 
+## Garagon round 3 (2026-11-30, GLOW lane): glow look 6, the fin light, the light flares
+
+`kjVersion` stays 5. Detect with the return of `kjSet [_g, "glowCore", 0.6]` (false on an older binary, which
+refuses the unknown trait harmlessly). Everything is off by default; Dedushka and the Hound are unchanged.
+
+### Glow look 6: `kjSet [unit, "glowLook", 3]` (glowing rock)
+
+Look 5 lays one flat emissive colour over a whole band and fades the lit stone evenly, so a lit fin reads as a
+flat blue cut-out and a fading one as a grey lavender. Look 6 gives every band vertex a core weight c, computed
+once per shape when the band map is built: the band's vertices are split into connected pieces (a fin; joined by
+the band's faces and by copies of one point), and c is the vertex's distance from the piece's best-fit middle
+plane over the piece's largest such distance (0 on the thin outer edge, 1 in the thick middle). Then:
+
+| trait | range, default | what it does |
+|---|---|---|
+| `glowCore` | 0..1, 0.6 | as the strength falls the glow retreats into the core: a vertex lights from strength (1 - c) x glowCore and is fully lit 1 - glowCore later, so the edges are rock again first (no even tan and blue mix) |
+| `glowEdge` | 0..1, 0.35 | brightness of the thin edge against the core when fully lit (soft edge falloff) |
+| `glowHotCore` | 0..1, 0.45 | share of the way the core goes to the hot colour at strength 1 (all of it hot at 2) |
+| `glowStone` | 0..1, 0.35 | share of the stone's own lit brightness kept under a full glow, in the glow's hue (the rock's relief) |
+
+Look 6 also reads look 5's `glowColR/G/B`, `glowHotR/G/B`, `glowTex` (send about 0.9: the rock texture shades
+nearly all of the glow), `glowFacet` and `glowGain`. Strength 0 is the plain lit stone exactly; drive the bands as
+for look 5 (0..1 the colour, 1..2 toward the hot colour).
+
+### Fin light: `kjSet [unit, "finLight", 0..2]`, `kjSet [unit, "finReach", 0.5..30]`
+
+The lit bands light the hide round them. Every vertex in no band gets, once per shape (the first time the fin
+light is on), its nearest band vertex within 30 m; each frame it takes finLight x that band's level x (1 - d /
+finReach) squared x a soft facing term (0.4 to 1) of the band's colour, 0.7 of it lighting the texture and 0.3
+added on top. Default finLight 0 (off), finReach 7 m. Works on every look (looks 5 and 6 use the colour traits).
+
+### Light flares: `kjSet [unit, "lightFlare", 0..1]`
+
+By night (the main light's night factor 0.2 and over) the engine draws a lens flare sprite on every point light
+seen from the front (Scene::DrawFlares). `lightFlare` scales it for the unit's own `kjLight` lights (1 = stock,
+0 = none); a light made later takes the unit's current value.
+
+## What the beam touches (kjBeamTouch)
+
+- `kjBeamTouchVersion` (nular, 1) tells a script the command is there. It is asked for by itself, not by
+  `kjVersion`, because it lands on more than one branch.
+- `kjBeamTouch [owner, mouth, dir, drawnLen, coreR, splashR, prev, airOnly]` returns
+  `[visible length, [x, y, z] where the core first meets the ground or [], [[object, [x, y, z] its point
+  nearest the beam, gap m], ...]]` (or `[]` on a malformed argument). mouth, dir, drawnLen are the beam
+  `kj\beam\fns.sqf` `KJ_beam_fnDraw` laid this frame (`KJ_beamGeo`); the drawn core is cut at its first
+  terrain or sea contact (the visible beam); an object is touched when its own box (geometry level, in its
+  own frame) comes within `coreR` of the visible core, or within `splashR` of the ground contact; `prev`
+  (`[]` or the last pass's `[mouth, dir, drawnLen]`) sweeps the lines between two passes; `airOnly` tests
+  aircraft only. The owner is never listed. The maths is `Game/Kaiju/KaijuBeamMath.hpp` (unit test
+  `test_kaiju_beam.cpp`); `KJ_beam_fnBurn` and `KJ_beam_fnStrike` take nothing else.
+
 ## Not built
 
-- A beam primitive, a line damage query, burning objects, heat haze, looping sounds, object scale.
+- A beam primitive, burning objects, heat haze, looping sounds, object scale.
 - A detail texture layer for the creature (the texture study's wish). Not built, and it is larger
   than the study's 8 lines for him: a skinned Man is drawn through the software T&L path (measured
   here: a state trace in the mesh draw call printed nothing for him while his 17 sections were

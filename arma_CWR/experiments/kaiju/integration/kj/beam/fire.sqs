@@ -48,22 +48,28 @@ KJ_beamT_rangeMax = 650
 KJ_beamT_segs = 16
 ; Seconds between effect and damage passes while it burns.
 KJ_beamT_fxTick = 0.1
-; How high above the ground the beam still takes buildings and trees, vehicles, men.
-KJ_beamT_reachUp = 16
-KJ_beamT_reachVeh = 7
-KJ_beamT_reachMan = 5
-; The damage walk back along the line: step, number of steps, radius about each step,
-; and how close to the line a man has to be.
-KJ_beamT_burnStep = 9
-KJ_beamT_burnSteps = 16
+; [beam contact, 2026-11-30] What the beam touches is what its DRAWN core passes through (fns.sqf
+; KJ_beam_fnBurn, the engine's kjBeamTouch): the core of the pieces KJ_beam_fnDraw lays, cut where it
+; first meets the ground, swept between two passes, against each thing's own box. Nothing is taken by a
+; radius round the line any more (the old burn walk razed 10 to 17 m beside it and under it).
+; The core's radius, metres: the opaque core of the piece (addon\gen_kjbeam.py CORE_RADIUS 0.42 m).
+KJ_beamT_coreR = 0.42
+; The splash where the core meets the ground, metres: well inside the impact glow drawn there
+; ((9 + random 5) x burnRadius / 10 m across), a quarter of burnRadius.
+KJ_beamT_hitSplash = 2.5
+; The ground under a thing the beam brought down burns at the point the core touched it, with the trail's
+; strength (a 4.4 m fire, inside the impact glow), not round the thing's centre.
+KJ_beamT_razedStrength = 0.4
+; ... and only when the core touched it at most this many metres above the ground (a tree crown or a roof
+; the beam passed over lights no ground fire under it).
+KJ_beamT_razedLow = 2
+; The size of the impact glow and splash.
 KJ_beamT_burnRadius = 10
-KJ_beamT_manRadius = 5
 ; A building or tree stands this long after the beam has passed, plus up to the spread.
 KJ_beamT_fallDelay = 0.9
 KJ_beamT_fallSpread = 1.1
-; Aircraft: how near the line kills, how far he hunts, the least height that counts as
-; flying, the longest hunt, degrees a second the beam swings in the sky.
-KJ_beamT_airRadius = 13
+; Aircraft: how far he hunts, the least height that counts as flying, the longest hunt, degrees
+; a second the beam swings in the sky. (An aircraft is hit when the drawn core touches it.)
 KJ_beamT_skyRange = 900
 KJ_beamT_skyMinAlt = 12
 KJ_beamT_skyMax = 10
@@ -128,7 +134,7 @@ _bk = format ["%1", (typeOf (_this select 0)) GetVehicleParam "kjBreath"]
 ; with clips that say when his chest heaves (the fin waves start on them, kj\fx\fins.sqf), the charge
 ; lasts the breath-charge clip and a held beat after the thrust into the fire pose
 ? (_bk == "spine") and (not (isNil "KJ_animGarWaves")) and (not (isNil "KJ_animBeamRiseSecs")) : KJ_beamT_charge = KJ_animBeamRiseSecs + 1.5
-? _bk == "spine" : KJ_beamT_reachUp = 20; KJ_beamT_reachVeh = 10; KJ_beamT_reachMan = 7; KJ_beamT_burnRadius = 17; KJ_beamT_manRadius = 9; KJ_beamT_airRadius = 18
+? _bk == "spine" : KJ_beamT_burnRadius = 17; KJ_beamT_coreR = 1.6; KJ_beamT_hitSplash = 4.25
 ? _bk == "spine" : KJ_beamT_glowMin = 6; KJ_beamT_glowMax = 20; KJ_beamT_glowFire = 28; KJ_beamT_shake = [0.25, 1, 2, 0.8]
 ? _bk == "spine" : KJ_beamC_chargeA = [0.45, 0.6, 1]; KJ_beamC_chargeB = [0.85, 0.93, 1]; KJ_beamC_fire = [0.9, 0.96, 1]; KJ_beamC_impact = [0.75, 0.88, 1]; KJ_beamC_spent = [0.25, 0.38, 0.7]
 ? _bk == "spine" : KJ_beamC_sparks = [[0.85, 0.93, 1, 1], [0.5, 0.7, 1, 0.8], [0.2, 0.3, 0.7, 0]]; KJ_beamC_seg = "KJBreathSeg"; KJ_beamC_lights = ["KJBreathGlowA", "KJBreathGlowB", "KJBreathGlowC", "KJBreathGlowD"]; KJ_beamC_hit = "KJBreathGlowHit"; KJ_beamC_dim = "KJBreathGlowDim"
@@ -636,7 +642,7 @@ _ip = [_ax, _ay, (_a select 2) + 1.5]
 [_ip, 5, 1.5, 9, 7] call KJ_beam_fnSparks
 [_ip, 3, 12, 4, 0.15, 0.5, 5] call KJ_beam_fnPuff
 _hit setPosASL [_ax, _ay, (_a select 2) + 4]
-[[_ax, _ay], 0.4, "trail"] call KJ_beam_fnIgnite
+[_a, 0.4, "trail", _c] call KJ_beam_fnIgnite
 [_c, 4] call KJ_beam_fnLight
 #fireNext
 ? _p < 1 : goto "fire"
