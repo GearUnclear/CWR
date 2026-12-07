@@ -1319,10 +1319,37 @@ KJB_fnBeatPlays = {
     ["beat", format ["the beat clip %1 plays: the rise queued %2, the breath goes at %3 (beat %4 s, still %5 s, the blend before it %6 s)", KJB_beatMv, KJB_riseQueued, KJB_beamAt, KJB_beatSecs, _st, _lag]] call KJB_fnLog
 };
 
+// [garagon round 3, lead, 2026-11-30] the spine breath's own tunings. kj\beam\fire.sqs sets all of its
+// tunings afresh when it starts and then calls the mission's KJ_beamOverride; kj\beam\spine_tune.sqf
+// (KJ_beamSpineTune, the spine breath only) goes in AHEAD of that override for one breath, so the mission
+// can still change anything, and fire.sqs itself is not edited. KJB_fnSpineUntune puts the mission's own
+// override back when the breath is over. Dedushka and the Hound (furnace breath) never take it.
+KJB_fnSpineTune = {
+    if ((KJ_breath == "spine") and (!KJB_tuneOn)) then {
+        if (isNil "KJ_beamSpineTune") then {
+            KJ_beamSpineTune = {};
+            if ((loadFile "kj\beam\spine_tune.sqf") != "") then { call compile preprocessFile "kj\beam\spine_tune.sqf" }
+        };
+        KJB_tuneHad = !(isNil "KJ_beamOverride");
+        KJB_tuneMission = {};
+        if (KJB_tuneHad) then { KJB_tuneMission = KJ_beamOverride };
+        KJ_beamOverride = { call KJ_beamSpineTune; call KJB_tuneMission };
+        KJB_tuneOn = true
+    }
+};
+KJB_fnSpineUntune = {
+    if (KJB_tuneOn) then {
+        if (KJB_tuneHad) then { KJ_beamOverride = KJB_tuneMission } else { KJ_beamOverride = {} };
+        KJB_tuneOn = false
+    }
+};
+if (isNil "KJB_tuneOn") then { KJB_tuneOn = false };
+
 KJB_fnDoBeam = {
     KJB_beamWas = "";
     if (isNil "KJ_beamActive") then { KJ_beamActive = false };
     if (KJB_hasBeam) then {
+        call KJB_fnSpineTune;
         [KJB_k, KJB_beamTgt] exec "kj\beam\fire.sqs"
     } else {
         KJ_beamActive = true;
@@ -1365,6 +1392,7 @@ KJB_fnBeamOver = {
     // [garagon] a breath that ended on its own roar clip (KJ_beamOwnEnd, set by kj\beam\fire.sqs) has left
     // him on his way to the idle: no lower. Dedushka and the Hound never set the flag.
     _own = false;
+    call KJB_fnSpineUntune;
     if (!(isNil "KJ_beamOwnEnd")) then { _own = KJ_beamOwnEnd };
     KJ_beamOwnEnd = false;
     KJB_riseQueued = false;
