@@ -591,6 +591,263 @@ inline GlowAffine GlowAffineLook5(const GlowLook5& l, const float texAvg[3], flo
     return a;
 }
 
+// [garagon round 3, GLOW] ---- look 6 (trait glowLook 3): glowing rock.
+// Look 5 lays one flat emissive colour over the whole fin and fades the lit stone evenly, so a lit fin is a
+// flat blue cut-out and a fading one is an even tan and blue mix (grey lavender against a dusk sky). Look 6
+// gives every band vertex a CORE weight c (0 on the fin's thin outer edge, 1 in its thick middle), computed
+// once per shape at load (GlowCoreOfComponent below, per connected piece of the band), and then:
+//  - coverage: a vertex starts to glow at strength (1 - c) * glowCore and is fully lit 1 - glowCore later, so
+//    as the strength falls the glow retreats into the core and the edges are rock again first (cooling rock);
+//  - profile: at full coverage the edge is lit at glowEdge of the core's brightness (soft edge falloff);
+//  - hot core: the core is pushed toward the hot colour by glowHotCore * c cubed (all of it hot at strength 2);
+//  - fading: the lit stone comes back as (1 - coverage) squared, so a dying glow passes through darker rock;
+//  - rock: under the glow glowStone of the stone's lit brightness stays, tinted to the glow's hue, and the
+//    glow goes through the texel (glowTex), so the rock's facets and texture show through.
+// A GPU shader computes the same per pixel from one extra per-vertex value (c) and the band's strength.
+constexpr float kGlow6Core = 0.6f;    // glowCore: share of the strength range the glow retreats over
+constexpr float kGlow6Edge = 0.35f;   // glowEdge: brightness of the thin edge against the core, fully lit
+constexpr float kGlow6HotCore = 0.45f; // glowHotCore: share of the way the core goes to the hot colour at 1
+constexpr float kGlow6Stone = 0.35f;  // glowStone: share of the lit stone kept under a full glow (hue tinted)
+constexpr float kGlow6Ramp = 0.25f;   // longest stretch of the strength over which one vertex goes from rock to lit
+
+struct GlowLook6
+{
+    float s = 0;        // strength 0..2
+    float e = 0;        // min(s, 1)
+    float h = 0;        // s - 1, 0..1
+    float spread = kGlow6Core;
+    float edge = kGlow6Edge;
+    float hotCore = kGlow6HotCore;
+    float stone = kGlow6Stone;
+    float col[3] = {};  // the colour trait times the gain
+    float hot[3] = {};  // the hot colour trait times the gain
+    float tint[3] = {1, 1, 1}; // the colour trait with its strongest channel at 1 (the hue of the kept stone)
+    float fogLift = 0;
+};
+
+inline GlowLook6 GlowLook6At(float strength, const float col[3], const float hot[3], float gain, float night,
+                             float spread, float edge, float hotCore, float stone)
+{
+    GlowLook6 l;
+    l.s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
+    l.e = l.s < 1.0f ? l.s : 1.0f;
+    l.h = Clamp01(l.s - 1.0f);
+    gain = gain < 0.0f ? 0.0f : (gain > 2.0f ? 2.0f : gain);
+    l.spread = Clamp01(spread);
+    l.edge = Clamp01(edge);
+    l.hotCore = Clamp01(hotCore);
+    l.stone = Clamp01(stone);
+    float top = 0.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        l.col[i] = gain * Clamp01(col[i]);
+        l.hot[i] = gain * Clamp01(hot[i]);
+        top = Clamp01(col[i]) > top ? Clamp01(col[i]) : top;
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        l.tint[i] = top > 1e-4f ? Clamp01(col[i]) / top : 1.0f;
+    }
+    l.fogLift = Clamp01(l.e * (0.55f + 0.35f * Clamp01(night)) + 0.1f * l.h);
+    return l;
+}
+
+// How lit one vertex of core weight c is (0..1): its coverage times its share of the profile, before the
+// strength's own level. Exposed for the tests and the fin light.
+inline float Glow6Coverage(const GlowLook6& l, float core)
+{
+    const float c = Clamp01(core);
+    const float t0 = (1.0f - c) * l.spread;
+    // each vertex flips over a short stretch of the strength (at most kGlow6Ramp), so at any moment a fin is
+    // mostly either lit or rock, not one even mix of the two
+    float ramp = 1.0f - l.spread;
+    ramp = ramp < 0.05f ? 0.05f : (ramp > kGlow6Ramp ? kGlow6Ramp : ramp);
+    return Smooth01((l.e - t0) / ramp);
+}
+
+// One band vertex in look 6. lit / litSpec: the engine's lit colour and its added colour (0..1 a channel).
+// texAvg, texShare, facet, weight: as look 5. core: the vertex's core weight. Out: the colour that multiplies
+// the texel and the colour added on top. Strength 0 gives back lit and litSpec exactly (plain lit stone).
+inline void GlowLook6Vertex(const GlowLook6& l, const float lit[3], const float litSpec[3], const float texAvg[3],
+                            float texShare, float facet, float core, float weight, float col[3], float add[3])
+{
+    const float c = Clamp01(core);
+    const float a = Glow6Coverage(l, c) * Clamp01(weight);
+    const float prof = l.edge + (1.0f - l.edge) * c;
+    const float level = std::sqrt(l.e);
+    const float b = a * prof * level * Clamp01(facet);
+    const float hm = Clamp01(l.h + l.hotCore * c * c * c * l.e * (1.0f - l.h));
+    // the rock's own lit colour comes back late as the glow dies ((1 - a) squared): the fading fin passes through
+    // a darker cooling rock, never an even mix of tan and blue as bright as the dusk sky (the "ghost")
+    const float back = (1.0f - a) * (1.0f - a);
+    const float w = Clamp01(texShare);
+    const float lum = 0.3f * lit[0] + 0.59f * lit[1] + 0.11f * lit[2];
+    for (int i = 0; i < 3; i++)
+    {
+        const float g = b * (l.col[i] * (1.0f - hm) + l.hot[i] * hm);
+        const float avg = texAvg[i] > 0.05f ? texAvg[i] : 0.05f;
+        float mul = g * w / avg;
+        float spill = 0.0f;
+        if (mul > 1.0f)
+        {
+            spill = (mul - 1.0f) * avg;
+            mul = 1.0f;
+        }
+        const float stoneCol = lit[i] * back + a * l.stone * lum * l.tint[i];
+        col[i] = Clamp01(stoneCol + mul);
+        add[i] = Clamp01(litSpec[i] * back + g * (1.0f - w) + spill);
+    }
+}
+
+// The smallest axis of a 3x3 symmetric matrix (xx, xy, xz, yy, yz, zz): the normal of the plane a thin
+// piece lies in. False when the matrix has no clear smallest axis (a point or a ball).
+inline bool SmallestAxis(const float m[6], float out[3])
+{
+    const double xx = m[0], xy = m[1], xz = m[2], yy = m[3], yz = m[4], zz = m[5];
+    const double p1 = xy * xy + xz * xz + yz * yz;
+    const double q = (xx + yy + zz) / 3.0;
+    const double p2 = (xx - q) * (xx - q) + (yy - q) * (yy - q) + (zz - q) * (zz - q) + 2.0 * p1;
+    const double p = std::sqrt(p2 / 6.0);
+    if (p < 1e-9)
+    {
+        return false;
+    }
+    const double bxx = (xx - q) / p, byy = (yy - q) / p, bzz = (zz - q) / p, bxy = xy / p, bxz = xz / p,
+                 byz = yz / p;
+    double r = (bxx * (byy * bzz - byz * byz) - bxy * (bxy * bzz - byz * bxz) + bxz * (bxy * byz - byy * bxz)) / 2.0;
+    r = r < -1.0 ? -1.0 : (r > 1.0 ? 1.0 : r);
+    const double phi = std::acos(r) / 3.0;
+    const double lo = q + 2.0 * p * std::cos(phi + 2.0943951023931953);
+    // rows of (m - lo I); the eigenvector is the longest cross product of two of them
+    const double a[3][3] = {{xx - lo, xy, xz}, {xy, yy - lo, yz}, {xz, yz, zz - lo}};
+    double best[3] = {0, 0, 0}, bestLen = 0;
+    for (int i = 0; i < 3; i++)
+    {
+        const double* u = a[i];
+        const double* v = a[(i + 1) % 3];
+        const double c[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const double len = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+        if (len > bestLen)
+        {
+            bestLen = len;
+            best[0] = c[0];
+            best[1] = c[1];
+            best[2] = c[2];
+        }
+    }
+    if (bestLen < 1e-18)
+    {
+        return false;
+    }
+    const double inv = 1.0 / std::sqrt(bestLen);
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = (float)(best[i] * inv);
+    }
+    return true;
+}
+
+// The core weight of every vertex of one connected piece of a band (a fin): pos holds n points (x, y, z).
+// A fin is a thin slab: its outline lies in its middle plane and its faces stand off it, thickest at the
+// base. c = the distance from the piece's best-fit middle plane over the largest such distance in the piece:
+// 0 on the thin outer edge, 1 at the thickest part of the faces. A piece with no clear plane gets 1.
+inline void GlowCoreOfComponent(const float* pos, int n, float* out)
+{
+    if (n <= 0)
+    {
+        return;
+    }
+    double mean[3] = {0, 0, 0};
+    for (int k = 0; k < n; k++)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            mean[i] += pos[3 * k + i];
+        }
+    }
+    for (int i = 0; i < 3; i++)
+    {
+        mean[i] /= n;
+    }
+    float cov[6] = {0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < n; k++)
+    {
+        const float d[3] = {(float)(pos[3 * k] - mean[0]), (float)(pos[3 * k + 1] - mean[1]),
+                            (float)(pos[3 * k + 2] - mean[2])};
+        cov[0] += d[0] * d[0];
+        cov[1] += d[0] * d[1];
+        cov[2] += d[0] * d[2];
+        cov[3] += d[1] * d[1];
+        cov[4] += d[1] * d[2];
+        cov[5] += d[2] * d[2];
+    }
+    float axis[3];
+    if (n < 4 || !SmallestAxis(cov, axis))
+    {
+        for (int k = 0; k < n; k++)
+        {
+            out[k] = 1.0f;
+        }
+        return;
+    }
+    float dmax = 0.0f;
+    for (int k = 0; k < n; k++)
+    {
+        float d = (float)((pos[3 * k] - mean[0]) * axis[0] + (pos[3 * k + 1] - mean[1]) * axis[1] +
+                          (pos[3 * k + 2] - mean[2]) * axis[2]);
+        d = d < 0.0f ? -d : d;
+        out[k] = d;
+        dmax = d > dmax ? d : dmax;
+    }
+    for (int k = 0; k < n; k++)
+    {
+        out[k] = dmax > 1e-4f ? Clamp01(out[k] / dmax) : 1.0f;
+    }
+}
+
+// ---- fin light (trait finLight, finReach): the lit fins cast their colour on the hide round them. Every
+// vertex that is in no band gets, once per shape at load, its distance to the nearest band vertex and that
+// band; each frame it takes finLight * the band's level * (1 - d / reach) squared * a facing term
+// (kFinBack .. 1 as its normal turns toward that band vertex) of the band's colour.
+constexpr float kFinReach = 7.0f; // finReach default (m)
+constexpr float kFinTop = 0.3f;   // share of the fin light added on top of the texture (the rest lights it)
+constexpr float kFinBack = 0.15f; // share a face turned away from the fin still gets (the facing term is kFinBack .. 1)
+
+inline float FinLightTerm(float strength, float reach, float dist, float normalDotToFin)
+{
+    if (strength <= 0.0f || reach <= 0.0f || dist >= reach)
+    {
+        return 0.0f;
+    }
+    const float f = 1.0f - (dist > 0.0f ? dist : 0.0f) / reach;
+    return strength * f * f * (kFinBack + (1.0f - kFinBack) * Clamp01(normalDotToFin));
+}
+// [garagon round 3, GLOW] end
+
+// [glow-gpu] Look 6 (glowLook 3) on the hardware path: GlowLook6Vertex read at a lit colour of 0 and of a
+// small grey probe, as look 5. Look 6 keeps glowStone of the stone's lit LUMA, tinted to the glow's hue, a
+// term that mixes the channels; the affine map holds one weight per channel, so it is exact for a grey lit
+// colour (the probe) and for a coloured light it tints the light's own colour instead of its luma. The
+// stock specular's share ((1 - coverage) squared) is not carried: the hardware path scales its gloss with mul.
+inline GlowAffine GlowAffineLook6(const GlowLook6& l, const float texAvg[3], float texShare, float facet, float core,
+                                  float weight)
+{
+    GlowAffine a;
+    constexpr float kProbe = 1.0f / 64.0f;
+    const float zero[3] = {0, 0, 0}, probe[3] = {kProbe, kProbe, kProbe};
+    float c0[3], a0[3], cp[3], ap[3];
+    GlowLook6Vertex(l, zero, zero, texAvg, texShare, facet, core, weight, c0, a0);
+    GlowLook6Vertex(l, probe, zero, texAvg, texShare, facet, core, weight, cp, ap);
+    for (int i = 0; i < 3; i++)
+    {
+        a.mul[i] = Clamp01((cp[i] - c0[i]) / kProbe);
+        a.emit[i] = c0[i];
+        a.top[i] = a0[i];
+    }
+    a.fogLift = Clamp01(l.fogLift * Clamp01(weight) * Glow6Coverage(l, core));
+    return a;
+}
+
 // ------------------------------------------------------------ aim layer
 
 // Yaw and pitch of a unit's aim layer over time (kjAim): one eased ramp from

@@ -135,6 +135,22 @@ _k = _this select 0
 ? isNil "KJG_HALO_COL" : KJG_HALO_COL = [0.25, 0.55, 1]
 ? isNil "KJG_HALO2_GAP" : KJG_HALO2_GAP = 0.08
 ? KJG_PULSES2 > 0 : KJG_HALO = KJG_HALO2; KJG_HALO_LOOK = KJG_HALO2_LOOK; KJG_HALO_GAP = KJG_HALO2_GAP; KJG_BURN = KJG_BURN2; KJG_CUT = KJG_CUT2; KJG_COOL = KJG_CLOSE select 0
+; ---- [garagon round 3, GLOW, 2026-11-30] G1 to G4 ----
+; KJG_HALO_ON 0: no halo particles over the crest (round 3 G3: they read as faint cyan discs over the shoulder, the
+; head and the tail tip, lens smudges; critique v3 full\halo.jpg). 1 brings round 2's halo back.
+? isNil "KJG_HALO_ON" : KJG_HALO_ON = 0
+; KJG_THROAT_SPRITE 0: no fullbright sprite at the throat while the breath charges (round 3 G3, the small lavender
+; star at the mouth). 1 brings it back.
+? isNil "KJG_THROAT_SPRITE" : KJG_THROAT_SPRITE = 0
+; Look 6 (the GLOW lane's engine look, trait glowLook 3: glowing rock; detected by the return of kjSet glowCore, so
+; an older binary keeps look 5): KJG_LOOK6 1 turns it on; KJG_LOOK6_SET the traits set on him once (after look 5's).
+; glowTex 0.9: the rock texture shades nearly all of the glow; glowCore 0.6: as the strength falls the glow retreats
+; into each fin's thick middle and the thin edges are rock again first (no lavender mix); glowEdge 0.35: the thin
+; edge is lit at a third of the core; glowHotCore 0.7: the core goes toward the hot colour; glowGain 1.2: brighter; glowStone 0.35: the
+; stone's own lit relief stays under the glow, in its hue. finLight / finReach: the lit fins light his hide round
+; them (G4). lightFlare 0: none of his kjLights (throat, breath) draws the stock night lens flare.
+? isNil "KJG_LOOK6" : KJG_LOOK6 = 1
+? isNil "KJG_LOOK6_SET" : KJG_LOOK6_SET = [["glowLook", 3], ["glowTex", 0.9], ["glowFacet", 0.25], ["glowGain", 1.2], ["glowCore", 0.6], ["glowEdge", 0.35], ["glowHotCore", 0.7], ["glowStone", 0.35], ["finLight", 1.0], ["finReach", 5], ["lightFlare", 0]]
 ; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
 ? isNil "KJG_SPRITE" : KJG_SPRITE = 1.6
 ? isNil "KJG_SPRITE_GAP" : KJG_SPRITE_GAP = 0.15
@@ -193,6 +209,10 @@ _look = 2
 ? KJ_native and KJ_bandNative and (KJ_engineVersion >= 4) and (KJG_LOOK3 > 0) : _look = 3
 ? (KJG_PULSES2 > 0) and (_look == 3) : KJ_glowColor = KJG_BLUE3
 ? KJ_native and KJ_bandNative and (KJ_engineVersion >= 5) and (KJG_LOOK5 > 0) : _look = 5; _scale = 1; KJ_glowColor = KJG_BLUE; { call compile format ["kjSet [_k, ""%1"", %2]", _x select 0, _x select 1] } forEach KJG_LOOK5_SET
+; [garagon round 3, GLOW] look 6 on a binary that knows its traits (same strengths as look 5)
+_l6 = false
+? (_look == 5) and (KJG_LOOK6 > 0) : _l6 = call compile "kjSet [_k, ""glowCore"", 0.6]"
+? _l6 : _look = 6; { call compile format ["kjSet [_k, ""%1"", %2]", _x select 0, _x select 1] } forEach KJG_LOOK6_SET
 KJ_finsLook = _look
 KJ_finsScale = _scale
 _tick = KJG_TICK
@@ -312,6 +332,7 @@ KJ_finsNow = _s
 ? not (isNil "KJG_TRACE") : if (KJG_TRACE and ((count _s) > 0)) then { if (isNil "KJ_finsTrace") then { KJ_finsTrace = [] }; KJ_finsTrace = KJ_finsTrace + [[time, _word, _s select 0, _s select ((count _s) - 1), _s call KJG_fnMax]] }
 ; ---- [fix round] the soft halo over the lit crest (kaiju binary: it needs the bones' points), when seen
 ? not KJ_native : goto "sprite"
+? KJG_HALO_ON <= 0 : goto "sprite"
 ? time < _halo : goto "sprite"
 _halo = time + KJG_HALO_GAP
 ? ((call KJR_fnEar) distance _k) > KJG_VIEW : goto "sprite"
@@ -320,6 +341,7 @@ _halo = time + KJG_HALO_GAP
 
 ; ---- the throat sprite while the breath builds and burns, when somebody can see it ----
 ? not _named : goto "tick"
+? KJG_THROAT_SPRITE <= 0 : goto "tick"
 ; [fix round] only while it charges: the throat is the weak spot and the breath builds there; while the
 ; breath burns the mouth carries the light (round 3 also lit it then: a second flare on his head)
 ? _word != "charge" : goto "tick"

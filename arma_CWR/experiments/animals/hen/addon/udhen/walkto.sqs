@@ -1,0 +1,21 @@
+; walkto.sqs: [hen, pos, token] exec "\udhen\walkto.sqs" (started by udHenWalkTo in hen.sqf).
+; Steers the hen by heading at the walk gait (kjSteer by position stops up to a metre short), re-aimed every
+; 0.05 s; with UDH_STOPDIST left it lets go of the steer, so the walk ends through HenStop and the idle.
+; A newer order for the same hen (a new token) ends this script.
+_h = _this select 0
+_p = _this select 1
+_k = _this select 2
+#loop
+? !(alive _h) : exit
+? (_h getVariable ["udh_tok", 0]) != _k : exit
+_d = [(getPos _h) select 0, (getPos _h) select 1, 0] distance [_p select 0, _p select 1, 0]
+? _d <= UDH_STOPDIST : goto "stop"
+kjSteer [_h, ((_p select 0) - ((getPos _h) select 0)) atan2 ((_p select 1) - ((getPos _h) select 1)), "walk", 1, 1]
+~0.05
+goto "loop"
+#stop
+kjSteerStop _h
+_t = time
+@ ((getMove _h) == "HenIdle") || ((_h getVariable ["udh_tok", 0]) != _k) || (time > _t + 3)
+? (_h getVariable ["udh_tok", 0]) == _k : _h setVariable ["udh_arr", true]
+exit

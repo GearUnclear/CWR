@@ -1,0 +1,60 @@
+// Hen lab. Written by tests/gen_hen_tests.py (henlib.py); edit that, not this file.
+// Everon (Eden), one civilian player parked away from the test spots; the tests spawn everything else.
+version=11;
+class Mission
+{
+	addOns[]=
+	{
+		"udhen"
+	};
+	addOnsAuto[]=
+	{
+		"udhen"
+	};
+	randomSeed=4243;
+	class Intel
+	{
+		viewDistance=1500;
+		year=1985;
+		month=6;
+		day=16;
+		hour=17;
+		minute=30;
+		weather=0.000000;
+		weatherForecast=0.000000;
+		fog=0.000000;
+		fogForecast=0.000000;
+	};
+	class Groups
+	{
+		items=1;
+		class Item0
+		{
+			side="CIV";
+			class Vehicles
+			{
+				items=1;
+				class Item0
+				{
+					position[]={4900.0,16.0,3960.0};
+					azimut=0.000000;
+					id=0;
+					side="CIV";
+					vehicle="Civilian";
+					player="PLAYER COMMANDER";
+					leader=1;
+					skill=0.600000;
+				};
+			};
+		};
+	};
+};
+class Intro
+{
+};
+class OutroWin
+{
+};
+class OutroLoose
+{
+};

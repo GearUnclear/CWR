@@ -64,7 +64,13 @@ _puffs = 0
 ; [garagon] the thud footfall (KJR_thud, see KJR_fnSize): one low burst on dry ground, gone before the next footfall
 ? isNil "KJR_thud" : KJR_thud = false
 _wet = not ([_foot select 0, _foot select 1] call KJR_fnDry)
-? (_d < (KJR_DUST_VIEW * KJR_H)) and (KJR_thud and (not _wet)) : _puffs = [_foot, 0.6 * KJR_FOOT_R * KJR_H, _scale] call KJR_fnDustBurst
+; [garagon round 3, MOTION] the thud's burst comes out round the whole sole (heel to fore foot, read off the
+; pose: the foot has just landed and stands still), centred on its middle (KJR_fnSole, KJR_fnDustBurst)
+_sole = []
+? KJR_thud and (not _wet) and KJ_native : if (KJ_hasFootPoints) then { _sole = [_k, _name, _foot] call KJR_fnSole }
+_dc = _foot
+? (count _sole) == 4 : _dc = _sole select 0; _sole = [_sole select 1, _sole select 2, _sole select 3]
+? (_d < (KJR_DUST_VIEW * KJR_H)) and (KJR_thud and (not _wet)) : _puffs = [_dc, 0.6 * KJR_FOOT_R * KJR_H, _scale, _sole] call KJR_fnDustBurst
 ? (_d < (KJR_DUST_VIEW * KJR_H)) and (not (KJR_thud and (not _wet))) : _puffs = [_foot, KJR_FOOT_R * KJR_H, _scale, _wet] call KJR_fnDustRing
 
 ; ---- the ground: the view shakes, strongest at his feet, nothing past KJR_SHAKE_R

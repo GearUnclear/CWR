@@ -83,6 +83,13 @@ if (isNil "KJCB_FALL_LEN") then { KJCB_FALL_LEN = 1.0 };       // the fallen bod
 if (isNil "KJCB_FALL_HALF") then { KJCB_FALL_HALF = 0.26 };    // and this far to each side
 if (isNil "KJCB_FALL_SHOVE") then { KJCB_FALL_SHOVE = 1.9 };   // the ground wave throws men down out to here (heights)
 if (isNil "KJCB_RALLY_R") then { KJCB_RALLY_R = 40 };          // heights: fleeing men inside this stop running when he is down
+if (isNil "KJCB_BODY_STAY") then { KJCB_BODY_STAY = true };    // the body stays where it fell: nothing pushes it out of houses or props it on them (engine trait bodyRest; GitHub #218)
+// kj\combat\settle.sqs sets the falling body into the ground (bodySink) for a fall clip that leaves the trunk hanging. The
+// final models' clips lay the trunk on the ground themselves (A: furnace 4.07 m up, D: 3.68 m, G: trunk 0.09 m, with no
+// sink), and the sink's curve runs ahead of the clip: A sank 4.4 m during the fall and floated back up after it, and
+// Garagon, whose furnace point is his mouth, was left 6.6 m in the ground. Off unless a mission or creature needs it.
+if (isNil "KJCB_SETTLE") then { KJCB_SETTLE = false };
+if (isNil "KJCB_BODY_TRACE") then { KJCB_BODY_TRACE = 0 };     // tests: s of the engine's per-frame log of the dead body (trait bodyTrace; 0 = none)
 // ========================== end of the tuning block ==========================
 
 // ---- public state ---------------------------------------------------------------

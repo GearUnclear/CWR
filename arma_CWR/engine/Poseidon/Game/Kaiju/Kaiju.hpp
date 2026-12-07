@@ -27,6 +27,7 @@ class WeightInfo;
 class LODShape;
 class IAnimator;   // [glow-gpu]
 struct TLMaterial; // [glow-gpu]
+class AnimationRT; // [garagon round 3, MOTION] Kaiju::KeepLastKey
 
 namespace Kaiju
 {
@@ -51,7 +52,8 @@ struct Traits
     float bodySink = 0;         // metres the dead body is set into the ground (a fall clip that leaves it hanging)
     bool lodPin = false;        // the drawn LOD follows distance alone, not the frame load
     int glowLook = 0;           // glow bands: 0 = look 2 (self-lit, white above 1), 1 = look 3 (shaded icy blue),
-                                // 2 = look 5 (saturated emissive, hot above 1; kjVersion 5)
+                                // 2 = look 5 (saturated emissive, hot above 1; kjVersion 5),
+                                // 3 = look 6 (glowing rock; [garagon round 3, GLOW])
     float glowShade = 0.55f;    // look 3: share of the facet shading a lit band keeps (0..1)
     // look 5 (kjVersion 5): the saturated colour, the hot colour, the texture's share, the side-on darkening, the gain
     float glowCol[3] = {0.20f, 0.50f, 1.00f};
@@ -64,7 +66,44 @@ struct Traits
     float lightDay = 0; // floor of the night factor for kjLight lights on his own mesh (0 = stock, to 1; kjVersion 5)
     float lightAmb =
         1; // share of the kaiju lights' flat (ambient) term on his own mesh (1 = stock, 0 = none; kjVersion 5)
+    // [garagon round 3, MOTION] the move switch does not pop his body (item M6): the non-looped clips of his
+    // moves play their last key (the stock preload drops it, so the end of a travelling clip holds its second
+    // last pose while the body moves on), and a blend never rests one frame where the pose code draws only
+    // one of its two clips at less than full weight (the whole body shrinks by up to 1%, 0.4 m at 40 m)
+    bool cleanSwitch = false;
+    // [garagon round 3, MOTION] end
+    // [garagon round 3, GLOW] look 6 (glowLook 3: glowing rock), the fin light on the hide, the light flares
+    float glowCore = 0.6f;     // look 6: share of the strength range over which the glow retreats into the core
+    float glowEdge = 0.35f;    // look 6: brightness of a fin's thin edge against its core, fully lit (0..1)
+    float glowHotCore = 0.45f; // look 6: share of the way the core goes to the hot colour at strength 1 (0..1)
+    float glowStone = 0.35f;   // look 6: share of the lit stone kept under a full glow, in the glow's hue (0..1)
+    float finLight = 0;        // lit bands light the hide round them (0 = off, to 2)
+    float finReach = 7.0f;     // reach of the fin light on the hide (m, 0.5..30)
+    float lightFlare = 1;      // lens flare of his kjLights at night (1 = stock, 0 = none)
+    // [garagon round 3, GLOW] end
+    // [garagon round 3, DEATH] the dead body (item D1, GitHub #218)
+    float bodyTrace = 0; // diagnostic: log the dead body's simulation every frame for this many seconds after death
+    float bodyRest = 0;  // > 0: the dead body stays where it fell (no push out of houses, no roof lift, no free fall)
+    // [garagon round 3, DEATH] end
 };
+
+// [garagon round 3, MOTION] cleanSwitch: Man's pose code draws the primary clip only above a blend factor of
+// 0.01 and the secondary only below 0.99, each at its own weight, so a factor in (0, 0.01] or [0.99, 1) draws
+// the pose at less than full weight: scaled toward the model origin by up to 1% for that frame. The blend
+// factor is moved out of those two bands (to 0.0101, or to 1), so both clips are drawn and the weights sum to 1.
+inline float WholeBlend(float factor)
+{
+    if (factor >= 0.99f && factor < 1.0f)
+    {
+        return 1.0f;
+    }
+    if (factor > 0.0f && factor < 0.0101f)
+    {
+        return 0.0101f;
+    }
+    return factor;
+}
+// [garagon round 3, MOTION] end
 
 enum Gait
 {
@@ -193,6 +232,12 @@ bool AimMayMove(const Object* obj);
 // hit added before any clamp.
 void OnLocalDammage(Object* obj, EntityAI* owner, const char* ammo, Vector3Par modelPos, float delta);
 void OnFootfall(Man* man, bool left);
+
+// [garagon round 3, MOTION] cleanSwitch (SoldierOldMove.cpp): gives a non-looped clip that lost its last
+// key at load (preloaded while its looped flag still had the loader's default) every key of its file
+// again. True when it re-read the file. The clip is shared by every unit whose moves name its file.
+bool KeepLastKey(AnimationRT* anim);
+// [garagon round 3, MOTION] end
 
 // ---- service lifetime
 void Simulate(float deltaT);

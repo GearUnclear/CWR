@@ -1,0 +1,10 @@
+; hen_objwatch.sqs: per-frame object logger, [object, tag] exec "hen_objwatch.sqs". Written by gen_hen_tests.py.
+; While HW_ON logs one HO line a simulated frame (hlObjFrame); exits when HW_QUIT or the object is null.
+_o = _this select 0
+_t = _this select 1
+#w
+? HW_QUIT : exit
+? isNull _o : exit
+? HW_ON : [_o, _t] call hlObjFrame
+~0.001
+goto "w"

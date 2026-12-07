@@ -11,6 +11,12 @@ GarWalkStop; turns by gar_turner.sqs, which turns the body only in the clip's wi
 The engine's own pose gives the feet (gar_feet.sqs GARP lines, kjPoint): --read writes gait.txt with every
 planted spell (how far the fore foot and the heel wander on the ground) and every swing (how high the fore
 foot clears the ground), and contact sheets.
+
+[garagon round 3, MOTION] The test sets the engine trait cleanSwitch on him, as the brain does
+(kj\\brain\\start.sqs; on an older binary kjSet answers false and nothing changes; the DEDA cleanSwitch line
+says which). Environment GAR_CLEANSWITCH=0 when the test is written leaves it off. --read also prints a
+second verdict on the RAW samples (GAIT RAW, no median; limit 0.15 m too) beside the median one; the exit
+code still follows the median verdict.
 """
 import argparse
 import glob
@@ -51,6 +57,11 @@ def gait_test(timing):
     L.append("0.23 call daFov")
     L.append("triSimFrames 200")
     L.append('triAssertEq [getMove ded, "dedidle"]')
+    # [garagon round 3, MOTION] the brain's engine trait for item M6 (no body pop at a move switch)
+    if os.environ.get("GAR_CLEANSWITCH", "1") != "0":
+        L.append('logInfo format ["DEDA cleanSwitch set %1 now %2", kjSet [ded, "cleanSwitch", 1], kjGet [ded, "cleanSwitch"]]')
+    else:
+        L.append('logInfo format ["DEDA cleanSwitch off by the test, now %1", kjGet [ded, "cleanSwitch"]]')
     L.append("DEDW_QUIT = false")
     L.append('[ded] exec "gar_feet.sqs"')
     # ---- side on, low: start, two strides, stop
@@ -142,7 +153,7 @@ def read(run, timing_path):
         if m:
             anims.append((float(m.group(1)), m.group(2)))
             continue
-        m = re.search(r'"DEDA ((?:walk|front|turn) (?:start|stop|end)[^"]*)"', ln)
+        m = re.search(r'"DEDA ((?:walk|front|turn) (?:start|stop|end)[^"]*|(?:keepLastKey|cleanSwitch)[^"]*)"', ln)
         if m:
             marks.append(m.group(1))
     out = ["Garagon gait test, feet from the engine's pose (kjPoint), run %s" % os.path.abspath(run)]
@@ -157,6 +168,10 @@ def read(run, timing_path):
     out.append("ground %.2f m ASL (lowest fore-foot point less 0.05); %d samples over %.1f s" % (ground, len(rows), t[-1] - t[0]))
     ok = True
     worst = 0.0
+    # [garagon round 3, MOTION] the raw reading: the same spells, no median
+    ok_raw = True
+    worst_raw = 0.0
+    stops = []
     for side, fi, hi in (("left", 0, 2), ("right", 1, 3)):
         fore = np.array([r[3][fi] for r in rows])
         heel = np.array([r[3][hi] for r in rows])
@@ -196,6 +211,11 @@ def read(run, timing_path):
                 ok = ok and not bad
                 if not idle_only:
                     worst = max(worst, f)
+                    # [garagon round 3, MOTION] raw verdict beside the median one
+                    worst_raw = max(worst_raw, raw)
+                    ok_raw = ok_raw and raw <= 0.15
+                    if "garwalkstop" in moves and moves.index("garwalkstop") + 1 < len(moves):
+                        stops.append("%s %s raw %.3f (median %.3f)" % (" > ".join(moves), side, raw, f))
                 out.append("%-5s DOWN %6.2f..%6.2f s (%4.1f s) %-40s fore foot %.3f m (raw %.3f), heel %.3f m, heading %+.1f deg%s%s"
                            % (side, t[i], t[j], t[j] - t[i], " > ".join(moves)[:40], f, raw, hh, turn, "  OVER 0.15" if bad else "",
                               ("  one-sample spikes: " + ", ".join(spikes)) if spikes else ""))
@@ -207,6 +227,10 @@ def read(run, timing_path):
             i = j + 1
     out.append("moves: " + ", ".join("%.2f %s" % a for a in anims))
     out.append("GAIT %s: worst planted fore-foot slide %.3f m outside the plain idle (limit 0.15 m)" % ("PASS" if ok else "FAIL", worst))
+    # [garagon round 3, MOTION] the same spells on the raw samples (no median); the exit code stays the median's
+    out.append("STOPS RAW: " + ("; ".join(stops) if stops else "none read"))
+    out.append("GAIT RAW %s: worst planted fore-foot move %.3f m on the raw samples outside the plain idle (limit 0.15 m)"
+               % ("PASS" if ok_raw else "FAIL", worst_raw))
     text = "\n".join(out) + "\n"
     with open(os.path.join(run, "gait.txt"), "w", encoding="utf-8") as fh:
         fh.write(text)
