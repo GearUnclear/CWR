@@ -19,6 +19,8 @@
 _k = _this select 0
 ? isNull _k : exit
 ? not KJCB_native : exit
+; [garagon round 3, DEATH] off unless KJCB_SETTLE (kj\combat\init.sqf): the final models' fall clips lay the trunk down
+? not KJCB_SETTLE : exit
 ? (kjVersion < 2) : exit
 _f = kjPoint [_k, KJCB_furnacePoint]
 ? (count _f) != 3 : exit
@@ -52,6 +54,8 @@ _app = _bed - ((getPosASL _k) select 2)
 ? (abs _over) > 0.05 : _sink = _app + _over
 ? _sink < 0 : _sink = 0
 kjSet [_k, "bodySink", _sink]
+; tests (KJCB_BODY_TRACE): every tick of the settling
+? KJCB_BODY_TRACE > 0 : logInfo format ["KJCOMBAT settle: %1 q %2 furnace %3 m up, aim %4, over %5, taken %6, sink %7, move %8", time, _q, _h, _h0 + (_rest - _h0) * _q * _q, _over, _app, _sink, getMove _k]
 ? (time - _t0) < (KJCB_D_FALL + 3.5) : goto "tick"
 KJ_bodySink = _sink
 logInfo format ["KJCOMBAT body: set %1 m into the ground; its furnace point lies %2 m above the ground (it stood %3 m up)", _sink, _h, _h0]

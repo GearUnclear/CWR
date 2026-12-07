@@ -199,6 +199,11 @@ _c = getPos _k
 [_k, 0] call KJCB_fnGlow
 ; the ceiling that kept any one blow from killing him is lifted: a dead body's damage reads 1
 ? KJCB_native : kjSet [_k, "damageCeiling", -1]
+; the body stays where it falls (engine trait bodyRest): among houses the stock dead Man is pushed out of them
+; through his per-bone collision boxes and left propped on the roofs (GitHub #218). A binary without it says false.
+? KJCB_native and KJCB_BODY_STAY : kjSet [_k, "bodyRest", 1]
+; tests: the engine logs the dead body every frame (KJBODY lines; a binary without the trait ignores it)
+? KJCB_native and (KJCB_BODY_TRACE > 0) : kjSet [_k, "bodyTrace", KJCB_BODY_TRACE]
 ? alive _k : _k setDammage 1
 ; the body is set down on the ground as it falls (a fall clip may leave the trunk hanging: settle.sqs)
 [_k] exec "kj\combat\settle.sqs"

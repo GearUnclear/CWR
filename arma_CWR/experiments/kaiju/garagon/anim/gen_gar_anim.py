@@ -786,7 +786,7 @@ def clip_beam_lower(rig, prof, n, fire):
                           "hlava.roll": 3.0 * math.sin(TAU * 1.05 * (t - 1.2)),
                           "ded_jaw.pitch": -4.0 * abs(math.sin(TAU * 1.05 * (t - 1.0)))}, sh)
         return pose
-    return {"move": "DedBeamLower", "file": "ded_beamlower", "secs": secs, "looped": False, "keys": 40, "fn": fn,
+    return {"move": "DedBeamLower", "file": "ded_beamlower", "secs": secs, "looped": False, "keys": 28, "fn": fn,  # [garagon round 3, MOTION] 40 -> 28: Garagon plays it only after a cut-short breath; the keys went to the roars
             "key_step_max": prof["key_step_max"],
             # ribs_closed: Dedushka's name for the first beat of the lower (the shared tests read it)
             "events": [("jaw_shut", 1.4 * sc / secs, "mouth"), ("ribs_closed", 1.4 * sc / secs, "mouth"),
@@ -1245,7 +1245,7 @@ def build_fall(rig, prof, n):
     sx = 1.0 if s == "l" else -1.0             # the fall side's x sign (his left is +x)
     back = math.radians(prof["fall_back"])
     axis = np.array([sx * math.sin(back), 0.0, math.cos(back)])   # tips his top toward the fall side and back
-    t_buckle, t_hit = 1.5, 3.4
+    t_buckle, t_hit = 1.5, 3.6   # [garagon round 3, DEATH] the blow at 3.6 s: kj\combat\death.sqs's dust and shake (0.72 x 5 s)
     dead = dict(n)
     dead.update({
         "root.yaw": -sx * 14.0, "zebra.yaw": -sx * 8.0, "hrudnik.yaw": -sx * 8.0, "zebra.pitch": n["zebra.pitch"] + 6.0,
@@ -1266,9 +1266,6 @@ def build_fall(rig, prof, n):
     if (axis_angle(length, beta) @ (r90 @ np.array([0.0, 0.0, 1.0])))[1] < (r90 @ np.array([0.0, 0.0, 1.0]))[1]:
         beta = -beta                                   # the sign that turns his back up
     r_final = axis_angle(length, beta) @ r90
-
-    def rot_at(t):
-        return axis_angle(length, beta * ramp(t, t_hit - 0.6, t_hit + 0.5)) @ axis_angle(axis, angle_at(t))
 
     def lying(pose):
         mats, _st = rig.evaluate(G.arms(stiff(pose, k_st)))
@@ -1305,6 +1302,34 @@ def build_fall(rig, prof, n):
                 break
             dead[best[1]] = dead.get(best[1], 0.0) + best[2] * step
 
+    # [garagon round 3, DEATH] D1: the dead weight lies on the ground. The pass above only lifts what is under
+    # the ground, so the head was left 5.3 m and the tail 11.5 m up in the air (round 2 report). Now the head,
+    # the tail and the arms are let down again, by the same channels, until each rests just above the ground
+    # (lowest part within rest_hi of it), never into it and never so low that it props the trunk.
+    rest_hi = 0.35
+    for kinds, chans, step in groups:
+        if kinds[0].startswith("leg"):
+            continue
+        for _ in range(60):
+            _m, caps, W = lying(dead)
+            low = lowest(caps, W, kinds)
+            if low <= rest_hi:
+                break
+            best = None
+            for ch in chans:
+                for sg in (1.0, -1.0):
+                    trial = dict(dead)
+                    trial[ch] = trial.get(ch, 0.0) + sg * step * 0.5
+                    _m2, c2, W2 = lying(trial)
+                    l2 = lowest(c2, W2, kinds)
+                    if l2 < clear or lowest(c2, W2, None) < lowest(c2, W2, SUPPORT) - 0.25:
+                        continue
+                    if best is None or l2 < best[0]:
+                        best = (l2, ch, sg)
+            if best is None or best[0] >= low - 1e-4:
+                break
+            dead[best[1]] = dead.get(best[1], 0.0) + best[2] * step * 0.5
+
     buckle = dict(n)
     buckle.update({"root.y": -0.24 * leg, "root.z": 0.02 * leg, "root.roll": sx * 5.0, "root.yaw": -sx * 8.0,
                    "zebra.pitch": n["zebra.pitch"] - 6.0, "hrudnik.pitch": n["hrudnik.pitch"] - 8.0,
@@ -1313,37 +1338,114 @@ def build_fall(rig, prof, n):
                    "larm.swing": -4.0, "parm.swing": -4.0, "larm.out": 8.0, "parm.out": 8.0,
                    "lloket.pitch": 4.0, "ploket.pitch": 4.0})
 
+    # [garagon round 3, DEATH] D1: a heavy fall. He sways back against it, teeters, then goes over like a toppling
+    # tower (a rigid body tipping about its foot: very slow at first, fastest at the ground); the head, the arms
+    # and the tail trail the trunk and slam down after it; the body rebounds twice off the ground, rolls on
+    # toward his belly under its own weight, and the last strength goes out of the neck over the closing seconds.
+    limb_pre = ("larm", "parm", "lloket", "ploket", "lbiceps", "pbiceps", "lruka", "pruka", "krk", "hlava",
+                "ded_jaw", "ded_tail")
+    t_top0, th0 = 1.0, 1.0                             # the topple starts here, from this many degrees
+
     def pose_at(t):
         w_b = ramp(t, 0.0, t_buckle)
         w_d = ramp(t, 1.0, t_hit + 0.2)
-        pose = mix(mix(n, buckle, w_b), dead, w_d)
+        w_l = ramp(t, 1.4, t_hit + 0.45)               # the free parts trail the trunk and arrive after it
+        base = mix(n, buckle, w_b)
+        pose = mix(base, dead, w_d)
+        lag = mix(base, dead, w_l)
+        for k in pose:
+            if k.startswith(limb_pre):
+                pose[k] = lag.get(k, pose[k])
         a = t - t_hit
         if a > 0.0:
             bounce = abs(math.sin(TAU * 1.4 * a)) * math.exp(-a / 0.55)    # the head comes up off the ground, drops back
             flop = math.sin(TAU * 1.1 * a) * math.exp(-a / 0.7)
+            slam = pulse(a, 0.10) * math.exp(-a / 0.35)                    # the trunk gives under the blow
             # lying on the fall side, a roll toward his upper side lifts the head off the ground
             pose = add(pose, {"krk.roll": -sx * 5.0 * bounce, "hlava.roll": -sx * 9.0 * bounce, "hlava.pitch": 4.0 * bounce,
                               "ded_jaw.pitch": 6.0 * bounce,
-                              o + "arm.out": 10.0 * flop, o + "loket.pitch": 8.0 * flop,
+                              o + "arm.out": 14.0 * flop, o + "loket.pitch": 10.0 * flop,
                               "ded_tail2.yaw": -sx * 6.0 * flop, "ded_tail3.yaw": -sx * 10.0 * flop,
-                              o + "foot.y": 0.03 * leg * abs(flop)})
+                              o + "foot.y": 0.03 * leg * abs(flop),
+                              "zebra.pitch": 3.0 * slam, "hrudnik.pitch": 4.0 * slam})
+            # the neck still holds the head a little off the ground after the blow, then lets it down
+            hold = ramp(a, 0.2, 0.6) * (1.0 - ramp(a, 1.0, secs - t_hit - 0.2))
+            pose = add(pose, {"krk.roll": -sx * 4.0 * hold, "hlava.roll": -sx * 3.0 * hold, "ded_jaw.pitch": 5.0 * hold})
         pose = add(pose, {"hrudnik.roll": 2.0 * math.sin(TAU * 1.6 * t)}, ramp(t, 0.0, 0.3) * (1.0 - ramp(t, 0.9, 1.5)))
         return pose
 
+    # the topple: theta'' = k sin(theta) from th0 degrees at rest at t_top0, k chosen so it meets the ground at t_hit
+    def topple_curve(k, dt=0.002):
+        th, om, t, out = math.radians(th0), 0.0, t_top0, [(t_top0, th0)]
+        while t < t_hit + 0.5 and th < math.pi / 2:
+            def f(x):
+                return k * math.sin(x)
+            # RK4 on (theta, omega)
+            k1t, k1o = om, f(th)
+            k2t, k2o = om + 0.5 * dt * k1o, f(th + 0.5 * dt * k1t)
+            k3t, k3o = om + 0.5 * dt * k2o, f(th + 0.5 * dt * k2t)
+            k4t, k4o = om + dt * k3o, f(th + dt * k3t)
+            th += dt * (k1t + 2 * k2t + 2 * k3t + k4t) / 6.0
+            om += dt * (k1o + 2 * k2o + 2 * k3o + k4o) / 6.0
+            t += dt
+            out.append((t, math.degrees(th)))
+        return out
+
+    k_lo, k_hi = 0.05, 50.0
+    for _ in range(60):
+        k_mid = 0.5 * (k_lo + k_hi)
+        if topple_curve(k_mid)[-1][0] > t_hit:
+            k_lo = k_mid
+        else:
+            k_hi = k_mid
+    curve = topple_curve(k_hi)
+    t_end = curve[-1][0]
+
+    def topple(t):
+        if t <= t_top0:
+            return th0
+        if t >= t_end:
+            return 90.0
+        lo, hi = 0, len(curve) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if curve[mid][0] <= t:
+                lo = mid
+            else:
+                hi = mid
+        (ta, aa), (tb, ab) = curve[lo], curve[hi]
+        return aa + (ab - aa) * (t - ta) / max(tb - ta, 1e-9)
+
     def angle_at(t):
-        u = min(max((t - 0.9) / (t_hit - 0.9), 0.0), 1.0)
-        ang = 90.0 * u * u                                 # accelerating like a falling body
+        # he sways back against it first (about 2.5 deg away from the fall side, at 1 s)
+        sway = -2.5 * math.sin(math.pi * (t - 0.3) / 1.5) if 0.3 < t < 1.8 else 0.0
+        ang = topple(t) * ramp(t, 0.6, 1.2) + sway
         a = t - t_hit
         if a > 0.0:
-            ang = 90.0 - 4.0 * abs(math.sin(TAU * 0.9 * a)) * math.exp(-a / 0.5)    # a small rebound
+            ang = 90.0 - 5.0 * abs(math.sin(math.pi * a / 0.55)) * math.exp(-a / 0.4)    # two rebounds, the second small
         return ang
 
-    n_keys = 56
+    def rot_at(t):
+        # he rolls on toward his belly under his own weight, from just before the blow to well after it
+        return axis_angle(length, beta * ramp(t, t_hit - 0.5, t_hit + 1.3)) @ axis_angle(axis, angle_at(t))
+
+    # keys where the motion is: one at least every 0.16 s, one whenever the topple has turned 5 deg since the
+    # last key, every 0.05 s through the blow and the rebounds (the trailing parts slam down then)
+    times = [0.0]
+    grid = [i * 0.005 for i in range(int(round(secs / 0.005)) + 1)]
+    for t in grid[1:]:
+        gap = 0.05 if (t_hit - 0.15) <= t <= (t_hit + 0.75) else 0.16
+        if t - times[-1] >= gap - 1e-9 or abs(angle_at(t) - angle_at(times[-1])) >= 4.0:
+            times.append(t)
+    if abs(times[-1] - secs) > 1e-6:
+        times.append(secs)
+    if all(abs(x - t_hit) > 1e-6 for x in times):
+        times = sorted(times + [t_hit])
+    n_keys = len(times) - 1
     frames = []
     reports = {}
-    for i in range(n_keys + 1):
-        p = i / n_keys
-        t = p * secs
+    for i, t in enumerate(times):
+        p = t / secs
         pose = pose_at(t)
         mats, _st = rig.evaluate(G.arms(stiff(pose, k_st)))
         caps = hull(rig, mats)
@@ -1358,6 +1460,7 @@ def build_fall(rig, prof, n):
                                 ("tail", ("tail",)), ("arm", ("arm",)), ("leg", ("leg", "foot"))):
                 reports["final_low_" + name] = lowest(caps, W, kinds)
     reports["keys"] = n_keys
+    reports["t_hit"] = t_hit
     reports["dead_pose"] = dead
     return frames, reports
 
@@ -1605,12 +1708,17 @@ def main():
     # The fall.
     die, fr = build_fall(rig, prof, n)
     step_deg = 0.0
+    step_at = (0.0, "")      # [garagon round 3, DEATH] where the largest key step is (s, bone)
     for i in range(len(die) - 1):
         for b in R.BONES:
-            step_deg = max(step_deg, R.rot_angle_deg(die[i][1][b][:3, :3].T @ die[i + 1][1][b][:3, :3]))
+            d_ = R.rot_angle_deg(die[i][1][b][:3, :3].T @ die[i + 1][1][b][:3, :3])
+            if d_ > step_deg:
+                step_deg, step_at = d_, (die[i][0] * prof["die_secs"], b)
     report.append("DedDying  (%s, %.1f s, one shot)" % (write("ded_die", die, (0, 0, 0), False), prof["die_secs"]))
     report.append("    the fall: knees buckle, he twists and topples to his %s and %.0f deg back; largest key step %.1f deg"
-                  % ("right" if prof["fall_side"] == "p" else "left", prof["fall_back"], step_deg))
+                  " (%s at %.2f s); %d keys, the blow at %.2f s"
+                  % ("right" if prof["fall_side"] == "p" else "left", prof["fall_back"], step_deg, step_at[1], step_at[0],
+                     fr["keys"], fr.get("t_hit", 0.0)))
     report.append("    lying (" + ("the mesh" if MESH is not None else "rough capsules") + "): lowest part %.2f m; trunk, shoulder and hip %.2f m (trunk alone %.2f m); head %.2f m, "
                   "tail %s, arms %.2f m, legs %.2f m above the ground"
                   % (fr["final_low_all"], fr["final_low_support"], fr["final_low_trunk"], fr["final_low_head"],
