@@ -83,7 +83,7 @@ if (true) then { KJ_brainOrder = ["drawn", [5150, 4004, 0]] }
 triSimUntil { KJB_mv == "walk" }
 if (true) then { kjbW = time }
 triSimUntil { time > kjbW + 9 }
-if (true) then { kjbR0 = KJ_roarCount; kjbT = time; kjbPh = ((([KJB_legStart, getPos kaiju] call KJB_fnDist) + KJB_legLoss) / KJB_stride) - KJB_cyc + 1; kjbCycS = KJB_stride / 1.6; KJ_brainOrder = ["beam", [5200, 4010, 0]] }
+if (true) then { kjbR0 = KJ_roarCount; kjbT = time; kjbPh = ((([KJB_legStart, getPos kaiju] call KJB_fnDist) + KJB_legLoss) / KJB_stride) - KJB_cyc + 1; kjbCycS = KJB_strideSecs; KJ_brainOrder = ["beam", [5200, 4010, 0]] }
 triSimUntil { (KJB_mv != "walk") || (time > kjbT + 15) }
 if (true) then { kjbP = time; kjbAim = [((getPos kaiju) select 0) + 30, ((getPos kaiju) select 1) + 120, 18, 18] call kjbView }
 '''

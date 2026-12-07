@@ -56,6 +56,18 @@ KaijuLight::KaijuLight(Object* vehicle, Vector3Par pos)
 {
 }
 
+// [garagon round 3, GLOW] the night lens flare of the light, scaled by its unit's lightFlare (1 = stock)
+float KaijuLight::FlareIntensity(Vector3Par camPos, Vector3Par camDir) const
+{
+    if (flare <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float f = LightPoint::FlareIntensity(camPos, camDir);
+    return flare < 1.0f ? f * flare : f;
+}
+// [garagon round 3, GLOW] end
+
 std::vector<std::unique_ptr<Unit>>& Units()
 {
     return s_units;
@@ -177,13 +189,32 @@ static float* LookTrait(Traits& t, const char* name)
     {
         return &t.lightAmb;
     }
+    // [garagon round 3, GLOW] look 6, the fin light, the light flares
+    static const char* const glowNames[] = {"glowCore", "glowEdge", "glowHotCore", "glowStone",
+                                            "finLight", "finReach", "lightFlare"};
+    float* const glowVals[] = {&t.glowCore, &t.glowEdge, &t.glowHotCore, &t.glowStone,
+                               &t.finLight, &t.finReach, &t.lightFlare};
+    for (int i = 0; i < 7; i++)
+    {
+        if (NameIs(name, glowNames[i]))
+        {
+            return glowVals[i];
+        }
+    }
+    // [garagon round 3, GLOW] end
     return nullptr;
 }
 
 // Range of the traits above: glowGain and rimLight 0..2, every other 0..1 (lightDay, lightAmb too).
+// [garagon round 3, GLOW] finLight 0..2, finReach 0.5..30 m.
 static float LookTraitClamp(const char* name, float value)
 {
-    const float top = (NameIs(name, "glowGain") || NameIs(name, "rimLight")) ? 2.0f : 1.0f;
+    if (NameIs(name, "finReach"))
+    {
+        return std::min(std::max(value, 0.5f), 30.0f);
+    }
+    const float top =
+        (NameIs(name, "glowGain") || NameIs(name, "rimLight") || NameIs(name, "finLight")) ? 2.0f : 1.0f;
     return std::min(std::max(value, 0.0f), top);
 }
 
@@ -260,7 +291,8 @@ bool SetTrait(Object* obj, const char* name, float value)
     }
     else if (NameIs(name, "glowLook"))
     {
-        t.glowLook = value > 1.5f ? 2 : (value > 0.5f ? 1 : 0);
+        // [garagon round 3, GLOW] 3 = look 6 (glowing rock)
+        t.glowLook = value > 2.5f ? 3 : (value > 1.5f ? 2 : (value > 0.5f ? 1 : 0));
     }
     else if (NameIs(name, "glowShade"))
     {
@@ -269,7 +301,35 @@ bool SetTrait(Object* obj, const char* name, float value)
     else if (float* f = LookTrait(t, name))
     {
         *f = LookTraitClamp(name, value);
+        // [garagon round 3, GLOW] the flare scale rides on each of his lights
+        if (NameIs(name, "lightFlare"))
+        {
+            for (LightSlot& s : EnsureUnit(obj).lights)
+            {
+                if (s.light)
+                {
+                    s.light->flare = t.lightFlare;
+                }
+            }
+        }
+        // [garagon round 3, GLOW] end
     }
+    // [garagon round 3, MOTION] the move switch does not pop his body (Traits::cleanSwitch)
+    else if (NameIs(name, "cleanSwitch"))
+    {
+        t.cleanSwitch = value > 0.5f;
+    }
+    // [garagon round 3, MOTION] end
+    // [garagon round 3, DEATH] the dead body (Traits::bodyTrace, Traits::bodyRest)
+    else if (NameIs(name, "bodyTrace"))
+    {
+        t.bodyTrace = std::min(std::max(value, 0.0f), 600.0f);
+    }
+    else if (NameIs(name, "bodyRest"))
+    {
+        t.bodyRest = std::min(std::max(value, 0.0f), 2.0f);
+    }
+    // [garagon round 3, DEATH] end
     else
     {
         return false;
@@ -362,6 +422,22 @@ bool GetTrait(const Object* obj, const char* name, float& value)
     {
         value = *f;
     }
+    // [garagon round 3, MOTION]
+    else if (NameIs(name, "cleanSwitch"))
+    {
+        value = t->cleanSwitch ? 1.0f : 0.0f;
+    }
+    // [garagon round 3, MOTION] end
+    // [garagon round 3, DEATH]
+    else if (NameIs(name, "bodyTrace"))
+    {
+        value = t->bodyTrace;
+    }
+    else if (NameIs(name, "bodyRest"))
+    {
+        value = t->bodyRest;
+    }
+    // [garagon round 3, DEATH] end
     else
     {
         return false;
@@ -381,7 +457,10 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
         "stepShake", "gridRadius",  "nearMip",   "glow",          "farGlow",       "plantBlend",    "pace",
         "bodySink",  "lodPin",      "glowLook",  "glowShade",     "glowColR",      "glowColG",      "glowColB",
         "glowHotR",  "glowHotG",    "glowHotB",  "glowTex",       "glowFacet",     "glowGain",      "rimLight",
-        "rimWidth",  "lightDay",    "lightAmb"};
+        "rimWidth",  "lightDay",    "lightAmb",  "cleanSwitch" /* [garagon round 3, MOTION] */,
+        "bodyRest" /* [garagon round 3, DEATH] */,
+        /* [garagon round 3, GLOW] */ "glowCore", "glowEdge", "glowHotCore", "glowStone", "finLight", "finReach",
+        "lightFlare"};
     for (const char* name : names)
     {
         const ParamEntry* e = cls->FindEntry(name);
@@ -527,6 +606,7 @@ bool SetLight(Object* obj, const char* slot, const char* point, Vector3Par offse
         s.light = new KaijuLight(obj, s.offset);
         GScene->AddLight(s.light);
     }
+    s.light->flare = u.traits.lightFlare; // [garagon round 3, GLOW]
     s.light->SetDiffuse(color);
     s.light->SetAmbient(color * 0.15f);
     s.light->SetBrightness(brightness);

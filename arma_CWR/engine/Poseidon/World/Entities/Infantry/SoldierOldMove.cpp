@@ -138,12 +138,78 @@ void Man::ProcessMoveFunction(ActionContextBase* context)
     }
 }
 
+// [garagon round 3, MOTION] cleanSwitch (Game/Kaiju, item M6: the stop into the beat popped both feet).
+// 1. The last key. A move class with `preload = 1` loads its clip in the MoveInfo constructor (AddPreloadCount), before
+// MovesType sets the clip's looped flag (SetLooped after the constructor). AnimationRT::Load leaves
+// _looped = true, so that first FullLoad runs RemoveLoopFrame on a NON-looped clip too and drops its last
+// key (time 1.0), and SetLooped(false) never gives it back. The clip then holds its second last key for
+// the last key interval while the body is still moved on by the step (linear in the phase): a travelling
+// clip's planted feet run ahead by step / (keys - 1) and jump back when the next move starts on the true
+// end pose (Garagon's GarWalkStop: 7.41 m / 40 = 0.185 m over its last 0.145 s). The same clip loaded
+// lazily (preload = 0) keeps every key. Opt-in: only a unit with the trait gets its clips' keys back (a
+// clip is shared by every unit whose moves name its file); stock units keep the old behaviour.
+// 2. The end of a blend. The pose code (AnimatePointUnleaned, AnimateMatrix, Animate) skips the secondary
+// clip at a factor of 0.99 and up, so the frame whose factor lands in [0.99, 1) draws the primary alone at
+// that weight: the whole body shrinks toward its origin by up to 1% (gait run gait-1130-071112, 86.01 s:
+// every foot point at 0.990 of its offset for one sample). Kaiju::WholeBlend moves the factor out of it.
+namespace Kaiju
+{
+bool KeepLastKey(AnimationRT* anim)
+{
+    if (!anim || anim->GetLooped())
+    {
+        return false;
+    }
+    const int held = anim->GetLoadedKeyCount();
+    if (held <= 0 || held >= anim->GetKeyframeCount())
+    {
+        return false; // not loaded now (a later load keeps every key: the flag is set by then) or whole
+    }
+    const AnimationRTName& name = anim->GetName();
+    anim->AddLoadCount(); // a preloaded clip is loaded; the extra count only guards the re-read
+    anim->FullLoad(name.skeleton, name.name);
+    anim->ReleaseLoadCount();
+    return anim->GetLoadedKeyCount() >= anim->GetKeyframeCount();
+}
+} // namespace Kaiju
+
+// The cheap test first (a looped or whole clip costs a few compares), the unit's traits only then.
+static void KaijuKeepLastKeyOf(const Man* man, const MoveInfo* info)
+{
+    AnimationRT* anim = info ? (AnimationRT*)*info : nullptr;
+    if (!anim || anim->GetLooped())
+    {
+        return;
+    }
+    const int held = anim->GetLoadedKeyCount();
+    if (held <= 0 || held >= anim->GetKeyframeCount())
+    {
+        return;
+    }
+    const Kaiju::Traits* kj = Kaiju::TraitsOf(man);
+    if (kj && kj->cleanSwitch)
+    {
+        Kaiju::KeepLastKey(anim);
+    }
+}
+// [garagon round 3, MOTION] end
+
 bool Man::AdvanceMoveQueue(float deltaT, float adjustSpeed, float& moveX, float& moveZ, SimulationImportance prec)
 {
     bool change = false;
     bool finished = false;
 
     const MoveInfo* prim = Type()->GetMoveInfo(_primaryMove.id);
+    // [garagon round 3, MOTION] cleanSwitch: the clips this unit plays now hold every key before their end
+    if (Kaiju::GTraitCount)
+    {
+        KaijuKeepLastKeyOf(this, prim);
+        if (_primaryFactor < 0.99f)
+        {
+            KaijuKeepLastKeyOf(this, Type()->GetMoveInfo(_secondaryMove.id));
+        }
+    }
+    // [garagon round 3, MOTION] end
     if (prim)
     {
         const AnimationRT* primA = *prim;
@@ -324,6 +390,17 @@ bool Man::AdvanceMoveQueue(float deltaT, float adjustSpeed, float& moveX, float&
         float interpolSpeed = GetInterpolSpeed();
         _primaryFactor += deltaT * interpolSpeed;
         saturateMin(_primaryFactor, 1);
+        // [garagon round 3, MOTION] cleanSwitch: the blend never rests where the pose is drawn at less than
+        // full weight (see Kaiju::WholeBlend)
+        if (Kaiju::GTraitCount && Kaiju::WholeBlend(_primaryFactor) != _primaryFactor)
+        {
+            const Kaiju::Traits* kj = Kaiju::TraitsOf(this);
+            if (kj && kj->cleanSwitch)
+            {
+                _primaryFactor = Kaiju::WholeBlend(_primaryFactor);
+            }
+        }
+        // [garagon round 3, MOTION] end
         return true;
     }
     _primaryFactor = 1;

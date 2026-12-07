@@ -600,6 +600,37 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
 
         Frame moveTrans = *this;
 
+        // [garagon round 3, DEATH] a kaiju's dead body (Traits::bodyTrace, bodyRest; GitHub #218)
+        // (_isDead is set by the killing blow; IsDead() only once the dying clip has ended in the dead pose)
+        const Kaiju::Traits* kjBody = _isDead ? Kaiju::TraitsOf(this) : nullptr;
+        const bool kjTrace = kjBody && kjBody->bodyTrace > 0 &&
+                             (_whenKilled == Time(0) || Glob.time - _whenKilled < kjBody->bodyTrace);
+        if (kjTrace)
+        {
+            LOG_INFO(World,
+                     "KJBODY {:.3f} begin pos {:.2f},{:.2f},{:.2f} land {} obj {} ffUntil {:.2f} speed "
+                     "{:.2f},{:.2f},{:.2f} sink {:.2f} change {} prec {} dt {:.3f} deadPose {} move {:.3f},{:.3f} "
+                     "turn {:.4f}",
+                     Glob.time.toFloat(), Position().X(), Position().Z(), Position().Y(), (int)_landContact,
+                     (int)_objectContact, _freeFallUntil.toFloat(), _speed.X(), _speed.Z(), _speed.Y(),
+                     kjBody->bodySink, (int)change, (int)prec, deltaT, (int)IsDead(), moveX, moveZ, turn);
+        }
+        // bodyRest: the body of a 40 m creature stays where it fell. The stock dead body falls freely whenever
+        // its land contact is lost for a frame (as when bodySink sets it deeper by more than the 0.5 m window of
+        // the ground test), and a Man in free fall is pushed out of static objects by the full depth of every
+        // overlap: the final models' per-bone collision boxes lie inside the houses he falls on, so he was
+        // thrown metres a frame and left propped on the roofs. So: no free fall, no impulses, no roadway lift
+        // and no push out of objects (the death script crushes what lies under him).
+        const bool kjRest = kjBody && kjBody->bodyRest > 0;
+        if (kjRest)
+        {
+            _landContact = true;
+            _freeFallUntil = Time(0);
+            _impulseForce = VZero;
+            _impulseTorque = VZero;
+        }
+        // [garagon round 3, DEATH] end
+
         if (!_landContact && !_objectContact)
         {
             _freeFallUntil = Glob.time + 0.3f;
@@ -858,6 +889,59 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
                             saturateMax(_waterDepth, info.under - underBias);
                         }
                     }
+                    // [garagon round 3, DEATH] bodyRest: the body is placed by the terrain under its origin (where
+                    // his feet stood; the fall clip has no root motion), less bodySink, never by its one LandContact
+                    // point (lost for a frame when bodySink steps deeper than the 0.5 m window, or held up by a
+                    // house's roof roadway). It moves at most 0.5 m a frame. Roads lie on the terrain; the sea bed
+                    // is the terrain under water.
+                    if (kjRest)
+                    {
+                        float dx = 0, dz = 0;
+                        Vector3Val at = moveTrans.Position();
+                        float want = GLOB_LAND->SurfaceY(at.X(), at.Z(), &dx, &dz) - kjBody->bodySink - _hideBody;
+                        float step = want - at.Y();
+                        saturate(step, -0.5f, +0.5f);
+                        maxUnder = step;
+                        _landContact = true;
+                        landDX = dx, landDZ = dz;
+                    }
+                    // [garagon round 3, DEATH] end
+                    // [garagon round 3, DEATH] trace: what the dead body stands on (terrain or a roadway LOD)
+                    if (kjTrace)
+                    {
+                        int nSolid = 0, nRoad = 0;
+                        float maxRoad = -1e10f, maxLand = -1e10f;
+                        const Object* road = nullptr;
+                        for (int i = 0; i < retVal.Size(); i++)
+                        {
+                            const UndergroundInfo& info = retVal[i];
+                            if (info.under < 0 || info.type != GroundSolid)
+                            {
+                                continue;
+                            }
+                            nSolid++;
+                            if (info.obj)
+                            {
+                                nRoad++;
+                                if (info.under > maxRoad)
+                                {
+                                    maxRoad = info.under;
+                                    road = info.obj;
+                                }
+                            }
+                            else
+                            {
+                                saturateMax(maxLand, info.under);
+                            }
+                        }
+                        LOG_INFO(World,
+                                 "KJBODY {:.3f} ground under {:.2f} contacts {} land max {:.2f} roadway {} max {:.2f} "
+                                 "by {} maxUnder {:.2f} landContact {} hide {:.2f}",
+                                 Glob.time.toFloat(), under, nSolid, maxLand, nRoad, maxRoad,
+                                 road ? (const char*)road->GetDebugName() : "-", maxUnder, (int)_landContact,
+                                 _hideBody);
+                    }
+                    // [garagon round 3, DEATH] end
                 }
             }
 
@@ -880,6 +964,14 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
             Vector3 position = moveTrans.Position();
             position[1] += maxUnder;
             moveTrans.SetPosition(position);
+            // [garagon round 3, DEATH]
+            if (kjTrace)
+            {
+                LOG_INFO(World, "KJBODY {:.3f} after ground pos {:.2f},{:.2f},{:.2f} freeFall {} steady {} maxUnder {:.2f}",
+                         Glob.time.toFloat(), position.X(), position.Z(), position.Y(), (int)freeFall,
+                         (int)steadyBody, maxUnder);
+            }
+            // [garagon round 3, DEATH] end
         }
 
         // collision testing
@@ -963,7 +1055,8 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
                     }
                 }
             }
-            if (prec <= SimulateVisibleFar && !steadyBody)
+            // [garagon round 3, DEATH] bodyRest: nothing pushes the dead body out of itself (!kjRest)
+            if (prec <= SimulateVisibleFar && !steadyBody && !kjRest)
             {
 #define MAX_IN 0.05f
                 CollisionBuffer collision;
@@ -1021,6 +1114,17 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
                     saturateMax(offsetInOutDir, 0);
                     float under = info.under - offsetInOutDir;
 
+                    // [garagon round 3, DEATH]
+                    if (kjTrace)
+                    {
+                        LOG_INFO(World,
+                                 "KJBODY {:.3f} hit {} static {} under {:.2f} dirOut {:.2f},{:.2f},{:.2f} hier {} "
+                                 "component {} at {:.2f},{:.2f},{:.2f} onlyVehicles {}",
+                                 Glob.time.toFloat(), (const char*)info.object->GetDebugName(),
+                                 (int)info.object->Static(), under, dirOut.X(), dirOut.Z(), dirOut.Y(), info.hierLevel,
+                                 info.component, pos.X(), pos.Z(), pos.Y(), (int)onlyVehicles);
+                    }
+                    // [garagon round 3, DEATH] end
                     if (under > MAX_IN)
                     {
                         float moveOut = under - MAX_IN;
@@ -1142,6 +1246,18 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
             _impulseTorque = VZero;
         }
 
+        // [garagon round 3, DEATH]
+        if (kjTrace)
+        {
+            LOG_INFO(World,
+                     "KJBODY {:.3f} end pos {:.2f},{:.2f},{:.2f} moved {:.2f} freeFall {} land {} obj {} speed "
+                     "{:.2f},{:.2f},{:.2f} impulse {:.0f} mass {:.0f}",
+                     Glob.time.toFloat(), moveTrans.Position().X(), moveTrans.Position().Z(),
+                     moveTrans.Position().Y(), moveTrans.Position().Distance(Position()), (int)freeFall,
+                     (int)_landContact, (int)_objectContact, _speed.X(), _speed.Z(), _speed.Y(),
+                     _impulseForce.Size(), GetMass());
+        }
+        // [garagon round 3, DEATH] end
         Move(moveTrans);
         DirectionWorldToModel(_modelSpeed, _speed);
 

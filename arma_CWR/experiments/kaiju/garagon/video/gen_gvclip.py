@@ -66,6 +66,50 @@ STAGES = {
                tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
                cam=[4940, 4070, 8, 4821.2, 4053.3, 27], fov=0.75, skipRoar=False, still=None, shake=True, smokeEvery=0,
                rim=0.9, rimW=0.25),
+    # [garagon round 3, MOTION] M6 proof: v3's walk, stop and beat, filmed close on the feet and legs on v3's own
+    # sight line (the plant to v3's camera, bearing 102, clear of the birch grove at (4850..4868, 4073..4081)),
+    # 80 m out, eye 8 m as v3 (a crest hides the feet from 2 m), so the walk crosses the frame right to left.
+    # Morning light from behind the camera (the v3 dusk sun would be straight ahead), a dead still camera (no
+    # footfall shake), the take from 14.5 m of progress: the stop's closing step, the switch into GarBeat, its roar.
+    # Write it with --wait 60 (a 1080p frame here pumps only about 100 frames a second; the clock doubles the wait
+    # when a tick falls short).
+    'r3_motion_stop': dict(hour=9.5, day=10, month=6, oc=0, fog=0, vd=2500,
+                           start=[4837.0, 4110.6], dir0=181.2, plant=[4836.6, 4092.0], recFrom=14.5, stopEarly=15.6,
+                           tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
+                           cam=[4914.8, 4075.4, 8.0, 4836.6, 4091.0, 4], fov=0.24, skipRoar=False, still=None,
+                           shake=False, smokeEvery=0),
+    # [garagon round 3, MOTION] M1 to M4 proof (the lane lead): the whole act chain filmed close from his left
+    # (v3's side, on the plant-to-v3-camera line, 80 m out), aimed at his chest so head, chest, arms and the
+    # hips fill the frame: the plant, GarBeat's roar, the charge, the wind-up, the beam sweep along v3's three
+    # houses (to his left, toward the camera side) and GarRoarEnd. The round 3 walk (start + one stride + stop =
+    # 30.2 m) starts on the slope north of the plateau; the take starts at 26 m of progress. Morning light from
+    # behind the camera, a dead still camera.
+    'r3_motion_acts': dict(hour=9.5, day=10, month=6, oc=0, fog=0, vd=2500,
+                           start=[4837.25, 4122.19], dir0=181.2, plant=[4836.6, 4092.0], recFrom=26.0, stopEarly=27.2,
+                           tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
+                           cam=[4914.8, 4075.4, 10.0, 4836.6, 4091.0, 22], fov=0.55, skipRoar=False, still=None,
+                           shake=False, smokeEvery=0),
+    # [garagon round 3, GLOW] G1 to G4 proof: v3's walk, plant, beat, charge and breath on the round 2 clips, filmed
+    # close from his left on v3's own sight line (80 m out, eye 12 m), aimed 26 m up on his crest so the fins, the
+    # head and mouth, the arms and the chest fill the frame. Dusk 18:27 (v3's light, sun behind him); the night take
+    # is the same with -Set 'GV_hour = 22.5;'. A dead still camera; the take starts just before he plants.
+    'r3_glow_close': dict(hour=18.45, day=10, month=6, oc=0, fog=0, vd=2500,
+                          start=[4837.0, 4110.6], dir0=181.2, plant=[4836.6, 4092.0], recFrom=15.5, stopEarly=15.6,
+                          tgt=[4834.5, 3995.1, 6], path=[[4834.5, 3995.1], [4852.3, 3993.5], [4868.1, 3996.0]],
+                          cam=[4914.8, 4075.4, 12.0, 4836.6, 4091.0, 26], fov=0.42, skipRoar=False, still=None,
+                          shake=False, smokeEvery=0, rim=0.9, rimW=0.25),
+    # [garagon round 3, MOTION] M5 proof (the WALK sub-agent): the new walk from a stand, close, front three-quarter.
+    # the flat plateau north of Morton (16.3 m ASL over x 4796..4934, y 4036..4100: video NOTES v3prev1 and the
+    # walk's own probe), 19 m south of gar_steer's walk 2 (clear of the birch at (4836, 4065) and the grove at
+    # (4860..4870, 4073), which hid his left foot in preview wpv2), heading 97 (east, into the morning sun); the
+    # camera ahead and to his left (front three-quarter, about 45 deg, 92 m off at the start and 76 m at the end;
+    # the sun behind the camera's left), eye 3 m, so his front, both arms, the stride and both feet show. No beam
+    # order (stopEarly -1000: he walks on toward the goal 200 m past the plant).
+    'r3_motion_walk': dict(hour=9.5, day=10, month=6, oc=0, fog=0, vd=2500,
+                           start=[4850.0, 4043.0], dir0=97.0, plant=[4899.6, 4036.9], recFrom=0.2, stopEarly=-1000,
+                           tgt=[4834.5, 3995.1, 6], path=[],
+                           cam=[4933.0, 4093.3, 3.0, 4865.9, 4041.0, 15], fov=0.45, skipRoar=True, still=None,
+                           shake=False, smokeEvery=0),
 }
 
 HEAD = r'''// ============================================================================

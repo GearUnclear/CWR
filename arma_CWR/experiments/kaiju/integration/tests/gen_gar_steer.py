@@ -112,8 +112,12 @@ def shots(tag, ftvar, offsets):
 
 
 def gain_block(var, ftvar, frames):
-    """Waits for the next footfall, then reads the tremor the still camera feels frame by frame."""
-    out = ['triSimUntil { ((KJ_footfall select 1) > (%s + 1)) || (time > %s + 12) }' % (ftvar, ftvar),
+    """Waits for the next footfall, then reads the tremor the still camera feels frame by frame.
+    [garagon round 3, MOTION] the next footfall AFTER this block starts (%sW): with M5's walk a footfall comes
+    every 2.4 s, so the one after ftvar + 1 had already landed during the last 'b' shot (ftvar + 2.5 s) and the
+    reading began 0.6 s after it, past its 0.45 s jolt (run w-steer1-1130-072838)."""
+    out = ['if (true) then { %sW = time }' % var,
+           'triSimUntil { (((KJ_footfall select 1) > (%s + 1)) && ((KJ_footfall select 1) > %sW)) || (time > %s + 12) }' % (ftvar, var, ftvar),
            'if (true) then { %sT = KJ_footfall select 1; %s = [] }' % (var, var)]
     for _ in range(frames):
         out.append('triSetView (kjsCam call kjsView)')

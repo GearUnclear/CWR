@@ -1,0 +1,16 @@
+; hen_review_shot.sqs: [[delay, "code"], ...] exec "hen_review_shot.sqs". Written by gen_hen_review.py.
+; Runs each code string (call compile) delay seconds of game time after the previous one; HRS_DONE at the end.
+_a = _this
+_i = 0
+HRS_DONE = false
+#l
+? _i >= (count _a) : goto "e"
+_t0 = time
+@ time >= _t0 + ((_a select _i) select 0)
+call compile ((_a select _i) select 1)
+logInfo format ["HEN review act %1 %2 %3 move %4", _i, time, triFrameCount, getMove hen]
+_i = _i + 1
+goto "l"
+#e
+HRS_DONE = true
+exit

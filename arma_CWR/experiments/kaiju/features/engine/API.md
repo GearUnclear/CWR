@@ -533,6 +533,46 @@ environment variable `POSEIDON_XP_FIRESPREAD` set):
 The beam's one ignition place `kjeamns.sqf` `KJ_beam_fnIgnite` uses them while `kjFireLane` is true
 (asked once, `KJ_beam_fnFireLane`), and then spawns none of its own fire objects (`KJBeamFlame`,
 `KJBeamFlameBig`, `KJBeamSmoke`). `KJ_beamLaneCells` counts the cells the lane lit.
+## Garagon round 3 (2026-11-30, GLOW lane): glow look 6, the fin light, the light flares
+
+`kjVersion` stays 5 on monsters&creatures (on occupier-graphics it is 8 and the same traits are there). Detect
+with the return of `kjSet [_g, "glowCore", 0.6]` (false on an older binary, which refuses the unknown trait
+harmlessly). Everything is off by default; Dedushka and the Hound are unchanged. On the hardware draw path
+(occupier-graphics, glow-gpu) look 6 and the fin light go through the same glow stream as looks 2, 3 and 5
+(`KaijuMath.hpp` `GlowAffineLook6`, `KaijuGlow.cpp` `BeginHardwareGlow`); there the kept stone tints the
+light's own colour instead of its luma (exact under a grey light).
+
+### Glow look 6: `kjSet [unit, "glowLook", 3]` (glowing rock)
+
+Look 5 lays one flat emissive colour over a whole band and fades the lit stone evenly, so a lit fin reads as a
+flat blue cut-out and a fading one as a grey lavender. Look 6 gives every band vertex a core weight c, computed
+once per shape when the band map is built: the band's vertices are split into connected pieces (a fin; joined by
+the band's faces and by copies of one point), and c is the vertex's distance from the piece's best-fit middle
+plane over the piece's largest such distance (0 on the thin outer edge, 1 in the thick middle). Then:
+
+| trait | range, default | what it does |
+|---|---|---|
+| `glowCore` | 0..1, 0.6 | as the strength falls the glow retreats into the core: a vertex lights from strength (1 - c) x glowCore and is fully lit 1 - glowCore later, so the edges are rock again first (no even tan and blue mix) |
+| `glowEdge` | 0..1, 0.35 | brightness of the thin edge against the core when fully lit (soft edge falloff) |
+| `glowHotCore` | 0..1, 0.45 | share of the way the core goes to the hot colour at strength 1 (all of it hot at 2) |
+| `glowStone` | 0..1, 0.35 | share of the stone's own lit brightness kept under a full glow, in the glow's hue (the rock's relief) |
+
+Look 6 also reads look 5's `glowColR/G/B`, `glowHotR/G/B`, `glowTex` (send about 0.9: the rock texture shades
+nearly all of the glow), `glowFacet` and `glowGain`. Strength 0 is the plain lit stone exactly; drive the bands as
+for look 5 (0..1 the colour, 1..2 toward the hot colour).
+
+### Fin light: `kjSet [unit, "finLight", 0..2]`, `kjSet [unit, "finReach", 0.5..30]`
+
+The lit bands light the hide round them. Every vertex in no band gets, once per shape (the first time the fin
+light is on), its nearest band vertex within 30 m; each frame it takes finLight x that band's level x (1 - d /
+finReach) squared x a soft facing term (0.4 to 1) of the band's colour, 0.7 of it lighting the texture and 0.3
+added on top. Default finLight 0 (off), finReach 7 m. Works on every look (looks 5 and 6 use the colour traits).
+
+### Light flares: `kjSet [unit, "lightFlare", 0..1]`
+
+By night (the main light's night factor 0.2 and over) the engine draws a lens flare sprite on every point light
+seen from the front (Scene::DrawFlares). `lightFlare` scales it for the unit's own `kjLight` lights (1 = stock,
+0 = none); a light made later takes the unit's current value.
 
 ## What the beam touches (kjBeamTouch)
 

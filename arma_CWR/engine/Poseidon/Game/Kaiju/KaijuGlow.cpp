@@ -33,8 +33,12 @@
 #include <Poseidon/World/Scene/Object.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/Foundation/platform.hpp>
+#include <Poseidon/Foundation/Framework/Log.hpp> // [garagon round 3, GLOW]
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <unordered_map> // [garagon round 3, GLOW]
+#include <vector>
 
 namespace Poseidon::Kaiju
 {
@@ -78,10 +82,203 @@ GlowBand* FindBandIn(Unit& u, const char* name)
     return nullptr;
 }
 
+// [garagon round 3, GLOW] look 6: the core weight of every band vertex (KaijuMath.hpp GlowCoreOfComponent),
+// per connected piece of one band (a fin). Pieces are held together by the band's faces and by split copies
+// of one point (texture or normal seams, the same position to a millimetre). Done once per shape.
+int CoreRoot(std::vector<int>& parent, int x)
+{
+    while (parent[x] != x)
+    {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    return x;
+}
+
+void ComputeCore(BandMap& map, const Shape& src, int nVertex)
+{
+    map.core.assign(nVertex, 1.0f);
+    if (map.lo >= map.hi)
+    {
+        return;
+    }
+    std::vector<int> parent(nVertex);
+    for (int i = 0; i < nVertex; i++)
+    {
+        parent[i] = i;
+    }
+    auto unite = [&parent](int a, int b) {
+        a = CoreRoot(parent, a);
+        b = CoreRoot(parent, b);
+        if (a != b)
+        {
+            parent[b] = a;
+        }
+    };
+    for (Offset f = src.BeginFaces(), e = src.EndFaces(); f < e; src.NextFace(f))
+    {
+        const Poly& face = src.Face(f);
+        const int n = face.N();
+        const int v0 = n > 0 ? face.GetVertex(0) : -1;
+        if (v0 < 0 || v0 >= nVertex || !map.band[v0])
+        {
+            continue;
+        }
+        for (int k = 1; k < n; k++)
+        {
+            const int v = face.GetVertex(k);
+            if (v >= 0 && v < nVertex && map.band[v] == map.band[v0])
+            {
+                unite(v0, v);
+            }
+        }
+    }
+    std::unordered_map<long long, int> at;
+    for (int v = map.lo; v < map.hi; v++)
+    {
+        if (!map.band[v])
+        {
+            continue;
+        }
+        const Vector3 p = src.Pos(v);
+        const long long kx = std::llround(p.X() * 1000.0f) + (1 << 20);
+        const long long ky = std::llround(p.Y() * 1000.0f) + (1 << 20);
+        const long long kz = std::llround(p.Z() * 1000.0f) + (1 << 20);
+        const long long key = (kx & 0x1fffff) | ((ky & 0x1fffff) << 21) | ((kz & 0x1fffff) << 42);
+        auto it = at.find(key);
+        if (it == at.end())
+        {
+            at.emplace(key, v);
+        }
+        else if (map.band[it->second] == map.band[v])
+        {
+            unite(it->second, v);
+        }
+    }
+    std::unordered_map<int, std::vector<int>> pieces;
+    for (int v = map.lo; v < map.hi; v++)
+    {
+        if (map.band[v])
+        {
+            pieces[CoreRoot(parent, v)].push_back(v);
+        }
+    }
+    std::vector<float> pos, out;
+    for (const auto& kv : pieces)
+    {
+        const std::vector<int>& vs = kv.second;
+        pos.resize(3 * vs.size());
+        out.resize(vs.size());
+        for (size_t k = 0; k < vs.size(); k++)
+        {
+            const Vector3 p = src.Pos(vs[k]);
+            pos[3 * k + 0] = p.X();
+            pos[3 * k + 1] = p.Y();
+            pos[3 * k + 2] = p.Z();
+        }
+        GlowCoreOfComponent(pos.data(), (int)vs.size(), out.data());
+        for (size_t k = 0; k < vs.size(); k++)
+        {
+            map.core[vs[k]] = out[k];
+        }
+    }
+    // one line per shape: pieces and the spread of the core weights, per band
+    for (int b = 1; b <= (int)map.counts.size(); b++)
+    {
+        std::vector<float> cs;
+        int np = 0;
+        for (const auto& kv : pieces)
+        {
+            np += (!kv.second.empty() && map.band[kv.second[0]] == b) ? 1 : 0;
+        }
+        for (int v = map.lo; v < map.hi; v++)
+        {
+            if (map.band[v] == b)
+            {
+                cs.push_back(map.core[v]);
+            }
+        }
+        if (cs.empty())
+        {
+            continue;
+        }
+        std::sort(cs.begin(), cs.end());
+        const size_t n = cs.size();
+        LOG_INFO(World, "kaiju glow core: shape {} verts {} band {}: {} verts in {} pieces, core p10 {:.2f} p50 {:.2f} p90 {:.2f}",
+                 (const void*)&src, nVertex, b, n, np, cs[n / 10], cs[n / 2], cs[(9 * n) / 10]);
+    }
+}
+
+// [garagon round 3, GLOW] the fin light: for every vertex in no band, its nearest band vertex within 30 m
+// (brute force over the band vertices, once per shape, the first time the fin light is on).
+void BuildNear(BandMap& map, const Shape& src, int nVertex)
+{
+    map.nearBuilt = true;
+    map.nearBand.assign(nVertex, 0);
+    map.nearDist.assign(nVertex, 1e9f);
+    map.nearVert.assign(nVertex, -1);
+    if (map.lo >= map.hi)
+    {
+        return;
+    }
+    constexpr float kMaxReach = 30.0f;
+    std::vector<int> bv;
+    std::vector<float> bp;
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (int v = map.lo; v < map.hi; v++)
+    {
+        if (!map.band[v])
+        {
+            continue;
+        }
+        const Vector3 p = src.Pos(v);
+        const float c[3] = {p.X(), p.Y(), p.Z()};
+        for (int i = 0; i < 3; i++)
+        {
+            bp.push_back(c[i]);
+            lo[i] = std::min(lo[i], c[i] - kMaxReach);
+            hi[i] = std::max(hi[i], c[i] + kMaxReach);
+        }
+        bv.push_back(v);
+    }
+    for (int v = 0; v < nVertex; v++)
+    {
+        if (map.band[v])
+        {
+            continue;
+        }
+        const Vector3 p = src.Pos(v);
+        const float x = p.X(), y = p.Y(), z = p.Z();
+        if (x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] || z < lo[2] || z > hi[2])
+        {
+            continue;
+        }
+        float best = kMaxReach * kMaxReach;
+        int bi = -1;
+        for (size_t k = 0; k < bv.size(); k++)
+        {
+            const float dx = bp[3 * k] - x, dy = bp[3 * k + 1] - y, dz = bp[3 * k + 2] - z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < best)
+            {
+                best = d2;
+                bi = (int)k;
+            }
+        }
+        if (bi >= 0)
+        {
+            map.nearBand[v] = map.band[bv[bi]];
+            map.nearDist[v] = std::sqrt(best);
+            map.nearVert[v] = bv[bi];
+        }
+    }
+}
+// [garagon round 3, GLOW] end
+
 // The band map of one LOD shape, built (or rebuilt after a band was added)
 // on first use. Selections named kj_glow... are made bands at strength 0, so
 // they are drawn as ordinary faces from the start, whatever the face flags.
-const BandMap* MapFor(Unit& u, const Shape& src)
+BandMap* MapFor(Unit& u, const Shape& src)
 {
     const int nVertex = src.NVertex();
     BandMap* map = nullptr;
@@ -146,6 +343,9 @@ const BandMap* MapFor(Unit& u, const Shape& src)
             map->hi = std::max(map->hi, v + 1);
         }
     }
+    // [garagon round 3, GLOW] look 6 core weights; the fin light's nearest bands are rebuilt on demand
+    ComputeCore(*map, src, nVertex);
+    map->nearBuilt = false;
     // look 5: the average colour of each band's textures, so the glow can divide the texel by it
     const int nb = (int)u.bands.size();
     std::vector<float> sum(3 * nb, 0.0f);
@@ -202,7 +402,108 @@ struct BandDraw
     float texShare = kGlow5Tex;
     float facetShare = kGlow5Facet;
     float texAvg[3] = {kGlow5TexAvgFallback, kGlow5TexAvgFallback, kGlow5TexAvgFallback};
+    bool look6 = false; // [garagon round 3, GLOW] trait glowLook 3
+    GlowLook6 l6;
+    const float* core = nullptr; // the shape's core weights (BandMap::core), indexed by vertex
 };
+
+// [garagon round 3, GLOW] Look 6 (glowLook 3): glowing rock (KaijuMath.hpp GlowLook6Vertex), per vertex by
+// its core weight.
+void LightBandRun6(TLVertexTable& dst, const Shape& src, const Matrix4& worldToModel, int spec, int from, int to,
+                   const BandDraw& bd, float weight)
+{
+    const Vector3 cam =
+        GScene && GScene->GetCamera() ? worldToModel.FastTransform(GScene->GetCamera()->Position()) : Vector3(0, 0, 0);
+    const bool liftFog = (spec & IsAlphaFog) == 0;
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        const PackedColor pc = v[i].color;
+        const PackedColor ps = v[i].specular;
+        const float lit[3] = {pc.R8() / 255.0f, pc.G8() / 255.0f, pc.B8() / 255.0f};
+        const float litSpec[3] = {ps.R8() / 255.0f, ps.G8() / 255.0f, ps.B8() / 255.0f};
+        Vector3 toCam = cam - src.Pos(i);
+        const float d2 = toCam.SquareSize();
+        const float cosView = d2 > 1e-6f ? (src.Norm(i) * toCam) * InvSqrt(d2) : 1.0f;
+        const float facet = Glow5Facet(cosView, bd.facetShare);
+        const float core = bd.core ? bd.core[i] : 1.0f;
+        float col[3], add[3];
+        GlowLook6Vertex(bd.l6, lit, litSpec, bd.texAvg, bd.texShare, facet, core, weight, col, add);
+        v[i].color = PackedColor(toInt(255.0f * col[0]), toInt(255.0f * col[1]), toInt(255.0f * col[2]), pc.A8());
+        int a = ps.A8();
+        if (liftFog)
+        {
+            a = toInt(255.0f * GlowLiftVisibility(a / 255.0f, bd.l6.fogLift * weight * Glow6Coverage(bd.l6, core)));
+        }
+        v[i].specular = PackedColor(toInt(255.0f * add[0]), toInt(255.0f * add[1]), toInt(255.0f * add[2]),
+                                    std::min(255, std::max(0, a)));
+    }
+}
+
+// [garagon round 3, GLOW] The fin light (traits finLight, finReach): every vertex in no band takes the colour
+// of its nearest band (BuildNear) by that band's level this frame, the distance and its facing
+// (KaijuMath.hpp FinLightTerm); kFinTop of it on top of the texture, the rest lighting the texture.
+template <class Dst> // TLVertexTable, or the hardware path's scratch ([glow-gpu])
+void ApplyFinLight(const Unit& u, const BandMap& map, const BandDraw* draw, int nBands, Dst& dst, const Shape& src,
+                   int from, int to)
+{
+    float level[kMaxGlowBands];
+    float col[kMaxGlowBands][3];
+    bool any = false;
+    for (int b = 0; b < nBands; b++)
+    {
+        const float s = std::min(std::max(draw[b].strength, 0.0f), 2.0f);
+        const float e = std::min(s, 1.0f), h = Clamp01(s - 1.0f);
+        level[b] = e * (1.0f + 0.3f * h);
+        for (int c = 0; c < 3; c++)
+        {
+            if (draw[b].look5 || draw[b].look6)
+            {
+                col[b][c] = u.traits.glowGain * (Clamp01(u.traits.glowCol[c]) * (1.0f - h) + Clamp01(u.traits.glowHot[c]) * h);
+            }
+            else
+            {
+                const float k[3] = {draw[b].color.R(), draw[b].color.G(), draw[b].color.B()};
+                col[b][c] = Clamp01(k[c]);
+            }
+        }
+        any = any || level[b] > 0.01f;
+    }
+    if (!any || (int)map.nearBand.size() < to)
+    {
+        return;
+    }
+    const float strength = u.traits.finLight, reach = u.traits.finReach;
+    TLVertex* v = dst.VertexData();
+    for (int i = from; i < to; i++)
+    {
+        const int nb = map.nearBand[i];
+        if (!nb || nb > nBands || level[nb - 1] <= 0.01f || map.nearDist[i] >= reach)
+        {
+            continue;
+        }
+        const int b = nb - 1;
+        Vector3 toFin = src.Pos(map.nearVert[i]) - src.Pos(i);
+        const float d2 = toFin.SquareSize();
+        // the engine's normals face away from the light that lights them (normal * light travel > 0)
+        const float facing = d2 > 1e-6f ? -(src.Norm(i) * toFin) * InvSqrt(d2) : 1.0f;
+        const float t = FinLightTerm(strength * level[b], reach, map.nearDist[i], facing);
+        if (t <= 1e-3f)
+        {
+            continue;
+        }
+        const PackedColor pc = v[i].color;
+        const PackedColor ps = v[i].specular;
+        const float lo = 1.0f - kFinTop;
+        v[i].color = PackedColor(std::min(255, pc.R8() + toInt(255.0f * lo * t * col[b][0])),
+                                 std::min(255, pc.G8() + toInt(255.0f * lo * t * col[b][1])),
+                                 std::min(255, pc.B8() + toInt(255.0f * lo * t * col[b][2])), pc.A8());
+        v[i].specular = PackedColor(std::min(255, ps.R8() + toInt(255.0f * kFinTop * t * col[b][0])),
+                                    std::min(255, ps.G8() + toInt(255.0f * kFinTop * t * col[b][1])),
+                                    std::min(255, ps.B8() + toInt(255.0f * kFinTop * t * col[b][2])), ps.A8());
+    }
+}
+// [garagon round 3, GLOW] end
 
 // Look 5 (glowLook 2): a saturated emissive colour, hot above 1, shaded only
 // by the texture's relative light and dark and by the angle to the camera.
@@ -501,6 +802,11 @@ void LightBandRun(const Object& obj, TLVertexTable& dst, const Shape& src, const
     {
         return;
     }
+    if (bd.look6) // [garagon round 3, GLOW]
+    {
+        LightBandRun6(dst, src, worldToModel, spec, from, to, bd, weight);
+        return;
+    }
     if (bd.look5)
     {
         LightBandRun5(dst, src, worldToModel, spec, from, to, bd, weight);
@@ -564,6 +870,24 @@ int FillBandDraws(Unit& u, const BandMap* map, BandDraw* draw)
             draw[b].l5 = GlowLook5At(s, u.traits.glowCol, u.traits.glowHot, u.traits.glowGain, night);
             draw[b].texShare = u.traits.glowTex;
             draw[b].facetShare = u.traits.glowFacet;
+            if ((int)map->texAvg.size() >= 3 * (b + 1))
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    draw[b].texAvg[c] = map->texAvg[3 * b + c];
+                }
+            }
+        }
+        // [garagon round 3, GLOW] look 6: glowing rock, per vertex by its core weight
+        draw[b].look6 = u.traits.glowLook == 3;
+        if (draw[b].look6)
+        {
+            draw[b].look5 = false;
+            draw[b].l6 = GlowLook6At(s, u.traits.glowCol, u.traits.glowHot, u.traits.glowGain, night,
+                                     u.traits.glowCore, u.traits.glowEdge, u.traits.glowHotCore, u.traits.glowStone);
+            draw[b].texShare = u.traits.glowTex;
+            draw[b].facetShare = u.traits.glowFacet;
+            draw[b].core = (int)map->core.size() == map->nVertex ? map->core.data() : nullptr;
             if ((int)map->texAvg.size() >= 3 * (b + 1))
             {
                 for (int c = 0; c < 3; c++)
@@ -642,7 +966,7 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
     {
         return false;
     }
-    const BandMap* map = MapFor(*u, src);
+    BandMap* map = MapFor(*u, src);
     if (!map)
     {
         return false;
@@ -658,7 +982,13 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
     const bool inBands = !(map->lo >= map->hi || to <= map->lo || from >= map->hi);
     const bool rim = u->traits.rimLight > 0;
     const bool day = u->traits.lightDay > 0 || u->traits.lightAmb < 1;
-    if (!inBands && !rim && !day)
+    // [garagon round 3, GLOW] the fin light on the hide round the bands
+    const bool fin = u->traits.finLight > 0 && map->lo < map->hi;
+    if (fin && !map->nearBuilt)
+    {
+        BuildNear(*map, src, src.NVertex());
+    }
+    if (!inBands && !rim && !day && !fin)
     {
         return false;
     }
@@ -672,6 +1002,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
         if (day)
         {
             ApplyKaijuLights(obj, *u, nullptr, draw, nBands, dst, src, worldToModel, lights, spec, material, from, to);
+        }
+        if (fin) // [garagon round 3, GLOW]
+        {
+            ApplyFinLight(*u, *map, draw, nBands, dst, src, from, to);
         }
         if (rim)
         {
@@ -704,6 +1038,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
     {
         ApplyKaijuLights(obj, *u, map, draw, nBands, dst, src, worldToModel, lights, spec, material, from, to);
     }
+    if (fin) // [garagon round 3, GLOW]
+    {
+        ApplyFinLight(*u, *map, draw, nBands, dst, src, from, to);
+    }
     if (rim)
     {
         ApplyRim(*u, map, draw, nBands, dst, src, worldToModel, from, to);
@@ -721,9 +1059,10 @@ bool DoBandLight(const Object& obj, TLVertexTable& dst, const Shape& src, const 
 // colour (KaijuMath.hpp GlowAffine) that the backend lays over its own light
 // (Engine::SetGlowStream), and a no-light section of band faces is drawn with
 // an ordinary material, as LightBandRun lights it. The looks come from the
-// same BandDraw (FillBandDraws), the per-vertex looks 3 and 5 through
-// GlowLook3Vertex / GlowLook5Vertex, and the rim and kaiju lights through the
-// very ApplyRim / ApplyKaijuLights above, run on a scratch vertex table.
+// same BandDraw (FillBandDraws), the per-vertex looks 3, 5 and 6 through
+// GlowLook3Vertex / GlowLook5Vertex / GlowLook6Vertex, and the rim, kaiju
+// lights and fin light through the very ApplyRim / ApplyKaijuLights /
+// ApplyFinLight above, run on a scratch vertex table.
 
 namespace
 {
@@ -834,9 +1173,15 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
     const bool inBands = map->lo < map->hi;
     const bool rim = u->traits.rimLight > 0;
     const bool day = u->traits.lightDay > 0 || u->traits.lightAmb < 1;
+    // [garagon round 3, GLOW] the fin light on the hide round the bands (ApplyFinLight)
+    const bool fin = u->traits.finLight > 0 && inBands;
+    if (fin && !map->nearBuilt)
+    {
+        BuildNear(*map, shape, n);
+    }
     float glowScale = 1, heat = 0;
     const bool hot = GetGlow(obj, glowScale, heat) && heat > 0;
-    if (!inBands && !rim && !day && !hot)
+    if (!inBands && !rim && !day && !fin && !hot)
     {
         return false;
     }
@@ -861,7 +1206,7 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
     GAffine.assign(n, GlowAffine());
     bool any = false;
 
-    // the bands (LightBandRun, LightBandRun3, LightBandRun5)
+    // the bands (LightBandRun, LightBandRun3, LightBandRun5, LightBandRun6)
     if (inBands)
     {
         LightSun* sun = GScene ? GScene->MainLight() : nullptr;
@@ -900,7 +1245,15 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
             }
             const float w = map->weight[i] / 255.0f;
             GlowAffine a;
-            if (bd.look5)
+            if (bd.look6) // [garagon round 3, GLOW] look 6 through GlowLook6Vertex (GlowAffineLook6)
+            {
+                const Vector3 toCam = cam - shape.Pos(i);
+                const float d2 = toCam.SquareSize();
+                const float cosView = d2 > 1e-6f ? (shape.Norm(i) * toCam) * InvSqrt(d2) : 1.0f;
+                const float core = bd.core ? bd.core[i] : 1.0f;
+                a = GlowAffineLook6(bd.l6, bd.texAvg, bd.texShare, Glow5Facet(cosView, bd.facetShare), core, w);
+            }
+            else if (bd.look5)
             {
                 const Vector3 toCam = cam - shape.Pos(i);
                 const float d2 = toCam.SquareSize();
@@ -946,8 +1299,8 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
         }
     }
 
-    // the kaiju lights and the rim, through the software path's own code
-    if (day || rim)
+    // the kaiju lights, the fin light and the rim, through the software path's own code
+    if (day || rim || fin)
     {
         const PackedColor base(kScratchBase, kScratchBase, kScratchBase, 255);
         GScratch.v.resize(n);
@@ -960,6 +1313,10 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
         if (day)
         {
             ApplyKaijuLights(*obj, *u, m, draw, nBands, GScratch, shape, worldToModel, lights, spec, 0, 0, n);
+        }
+        if (fin) // [garagon round 3, GLOW]
+        {
+            ApplyFinLight(*u, *map, draw, nBands, GScratch, shape, 0, n);
         }
         if (rim)
         {

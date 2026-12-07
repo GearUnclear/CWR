@@ -13,7 +13,10 @@
 //  entry point). His health, his wounds and his death are the combat feature's.
 //  What is checked: the beats before it still play with the combat feature in
 //  the set; he is wounded by stages, dies, everything of the set stops, and
-//  the body stays. Soft checks; the verdict is the KJK RESULT line.
+//  the body stays, and (garagon round 3, GitHub #218) it lies where he fell
+//  among the houses: watched frame by frame (kj\combat\bodywatch.sqs), no jump
+//  over 1 m, not propped up nor set in, on the terrain where his feet stood.
+//  Soft checks; the verdict is the KJK RESULT line.
 // ============================================================================
 triSimUntil { alive player }
 player allowDammage false
@@ -52,6 +55,8 @@ logInfo format ["KJK before the kill: health %1, stage %2, alive %3, state %4", 
 // ---- the kill ------------------------------------------------------------------------
 triSimUntil { (KJD_step == "kill") || (time > kjT0 + 480) }
 if (true) then { kjT1 = time }
+// the body is watched frame by frame from the fall (GitHub #218: among Morton's houses it was thrown and propped)
+if (true) then { KJBW_done = false; [kaiju, 3] exec "kj\combat\bodywatch.sqs" }
 triSimUntil { time > kjT1 + 4 }
 triSetView ("north" call kjView)
 triSimFrames 6
@@ -85,6 +90,27 @@ triSimFrames 6
 triScreenshot "12f_the_body_from_above"
 logInfo format ["KJK end: death log %1, death stats %2, alive %3, null %4, state %5, brain on %6, furnace on %7, presence on %8, crush on %9, ready %10, lights %11", KJ_deathLog, KJ_deathStats, alive kaiju, isNull kaiju, KJ_state, KJ_brainOn, KJ_furnaceOn, KJ_presenceOn, KJ_crushOn, KJ_ready, if (KJ_native) then { kjLightCount kaiju } else { -1 }]
 logInfo format ["KJK end: done %1, states %2, combat stats %3, by ammo %4, reserve alive %5, jumps %6", KJD_done, KJT_states, KJ_combatStats, KJ_combatByAmmo, { alive _x } count [kjdR1, kjdR2, kjdR3, kjdR4], KJT_jumps]
+// ---- where the body rests (GitHub #218) ------------------------------------------------
+// It lies where he fell: no frame moves it over 1 m, it never stands higher than when he fell, it ends within
+// 2 m of where he stood, and it rests as on open ground: the fall clip lays the body on the ground about his feet
+// (the clip has no root motion), so the body's own position (where his feet stood) ends on the terrain, neither
+// propped up nor set into it (on open ground: 0 m; the furnace point then lies 4.07 m up on A, 3.68 m on D).
+triSimUntil { KJBW_done || (time > kjT2 + 150) }
+kjRestF = []
+kjRestH = -1
+kjRestD = -1
+kjRestZ = 99
+if (KJ_native) then { kjRestF = kjPoint [kaiju, KJCB_furnacePoint] }
+if (KJ_native && ((count kjRestF) == 3)) then { kjRestH = (kjRestF select 2) - ((kjGround [kjRestF select 0, kjRestF select 1]) select 0) }
+if (KJ_native) then { kjRestZ = ((getPosASL kaiju) select 2) - ((kjGround [(getPosASL kaiju) select 0, (getPosASL kaiju) select 1]) select 0) }
+if ((count KJBW_from) == 3) then { kjRestD = sqrt ((((getPosASL kaiju) select 0) - (KJBW_from select 0)) ^ 2 + (((getPosASL kaiju) select 1) - (KJBW_from select 1)) ^ 2) }
+logInfo format ["KJK body rest: watched %1 frames, jumps over 1 m %2, rose at most %3 m, lies %4 m from where he fell, %5 m over the terrain, furnace point %6 m above the ground, set %7 m into the ground, bodyRest %8", KJBW_frames, KJBW_jumps, KJBW_rise, kjRestD, kjRestZ, kjRestH, if (KJ_native) then { kjGet [kaiju, "bodySink"] } else { -1 }, if (KJ_native) then { kjGet [kaiju, "bodyRest"] } else { -1 }]
+[KJBW_done && (KJBW_frames > 0), "body: watched from the fall to the end"] call kjChk
+[(count KJBW_jumps) == 0, format ["body: no frame moved the body over 1 m (%1 did)", count KJBW_jumps]] call kjChk
+[KJBW_rise < 1, format ["body: never propped up higher than where he stood (rose %1 m)", KJBW_rise]] call kjChk
+[KJBW_dip < 1, format ["body: never set into the ground as it fell (%1 m)", KJBW_dip]] call kjChk
+[(kjRestD >= 0) && (kjRestD < 2), format ["body: lies where he fell (%1 m from it)", kjRestD]] call kjChk
+[(!KJ_native) || ((abs kjRestZ) < 0.5), format ["body: rests on the ground as on open ground (%1 m over the terrain where his feet stood)", kjRestZ]] call kjChk
 [KJ_deathPhase == "body", "kill: the death played to its end"] call kjChk
 [({ (_x select 0) in ["stagger", "flare", "vent", "dark", "fall", "down", "body"] } count KJ_deathLog) >= 6, "kill: stagger, flare, vent, dark, fall, down and body all came"] call kjChk
 [!(alive kaiju), "kill: he is dead"] call kjChk

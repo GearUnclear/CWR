@@ -69,7 +69,7 @@ if (isNil "KJR_THUD_WIDE") then { KJR_THUD_WIDE = 0.22 };
 // soft blob; still gone before the next footfall, so no standing fog)
 if (isNil "KJR_THUD_N") then { KJR_THUD_N = 28 };           // puffs in the ring of the burst
 if (isNil "KJR_THUD_UP") then { KJR_THUD_UP = 16 };          // and puffs kicked up from under the sole (the billow)
-if (isNil "KJR_THUD_LIFE") then { KJR_THUD_LIFE = 1.6 };     // s a puff lives (plus up to 0.7): gone before the next footfall (2.9 s)
+if (isNil "KJR_THUD_LIFE") then { KJR_THUD_LIFE = 1.45 };    // s a puff lives (plus up to 0.7): gone before the next footfall ([garagon round 3, MOTION] 2.4 s with M5's walk; round 2: 1.6 for 2.9 s)
 if (isNil "KJR_THUD_SIZE") then { KJR_THUD_SIZE = 0.24 };    // the largest a ring puff grows, in heights (Garagon: 9.5 m; each puff 0.7 to 1.2 of it)
 if (isNil "KJR_THUD_OUT") then { KJR_THUD_OUT = 0.5 };       // how fast the ring is thrown out, in heights a second (Garagon: 20 m/s, dragged to a stop within a second)
 if (isNil "KJR_THUD_RISE") then { KJR_THUD_RISE = 0.38 };    // how fast the billow is thrown up, in heights a second (Garagon: 4 to 15 m/s, dragged)
@@ -146,14 +146,23 @@ KJR_fnSize = {
     KJR_sized = true
 };
 
-// [garagon] [[x, y], radius, strength] call KJR_fnDustBurst : the thud footfall's dust. One low burst
-// at the edge of the foot, thrown out along the ground and dragged to a stop, thinning fast: gone
+// [garagon] [[x, y], radius, strength(, sole)] call KJR_fnDustBurst : the thud footfall's dust. One low
+// burst at the edge of the foot, thrown out along the ground and dragged to a stop, thinning fast: gone
 // before the next foot lands, so the legs and feet show between footfalls. Returns the puffs made.
+// [garagon round 3, MOTION] sole = [heading of the foot, his outer side (1 right foot, -1 left), half its
+// length] (KJR_fnSole, from the pose): the burst then comes out round the whole sole, heel to toe, centred
+// on its middle, thrown out hardest to his outer side, less fore and aft, and only a little in under him,
+// so a far foot's burst no longer spreads round the near, planted foot (critique-v3 item 4: the dust did
+// not line up with the contacts). Without it, the round 2 burst round the fore foot.
 KJR_fnDustBurst = {
-    private ["_c", "_r", "_s", "_n", "_i", "_a", "_v", "_g", "_sz", "_al", "_cl", "_w", "_k", "_q", "_u"];
+    private ["_c", "_r", "_s", "_n", "_i", "_a", "_v", "_g", "_sz", "_al", "_cl", "_w", "_k", "_q", "_u", "_so", "_hd", "_sd", "_hl", "_hw", "_ea", "_eb", "_px", "_py", "_nx", "_ny", "_ox", "_oy", "_nl", "_f"];
     _c = _this select 0;
     _r = _this select 1;
     _s = _this select 2;
+    _so = [];
+    if ((count _this) > 3) then { _so = _this select 3 };
+    _hd = 0; _sd = 1; _hl = 0; _hw = 0;
+    if ((count _so) == 3) then { _hd = _so select 0; _sd = _so select 1; _hl = _so select 2; _hw = 0.4 * _hl };
     _n = KJR_THUD_N;
     _sz = KJR_THUD_SIZE * KJR_H * _s;
     _cl = KJR_THUD_COL;
@@ -162,12 +171,34 @@ KJR_fnDustBurst = {
     _i = 0;
     while { _i < _n } do {
         _a = (360 / _n) * _i + random 10;
-        _v = KJR_THUD_OUT * KJR_H * (0.35 + random 0.65) * _s;
+        _px = (_c select 0) + _r * sin _a;
+        _py = (_c select 1) + _r * cos _a;
+        _nx = sin _a;
+        _ny = cos _a;
+        _f = 1;
+        if ((count _so) == 3) then {
+            // a point on an ellipse round the sole (_a from the toe round to his right), thrown out square
+            // to it; along the foot (sin, cos of _hd), across it to his right (cos, -sin of _hd)
+            _ea = _hl + 0.5 * _r;
+            _eb = _hw + 0.5 * _r;
+            _px = (_c select 0) + _ea * (cos _a) * (sin _hd) + _eb * (sin _a) * (cos _hd);
+            _py = (_c select 1) + _ea * (cos _a) * (cos _hd) - _eb * (sin _a) * (sin _hd);
+            _ox = (cos _a) / _ea;
+            _oy = (sin _a) / _eb;
+            _nl = sqrt (_ox * _ox + _oy * _oy);
+            _ox = _ox / _nl;
+            _oy = _oy / _nl;
+            _nx = _ox * (sin _hd) + _oy * (cos _hd);
+            _ny = _ox * (cos _hd) - _oy * (sin _hd);
+            _f = 0.7 + 0.3 * _sd * _oy;
+            if ((_sd * _oy) < 0) then { _f = 0.7 + 0.45 * _sd * _oy }
+        };
+        _v = KJR_THUD_OUT * KJR_H * (0.35 + random 0.65) * _s * _f;
         _g = 0.85 + random 0.25;
         _k = 0.7 + random 0.5;
         _al = KJR_THUD_ALPHA * (0.55 + random 0.45);
         _w = [(_cl select 0) * _g, (_cl select 1) * _g, (_cl select 2) * _g];
-        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.7, [(_c select 0) + _r * sin _a, (_c select 1) + _r * cos _a, 1.5], [_v * sin _a, _v * cos _a, 0.5 + random 2.5], 1, 1.27, 1, 1.6, [0.3 * _sz * _k, 0.75 * _sz * _k, _sz * _k], [[_w select 0, _w select 1, _w select 2, 0.4 * _al], [_w select 0, _w select 1, _w select 2, _al], [_w select 0, _w select 1, _w select 2, 0.35 * _al], [_w select 0, _w select 1, _w select 2, 0]], [0], 0.3, 0.3, "", "", ""];
+        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.7, [_px, _py, 1.5], [_v * _nx, _v * _ny, 0.5 + random 2.5], 1, 1.27, 1, 1.6, [0.3 * _sz * _k, 0.75 * _sz * _k, _sz * _k], [[_w select 0, _w select 1, _w select 2, 0.4 * _al], [_w select 0, _w select 1, _w select 2, _al], [_w select 0, _w select 1, _w select 2, 0.35 * _al], [_w select 0, _w select 1, _w select 2, 0]], [0], 0.3, 0.3, "", "", ""];
         _i = _i + 1
     };
     // the billow kicked up from under the sole: thrown up and a little out at mixed speeds, dragged, so it
@@ -181,10 +212,42 @@ KJR_fnDustBurst = {
         _k = 0.5 + random 0.6;
         _al = KJR_THUD_ALPHA * (0.6 + random 0.4);
         _w = [(_cl select 0) * _g, (_cl select 1) * _g, (_cl select 2) * _g];
-        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.6, [(_c select 0) + 0.8 * _r * sin _a, (_c select 1) + 0.8 * _r * cos _a, 1.5], [(3 + random 4) * sin _a, (3 + random 4) * cos _a, _u], 1, 1.27, 1, 1.2, [0.25 * _sz * _k, 0.7 * _sz * _k, 0.95 * _sz * _k], [[_w select 0, _w select 1, _w select 2, 0.5 * _al], [_w select 0, _w select 1, _w select 2, _al], [_w select 0, _w select 1, _w select 2, 0.3 * _al], [_w select 0, _w select 1, _w select 2, 0]], [0], 0.3, 0.3, "", "", ""];
+        _px = (_c select 0) + 0.8 * _r * sin _a;
+        _py = (_c select 1) + 0.8 * _r * cos _a;
+        if ((count _so) == 3) then {
+            // [garagon round 3, MOTION] from anywhere under the sole's rim
+            _ea = (_hl + 0.3 * _r) * (cos _a);
+            _eb = (_hw + 0.3 * _r) * (sin _a);
+            _px = (_c select 0) + _ea * (sin _hd) + _eb * (cos _hd);
+            _py = (_c select 1) + _ea * (cos _hd) - _eb * (sin _hd)
+        };
+        drop ["cl_basic", "", "Billboard", 1, KJR_THUD_LIFE + random 0.6, [_px, _py, 1.5], [(3 + random 4) * sin _a, (3 + random 4) * cos _a, _u], 1, 1.27, 1, 1.2, [0.25 * _sz * _k, 0.7 * _sz * _k, 0.95 * _sz * _k], [[_w select 0, _w select 1, _w select 2, 0.5 * _al], [_w select 0, _w select 1, _w select 2, _al], [_w select 0, _w select 1, _w select 2, 0.3 * _al], [_w select 0, _w select 1, _w select 2, 0]], [0], 0.3, 0.3, "", "", ""];
         _i = _i + 1
     };
     _n + KJR_THUD_UP
+};
+
+// [garagon round 3, MOTION] [kaiju, "L" | "R", [x, y] of the fore foot] call KJR_fnSole : the sole that
+// just landed, read off the pose (the heel point to the fore-foot point): [[x, y] its middle, heading of
+// the foot, his outer side (1 right, -1 left), half its length], or [] when the pose has no heel point
+// (stock binary, a model without foot points). Only the thud footfall uses it (Garagon).
+KJR_fnSole = {
+    private ["_k", "_f", "_h", "_dx", "_dy", "_l", "_out"];
+    _k = _this select 0;
+    _f = _this select 2;
+    _out = [];
+    _h = [];
+    if ((_this select 1) == "L") then { _h = kjPoint [_k, "ded_heel_l"] } else { _h = kjPoint [_k, "ded_heel_r"] };
+    if ((count _h) == 3) then {
+        _dx = (_f select 0) - (_h select 0);
+        _dy = (_f select 1) - (_h select 1);
+        _l = sqrt (_dx * _dx + _dy * _dy);
+        if ((_l > 1) and (_l < (0.6 * KJR_H))) then {
+            _out = [[(_h select 0) + 0.5 * _dx, (_h select 1) + 0.5 * _dy], _dx atan2 _dy, 1, 0.5 * _l];
+            if ((_this select 1) == "L") then { _out set [2, -1] }
+        }
+    };
+    _out
 };
 
 // call KJR_fnEar : who is listening. The player (or the vehicle he sits in),

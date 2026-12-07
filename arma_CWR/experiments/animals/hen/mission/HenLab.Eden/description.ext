@@ -1,0 +1,3 @@
+// Hen lab. Written by tests/gen_hen_tests.py (henlib.py).
+onLoadMission = "Hen lab";
+respawn = 0;

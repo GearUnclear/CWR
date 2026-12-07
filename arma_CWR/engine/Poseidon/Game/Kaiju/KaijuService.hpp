@@ -43,6 +43,10 @@ class KaijuLight : public LightPoint, public AttachedOnVehicle
 {
   public:
     KaijuLight(Object* vehicle, Vector3Par pos);
+    // [garagon round 3, GLOW] the night lens flare (Scene::DrawFlares) times its unit's lightFlare
+    float flare = 1.0f;
+    float FlareIntensity(Vector3Par camPos, Vector3Par camDir) const override;
+    // [garagon round 3, GLOW] end
 };
 #pragma warning(default : 4250)
 
@@ -89,6 +93,13 @@ struct BandMap
     int hwVersion = -1;
     std::vector<uint8_t> bandSection;   // per section: 1 = no-light faces of a band (drawn as ordinary faces)
     std::vector<uint8_t> shiningVertex; // per vertex: 1 = on a no-light face
+    // [garagon round 3, GLOW] look 6 and the fin light, computed once per shape (KaijuGlow.cpp MapFor)
+    std::vector<float> core;     // per vertex: core weight of a band vertex (0 thin edge .. 1 thick middle)
+    bool nearBuilt = false;      // the three below are built the first time the fin light is on
+    std::vector<uint8_t> nearBand; // per vertex not in a band: nearest band index + 1 (0 = none within reach)
+    std::vector<float> nearDist;   // its distance to the nearest band vertex (m)
+    std::vector<int> nearVert;     // that band vertex
+    // [garagon round 3, GLOW] end
 };
 
 constexpr int kMaxGlowBands = 16;
