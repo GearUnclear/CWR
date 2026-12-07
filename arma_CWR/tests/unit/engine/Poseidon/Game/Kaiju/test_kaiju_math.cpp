@@ -755,3 +755,276 @@ TEST_CASE("Kaiju rim light: only with the sun behind, on the edges, toward the s
     // scales with the strength
     REQUIRE(RimTerm(2.0f, 0.5f, 0.1f, 0.0f, 0.9f) == Catch::Approx(2.0f * edge));
 }
+
+// [garagon round 3, MOTION] cleanSwitch (item M6), part 1. A move class with preload = 1 loads its clip before the
+// clip's looped flag is set, so the loader's loop-frame removal drops the last key of a NON-looped clip
+// too; the clip then holds its second last key over its last key interval. Kaiju::KeepLastKey (the trait
+// cleanSwitch) re-reads the file's keys. Built on a five-key clip written to the temp folder.
+#include <Poseidon/World/Simulation/Animation/RtAnimation.hpp>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+namespace
+{
+std::string WriteFiveKeyClip()
+{
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "ud_kaiju_lastkey_test.rtm";
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write("RTM_0101", 8);
+    const float step[3] = {0.0f, 0.0f, -4.0f};
+    f.write(reinterpret_cast<const char*>(step), sizeof(step));
+    const int nAnim = 5, nSel = 1;
+    f.write(reinterpret_cast<const char*>(&nAnim), sizeof(int));
+    f.write(reinterpret_cast<const char*>(&nSel), sizeof(int));
+    char bone[32] = {};
+    std::strcpy(bone, "kost");
+    f.write(bone, 32);
+    for (int k = 0; k < nAnim; k++)
+    {
+        const float time = k / 4.0f;
+        f.write(reinterpret_cast<const char*>(&time), sizeof(float));
+        f.write(bone, 32);
+        // the bone moves 1 m forward a key: key k sits at z = k
+        Matrix4 m(MIdentity);
+        m.SetPosition(Vector3(0.0f, 0.0f, (float)k));
+        f.write(reinterpret_cast<const char*>(&m), sizeof(m));
+    }
+    return path.string();
+}
+
+float BoneZ(const Poseidon::AnimationRT& anim, float time)
+{
+    Poseidon::AnimationRTWeight one;
+    one.Add(Poseidon::AnimationRTPair(0, 1.0f));
+    Matrix4 m(MIdentity);
+    anim.Matrix(m, time, one);
+    return m.Position().Z();
+}
+} // namespace
+
+TEST_CASE("Kaiju cleanSwitch: a preloaded non-looped clip gets its last key back", "[kaiju][motion]")
+{
+    using namespace Poseidon;
+    const std::string file = WriteFiveKeyClip();
+    Ref<Skeleton> skeleton = new Skeleton(RStringB("ud_kaiju_lastkey"));
+    AnimationRTName name;
+    name.name = RStringB(file.c_str());
+    name.skeleton = skeleton;
+    Ref<AnimationRT> anim = new AnimationRT(name, false);
+    REQUIRE(anim->GetKeyframeCount() == 5);
+    REQUIRE(anim->GetLoadedKeyCount() == 0); // five keys: loaded lazily
+
+    // what MoveInfo does for preload = 1, then what MovesType does after it (SetLooped from the config)
+    anim->AddPreloadCount();
+    anim->SetLooped(false);
+    // the stock fault: the key at time 1.0 is gone, the clip holds key 3 from 0.75 to its end
+    REQUIRE(anim->GetLoadedKeyCount() == 4);
+    REQUIRE(BoneZ(*anim, 0.875f) == Catch::Approx(3.0f));
+    REQUIRE(BoneZ(*anim, 1.0f) == Catch::Approx(3.0f));
+
+    // the trait's fix: every key of the file again, so the end runs on to the last key
+    REQUIRE(KeepLastKey(anim));
+    REQUIRE(anim->GetLoadedKeyCount() == 5);
+    REQUIRE(BoneZ(*anim, 0.875f) == Catch::Approx(3.5f));
+    REQUIRE(BoneZ(*anim, 1.0f) == Catch::Approx(4.0f));
+    REQUIRE(BoneZ(*anim, 0.5f) == Catch::Approx(2.0f)); // the rest of the clip unchanged
+    // whole now: nothing more to do; a looped clip is never touched (its loop frame stays dropped)
+    REQUIRE_FALSE(KeepLastKey(anim));
+    anim->SetLooped(true);
+    REQUIRE(anim->GetLoadedKeyCount() == 4);
+    REQUIRE_FALSE(KeepLastKey(anim));
+    REQUIRE_FALSE(KeepLastKey(nullptr));
+
+    anim->ReleasePreloadCount();
+    anim.Free();
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+// [garagon round 3, MOTION] end
+
+// [garagon round 3, MOTION] cleanSwitch (item M6), part 2: the pose code draws the primary clip above a
+// factor of 0.01 and the secondary below 0.99 (Man::AnimatePointUnleaned, AnimateMatrix, Animate). The
+// weights it uses must sum to 1, or the whole body is scaled toward its origin for that frame.
+namespace
+{
+float DrawnWeight(float f)
+{
+    return (f > 0.01f ? f : 0.0f) + (f < 0.99f ? 1.0f - f : 0.0f);
+}
+} // namespace
+
+TEST_CASE("Kaiju cleanSwitch: a blend is never drawn at less than full weight", "[kaiju][motion]")
+{
+    // the stock bands: the frame at 0.993 draws 0.993 of the pose (the gait run's 1% shrink)
+    REQUIRE(DrawnWeight(0.993f) == Catch::Approx(0.993f));
+    REQUIRE(DrawnWeight(0.005f) == Catch::Approx(0.995f));
+    // moved out of them, every factor from 0 to 1 is drawn whole
+    for (int i = 0; i <= 10000; i++)
+    {
+        const float f = i / 10000.0f;
+        REQUIRE(DrawnWeight(WholeBlend(f)) == Catch::Approx(1.0f).margin(1e-6));
+        // and the blend never goes back, nor jumps by more than 0.01
+        REQUIRE(WholeBlend(f) >= f);
+        REQUIRE(WholeBlend(f) - f <= 0.0101f);
+    }
+    REQUIRE(WholeBlend(0.0f) == 0.0f); // the switch frame: the old clip alone, at full weight
+    REQUIRE(WholeBlend(1.0f) == 1.0f);
+    REQUIRE(WholeBlend(0.5f) == 0.5f);
+    Traits t;
+    REQUIRE_FALSE(t.cleanSwitch); // off by default
+}
+// [garagon round 3, MOTION] end
+
+// [garagon round 3, GLOW] look 6 (glowLook 3): glowing rock; the core weights; the fin light.
+#include <vector>
+
+namespace
+{
+// The pixel look 6 draws for one texel at core weight c (texel * col + add).
+void Look6Pixel(float strength, float core, const float lit[3], const float texel[3], const float texAvg[3],
+                float texShare, float out[3])
+{
+    const float spec[3] = {0, 0, 0};
+    const GlowLook6 l = GlowLook6At(strength, kGlow5Col, kGlow5Hot, 1.0f, 0.0f, kGlow6Core, kGlow6Edge,
+                                    kGlow6HotCore, kGlow6Stone);
+    float col[3], add[3];
+    GlowLook6Vertex(l, lit, spec, texAvg, texShare, 1.0f, core, 1.0f, col, add);
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = texel[i] * col[i] + add[i];
+    }
+}
+float Luma(const float c[3])
+{
+    return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2];
+}
+} // namespace
+
+TEST_CASE("Kaiju glow look 6: stone at 0, a hot core, a darker edge, the rock through it", "[kaiju][glow]")
+{
+    const float lit[3] = {0.55f, 0.5f, 0.45f};
+    const float tex[3] = {0.7f, 0.65f, 0.55f};
+    float px[3];
+    // 0: plain lit stone at every core weight (between pulses the fins are rock)
+    for (float c : {0.0f, 0.5f, 1.0f})
+    {
+        Look6Pixel(0.0f, c, lit, tex, tex, 0.9f, px);
+        for (int i = 0; i < 3; i++)
+        {
+            REQUIRE(px[i] == Catch::Approx(tex[i] * lit[i]).margin(1e-5));
+        }
+    }
+    // full: the core is brighter than the edge and paler (toward the hot colour); both are blue
+    float core[3], edge[3];
+    Look6Pixel(1.0f, 1.0f, lit, tex, tex, 0.9f, core);
+    Look6Pixel(1.0f, 0.0f, lit, tex, tex, 0.9f, edge);
+    REQUIRE(Luma(core) > 1.5f * Luma(edge));
+    REQUIRE(core[2] > core[0]);
+    REQUIRE(edge[2] > edge[0]);
+    REQUIRE(Sat(core) < Sat(edge) + 0.05f);
+    // dimming: the glow retreats into the core; at 0.3 the thin edge is stone again, the core still glows
+    Look6Pixel(0.3f, 0.0f, lit, tex, tex, 0.9f, px);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(px[i] == Catch::Approx(tex[i] * lit[i]).margin(1e-4));
+    }
+    Look6Pixel(0.3f, 1.0f, lit, tex, tex, 0.9f, px);
+    REQUIRE(px[2] > tex[2] * lit[2] + 0.2f);
+    REQUIRE(px[2] > px[0] + 0.15f); // a blue ember, not a grey lavender mix
+    // the texture shows through: a texel 30 percent over the average is clearly brighter
+    const float avg[3] = {0.6f, 0.55f, 0.5f};
+    const float hiT[3] = {0.78f, 0.715f, 0.65f}, loT[3] = {0.42f, 0.385f, 0.35f};
+    float hi[3], lo[3];
+    Look6Pixel(1.0f, 0.8f, lit, hiT, avg, 0.9f, hi);
+    Look6Pixel(1.0f, 0.8f, lit, loT, avg, 0.9f, lo);
+    REQUIRE(Luma(hi) > 1.4f * Luma(lo));
+    // 2: hot all over
+    Look6Pixel(2.0f, 0.0f, lit, tex, tex, 0.9f, px);
+    REQUIRE(Sat(px) < Sat(edge));
+    // coverage climbs with the strength and is earlier in the core
+    const GlowLook6 l = GlowLook6At(0.45f, kGlow5Col, kGlow5Hot, 1.0f, 0.0f, kGlow6Core, kGlow6Edge, kGlow6HotCore,
+                                    kGlow6Stone);
+    REQUIRE(Glow6Coverage(l, 1.0f) > Glow6Coverage(l, 0.5f));
+    REQUIRE(Glow6Coverage(l, 0.5f) > Glow6Coverage(l, 0.0f));
+    REQUIRE(Glow6Coverage(l, 0.0f) == 0.0f);
+    // defaults: off unless a script asks
+    Traits t;
+    REQUIRE(t.glowLook == 0);
+    REQUIRE(t.finLight == 0);
+    REQUIRE(t.lightFlare == 1);
+    REQUIRE(t.glowCore == Catch::Approx(kGlow6Core));
+    REQUIRE(t.glowEdge == Catch::Approx(kGlow6Edge));
+    REQUIRE(t.glowHotCore == Catch::Approx(kGlow6HotCore));
+    REQUIRE(t.glowStone == Catch::Approx(kGlow6Stone));
+    REQUIRE(t.finReach == Catch::Approx(kFinReach));
+}
+
+TEST_CASE("Kaiju glow look 6 core weights: 0 on a slab's thin edge, 1 in its thick middle", "[kaiju][glow]")
+{
+    // a fin slab as garagon_parts.slab builds it, tilted: an outline ring in its middle plane, an inner ring
+    // and a centre on each side, the faces standing 0.4 m off the plane
+    const int ring = 12;
+    std::vector<float> pos;
+    auto put = [&pos](float u, float v, float w) {
+        // tilt the slab's frame so the plane is not an axis plane
+        const float x = 0.8f * u + 0.6f * w, y = v, z = -0.6f * u + 0.8f * w;
+        pos.push_back(x + 3.0f);
+        pos.push_back(y - 1.0f);
+        pos.push_back(z + 7.0f);
+    };
+    for (int k = 0; k < ring; k++)
+    {
+        const float a = 6.2831853f * k / ring;
+        put(3.0f * std::cos(a), 2.0f * std::sin(a), 0.0f);
+    }
+    for (float side : {1.0f, -1.0f})
+    {
+        for (int k = 0; k < ring; k++)
+        {
+            const float a = 6.2831853f * k / ring;
+            put(0.78f * 3.0f * std::cos(a), 0.78f * 2.0f * std::sin(a), side * 0.4f);
+        }
+        put(0.0f, 0.0f, side * 0.43f);
+    }
+    const int n = (int)pos.size() / 3;
+    std::vector<float> c(n);
+    GlowCoreOfComponent(pos.data(), n, c.data());
+    for (int k = 0; k < ring; k++)
+    {
+        REQUIRE(c[k] == Catch::Approx(0.0f).margin(1e-3));
+    }
+    REQUIRE(c[ring + ring] == Catch::Approx(1.0f).margin(1e-3));                // a centre
+    REQUIRE(c[ring + 1] == Catch::Approx(0.4f / 0.43f).margin(1e-3));           // the inner ring
+    // a point or a ball has no plane: all core
+    const float one[3] = {1, 2, 3};
+    float c1 = 0;
+    GlowCoreOfComponent(one, 1, &c1);
+    REQUIRE(c1 == 1.0f);
+    // the smallest axis of a flat spread is its normal
+    const float flat[6] = {4, 0, 0, 1, 0, 0.01f};
+    float ax[3];
+    REQUIRE(SmallestAxis(flat, ax));
+    REQUIRE(std::fabs(ax[2]) == Catch::Approx(1.0f).margin(1e-4));
+}
+
+TEST_CASE("Kaiju fin light falls off with distance and faces the fin", "[kaiju][glow]")
+{
+    REQUIRE(FinLightTerm(0.0f, 7.0f, 1.0f, 1.0f) == 0.0f);
+    REQUIRE(FinLightTerm(1.0f, 7.0f, 7.0f, 1.0f) == 0.0f);
+    REQUIRE(FinLightTerm(1.0f, 7.0f, 0.0f, 1.0f) == Catch::Approx(1.0f));
+    REQUIRE(FinLightTerm(1.0f, 7.0f, 3.5f, 1.0f) == Catch::Approx(0.25f));
+    REQUIRE(FinLightTerm(1.0f, 7.0f, 1.0f, -1.0f) == Catch::Approx(kFinBack * FinLightTerm(1.0f, 7.0f, 1.0f, 1.0f)));
+    REQUIRE(FinLightTerm(2.0f, 7.0f, 1.0f, 1.0f) == Catch::Approx(2.0f * FinLightTerm(1.0f, 7.0f, 1.0f, 1.0f)));
+}
+// [garagon round 3, GLOW] end
+
+// [garagon round 3, DEATH] the dead body's traits (item D1, GitHub #218) are off by default: a stock dead Man (and a
+// kaiju without them) keeps the stock ground contact, free fall and object push-out of Man::Simulate.
+TEST_CASE("Kaiju dead body traits default to stock behaviour", "[kaiju]")
+{
+    Traits t;
+    REQUIRE(t.bodyRest == 0);
+    REQUIRE(t.bodyTrace == 0);
+}
+// [garagon round 3, DEATH] end

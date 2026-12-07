@@ -98,6 +98,32 @@ kjSet [ded, "glowHotG", 0.92]
 kjSet [ded, "glowGain", 1]
 kjSet [ded, "glowTex", 0.45]
 kjSet [ded, "rimWidth", 0.5]
+// -- [garagon round 3, GLOW] look 6 (glowLook 3), the fin light, the light flares (traits only; the look is
+// proven on Garagon, gar_look6_real). kjVersion stays 5: scripts detect these by the return of kjSet glowCore.
+[abs ((kjGet [ded, "glowCore"]) - 0.6) < 0.001 && abs ((kjGet [ded, "glowEdge"]) - 0.35) < 0.001, format ["glowCore / glowEdge default 0.6 / 0.35 (got %1 %2)", kjGet [ded, "glowCore"], kjGet [ded, "glowEdge"]]] call kjChk
+[abs ((kjGet [ded, "glowHotCore"]) - 0.45) < 0.001 && abs ((kjGet [ded, "glowStone"]) - 0.35) < 0.001, format ["glowHotCore / glowStone default 0.45 / 0.35 (got %1 %2)", kjGet [ded, "glowHotCore"], kjGet [ded, "glowStone"]]] call kjChk
+[(kjGet [ded, "finLight"]) == 0, format ["finLight is 0 (off) by default (got %1)", kjGet [ded, "finLight"]]] call kjChk
+[abs ((kjGet [ded, "finReach"]) - 7) < 0.001, format ["finReach defaults to 7 (got %1)", kjGet [ded, "finReach"]]] call kjChk
+[(kjGet [ded, "lightFlare"]) == 1, format ["lightFlare is 1 (stock) by default (got %1)", kjGet [ded, "lightFlare"]]] call kjChk
+[kjSet [ded, "glowLook", 3], "kjSet glowLook 3 (look 6)"] call kjChk
+[(kjGet [ded, "glowLook"]) == 3, "glowLook reads back 3"] call kjChk
+kjSet [ded, "finLight", 5]
+[abs ((kjGet [ded, "finLight"]) - 2) < 0.001, format ["finLight is held to 2 (got %1)", kjGet [ded, "finLight"]]] call kjChk
+kjSet [ded, "finReach", 100]
+[abs ((kjGet [ded, "finReach"]) - 30) < 0.001, format ["finReach is held to 30 (got %1)", kjGet [ded, "finReach"]]] call kjChk
+kjSet [ded, "glowCore", -2]
+[(kjGet [ded, "glowCore"]) == 0, "glowCore is held to 0"] call kjChk
+[kjSet [ded, "lightFlare", 0], "kjSet lightFlare 0"] call kjChk
+[(kjGet [ded, "lightFlare"]) == 0, "lightFlare reads back 0"] call kjChk
+// a unit with no bands draws as before with the fin light on (nothing to light from)
+triSimFrames 4
+triScreenshot "v6_finlight_no_bands"
+kjSet [ded, "glowLook", 0]
+kjSet [ded, "finLight", 0]
+kjSet [ded, "finReach", 7]
+kjSet [ded, "glowCore", 0.6]
+kjSet [ded, "lightFlare", 1]
+// -- [garagon round 3, GLOW] end
 [(count (kjAimGet ded)) == 0, "no aim layer before kjAim"] call kjChk
 [!(kjAim [ded]), "kjAim with a short argument answers false"] call kjChk
 [!(kjAim [ded, "x", 0, 1]), "kjAim with a bad yaw answers false"] call kjChk
