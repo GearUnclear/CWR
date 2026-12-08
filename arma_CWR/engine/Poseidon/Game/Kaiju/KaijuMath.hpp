@@ -1148,4 +1148,56 @@ inline bool ParseBeamFireWhy(const char* word, BeamFireWhy& why)
     return false;
 }
 
+// ---------------------------------------------------------------- AI engagement (trait aiEngage)
+
+// The stock AI values a weapon against a target by what one hit does to it
+// (EntityAI::WhatShootResult, Target.cpp) and refuses the weapon outright when
+//   hit / armor < kEngageRelGate, or
+//   hit^2 / armor * (0.27 / radius)^2 < kEngageChangeGate.
+// A kaiju's armor (700) and geometry radius (about 21 m) fail every rifle,
+// machine gun, grenade and light cannon at these gates, so hostile riflemen,
+// MG teams and AA guns never shoot at him; only tank guns and launchers pass.
+// With the aiEngage trait on (0..1) such a weapon stays usable: a burst of at
+// most kEngageMaxHits hits is credited aiEngage * kEngageChangeGate in all,
+// scaled down by how far the weapon is under the first gate. A weapon that
+// passes the stock gates is valued exactly as before, and its single hit is
+// worth at least kEngageChangeGate, as much as a whole credited burst: a tank
+// still uses its gun and an AT soldier his launcher.
+constexpr float kEngageRelGate = 0.1f;
+constexpr float kEngageChangeGate = 0.004f;
+// under this hit / armor a round is not credited at all (flares, smoke, practice rounds)
+constexpr float kEngageMinRel = 0.005f;
+constexpr int kEngageMaxHits = 15;
+
+// Damage one hit changes in the stock estimate.
+inline float EngageStockChange(float hit, float invArmor, float tgtRadius)
+{
+    const float r = 0.27f / tgtRadius;
+    return hit * hit * invArmor * r * r;
+}
+
+// True when the stock gates accept the weapon.
+inline bool EngageStockPasses(float hit, float invArmor, float tgtRadius)
+{
+    return hit * invArmor >= kEngageRelGate && EngageStockChange(hit, invArmor, tgtRadius) >= kEngageChangeGate;
+}
+
+// Damage one hit is credited with when the stock gates refuse the weapon and
+// the target carries aiEngage; 0 = still refused (trait off, or a round too
+// weak to count). The caller counts at most kEngageMaxHits such hits.
+inline float EngageCreditedChange(float hit, float invArmor, float aiEngage)
+{
+    if (aiEngage <= 0.0f || hit <= 0.0f)
+    {
+        return 0.0f;
+    }
+    const float rel = hit * invArmor;
+    if (rel < kEngageMinRel)
+    {
+        return 0.0f;
+    }
+    const float share = rel >= kEngageRelGate ? 1.0f : rel / kEngageRelGate;
+    return Clamp01(aiEngage) * kEngageChangeGate * share / (float)kEngageMaxHits;
+}
+
 } // namespace Poseidon::Kaiju

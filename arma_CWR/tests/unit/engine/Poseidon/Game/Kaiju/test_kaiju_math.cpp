@@ -1282,3 +1282,58 @@ TEST_CASE("Kaiju dead body traits default to stock behaviour", "[kaiju]")
     REQUIRE(t.bodyTrace == 0);
 }
 // [garagon round 3, DEATH] end
+
+// [ai engage] hostile AI shoots at a kaiju with every weapon (trait aiEngage)
+TEST_CASE("Kaiju aiEngage defaults to stock and credits only refused weapons", "[kaiju][engage]")
+{
+    Traits t;
+    REQUIRE(t.aiEngage == 0);
+
+    // Garagon: armor 700, geometry radius 21.32 m
+    const float inv = 1.0f / 700.0f, radius = 21.32f;
+    // tank gun and AT launcher pass the stock gates; rifle, MG and 23 mm cannon do not
+    REQUIRE(EngageStockPasses(600, inv, radius));
+    REQUIRE(EngageStockPasses(300, inv, radius));
+    REQUIRE_FALSE(EngageStockPasses(8, inv, radius));
+    REQUIRE_FALSE(EngageStockPasses(12, inv, radius));
+    REQUIRE_FALSE(EngageStockPasses(30, inv, radius));
+    // a man (armor 3, radius 1) is a fair rifle target in the stock rules
+    REQUIRE(EngageStockPasses(8, 1.0f / 3.0f, 1.0f));
+
+    // trait off: nothing is credited
+    REQUIRE(EngageCreditedChange(8, inv, 0) == 0);
+    // flares, smoke and zero-hit rounds are never credited
+    REQUIRE(EngageCreditedChange(0, inv, 1) == 0);
+    REQUIRE(EngageCreditedChange(1, inv, 1) == 0);
+
+    // trait on: every real round is credited, more for a heavier round
+    const float rifle = EngageCreditedChange(8, inv, 1);
+    const float mg = EngageCreditedChange(12, inv, 1);
+    const float aa = EngageCreditedChange(30, inv, 1);
+    const float rocket = EngageCreditedChange(100, inv, 1); // past the first gate, short of the second
+    REQUIRE(rifle > 0);
+    REQUIRE(mg > rifle);
+    REQUIRE(aa > mg);
+    REQUIRE(rocket > aa);
+    REQUIRE(rocket == Catch::Approx(kEngageChangeGate / kEngageMaxHits));
+    // a half trait halves the credit
+    REQUIRE(EngageCreditedChange(12, inv, 0.5f) == Catch::Approx(mg * 0.5f));
+    // values past 1 are held at 1
+    REQUIRE(EngageCreditedChange(12, inv, 5) == Catch::Approx(mg));
+}
+
+TEST_CASE("Kaiju aiEngage: a whole credited burst never outweighs one real hit", "[kaiju][engage]")
+{
+    const float inv = 1.0f / 700.0f, radius = 21.32f;
+    // the weakest weapon the stock gates still accept is worth kEngageChangeGate per hit
+    for (float hit = 1; hit < 2000; hit *= 1.1f)
+    {
+        const float burst = EngageCreditedChange(hit, inv, 1) * kEngageMaxHits;
+        REQUIRE(burst <= kEngageChangeGate + 1e-7f);
+        if (EngageStockPasses(hit, inv, radius))
+        {
+            REQUIRE(EngageStockChange(hit, inv, radius) >= kEngageChangeGate);
+        }
+    }
+}
+// [ai engage] end
