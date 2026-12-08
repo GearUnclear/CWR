@@ -14,6 +14,7 @@
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/Audio/Speaker.hpp>
+#include <Poseidon/Audio/Streaming/WaveStream.hpp> // SoundLoadFile: the sea sound's length
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -1013,24 +1014,31 @@ void World::InitFinish()
 
     _scene.GetLandscape()->MakeShadows(_scene);
 
+    // The sea level rises and falls once per length of the sea sound
+    // (Landscape::Simulate). Read that length from the sound file itself, so
+    // the sea keeps the same period with every audio backend: the dummy and
+    // text backends (--nosound, the dedicated server, every Trident and video
+    // capture) answer GetWaveDuration with a stock 1 s, which made the whole
+    // sea bob once a second instead of once per wave (8.5 s with the stock
+    // sound), plain to see from a camera near the water.
     const ParamEntry& entry = Pars >> "CfgEnvSounds" >> "Sea" >> "sound";
     RString waveName = GetSoundName(entry[0]);
-    if (GSoundsys)
+    float duration = 0.0f;
+    Ref<WaveStream> stream = SoundLoadFile(waveName);
+    if (stream)
     {
-        float duration = GSoundsys->GetWaveDuration(waveName);
-        if (duration > 0.1)
+        WAVEFORMATEX fmt{};
+        stream->GetFormat(fmt);
+        if (fmt.nAvgBytesPerSec > 0)
         {
-            _scene.GetLandscape()->SetSeaWaveSpeed(1 / duration);
-        }
-        else
-        {
-            _scene.GetLandscape()->SetSeaWaveSpeed(1 / 2.0);
+            duration = static_cast<float>(stream->GetUncompressedSize()) / static_cast<float>(fmt.nAvgBytesPerSec);
         }
     }
-    else
+    if (duration <= 0.1f && GSoundsys)
     {
-        _scene.GetLandscape()->SetSeaWaveSpeed(1 / 2.0);
+        duration = GSoundsys->GetWaveDuration(waveName);
     }
+    _scene.GetLandscape()->SetSeaWaveSpeed(duration > 0.1f ? 1 / duration : 1 / 2.0f);
 }
 
 const GridInfo* World::GetGridInfo(float zoom) const
