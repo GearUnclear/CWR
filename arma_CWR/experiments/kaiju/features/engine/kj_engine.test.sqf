@@ -108,7 +108,7 @@ kjSet [ded, "rimWidth", 0.5]
 [kjSet [ded, "glowLook", 3], "kjSet glowLook 3 (look 6)"] call kjChk
 [(kjGet [ded, "glowLook"]) == 3, "glowLook reads back 3"] call kjChk
 kjSet [ded, "finLight", 5]
-[abs ((kjGet [ded, "finLight"]) - 2) < 0.001, format ["finLight is held to 2 (got %1)", kjGet [ded, "finLight"]]] call kjChk
+[abs ((kjGet [ded, "finLight"]) - 4) < 0.001, format ["finLight is held to 4 (got %1)", kjGet [ded, "finLight"]]] call kjChk
 kjSet [ded, "finReach", 100]
 [abs ((kjGet [ded, "finReach"]) - 30) < 0.001, format ["finReach is held to 30 (got %1)", kjGet [ded, "finReach"]]] call kjChk
 kjSet [ded, "glowCore", -2]

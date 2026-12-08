@@ -115,6 +115,13 @@ void EngineGL33::UpdateCameraFrame(const rm::LightRig& rig, bool atmosphereOn)
     {
         c.preExposureFrame = c.frame;
         c.preExposureLog2 = std::isfinite(c.exposureLog2) ? c.exposureLog2 : 0.0f;
+        // [garagon glow 7] the glow's anchor holds while a kaiju asked within the last two frames, not
+        // across a cut (the snap meters the new shot with the glow in it)
+        c.glowHeld = !c.snap && c.glowHoldFrame + 2 >= c.frame && c.glowHoldFrame != 0;
+        if (!c.glowHeld)
+        {
+            c.glowAnchorLog2 = c.preExposureLog2;
+        }
     }
     c.nightEffect = rm::CameraNight(rig.sunElevationDeg);
     c.duskEffect = rm::CameraDusk(rig.sunElevationDeg);
@@ -425,4 +432,10 @@ rm::CameraReadout EngineGL33::CameraReadoutNow() const
             rm::TargetExposureLog2(free, c.nightEffect, _lighting, c.duskEffect, c.duskKeep, c.timeEv, c.veil);
     }
     return r;
+}
+
+// [garagon glow 7] Engine::HoldGlowExposure: the glow's anchor holds through the next frames.
+void EngineGL33::HoldGlowExposure()
+{
+    _camera.glowHoldFrame = _camera.frame != 0 ? _camera.frame : 1;
 }

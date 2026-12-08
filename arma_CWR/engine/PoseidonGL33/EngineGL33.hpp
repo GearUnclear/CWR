@@ -1499,6 +1499,12 @@ class EngineGL33 : public Engine
         // rest (exposureLog2 - preExposureLog2).
         float preExposureLog2 = 0.0f;
         std::uint32_t preExposureFrame = 0xffffffffu;
+        // [garagon glow 7] The kaiju glow's exposure anchor (HoldGlowExposure): the pre-exposure the glow is
+        // drawn at. It follows the pre-exposure, and holds while a kaiju asks (a lit glowLight fin), so the
+        // glow is constant scene light then: the meter can no longer chase a glow that never dims with it.
+        float glowAnchorLog2 = 0.0f;
+        std::uint32_t glowHoldFrame = 0;
+        bool glowHeld = false;
         // The physical sky, recomputed when the sun moved, and the reference.
         Poseidon::remaster::PhysicalSky physical;
         float physicalHaze = -1.0f;
@@ -2173,6 +2179,7 @@ class EngineGL33 : public Engine
     void DrawSectionTL(const Shape& sMesh, int beg, int end) override;
     bool SetGlowStream(const Shape& sMesh, const Poseidon::GlowStreamVertex* data, int count) override;
     void ClearGlowStream() override;
+    void HoldGlowExposure() override; // [garagon glow 7]
 
     void InitGL();
     void ShutdownGL();

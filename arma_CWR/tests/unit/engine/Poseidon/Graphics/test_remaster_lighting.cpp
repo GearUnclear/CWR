@@ -3174,7 +3174,8 @@ TEST_CASE("Kaiju glow stream: the remastered object program reads and applies it
     CHECK(Poseidon::kGlowStreamRange == 4.0f);
     CHECK(sizeof(Poseidon::GlowStreamVertex) == 16);
     CHECK(vs.find("if (glowCtl.x > 0.5) {") != std::string::npos);
-    CHECK(vs.find("vGlowOn = 1.0;") != std::string::npos);
+    // [garagon glow 7] on carries the glow's exposure ratio (glowCtl.y), 1 when it is not set
+    CHECK(vs.find("vGlowOn = glowCtl.y > 0.0 ? glowCtl.y : 1.0;") != std::string::npos);
     // every other remastered VS writes the stock values
     for (int v : {0, 2})
     {
@@ -3187,7 +3188,7 @@ TEST_CASE("Kaiju glow stream: the remastered object program reads and applies it
     CHECK(common.find("flat in float vGlowOn;") != std::string::npos);
     const size_t shade = common.find("vec3 shadeRemastered(");
     REQUIRE(shade != std::string::npos);
-    const size_t glow = common.find("if (vGlowOn > 0.5) {", shade);
+    const size_t glow = common.find("if (vGlowOn > 0.0) {", shade);
     REQUIRE(glow != std::string::npos);
     CHECK(common.find("radiance = max(radiance * vGlowMul + glow, vec3(0.0));", glow) != std::string::npos);
     // before the shares are taken, inside shadeRemastered

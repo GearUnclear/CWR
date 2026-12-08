@@ -151,6 +151,19 @@ _k = _this select 0
 ; them (G4). lightFlare 0: none of his kjLights (throat, breath) draws the stock night lens flare.
 ? isNil "KJG_LOOK6" : KJG_LOOK6 = 1
 ? isNil "KJG_LOOK6_SET" : KJG_LOOK6_SET = [["glowLook", 3], ["glowTex", 0.9], ["glowFacet", 0.25], ["glowGain", 1.2], ["glowCore", 0.6], ["glowEdge", 0.35], ["glowHotCore", 0.7], ["glowStone", 0.35], ["finLight", 1.0], ["finReach", 5], ["lightFlare", 0]]
+; [garagon glow 7, 2026-12-07] The owner on look 6: "they just don't look to be glowing, they just look recolored",
+; and then "blue blue blue": the fins as a blue light. KJG_GLOW7 1 sends KJG_GLOW7_SET after look 6's when the
+; binary knows the trait glowLight (kjSet answers true): glowLight 4 lays a saturated blue core light above white
+; on each fin's thick middle (it blooms blue; the rock texture stays in the rest of the blue), a deeper blue
+; (glowCol / glowHot, less of the pale hot colour: glowHotCore 0.3), no shading of the lit fin by the view
+; (glowFacet 0) or dark thin edges (glowEdge 0.75), less of the sunlit stone (glowStone 0.1), and a stronger
+; blue fin light on his back and neck (finLight 3, finReach 8). 0 keeps round 3's look.
+; KJG_SPINE_LIGHT: with glow 7 a blue kjLight in his hump follows the strongest fin, so the lit fins put blue
+; light on the ground and the trees round him at dusk and by night (the engine uses no point lights by day):
+; [model offset [right, forward, up], colour, brightness at strength 1 (1 = full out to 50 m)]; [] for none.
+? isNil "KJG_SPINE_LIGHT" : KJG_SPINE_LIGHT = [[0, -16, 20], [0.12, 0.45, 1.1], 0.35]
+? isNil "KJG_GLOW7" : KJG_GLOW7 = 1
+? isNil "KJG_GLOW7_SET" : KJG_GLOW7_SET = [["glowLight", 4], ["glowColR", 0.12], ["glowColG", 0.42], ["glowColB", 1], ["glowHotR", 0.18], ["glowHotG", 0.5], ["glowHotB", 1], ["glowHotCore", 0.3], ["glowFacet", 0], ["glowEdge", 0.75], ["glowStone", 0.1], ["finLight", 3], ["finReach", 8]]
 ; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
 ? isNil "KJG_SPRITE" : KJG_SPRITE = 1.6
 ? isNil "KJG_SPRITE_GAP" : KJG_SPRITE_GAP = 0.15
@@ -213,6 +226,10 @@ _look = 2
 _l6 = false
 ? (_look == 5) and (KJG_LOOK6 > 0) : _l6 = call compile "kjSet [_k, ""glowCore"", 0.6]"
 ? _l6 : _look = 6; { call compile format ["kjSet [_k, ""%1"", %2]", _x select 0, _x select 1] } forEach KJG_LOOK6_SET
+; [garagon glow 7] the fins as a blue light, on a binary that knows glowLight
+_g7 = false
+? _l6 and (KJG_GLOW7 > 0) : _g7 = call compile "kjSet [_k, ""glowLight"", 0]"
+? _g7 : { call compile format ["kjSet [_k, ""%1"", %2]", _x select 0, _x select 1] } forEach KJG_GLOW7_SET
 KJ_finsLook = _look
 KJ_finsScale = _scale
 _tick = KJG_TICK
@@ -328,6 +345,8 @@ _s = []
 _m = [_k, _s, 1.5 * _tick, _scale] call KJG_fnSend
 ? _logBurn : _logBurn = false; KJ_finsLog = KJ_finsLog + [[time, "burn", [] + _s]]
 KJ_finsNow = _s
+; [garagon glow 7] the spine light follows the strongest fin
+? _g7 and KJ_native and ((count KJG_SPINE_LIGHT) > 2) : _m = _s call KJG_fnMax; if (_m > 1.5) then { _m = 1.5 }; if (_m > 0.02) then { kjLight [_k, "spine", KJG_SPINE_LIGHT select 0, KJG_SPINE_LIGHT select 1, (KJG_SPINE_LIGHT select 2) * _m] } else { kjLight [_k, "spine", [0, 0, 0], [0, 0, 0], 0] }
 ; [fix round 2] a trace for the tests (KJG_TRACE true): [time, word, tail band, neck and crown band, strongest]
 ? not (isNil "KJG_TRACE") : if (KJG_TRACE and ((count _s) > 0)) then { if (isNil "KJ_finsTrace") then { KJ_finsTrace = [] }; KJ_finsTrace = KJ_finsTrace + [[time, _word, _s select 0, _s select ((count _s) - 1), _s call KJG_fnMax]] }
 ; ---- [fix round] the soft halo over the lit crest (kaiju binary: it needs the bones' points), when seen
@@ -353,7 +372,7 @@ drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, 2.5 * KJG_SPRITE_GAP, _pt, [0, 
 goto "tick"
 
 #end
-? KJ_native : if (not (isNull _k)) then { kjLight [_k, "throat", _pt, [0, 0, 0], 0] }
+? KJ_native : if (not (isNull _k)) then { kjLight [_k, "throat", _pt, [0, 0, 0], 0]; kjLight [_k, "spine", [0, 0, 0], [0, 0, 0], 0] }
 ; the fins go back to stone, unless the combat feature's death sequence drives them now
 _dy = false
 ? not (isNil "KJ_dying") : _dy = KJ_dying

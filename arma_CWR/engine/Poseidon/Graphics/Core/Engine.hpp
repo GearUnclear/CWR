@@ -559,6 +559,9 @@ class Engine : public IGraphicsEngine
     // when the backend cannot apply it (the glow is then not drawn).
     virtual bool SetGlowStream(const Shape& sMesh, const GlowStreamVertex* data, int count) { return false; }
     virtual void ClearGlowStream() {}
+    // [garagon glow 7] A kaiju glow that is a light (Game/Kaiju glowLight) asks the camera to hold the glow's
+    // exposure anchor this frame (no-op without the photoreal camera).
+    virtual void HoldGlowExposure() {}
 
     virtual int HowLongIdle() { return 0; }
     virtual size_t GetDrawItemCount() const { return 0; }

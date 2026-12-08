@@ -954,6 +954,62 @@ TEST_CASE("Kaiju glow on the hardware path: look 6 is GlowLook6Vertex under a gr
     REQUIRE(a0.fogLift == 0.0f);
 }
 
+// [garagon glow 7] glowLight: the fins as a light. 0 is round 3's look exactly (the case above); above 0 the
+// hardware path holds the textured glow at a mid blue and lays a core light on top, both growing with glowLight;
+// the core is the glow colour itself (blue, never white) and brightest in a fin's thick middle; the software
+// path stays in 0..1.
+TEST_CASE("Kaiju glow look 6: glowLight makes the fins a light", "[kaiju][glow][glow-gpu]")
+{
+    const float tex[3] = {0.5f, 0.42f, 0.34f};
+    const float col[3] = {0.2f, 0.5f, 1.0f}, hot[3] = {0.6f, 0.85f, 1.0f};
+    const GlowLook6 l0 = GlowLook6At(1.0f, col, hot, 1.2f, 0.3f, kGlow6Core, kGlow6Edge, 0.7f, kGlow6Stone, 0.0f);
+    const GlowLook6 l2 = GlowLook6At(1.0f, col, hot, 1.2f, 0.3f, kGlow6Core, kGlow6Edge, 0.7f, kGlow6Stone, 2.0f);
+    const GlowLook6 l4 = GlowLook6At(1.0f, col, hot, 1.2f, 0.3f, kGlow6Core, kGlow6Edge, 0.7f, kGlow6Stone, 9.0f);
+    REQUIRE(l0.light == 0.0f);
+    REQUIRE(l4.light == 4.0f); // clamped to 0..4
+    const GlowAffine a0 = GlowAffineLook6(l0, tex, 0.9f, 1.0f, 1.0f, 1.0f);
+    const GlowAffine a2 = GlowAffineLook6(l2, tex, 0.9f, 1.0f, 1.0f, 1.0f);
+    const GlowAffine a4 = GlowAffineLook6(l4, tex, 0.9f, 1.0f, 1.0f, 1.0f);
+    // the textured glow held at its ceiling (no flat spill), light above white on top
+    REQUIRE(a2.emit[2] == Catch::Approx(kGlow6BodyCap));
+    REQUIRE(a4.top[2] > a2.top[2]);
+    REQUIRE(a2.top[0] + a2.top[1] + a2.top[2] > 3.0f);
+    // the core is the glow colour (saturated blue), not white
+    float core[3];
+    Glow6CoreLight(l2, 1.0f, 1.0f, 1.0f, core);
+    REQUIRE(core[0] / core[2] == Catch::Approx(col[0] / col[2]).margin(1e-4));
+    REQUIRE(core[1] / core[2] == Catch::Approx(col[1] / col[2]).margin(1e-4));
+    // hottest in the thick middle, nothing on a thin edge
+    float mid[3], edge[3];
+    Glow6CoreLight(l2, 0.5f, 1.0f, 1.0f, mid);
+    Glow6CoreLight(l2, 0.0f, 1.0f, 1.0f, edge);
+    REQUIRE(core[2] > mid[2]);
+    REQUIRE(edge[2] == 0.0f);
+    // the lit stone keeps glowStone of its light in the glow's hue (round 3's share before its cap at 1)
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(a2.mul[i] == Catch::Approx(kGlow6Stone * col[i]).margin(1e-4));
+    }
+    // strength 0 stays the plain lit stone with glowLight on
+    const GlowLook6 off = GlowLook6At(0.0f, col, hot, 1.2f, 0.3f, kGlow6Core, kGlow6Edge, 0.7f, kGlow6Stone, 2.0f);
+    const GlowAffine aOff = GlowAffineLook6(off, tex, 0.9f, 1.0f, 1.0f, 1.0f);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(aOff.mul[i] == Catch::Approx(1.0f).margin(1e-5));
+        REQUIRE(aOff.emit[i] == Catch::Approx(0.0f).margin(1e-6));
+        REQUIRE(aOff.top[i] == Catch::Approx(0.0f).margin(1e-6));
+    }
+    // the software path keeps every colour in 0..1
+    const float lit[3] = {0.4f, 0.4f, 0.4f}, zero[3] = {0, 0, 0};
+    float c[3], add[3];
+    GlowLook6Vertex(l4, lit, zero, tex, 0.9f, 1.0f, 1.0f, 1.0f, c, add);
+    for (int i = 0; i < 3; i++)
+    {
+        REQUIRE(c[i] <= 1.0f);
+        REQUIRE(add[i] <= 1.0f);
+    }
+}
+
 // [garagon round 3, MOTION] cleanSwitch (item M6), part 1. A move class with preload = 1 loads its clip before the
 // clip's looped flag is set, so the loader's loop-frame removal drops the last key of a NON-looped clip
 // too; the clip then holds its second last key over its last key interval. Kaiju::KeepLastKey (the trait

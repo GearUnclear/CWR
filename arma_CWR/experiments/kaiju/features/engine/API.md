@@ -561,7 +561,17 @@ Look 6 also reads look 5's `glowColR/G/B`, `glowHotR/G/B`, `glowTex` (send about
 nearly all of the glow), `glowFacet` and `glowGain`. Strength 0 is the plain lit stone exactly; drive the bands as
 for look 5 (0..1 the colour, 1..2 toward the hot colour).
 
-### Fin light: `kjSet [unit, "finLight", 0..2]`, `kjSet [unit, "finReach", 0.5..30]`
+### Glow 7: `kjSet [unit, "glowLight", 0..4]` (the fins as a light)
+
+Look 6 caps the glow at the texel's own colour, so the fins read as blue paint (owner, 2026-12-07). With
+`glowLight` above 0 (default 0: look 6 exactly) the hardware path holds the textured glow at a mid blue (no flat
+spill onto the top) and lays a core light on top of the texture: glowLight x coverage x c cubed x sqrt(strength)
+x (1 + strength over 1), in the glow colour itself (never white), above display white, so a fin's thick middle is
+an intense blue that blooms and its thin edges stay deeper blue rock. The fin light (below) then goes straight
+into the hardware map in the glow's own hue (no 8-bit clip that turned a strong blue grey). The software path
+clamps all of it at 1. Detect it by the return of `kjSet [unit, "glowLight", 0]`.
+
+### Fin light: `kjSet [unit, "finLight", 0..4]`, `kjSet [unit, "finReach", 0.5..30]` (0..2 before glow 7)
 
 The lit bands light the hide round them. Every vertex in no band gets, once per shape (the first time the fin
 light is on), its nearest band vertex within 30 m; each frame it takes finLight x that band's level x (1 - d /
