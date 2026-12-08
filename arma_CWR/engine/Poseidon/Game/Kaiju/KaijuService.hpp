@@ -137,6 +137,7 @@ struct Unit
 
     // aim layer (KaijuAim.cpp)
     std::unique_ptr<AimState> aim;
+    std::unique_ptr<AimState> feet; // [garagon loco] the leg joints of footGround (KaijuAim.cpp)
 
     // steer
     bool steer = false;

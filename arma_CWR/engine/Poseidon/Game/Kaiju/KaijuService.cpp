@@ -132,7 +132,7 @@ void Recount()
             steer++;
         }
         grid = std::max(grid, u->traits.gridRadius);
-        if (u->aim && !u->aim->bones.empty())
+        if ((u->aim && !u->aim->bones.empty()) || u->traits.footGround > 0) // [garagon loco] feet use the aim hooks
         {
             aim++;
         }
@@ -330,6 +330,10 @@ bool SetTrait(Object* obj, const char* name, float value)
         t.bodyRest = std::min(std::max(value, 0.0f), 2.0f);
     }
     // [garagon round 3, DEATH] end
+    else if (NameIs(name, "footGround")) // [garagon loco]
+    {
+        t.footGround = std::min(std::max(value, 0.0f), 1.0f);
+    }
     else
     {
         return false;
@@ -438,6 +442,10 @@ bool GetTrait(const Object* obj, const char* name, float& value)
         value = t->bodyRest;
     }
     // [garagon round 3, DEATH] end
+    else if (NameIs(name, "footGround")) // [garagon loco]
+    {
+        value = t->footGround;
+    }
     else
     {
         return false;
@@ -460,7 +468,7 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
         "rimWidth",  "lightDay",    "lightAmb",  "cleanSwitch" /* [garagon round 3, MOTION] */,
         "bodyRest" /* [garagon round 3, DEATH] */,
         /* [garagon round 3, GLOW] */ "glowCore", "glowEdge", "glowHotCore", "glowStone", "finLight", "finReach",
-        "lightFlare"};
+        "lightFlare", "footGround" /* [garagon loco] */};
     for (const char* name : names)
     {
         const ParamEntry* e = cls->FindEntry(name);
