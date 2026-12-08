@@ -301,6 +301,19 @@ float TorchingIntensityKwM(float canopyBaseM, float foliarMoisture)
     return std::pow(std::max(0.0f, v), 1.5f);
 }
 
+float CrownCriticalMps(float canopyBulkKgM3)
+{
+    // Van Wagner (1977): R0 = 3 / CBD m/min.
+    return 3.0f / std::max(canopyBulkKgM3, 0.01f) / 60.0f;
+}
+
+float CrownBaseM(float baseM, float treeHeightM, bool juniper)
+{
+    if (juniper)
+        return kJuniperBaseM;
+    return treeHeightM > 0.0f ? std::min(baseM, kStandBaseShare * treeHeightM) : baseM;
+}
+
 float FlameTiltRad(float windMps, float flameM)
 {
     const float u = std::max(windMps, 0.0f);
@@ -340,6 +353,31 @@ float BuildUpRun(float age0Sec, float elapsedSec, float perMin)
     // The integral of 1 - exp(-k (age0 + t)) over t from 0 to e.
     const float k = perMin / 60.0f;
     return e - std::exp(-k * std::max(age0Sec, 0.0f)) * (1.0f - std::exp(-k * e)) / k;
+}
+
+float LineStartShare(float widthM)
+{
+    if (widthM >= kMatureLineM)
+        return 1.0f;
+    if (widthM <= 0.0f)
+        return 0.0f;
+    // Cheney and Gould's (1995) head-width law up to kLineLawM, then straight
+    // up to the full rate at kMatureLineM.
+    if (widthM <= kLineLawM)
+        return std::exp(-kLineWidthK / widthM);
+    const float at = std::exp(-kLineWidthK / kLineLawM);
+    return at + (1.0f - at) * (widthM - kLineLawM) / (kMatureLineM - kLineLawM);
+}
+
+float LineStartAge(float widthM, float perMin)
+{
+    const float s = LineStartShare(widthM);
+    if (s >= 1.0f)
+        return kMatureAgeSec;
+    if (perMin <= 0.0f || s <= 0.0f)
+        return 0.0f;
+    // BuildUp's inverse: 1 - exp(-a t) = s.
+    return -std::log(1.0f - s) * 60.0f / perMin;
 }
 
 float AlbiniTorchSpotMaxM(float treeM, float wind10Mps)
@@ -1388,8 +1426,10 @@ void FireGrid::Classify(Cell& c, std::int32_t i, std::int32_t j)
     c.canopy = f.canopy;
     c.sheltered = f.sheltered;
     c.conifer = f.conifer;
+    c.canopyConifer = f.canopyConifer;
     c.olive = f.olive;
     c.canopyBaseM = f.canopyBaseM;
+    c.canopyBulk = f.canopyBulkKgM3 > 0.0f ? f.canopyBulkKgM3 : 0.12f;
     // Only a tree standing in the cell torches here (one just outside it
     // shelters the cell's grass but torches in its own cell).
     c.treeH = f.canopy ? f.treeHeightM : 0.0f;
@@ -1492,15 +1532,24 @@ void FireGrid::UpdateHead(Cell& c, float wind10X, float wind10Z)
         c.hLoss = r0 * LossShare(s);
     }
     // (only a conifer forest carries a crown fire: deciduous broadleaf
-    // forest practically never crowns in summer)
-    if (c.sheltered && c.conifer)
+    // forest practically never crowns in summer; (Params::crown) a closed
+    // cell with no tree of its own carries it where the canopy over it, its
+    // neighbours' crowns, is mostly conifer)
+    c.hCrownDirX = c.hDirX;
+    c.hCrownDirZ = c.hDirZ;
+    const bool coniferCanopy = c.conifer || (_p.crown && c.treeH <= 0.0f && c.canopyConifer);
+    if (c.sheltered && coniferCanopy)
     {
         // Active crown fire: Rothermel (1991), 3.34 x fuel model 10 at a 0.4 wind
         // adjustment, when it beats Van Wagner's critical rate 3 / CBD (m/min).
         const HeadFire h10 = SolveHead(SurfOf(c, 10), wind10X * 0.4f * mk, wind10Z * 0.4f * mk, c.gx, c.gz);
         const float crown = 3.34f * h10.rateMps;
-        if (crown * 60.0f >= 3.0f / 0.12f)
+        if (crown * 60.0f >= 3.0f / c.canopyBulk)
+        {
             c.hCrown = crown;
+            c.hCrownDirX = h10.dirX;
+            c.hCrownDirZ = h10.dirZ;
+        }
     }
 }
 
@@ -1517,7 +1566,20 @@ bool FireGrid::Admit(Cell& c)
     c.gapDrawn = false;
     c.hasBack = false;
     c.torching = false;
+    c.crownRun = false;
     return true;
+}
+
+bool FireGrid::CrownGives(const Cell& g, float now) const
+{
+    if (!_p.crown)
+        return g.torching; // (as before: any torching cell, as long as it is on the front)
+    // A burning conifer crown (an olive's brief partial torch carries no
+    // crown fire), or a cell an active crown fire reached (with no tree, the
+    // canopy over it), for its crown's burn.
+    if (!((g.torching && g.conifer && !g.olive) || g.crownRun))
+        return false;
+    return TorchAgeAt(g, static_cast<double>(now)) < kTorchDelaySec + kTorchSec;
 }
 
 void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
@@ -1530,11 +1592,17 @@ void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
     // moisture; summer broadleaf foliage at 150 to 250% scorches rather than
     // torches), and only when the surface fire beats its critical intensity.
     // An olive only partly: from kOliveTorchKwM, about kOliveTorchShare of them.
+    // (Params::crown) A conifer an active crown fire reached torches whatever
+    // its own surface fire (Van Wagner's conditional crown fire: the surface
+    // fire alone could not start its crown, the crown fire running through
+    // the stand does).
     const std::uint32_t oh = static_cast<std::uint32_t>(i) * 73856093u ^ static_cast<std::uint32_t>(j) * 19349663u;
     const bool oliveTorch = c.olive && c.intensityKwM >= kOliveTorchKwM &&
                             static_cast<float>((oh * 2654435761u) >> 8) / 16777216.0f < kOliveTorchShare;
+    const bool crownTorch = c.crownRun && c.conifer && !c.olive;
     if (c.canopy && c.treeH > 0.0f &&
-        ((c.conifer && c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar)) || oliveTorch))
+        ((c.conifer && (crownTorch || c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar))) ||
+         oliveTorch))
     {
         // The crown torches (its flame: TorchFlameM, TorchRatio x the
         // tree's height) once the front reaches its tree, and the cell flames
@@ -1542,7 +1610,9 @@ void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
         c.torching = true;
         const float treeAt = AlongFront(c.crossSec, c.frontX, c.frontZ, c.treeOX, c.treeOZ, _p.cellM) * c.crossSec;
         c.flameSec = std::max(c.flameSec, treeAt + kTorchDelaySec + kTorchSec + _p.stepSec);
-        _stats.torching++;
+        _stats.torching++; // (a running total: Stats::torching)
+        if (crownTorch)
+            _stats.crownTorches++;
         _torches.push_back({i, j});
     }
 }
@@ -1700,7 +1770,7 @@ bool FireGrid::CatchPoint(std::int32_t i, std::int32_t j, Cell& c, float px, flo
     if (!Admit(c))
         return false;
     const float now = static_cast<float>(_stats.simTime);
-    c.anchor = Anchor{px, pz, 1.0f, 0.0f, 0.0f, now, std::max(ageSec, 0.0f), ++_anchorIds, true, radiusM};
+    c.anchor = Anchor{px, pz, 1.0f, 0.0f, 0.0f, now, std::max(ageSec, 0.0f), ++_anchorIds, true, {}, radiusM};
     SeedFields(i, j, c);
     Light(i, j, c);
     _seedFix.push_back({i, j});
@@ -1713,6 +1783,8 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
         return false;
     const SurfaceFire& s = Surf(c);
     const float now = static_cast<float>(_stats.simTime);
+    // (Params::crown) the winning offer was an active crown fire's
+    const bool crownCatch = _p.crown && o.crown && c.hCrown > 0.0f;
     const float late = std::clamp(now - o.eta, 0.0f, _p.stepSec);
     c.entryTime = now - late;
     c.fireAge0 = std::max(0.0f, o.ageNow - late);
@@ -1756,8 +1828,13 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
                 v = 1.0f / gl;
             }
         }
-        const float ecc = o.ecc, rate = std::max(c.hRate, 1e-3f), g = std::max(o.grown, 0.02f);
-        if (_p.heat)
+        // (Params::crown) an active crown fire's catch runs within the crown's
+        // own ellipse (its rate, no loss: the canopy carries it), and the
+        // surface fuel under it burns at that rate (an active crown fire's
+        // surface and crown phases advance as one: Van Wagner 1977)
+        const float headRate = crownCatch ? std::max(c.hRate, c.hCrown) : c.hRate;
+        const float ecc = o.ecc, rate = std::max(headRate, 1e-3f), g = std::max(o.grown, 0.02f);
+        if (_p.heat && !crownCatch)
         {
             // (physics step 6) within the head's and the back's ray speeds,
             // the backing floor's and less the loss (no 1e-3 floor)
@@ -1797,6 +1874,20 @@ bool FireGrid::CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& 
     }
     else
         c.anchor = o.src;
+    if (crownCatch)
+    {
+        // (Params::crown) part of an active crown fire: its tree torches
+        // (DecideTorch) and it passes the run on while its crown burns
+        // (CrownGives). Its own piece of front through its centre at its
+        // centre's time is its anchor, so the surface fire leaving it (into
+        // fuel the crown fire does not carry) starts where the crown fire
+        // reached, not back at the giver's crown.
+        c.crownRun = true;
+        _stats.crownRuns++;
+        c.anchor = FrontPiece(o.src, o.qx, o.qz, CentreX(i), CentreZ(j), c.frontX, c.frontZ, o.hx, o.hz, o.ecc,
+                              c.centreTime, c.fireAge0 + std::max(0.0f, c.centreTime - c.entryTime), kLocalHalfM);
+        c.anchor.id = ++_anchorIds;
+    }
     FreezeDrawnHead(c);
     DecideTorch(i, j, c);
     Light(i, j, c);
@@ -1827,7 +1918,10 @@ int FireGrid::IgniteArea(float x, float z, float radiusM)
     int n = 0;
     const std::int32_t r = static_cast<std::int32_t>(std::ceil(radiusM / _p.cellM));
     const std::int32_t ci = IndexOf(x), cj = IndexOf(z);
-    const float age = 2.0f * radiusM >= kMatureLineM ? kMatureAgeSec : 0.0f;
+    // (Params::crown) part grown by its width (LineStartAge), else young
+    // under kMatureLineM across
+    const float age = _p.crown ? LineStartAge(2.0f * radiusM, _p.buildUpPerMin)
+                               : (2.0f * radiusM >= kMatureLineM ? kMatureAgeSec : 0.0f);
     for (std::int32_t j = cj - r; j <= cj + r; ++j)
         for (std::int32_t i = ci - r; i <= ci + r; ++i)
         {
@@ -1852,7 +1946,9 @@ int FireGrid::IgniteLine(float x0, float z0, float x1, float z1)
     if (_replica)
         return 0;
     const float len = std::sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0));
-    const float age = len >= kMatureLineM ? kMatureAgeSec : 0.0f;
+    // (Params::crown) part grown by its length (LineStartAge), else young
+    // under kMatureLineM
+    const float age = _p.crown ? LineStartAge(len, _p.buildUpPerMin) : (len >= kMatureLineM ? kMatureAgeSec : 0.0f);
     const int steps = std::max(1, static_cast<int>(std::ceil(len / (0.5f * _p.cellM))));
     const float now = static_cast<float>(_stats.simTime);
     const float ux = len > 1e-3f ? (x1 - x0) / len : 1.0f, uz = len > 1e-3f ? (z1 - z0) / len : 0.0f;
@@ -2229,7 +2325,7 @@ void FireGrid::Step(float wind10X, float wind10Z)
             // bridge the gap (crown to crown and a road crossed by flame
             // contact are their own tests); the giver tries again while it
             // flames (its flames grow with its build-up and the wind)
-            if (_p.heat && !contact && !(c->torching && nc->hCrown > 0.0f) &&
+            if (_p.heat && !contact && !(CrownGives(*c, now) && nc->hCrown > 0.0f) &&
                 !Bridges(*c, key.i, key.j, *nc, ni, nj, d, wind10X, wind10Z))
             {
                 if (c->state == CellState::Burning)
@@ -2674,7 +2770,36 @@ bool FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n,
     const float now = static_cast<float>(_stats.simTime);
     const float nx = CentreX(ni), nz = CentreZ(nj);
     // Crown to crown, once the giving cell torches and the crowns can carry it.
-    const float crown = g.torching && n.hCrown > 0.0f ? n.hCrown : 0.0f;
+    float crown = CrownGives(g, now) && n.hCrown > 0.0f ? n.hCrown : 0.0f;
+    bool crownOffered = false;
+    if (_p.crown && crown > 0.0f)
+    {
+        // (Params::crown) The crown fire's own offer: from the giver's own
+        // piece of front at the cell's crown rate along the crown's own head
+        // (Consider takes it only where the crown fire is active there); the
+        // surface fire's offer below as if no crown burnt, the sooner wins.
+        const Anchor l = LocalAnchor(g, gi, gj);
+        const float grown = BuildUp(l.age + std::max(0.0f, now - l.t), _p.buildUpPerMin);
+        const float ecc = EccAt(n, grown);
+        float qx = 0.0f, qz = 0.0f;
+        const float gc = AnchorGauge(l, nx - l.cx, nz - l.cz, crown, n.hCrownDirX, n.hCrownDirZ, ecc, &qx, &qz);
+        crownOffered = Consider(n, ni, nj, l, gc, qx, qz, false, 0.0f, 0.0f, 0.0f, crown);
+        crown = 0.0f;
+    }
+    if (crownOffered)
+    {
+        // (the surface's offer too, but its refusal no longer counts: an offer was made)
+        OfferSurface(g, gi, gj, n, ni, nj, contact);
+        return true;
+    }
+    return OfferSurface(g, gi, gj, n, ni, nj, contact, crown);
+}
+
+bool FireGrid::OfferSurface(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
+                            bool contact, float crown)
+{
+    const float now = static_cast<float>(_stats.simTime);
+    const float nx = CentreX(ni), nz = CentreZ(nj);
     // (Params::heat, physics step 6) the cell's loss and backing floor (not
     // on a crown's rate), no 1e-3 m/s floor; a dormant edge past
     // kDormantWakeSec, or one that woke from one, offers from its own piece
@@ -2749,31 +2874,35 @@ bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     // on a crown's rate), no 1e-3 m/s floor
     const LossCut cut = crownRate > n.hRate ? LossCut{} : CutOf(n);
     const float rate = std::max(std::max(n.hRate, crownRate), _p.heat ? 0.0f : 1e-3f);
+    // (Params::crown) a crown fire's offer runs along the crown's own head
+    // (the wind at 0.4 over the canopy, not the sheltered surface's)
+    const bool crownOn = _p.crown && crownRate > 0.0f;
+    const float hx = crownOn ? n.hCrownDirX : n.hDirX, hz = crownOn ? n.hCrownDirZ : n.hDirZ;
     const float px = CentreX(ni) - (src.cx + qx), pz = CentreZ(nj) - (src.cz + qz);
     const float r = std::sqrt(px * px + pz * pz);
-    float nx = n.hDirX, nz = n.hDirZ, vn = 1e-4f;
+    float nx = hx, nz = hz, vn = 1e-4f;
     if (cut.On())
-        vn = std::max(GaugeNormal(px, pz, rate, n.hDirX, n.hDirZ, ecc, cut, nx, nz), 1e-4f);
+        vn = std::max(GaugeNormal(px, pz, rate, hx, hz, ecc, cut, nx, nz), 1e-4f);
     else
     {
-        float gx = n.hDirX, gz = n.hDirZ;
+        float gx = hx, gz = hz;
         if (r > 1e-3f)
         {
-            gx = px / r - ecc * n.hDirX;
-            gz = pz / r - ecc * n.hDirZ;
+            gx = px / r - ecc * hx;
+            gz = pz / r - ecc * hz;
         }
         const float gl = std::sqrt(gx * gx + gz * gz);
-        nx = gl > 1e-6f ? gx / gl : n.hDirX;
-        nz = gl > 1e-6f ? gz / gl : n.hDirZ;
-        vn = std::max(FrontSpeed(rate, n.hDirX, n.hDirZ, ecc, nx, nz), 1e-4f);
+        nx = gl > 1e-6f ? gx / gl : hx;
+        nz = gl > 1e-6f ? gz / gl : hz;
+        vn = std::max(FrontSpeed(rate, hx, hz, ecc, nx, nz), 1e-4f);
     }
     // When it enters the square: the soonest of its corners from the source
     // (a straight front reaches one first) and of its edges from the source's
     // point nearest the centre (a narrow head can reach an edge between
     // corners), carried by the ray's own time, less the edge noise's reach
     // there; and when it reaches the centre.
-    const float single = AnchorGauge(src, CentreX(ni) - src.cx, CentreZ(nj) - src.cz, rate, n.hDirX, n.hDirZ, ecc,
-                                     nullptr, nullptr, &cut);
+    const float single =
+        AnchorGauge(src, CentreX(ni) - src.cx, CentreZ(nj) - src.cz, rate, hx, hz, ecc, nullptr, nullptr, &cut);
     if (cut.On() && (single >= kNeverSec || gCentre >= kNeverSec))
     {
         // (physics step 6) no ray from the source reaches the cell's centre
@@ -2781,12 +2910,11 @@ bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
         return false;
     }
     float ex = 0.0f, ez = 0.0f;
-    const float sq = SquareEntryGauge(src, CentreX(ni), CentreZ(nj), qx, qz, 0.5f * _p.cellM, rate, n.hDirX, n.hDirZ,
-                                      ecc, ex, ez, &cut);
+    const float sq =
+        SquareEntryGauge(src, CentreX(ni), CentreZ(nj), qx, qz, 0.5f * _p.cellM, rate, hx, hz, ecc, ex, ez, &cut);
     // (the front's speed there: from the source's own nearest point to it)
     float eqx = 0.0f, eqz = 0.0f;
-    AnchorGauge(src, CentreX(ni) + ex - src.cx, CentreZ(nj) + ez - src.cz, rate, n.hDirX, n.hDirZ, ecc, &eqx, &eqz,
-                &cut);
+    AnchorGauge(src, CentreX(ni) + ex - src.cx, CentreZ(nj) + ez - src.cz, rate, hx, hz, ecc, &eqx, &eqz, &cut);
     const float ux = CentreX(ni) + ex - (src.cx + eqx), uz = CentreZ(nj) + ez - (src.cz + eqz);
     const float ul = std::sqrt(ux * ux + uz * uz);
     float vEntry = vn;
@@ -2795,15 +2923,21 @@ bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
         if (cut.On())
         {
             float enx = 0.0f, enz = 0.0f;
-            const float ve = GaugeNormal(ux, uz, rate, n.hDirX, n.hDirZ, ecc, cut, enx, enz);
+            const float ve = GaugeNormal(ux, uz, rate, hx, hz, ecc, cut, enx, enz);
             vEntry = ve > 0.0f ? ve : vn;
         }
         else
         {
-            const float ax = ux / ul - ecc * n.hDirX, az = uz / ul - ecc * n.hDirZ;
+            const float ax = ux / ul - ecc * hx, az = uz / ul - ecc * hz;
             vEntry = rate * (1.0f - ecc) / std::max(std::sqrt(ax * ax + az * az), 1e-4f);
         }
     }
+    // (Params::crown) Van Wagner (1977): the crown fire is active (runs crown
+    // to crown) only where its spread beats the critical rate 3 / CBD; slower
+    // there (a flank, or a run not yet built up), it is no crown run: the
+    // surface fire's own offer stands.
+    if (crownOn && vn * std::max(grown, 0.02f) < CrownCriticalMps(n.canopyBulk))
+        return false;
     const float gEntry =
         std::max(0.0f, sq + (gCentre - single) - std::min(kEdgeNoiseM / std::max(vEntry, 1e-4f), kEntryNoiseMaxSec));
     // And when it reaches the square's last corner (the window's end).
@@ -2811,8 +2945,8 @@ bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     for (int k = 0; k < 4; ++k)
     {
         const float kx = (k & 1 ? 0.5f : -0.5f) * _p.cellM, kz = (k & 2 ? 0.5f : -0.5f) * _p.cellM;
-        const float gk = AnchorGauge(src, CentreX(ni) + kx - src.cx, CentreZ(nj) + kz - src.cz, rate, n.hDirX, n.hDirZ,
-                                     ecc, nullptr, nullptr, &cut);
+        const float gk = AnchorGauge(src, CentreX(ni) + kx - src.cx, CentreZ(nj) + kz - src.cz, rate, hx, hz, ecc,
+                                     nullptr, nullptr, &cut);
         // (physics step 6: a corner no ray reaches does not hold the window open)
         if (gk < kNeverSec)
             gLast = std::max(gLast, gk);
@@ -2844,13 +2978,14 @@ bool FireGrid::Consider(Cell& n, std::int32_t ni, std::int32_t nj, const Anchor&
     o.src = src;
     o.qx = qx;
     o.qz = qz;
-    o.hx = n.hDirX;
-    o.hz = n.hDirZ;
+    o.hx = hx;
+    o.hz = hz;
     o.ecc = ecc;
     o.slide = slide;
     o.slideRun = slideRun;
     o.slideX = slideX;
     o.slideZ = slideZ;
+    o.crown = crownOn;
     return true;
 }
 
@@ -3480,6 +3615,7 @@ void FireGrid::Torches(float wind10X, float wind10Z)
     // 1969; Bug C: the world's with heat on).
     const float pig = GridEmberChance(_p.moisture.m1h, _p.heat);
     std::size_t w = 0;
+    int burningNow = 0;
     for (std::size_t r = 0; r < _torches.size(); ++r)
     {
         const Key key = _torches[r];
@@ -3491,6 +3627,9 @@ void FireGrid::Torches(float wind10X, float wind10Z)
         if (age >= kTorchDelaySec + torchSec)
             continue; // its torch is over
         _torches[w++] = key;
+        // (Stats::torchingNow) its crown in flame this step
+        if (TorchShape(*c, age) > 0.0f)
+            burningNow++;
         // Embers only while the crown torches, kSpotEmbersPerTree over its torch.
         if (!_p.spotting || u10 <= kSpotMinWindMps || TorchShape(*c, age) <= 0.0f)
             continue;
@@ -3565,6 +3704,8 @@ void FireGrid::Torches(float wind10X, float wind10Z)
         }
     }
     _torches.resize(w);
+    _stats.torchingNow = burningNow;
+    _stats.torchingPeak = std::max(_stats.torchingPeak, burningNow);
 }
 
 void FireGrid::FillFront(const Cell& c, std::int32_t i, std::int32_t j, BurningView& v) const
@@ -3990,6 +4131,8 @@ std::vector<std::uint8_t> CellSyncMask(bool arrival)
     word(offsetof(Cell, hEcc), sizeof(float));
     word(offsetof(Cell, hCrown), sizeof(float));
     word(offsetof(Cell, hLB), sizeof(float));
+    word(offsetof(Cell, hCrownDirX), sizeof(float));
+    word(offsetof(Cell, hCrownDirZ), sizeof(float));
     word(offsetof(Cell, hBack), sizeof(float));
     word(offsetof(Cell, hLoss), sizeof(float));
     word(offsetof(Cell, dormantSince), sizeof(float));

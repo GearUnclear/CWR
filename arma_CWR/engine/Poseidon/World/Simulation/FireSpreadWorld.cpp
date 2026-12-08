@@ -499,6 +499,9 @@ struct Stats
     // The last frame's flame sheets, the cells they came from, and the cells
     // the sheet budget left out (faded out before it, so none pops).
     int sheets = 0, sheetCells = 0, sheetCut = 0;
+    // (crown round) Of sheets, the torching crowns' columns' (their own
+    // budget, kMaxTorchSheets).
+    int torchSheets = 0;
     // The plants flaring now, and all that have flared.
     int flares = 0, flaresTotal = 0;
     // The last frame's lingering: tail tongues, debris flames, glow points,
@@ -1046,10 +1049,12 @@ enum class TreeKind : std::uint8_t
     Spruce,       // torches readily: foliage to the ground
     MountainPine, // Pinus mugo: crown fuel touching the surface
     Olive,        // the one broadleaf that can partly torch
+    Juniper,      // (Params::crown) a conifer with foliage to the ground (its own base)
 };
 // Crown base heights (m) of open-grown mountain pine and spruce (the fire
 // science consult, 2026-11-16: judgement for open-grown trees).
 constexpr float kMountainPineBaseM = 0.3f, kSpruceBaseM = 0.5f;
+// (Params::crown) A juniper's and a stand's crown bases: CrownBaseM.
 // Smoke (Simulate): grass's source a cell kSmokeGrassK x strength x
 // sqrt(intensity), the other fuels that times their factor.
 constexpr float kSmokeGrassK = 0.0005f;
@@ -1280,6 +1285,7 @@ class FireWorld
             p.windWanderDeg = _wanderDeg;
             p.windWanderSeed = kWanderSeed;
             p.heat = _heat;
+            p.crown = _crown;
             _grid = std::make_unique<FireGrid>(
                 p, [this](float x, float z) { return FuelAt(x, z); },
                 [](float x, float z) { return GLandscape ? GLandscape->SurfaceY(x, z) : 0.0f; });
@@ -1490,6 +1496,18 @@ class FireWorld
         MoistureModeChanged();
     }
     bool Heat() const { return _heat; }
+    // The crown round's switch (Params::crown; fireSpreadSet "crown",
+    // POSEIDON_XP_FIRESPREAD_CROWN, on by default): crown fire carried crown
+    // to crown, the junipers' and stands' crown bases, lines part grown by
+    // length. Cells already classified keep their crown bases until the
+    // next fireSpreadClear.
+    void SetCrown(bool on)
+    {
+        _crown = on;
+        if (_grid)
+            _grid->SetCrown(on);
+    }
+    bool Crown() const { return _crown; }
     // (physics plan, Phase 0 step 4) the debug heat overlay (fireSpreadSet
     // "heatOverlay"): the receptor patches coloured by the flux on them, and
     // a lattice of ground probes round (x, z) (centre false: ahead of the
@@ -1748,6 +1766,9 @@ class FireWorld
         // game since 2026-11-23 (owner); POSEIDON_XP_FIRESPREAD_HEAT=0 turns it
         // off, which keeps the pre-physics fire (the m11probeA reference).
         _heat = EnvFloat("POSEIDON_XP_FIRESPREAD_HEAT", 1.0f) > 0.5f;
+        // The crown round's switch (Params::crown), on by default;
+        // POSEIDON_XP_FIRESPREAD_CROWN=0 keeps the fire before it.
+        _crown = EnvFloat("POSEIDON_XP_FIRESPREAD_CROWN", 1.0f) > 0.5f;
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -1759,11 +1780,13 @@ class FireWorld
         _smokeTable->Add(10000.0f, HWhite);
     }
 
-    Fuel FuelAt(float x, float z) { return FuelAtMode(x, z, _heat); }
+    Fuel FuelAt(float x, float z) { return FuelAtMode(x, z, _heat, _crown); }
     // (physics step 7) heat: the continuous cover (Fuel::cover, sub-samples
     // over the cell's square) and the corrected texture classes
     // (TextureCover); off, the dithered all-or-nothing cell as before.
-    Fuel FuelAtMode(float x, float z, bool heat);
+    // (Params::crown) crown: the crown round's crown bases (a juniper's own,
+    // a stand's a share of its height).
+    Fuel FuelAtMode(float x, float z, bool heat, bool crown = false);
     // (Params::heat) The burnable share of a texture's ground, by its corner
     // materials' codes (CodeCover) or, for a plain texture, its own.
     float TextureCover(Texture* tex);
@@ -2020,6 +2043,7 @@ class FireWorld
     static constexpr std::uint32_t kWanderSeed = 0x77a2d1c5u;
     float _wanderDeg = kWindWanderDeg; // the wind's wander (deg, standard deviation; 0 none)
     bool _heat = false;                // the physics plan's master switch (Params::heat)
+    bool _crown = false;               // the crown round's switch (Params::crown)
     int _moistureDeletesLogged = 0;    // (Bug B probe) the grid's moisture crossings logged so far
     // (Params::heat, physics step 8) A wall FuelAt sees: a stone or brick
     // wall (by its shape's name) as the grid's occluder, its footprint's
@@ -2673,6 +2697,8 @@ TreeKind FireWorld::KindOf(const LODShape* shape, bool forest)
         kind = TreeKind::MountainPine;
     else if (has("smrk") || has("spruce"))
         kind = TreeKind::Spruce;
+    else if (has("jalov") || has("junip"))
+        kind = TreeKind::Juniper; // (a conifer: Conifer's in every rule but its crown base)
     else if (needle)
         kind = TreeKind::Conifer;
     else if (has("oliv"))
@@ -2814,7 +2840,7 @@ const char* GapHowName(GapHow h)
 }
 } // namespace
 
-Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
+Fuel FireWorld::FuelAtMode(float x, float z, bool heat, bool crown)
 {
     Fuel f;
     if (!GLandscape)
@@ -2894,7 +2920,7 @@ Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
     // near the cell's centre a canopy, a bush brush, a building or wall bare ground.
     const int gx = static_cast<int>(std::floor(x * InvLandGrid)), gz = static_cast<int>(std::floor(z * InvLandGrid));
     bool forest = false, built = false;
-    int trees = 0, bigTrees = 0;
+    int trees = 0, bigTrees = 0, coniferTrees = 0;
     // The tallest tree standing in the cell itself (the 8 m square round the
     // query point) and the tallest shrub near it: their heights from their
     // shapes' extent, so a torching crown's flame and a shrub's are sized by
@@ -2961,6 +2987,8 @@ Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
                     trees++;
                     if (mt == MapTree)
                         bigTrees++;
+                    if (KindOf(shape, false) != TreeKind::Broadleaf)
+                        coniferTrees++;
                     const float h = (shape->Max().Y() - shape->Min().Y()) * obj->Scale();
                     if (std::fabs(dx) <= 4.0f && std::fabs(dz) <= 4.0f && h > treeH)
                     {
@@ -3066,9 +3094,13 @@ Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
     if (forest && forestH < 0.5f)
         forestH = kTorchDefaultTreeM;
     f.treeHeightM = treeH > 0.0f ? treeH : forestH;
-    const bool needles =
-        treeKind == TreeKind::Conifer || treeKind == TreeKind::Spruce || treeKind == TreeKind::MountainPine;
+    const bool needles = treeKind == TreeKind::Conifer || treeKind == TreeKind::Spruce ||
+                         treeKind == TreeKind::MountainPine || treeKind == TreeKind::Juniper;
     f.conifer = treeH > 0.0f ? needles : forestConifer;
+    // (Params::crown) the canopy over a cell with no tree of its own: a
+    // forest block's kind, else most of the trees within 9 m conifers
+    f.canopyConifer = treeH > 0.0f ? needles : (forest ? forestConifer : 2 * coniferTrees > trees);
+    const bool juniper = treeH > 0.0f && treeKind == TreeKind::Juniper;
     f.olive = treeH > 0.0f && treeKind == TreeKind::Olive;
     f.treeOffX = treeX;
     f.treeOffZ = treeZ;
@@ -3079,6 +3111,10 @@ Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
         f.canopy = true;
         f.sheltered = true;
         f.canopyBaseM = treeH > 0.0f && treeKind == TreeKind::MountainPine ? kMountainPineBaseM : 4.0f;
+        // (Params::crown) a juniper's own base, a shorter stand's crown
+        // lower than the flat 4 m (a share of its height)
+        if (crown)
+            f.canopyBaseM = CrownBaseM(f.canopyBaseM, f.treeHeightM, juniper);
     }
     else if (f.model != 0)
     {
@@ -3094,6 +3130,10 @@ Fuel FireWorld::FuelAtMode(float x, float z, bool heat)
                 f.canopyBaseM = kMountainPineBaseM;
             else if (treeH > 0.0f && treeKind == TreeKind::Spruce)
                 f.canopyBaseM = kSpruceBaseM;
+            // (Params::crown) a juniper's own base, a small tree's no higher
+            // than a share of its height
+            else if (crown && treeH > 0.0f)
+                f.canopyBaseM = CrownBaseM(f.canopyBaseM, treeH, juniper);
         }
         // Bushes change the cell's fuel only when they cover much of it
         // (CoverModel: the consult's cover rule).
@@ -3109,7 +3149,7 @@ void FireWorld::LogFuelProbe(float x, float z)
     Texture* tex = nullptr;
     float dX = 0.0f, dZ = 0.0f;
     GLandscape->SurfaceY(x, z, &dX, &dZ, &tex);
-    const Fuel off = FuelAtMode(x, z, false), on = FuelAtMode(x, z, true);
+    const Fuel off = FuelAtMode(x, z, false, _crown), on = FuelAtMode(x, z, true, _crown);
     RoadHit road;
     const bool hasRoad = RoadNear(x, z, road);
     LOG_INFO(Script,
@@ -3453,8 +3493,8 @@ constexpr float kObjConverge = 0.55f, kObjConvergeFill = 0.25f, kObjNeckShare = 
 // flame a cone, necking above its base)
 constexpr float kObjEdgeShort = 0.4f, kObjPoolConverge = 1.4f;
 // (the object fires' tongues may take kObjSheetReserve past the grass fire's
-// tongue budget: Draw; kMaxSheets plus it plus the beds' kMaxBedSheets stay
-// under the renderer's 24576)
+// tongue budget: Draw; kMaxSheets plus it, the torch columns' kMaxTorchSheets
+// and the beds' kMaxBedSheets stay under the renderer's 32768)
 constexpr int kObjSheetReserve = 1500;
 // Its tongues: the main ones 0.7 to 1.15 of its flames' length, the fill 0.3
 // to 0.55; their bodies kObjMainWiden and kObjFillWiden of their frame's
@@ -3465,7 +3505,12 @@ constexpr int kObjSheetReserve = 1500;
 constexpr float kObjMainWiden = 1.15f, kObjFillWiden = 1.5f, kObjFootUpM = 0.5f;
 constexpr float kObjFaceOut = 0.55f, kObjFaceBend = 0.5f, kObjJetWide = 0.32f, kObjJetRise = 1.6f;
 constexpr int kMaxCells = 1200;   // burning cells drawn at most, the strongest and nearest
-constexpr int kMaxSheets = 15000; // tongues at most (the renderer draws at most 24576)
+constexpr int kMaxSheets = 18000; // tongues at most (the renderer draws at most 32768)
+// (crown round) The torching crowns' columns' tongues at most, a budget of
+// their own (32 a column: 128 full columns), so a crown run's columns never
+// thin the surface fire's tongues nor wait on them; the nearest and
+// strongest cells' first.
+constexpr int kMaxTorchSheets = 4096;
 // The burning bed's sheets at most, on top (the realism audit's fix 7: its own
 // budget, so it never thins the tongues).
 constexpr int kMaxBedSheets = 8000;
@@ -3819,14 +3864,20 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     float pushGain = 1.0f;
     // (fire-objects: the object fires' tongues may use kObjSheetReserve past the budget)
     int sheetCap = kMaxSheets;
+    // (crown round) torchPush: the torch columns' tongues, counted in
+    // torchSheets against kMaxTorchSheets (every other cap counts the rest)
+    bool torchPush = false;
+    int torchSheets = 0;
     auto push = [&](float fx, float fz, float fy, float L, float tilt, float width, float heat, float emis,
                     std::uint32_t key, FlameStyle style, float bend, float lengthRef, float riseMps, float tempK,
                     float baseFade, float swayAmp = 0.0f, float swayHz = 0.0f)
     {
         const float gain = pushGain;
         pushGain = 1.0f;
-        if (static_cast<int>(_sheets.size()) >= sheetCap)
+        if (torchPush ? torchSheets >= kMaxTorchSheets : static_cast<int>(_sheets.size()) - torchSheets >= sheetCap)
             return false;
+        if (torchPush)
+            torchSheets++;
         FlameSheet f;
         f.gain = gain;
         f.x = fx;
@@ -4047,19 +4098,25 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     const auto tLive = Clock::now();
     for (std::size_t n = 0; n < _pick.size(); ++n)
     {
-        if (static_cast<int>(_sheets.size()) >= kMaxSheets)
-        {
-            _stats.sheetCut = static_cast<int>(_pick.size() - n);
-            break;
-        }
-        ++cellsDrawn;
+        // (crown round) past the tongues' budget a cell's surface is cut,
+        // its torching crown's column still drawn (its own budget)
+        const bool full = static_cast<int>(_sheets.size()) - torchSheets >= kMaxSheets;
         const BurningView& v = views[_pick[n]];
+        if (full)
+        {
+            _stats.sheetCut++;
+            if (v.torchM <= 0.05f || torchSheets >= kMaxTorchSheets)
+                continue;
+        }
+        else
+            ++cellsDrawn;
         const float dx = v.x - cam.X(), dz = v.z - cam.Z();
         const float dist = std::sqrt(dx * dx + dz * dz);
         const std::uint32_t cell = cellKey(v);
         const auto rit = _after.find(PlantCellKey(v.x, v.z, cellM));
-        surface(v, BandResidenceSec(DrawResidenceSec(v.model, v.residenceSec), v.rateMps, v.flameMaxM),
-                rit != _after.end() ? rit->second.gridX : wdx, rit != _after.end() ? rit->second.gridZ : wdz, true);
+        if (!full)
+            surface(v, BandResidenceSec(DrawResidenceSec(v.model, v.residenceSec), v.rateMps, v.flameMaxM),
+                    rit != _after.end() ? rit->second.gridX : wdx, rit != _after.end() ? rit->second.gridZ : wdz, true);
         // A torching crown: one column of merging tongues (the consult),
         // drawn as volumes (fix 6: TorchColumnOf, the kTorch tunables). Their
         // feet stand through the crown's cone (fixed for their life); each
@@ -4105,8 +4162,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // The bulge's time to climb s metres of the column: 3.4 sqrt(z)
             // through its lower part, then steady.
             auto bulgeSec = [&](float s) { return TorchBulgeSec(s, Lnom); };
-            const float lod =
-                std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * crown))) + _lodBias;
+            // (crown round: their own budget, so only their own distance's
+            // level of detail, not the tongues' lowered one, _lodBias)
+            const float lod = std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * crown)));
             const float widenT = std::min(kLodWidenMax, std::pow(kLodWiden, std::max(lod, 0.0f)));
             // (the kept tongues carry the dropped ones' light: fix 08)
             const LodSet torchLod = FlameLodSet(kTorchTongues + kTorchFill + kTorchShort, lod, widenT);
@@ -4198,11 +4256,15 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 // (its level of detail's keep in the gain, the dropped tongues'
                 // light carried: fix 08)
                 pushGain = keep * torchLod.gain * torchFade;
-                if (!push(fx, fz, fy, L, tilt, widen * FlameFrameWidth(static_cast<int>(style), L) * widenT,
-                          (0.6f + 0.4f * envJ) * (1.0f - 0.5f * kPuffGlow), emissivity(kAbsorbCrown, 0.3f * L), key,
-                          style, 1.0f, std::max(Lown, 0.5f), FeatureRiseMps(std::max(Lown, 0.5f)) * kTorchDraught,
-                          fill ? kTorchCrownK : -60.0f * up, // the column's upper tongues are its cooler tips
-                          kTorchFootFade * L))
+                torchPush = true;
+                const bool pushed =
+                    push(fx, fz, fy, L, tilt, widen * FlameFrameWidth(static_cast<int>(style), L) * widenT,
+                         (0.6f + 0.4f * envJ) * (1.0f - 0.5f * kPuffGlow), emissivity(kAbsorbCrown, 0.3f * L), key,
+                         style, 1.0f, std::max(Lown, 0.5f), FeatureRiseMps(std::max(Lown, 0.5f)) * kTorchDraught,
+                         fill ? kTorchCrownK : -60.0f * up, // the column's upper tongues are its cooler tips
+                         kTorchFootFade * L);
+                torchPush = false;
+                if (!pushed)
                     break;
                 // its own direction (into the column), not the wind's: a volume
                 FlameSheet& f = _sheets.back();
@@ -4228,7 +4290,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     _stats.msDrawLive = std::chrono::duration<double, std::milli>(tAfter - tLive).count();
     for (auto& [ckey, r] : _after)
     {
-        if (r.frame == _drawFrame || static_cast<int>(_sheets.size()) >= kMaxSheets)
+        if (r.frame == _drawFrame || static_cast<int>(_sheets.size()) - torchSheets >= kMaxSheets)
             continue;
         const float ageNow = static_cast<float>(_clock - r.caught);
         if (ageNow >= r.v.crossSec + kTailEnd * r.trDraw)
@@ -4369,7 +4431,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                                      std::min(1.0f, (age - lo) / v.crossSec) - std::max(0.0f, (age - hi) / v.crossSec));
                 _lgArea[k] += share * cellM * cellM;
             }
-        if (static_cast<int>(_sheets.size()) >= kMaxSheets)
+        if (static_cast<int>(_sheets.size()) - torchSheets >= kMaxSheets)
             continue;
         const std::uint32_t cell = cellKey(v);
         const float tr = r.trDraw;
@@ -4747,7 +4809,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     _objDrawn = 0;
     // A few dozen tongues each, near the eye and the scene's subject: they
     // never wait on the grass fire's budget (a reserve of kObjSheetReserve
-    // past it, within the renderer's 24576 with the beds' 8000) nor take its
+    // past it, within the renderer's 32768 with the torch columns' and the
+    // beds') nor take its
     // lowered level of detail (_lodBias), only their own distance's.
     sheetCap = kMaxSheets + kObjSheetReserve;
     // (the inside task) the object fires as drawn: a part kept for its
@@ -4761,7 +4824,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     for (const ObjectFire* ofp : _drawObj)
     {
         const ObjectFire& of = *ofp;
-        if (static_cast<int>(_sheets.size()) >= sheetCap)
+        if (static_cast<int>(_sheets.size()) - torchSheets >= sheetCap)
             break;
         const float odx = of.x - cam.X(), odz = of.z - cam.Z();
         const float dist = std::sqrt(odx * odx + odz * odz);
@@ -5050,7 +5113,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     // the tongues, beds, tails and debris cut at the full budget popped in
     // and out at 15 Hz (the owner's flicker, clipC 1:00).
     {
-        const float used = static_cast<float>(_sheets.size()) / static_cast<float>(kMaxSheets);
+        // (crown round: the torch columns' own budget left out)
+        const float used =
+            static_cast<float>(static_cast<int>(_sheets.size()) - torchSheets) / static_cast<float>(kMaxSheets);
         if (used > kBudgetHigh || _stats.sheetCut > 0)
             _lodBias = std::min(kBudgetBiasMax, _lodBias + kBudgetRate * dt);
         else if (used < kBudgetLow)
@@ -5064,6 +5129,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         }
     }
     _stats.sheets = static_cast<int>(_sheets.size());
+    _stats.torchSheets = torchSheets;
     _stats.sheetCells = cellsDrawn;
     // The drawing order (the realism audit's fix 7): the burning bed first, so
     // the tongues standing on it composite over it, then the tongues as fix
@@ -9671,6 +9737,14 @@ std::string FireWorld::StatsLine()
                       g.slides, g.localOffers, g.roadDraws, g.roadEmbers, g.roadSpots, _wanderDeg,
                       57.29578f * WanderRadNow(), s.msDrawLive, s.msDrawAfter, s.msDrawDebris);
         out += sp;
+        // The crowns (torching= above is a running total of every crown that
+        // ever torched): crowns in flame now and the most at once
+        // (Stats::torchingNow, torchingPeak), the cells an active crown fire
+        // caught and the trees it torched (crownrun=cells/trees), the crown
+        // switch (Params::crown) and the torch columns' flame sheets drawn.
+        std::snprintf(sp, sizeof(sp), ";torchnow=%d;torchpeak=%d;crownrun=%d/%d;crown=%d;tsheets=%d", g.torchingNow,
+                      g.torchingPeak, g.crownRuns, g.crownTorches, _crown ? 1 : 0, s.torchSheets);
+        out += sp;
     }
     {
         // Each plant's own fire: the plants known, reached by the drawn
@@ -13325,7 +13399,8 @@ GameValue FireSpreadBlast(const GameState* state, GameValuePar oper1)
 // "wind" ([x, z] m/s: a 10 m wind instead of the weather's; [] gives it
 // back), "flames" and "smoke" (puffs a second), "buildup" (per minute),
 // "wander" (the wind's swing, deg), "heat" (true or false: the physics
-// plan's master switch, Params::heat); (dynamic moisture) "moisture"
+// plan's master switch, Params::heat), "crown" (true or false: the crown
+// round's switch, Params::crown); (dynamic moisture) "moisture"
 // ("model" or "fixed"; "m1h" and "mlive" pin "fixed"), "day" ("auto",
 // "typical", "worst", "damp": a test override), "mclasses" (1 or 0), and the
 // test aid "steps" (grid steps a frame at most).
@@ -13361,6 +13436,23 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
             return GameValue(false);
         w.SetHeat(on);
         LOG_INFO(Script, "UDFIRE;event=heat;on={}", on ? 1 : 0);
+        return GameValue(true);
+    }
+    if (!strcmpi(name, "crown"))
+    {
+        // The crown round's switch (Params::crown; true or 1 on, false or 0
+        // off; POSEIDON_XP_FIRESPREAD_CROWN), default on. Set it before
+        // lighting (after a fireSpreadClear): classified cells keep their
+        // crown bases.
+        bool on = false;
+        if (a[1].GetType() == GameBool)
+            on = static_cast<GameBoolType>(a[1]);
+        else if (a[1].GetType() == GameScalar)
+            on = static_cast<float>(a[1]) > 0.5f;
+        else
+            return GameValue(false);
+        w.SetCrown(on);
+        LOG_INFO(Script, "UDFIRE;event=crown;on={}", on ? 1 : 0);
         return GameValue(true);
     }
     if (!strcmpi(name, "moisture") || !strcmpi(name, "day"))
@@ -13657,13 +13749,14 @@ GameValue FireSpreadCell(const GameState* state, GameValuePar oper1)
                           "state=%d;model=%d;mcls=%d;m1h=%.3f;cover=%.2f;hRate=%.4f;hBack=%.4f;hLoss=%.4f;hLB=%.2f;"
                           "hDir=%.2f,%.2f;fuelK=%.2f;ign=%.2f;entry=%.2f;centre=%.2f;age0=%.1f;cross=%.2f;rate=%.4f;"
                           "flameSec=%.1f;I=%.1f;dorm=%.2f;wake=%.2f;refused=%d;road=%.2f;anc=%.2f,%.2f,%.2f,%.2f,%.1f;"
-                          "t=%.2f",
+                          "t=%.2f;hCrown=%.4f;crownRun=%d;torching=%d;cbh=%.2f;cbd=%.3f;conifer=%d/%d",
                           static_cast<int>(c->state), static_cast<int>(c->model), static_cast<int>(c->mclass),
                           g->MoistureOf(*c).m1h, c->cover, c->hRate, c->hBack, c->hLoss, c->hLB, c->hDirX, c->hDirZ,
                           c->fuelK, c->igniteTime, c->entryTime, c->centreTime, c->fireAge0, c->crossSec, c->rateMps,
                           c->flameSec, c->intensityKwM, c->dormantSince, c->wakeT, static_cast<int>(c->refusedDirs),
                           c->roadHalfM, c->anchor.cx, c->anchor.cz, c->anchor.halfM, c->anchor.t, c->anchor.age,
-                          g->GetStats().simTime);
+                          g->GetStats().simTime, c->hCrown, c->crownRun ? 1 : 0, c->torching ? 1 : 0, c->canopyBaseM,
+                          c->canopyBulk, c->conifer ? 1 : 0, c->canopyConifer ? 1 : 0);
             return GameValue(RString(d));
         }
     }
@@ -15720,6 +15813,8 @@ bool FireWorld::LoadImage(SaveReader& r)
                 return false;
             }
             haveGrid = true;
+            // (Params::crown) the saved fire's switch (its grid's Params)
+            _crown = _grid->GetParams().crown;
         }
         else if (tag == kTagMoist)
         {

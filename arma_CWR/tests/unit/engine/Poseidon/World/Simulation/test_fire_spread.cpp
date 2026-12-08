@@ -4363,3 +4363,160 @@ TEST_CASE("headless core probe, heat on: 900 s, moisture day, cover, gaps, holdo
     CHECK(a.hash == kCoreProbeHashHeat);
 #endif
 }
+
+// ---- The crown round (Params::crown) ----
+namespace
+{
+// A closed conifer stand: forest floor litter (fuel model 10) in sheltered
+// air under a canopy of trees treeM tall, one in every cell, crown base baseM
+// and bulk density cbd. conifer false: a broadleaf stand.
+Fuel StandFuel(float baseM, float cbd, bool conifer, float treeM = 15.0f)
+{
+    Fuel f;
+    f.model = 10;
+    f.canopy = true;
+    f.sheltered = true;
+    f.conifer = conifer;
+    f.canopyConifer = conifer;
+    f.treeHeightM = treeM;
+    f.canopyBaseM = baseM;
+    f.canopyBulkKgM3 = cbd;
+    return f;
+}
+struct CrownRun
+{
+    float head = 0.0f; // the drawn front's run downwind of the line (m)
+    Stats stats;
+};
+// A 160 m line (a mature fire) across a closed stand, the worst day's 11 m/s
+// wind along +z, for sec seconds.
+CrownRun StandRun(bool crown, float baseM, float cbd, bool conifer, float sec)
+{
+    Params p = Worst();
+    p.spotting = false;
+    p.fuelNoise = 0.0f;
+    p.windWanderDeg = 0.0f;
+    p.crown = crown;
+    FireGrid g(p, [=](float, float) { return StandFuel(baseM, cbd, conifer); }, [](float, float) { return 0.0f; });
+    REQUIRE(g.IgniteLine(-80.0f, 4.0f, 80.0f, 4.0f) > 0);
+    for (int k = 0; k < static_cast<int>(4.0f * sec); ++k)
+        g.Tick(0.25f, 0.0f, 11.0f);
+    CrownRun r;
+    for (float z = 4.0f; z < 1200.0f; z += 0.5f)
+        if (g.DrawnAgeAt(4.0f, z) >= 0.0f)
+            r.head = z - 4.0f;
+    r.stats = g.GetStats();
+    return r;
+}
+} // namespace
+
+TEST_CASE("crown round: Van Wagner's critical crown rate and the crown bases", "[firespread][crown]")
+{
+    // R0 = 3 / CBD m/min: 25 m/min at 0.12, 15 m/min at 0.2.
+    CHECK(CrownCriticalMps(0.12f) == Approx(25.0f / 60.0f));
+    CHECK(CrownCriticalMps(0.2f) == Approx(15.0f / 60.0f));
+    // A juniper's crown starts about 0.5 m up, in a stand or open; another
+    // tree's no higher than kStandBaseShare of its height.
+    CHECK(CrownBaseM(4.0f, 5.0f, true) == Approx(kJuniperBaseM));
+    CHECK(CrownBaseM(1.5f, 3.0f, true) == Approx(kJuniperBaseM));
+    CHECK(CrownBaseM(4.0f, 5.0f, false) == Approx(2.0f));
+    CHECK(CrownBaseM(4.0f, 15.0f, false) == Approx(4.0f));
+    CHECK(CrownBaseM(4.0f, 0.0f, false) == Approx(4.0f));
+    // The juniper flares at about 60 kW/m (flames about 0.5 m), where the
+    // flat 4 m base asked well over 1000.
+    CHECK(TorchingIntensityKwM(kJuniperBaseM, 1.0f) == Approx(60.0f).epsilon(0.1));
+    CHECK(TorchingIntensityKwM(4.0f, 1.0f) > 1000.0f);
+}
+
+TEST_CASE("crown round: a closed pine stand on the worst day carries a crown run cell to cell, faster than its surface",
+          "[firespread][crown]")
+{
+    // The stand's rates: the sheltered litter's surface head and Rothermel's
+    // (1991) crown rate (3.34 x fuel model 10 at a 0.4 wind adjustment),
+    // over Van Wagner's critical rate at CBD 0.15.
+    const Moisture m = Worst().moisture;
+    const float surface = SolveHead(SolveSurface(10, m), 0.0f, 0.15f * 11.0f, 0.0f, 0.0f).rateMps;
+    const float crownRate = 3.34f * SolveHead(SolveSurface(10, m), 0.0f, 0.4f * 11.0f, 0.0f, 0.0f).rateMps;
+    INFO("surface " << surface << " crown " << crownRate << " R0 " << CrownCriticalMps(0.15f));
+    REQUIRE(crownRate > CrownCriticalMps(0.15f));
+    REQUIRE(crownRate > 3.0f * surface);
+    const float sec = 120.0f;
+    const CrownRun off = StandRun(false, 2.0f, 0.15f, true, sec);
+    const CrownRun on = StandRun(true, 2.0f, 0.15f, true, sec);
+    INFO("head off " << off.head << " on " << on.head << "; crown runs " << on.stats.crownRuns << " trees "
+                     << on.stats.crownTorches << "; torching on " << on.stats.torching << " now "
+                     << on.stats.torchingNow << " peak " << on.stats.torchingPeak << "; off " << off.stats.torching
+                     << " runs " << off.stats.crownRuns);
+    // The old crown path died at the first cell: the head is the surface's.
+    CHECK(off.stats.crownRuns == 0);
+    CHECK(off.head < 2.0f * surface * sec + 16.0f);
+    // With the switch, the crown fire runs crown to crown at about the crown
+    // rate, cell after cell (each tree it reaches torches).
+    CHECK(on.stats.crownRuns > 20);
+    CHECK(on.stats.crownTorches > 20);
+    CHECK(on.head > 3.0f * off.head);
+    CHECK(on.head > 0.6f * crownRate * sec);
+    CHECK(on.head < 1.3f * crownRate * sec + 16.0f);
+}
+
+TEST_CASE("crown round: no crown run where the crown fire is not active, nor in broadleaf", "[firespread][crown]")
+{
+    // A sparse canopy (CBD 0.03: R0 100 m/min) keeps the crown fire passive:
+    // trees torch where the surface fire reaches them, no run between them.
+    const CrownRun sparse = StandRun(true, 2.0f, 0.03f, true, 90.0f);
+    INFO("sparse: runs " << sparse.stats.crownRuns << " torching " << sparse.stats.torching << " head " << sparse.head);
+    CHECK(sparse.stats.crownRuns == 0);
+    CHECK(sparse.stats.torching > 0);
+    // A broadleaf stand never crowns.
+    const CrownRun leaf = StandRun(true, 2.0f, 0.15f, false, 90.0f);
+    CHECK(leaf.stats.crownRuns == 0);
+    CHECK(leaf.stats.torching == 0);
+}
+
+TEST_CASE("crown round: torchingNow counts the crowns in flame now, torching every crown that ever torched",
+          "[firespread][crown]")
+{
+    // Grass with a 48 m square of open-grown conifers in it: the fire runs
+    // through, the crowns torch and burn out.
+    for (bool crown : {false, true})
+    {
+        INFO("crown " << crown);
+        Params p = Worst();
+        p.spotting = false;
+        p.fuelNoise = 0.0f;
+        p.windWanderDeg = 0.0f;
+        p.crown = crown;
+        FireGrid g(
+            p,
+            [](float x, float z)
+            {
+                Fuel f;
+                f.model = 1;
+                if (std::fabs(x) < 24.0f && z > 24.0f && z < 72.0f)
+                {
+                    f.canopy = true;
+                    f.canopyBaseM = 1.5f;
+                    f.treeHeightM = 10.0f;
+                    f.conifer = true;
+                }
+                return f;
+            },
+            [](float, float) { return 0.0f; });
+        REQUIRE(g.IgniteLine(-80.0f, 4.0f, 80.0f, 4.0f) > 0);
+        int most = 0;
+        for (int k = 0; k < 4 * 240; ++k)
+        {
+            g.Tick(0.25f, 0.0f, 11.0f);
+            const Stats& s = g.GetStats();
+            REQUIRE(s.torchingNow <= s.torching);
+            most = std::max(most, s.torchingNow);
+        }
+        const Stats& s = g.GetStats();
+        INFO("torching " << s.torching << " now " << s.torchingNow << " peak " << s.torchingPeak << " most " << most);
+        CHECK(s.torching > 10);
+        CHECK(s.torchingPeak == most);
+        CHECK(s.torchingPeak > 0);
+        CHECK(s.torchingPeak <= s.torching);
+        CHECK(s.torchingNow == 0); // (all burnt out: the running total stays)
+    }
+}
