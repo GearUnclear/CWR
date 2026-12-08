@@ -35,7 +35,7 @@ using namespace Poseidon::gl33post;
 namespace
 {
 // The haze's strength on the frame per unit of glow weight (display-linear light of the summed chain).
-constexpr float kHazeGain = 0.5f;
+constexpr float kHazeGain = 0.42f;
 // Each wider level of the chain added onto the narrower one at this weight (below 1: the haze falls off with
 // distance from the fin instead of lying as an even band).
 constexpr float kHazeUpWeight = 0.85f;

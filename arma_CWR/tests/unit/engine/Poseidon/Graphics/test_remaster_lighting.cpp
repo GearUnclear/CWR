@@ -3205,13 +3205,14 @@ TEST_CASE("Kaiju glow haze: fed by the glow alone, off by a zero gain", "[Graphi
 {
     const std::string common = gl::RemasterFragmentCommon();
     CHECK(common.find("layout(location = 3) out vec4 fragHaze;") != std::string::npos);
-    CHECK(common.find("vec3 g_hazeSrc = vec3(0.0);") != std::string::npos);
-    // set inside the glow branch only (a draw without a glow stream writes zero)
-    const size_t glow = common.find("if (vGlowOn > 0.0) {");
-    REQUIRE(glow != std::string::npos);
-    const size_t src = common.find("g_hazeSrc = (a * vGlowEmit + vGlowTop)");
+    // from the glow's varyings at the end, never a value held through the lighting (register cost on every
+    // lit draw); a draw without a glow stream writes zero
+    CHECK(common.find("g_hazeSrc") == std::string::npos);
+    const size_t fin = common.find("void finishFragment(");
+    REQUIRE(fin != std::string::npos);
+    const size_t src = common.find("haze = max(vGlowEmit + vGlowTop, vec3(0.0))", fin);
     REQUIRE(src != std::string::npos);
-    CHECK(src > glow);
+    CHECK(common.rfind("if (vGlowOn > 0.0)", src) > fin);
     CHECK(common.find("fragHaze = vec4(haze,") != std::string::npos);
     const std::string comp = gl::PostShaderSource(gl::PostShader::Composite);
     CHECK(comp.find("uniform vec4 hazeParams;") != std::string::npos);
