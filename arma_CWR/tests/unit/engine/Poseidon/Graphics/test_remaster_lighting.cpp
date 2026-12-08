@@ -2404,6 +2404,10 @@ TEST_CASE("Fire spread: a widened tongue is drawn as tongues side by side, a big
     CHECK(book.find("vec2 flameBookSpread(vec2 uv, float lod) {") != std::string::npos);
     CHECK(book.find("vec2 s = flameBookSpread(uv, flameOut.y > 0.5 ? 0.0 : -1.0);") != std::string::npos);
     CHECK(book.find("if (vSpread <= 1.001) return flameFarReadAt(uv, gF0, gF1, lod);") != std::string::npos);
+    // (crown round 4) the procedural fallback's card too: its sides fade at the nearest copy's edge
+    const std::string proc = gl::FireFlameFragmentSource(false);
+    CHECK(proc.find("float ax = abs(vSheet.x) * vSpread;") != std::string::npos);
+    CHECK(proc.find("ax = min(ax, abs(abs(vSheet.x) - (vSpread - 1.0) / vSpread) * vSpread);") != std::string::npos);
     // A big volume tongue is broken up by a noise that climbs with the gas and loops with the flipbook (an
     // integer count of cells a loop, the erosion's taller cells too), and fades out farther from the eye.
     CHECK(book.find("const float kVolBreakLoop = 40.0;") != std::string::npos);
@@ -2445,9 +2449,20 @@ TEST_CASE("Fire spread: big tongues are drawn as volumes, never squashed end on 
     CHECK(book.find("smoothstep(0.0, softM, sceneZ - zv)") != std::string::npos);
     CHECK(book.find("if (gFlameViewZ >= 0.0) z = gFlameViewZ;") != std::string::npos);
     // A sooty tongue's tips hide more than they glow: dark into smoke, not salmon over the sky.
-    CHECK(book.find("float occPow = mix(occBody, kVolTipOccPow, tip);") != std::string::npos);
+    // (crown round 4) the body hides as it glows through its lower part, the tips more than they glow, its soot
+    // ramping up from a quarter in the body: a bright lower crown from inside the stand, not mud
+    CHECK(book.find("float occPow = mix(kVolBodyOccPow, kVolTipOccPow, sooty * smoothstep(kVolBodyClearTo, kVolTipTo, "
+                    "yr));") != std::string::npos);
     CHECK(book.find("pow(zone * ends * erode, occPow) * maskHide") != std::string::npos);
-    CHECK(book.find("float occBody = mix(kVolBodyOccPow, kVolSootyOccPow, sooty);") != std::string::npos);
+    CHECK(book.find("const float kVolBodyClearTo = 0.6;") != std::string::npos);
+    CHECK(book.find("mix(1.0, mix(kVolBodySoot, 1.0, smoothstep(kVolBodySootFrom, kVolTipTo, yr)), sooty)") !=
+          std::string::npos);
+    CHECK(book.find("const float kVolBodySoot = 0.25, kVolBodySootFrom = 0.35;") != std::string::npos);
+    // the luminous body keeps the ribbons' near fade (the layer behind a figure in front of the wall), the soot
+    // the big tongue's farther one
+    CHECK(book.find("float keepLum = soft * smoothstep(lumFrom, lumTo, t);") != std::string::npos);
+    CHECK(book.find("float aEmit = 1.0 - exp(-kAbs * zone * shape * keepLum * dt);") != std::string::npos);
+    CHECK(book.find("float keep = soft * smoothstep(nearFrom, nearTo, t);") != std::string::npos);
     CHECK(book.find("const float kVolBodyOccPow = 1.0;") != std::string::npos);
     CHECK(book.find("const float kVolTipOccPow = 0.35;") != std::string::npos);
     // The march does not morph (the owner's fault with the first build: the

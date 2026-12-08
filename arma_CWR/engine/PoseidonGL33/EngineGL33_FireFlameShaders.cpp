@@ -652,7 +652,10 @@ void main() {
               0.15 * mix(0.5, flameNoise(qw * 4.0 + vec2(63.0, 7.0)), k2);
     // The silhouette: noise minus the height ramp, a continuous band at the
     // foot, the sides fading so neighbouring sheets run into one front.
-    float ax = abs(vSheet.x);
+    // (crown round 4) a sheet the level of detail widened (vSpread) is that many tongues side by side, each at its
+    // own aspect as the flipbook's (flameBookSpread), never one stretched: its sides fade at the nearest one's edge
+    float ax = abs(vSheet.x) * vSpread;
+    if (vSpread > 1.001) ax = min(ax, abs(abs(vSheet.x) - (vSpread - 1.0) / vSpread) * vSpread);
     float edge = kFlameEdge * (1.0 - kFlameNarrow * clamp(h, 0.0, 1.0));
     float field = (1.0 - h) + (n - 0.5) * kFlameTongue * smoothstep(0.0, kFlameSolid, h) -
                   smoothstep(edge, 1.0, ax) * 1.5;
@@ -1029,9 +1032,9 @@ void flameSplatLight(out vec3 light, out float trans) {
 // own visible absorption (vVolLat.w, 1/m: a crown 6.5, a shrub 5), its soot
 // temperature mottled (kVolMottleK either way, in cells climbing with the gas:
 // the turbulent body's brighter and cooler patches, faded out far off); a
-// sooty tongue's (vVolDims.z) soft edges hide more than they glow (its
-// cooling soot, kVolSootyOccPow: the consult's crown flame, opaque but for a
-// ragged outer edge), more so toward its tips (kVolTipOccPow), where its smoke
+// sooty tongue's (vVolDims.z) body hides as it glows and its upper part's
+// soft edges more than they glow (its cooling soot, from kVolBodyClearTo up:
+// crown round 4), most at its tips (kVolTipOccPow), where its smoke
 // thickens and darkens: dark red into black-brown, never the sky's blue through
 // a thin orange (salmon). Seen side
 // on that is the frame with a round body's depth; end on the sight line runs
@@ -1061,8 +1064,14 @@ const float kVolPathShare = 0.7;  // the mean depth through the mask over its fu
 // kEdgeOccPow, which hides more at the edge, would draw a dark rim round every tongue inside a column), and as
 // zone^kVolTipOccPow at a sooty tongue's tip (its cooling soot hides the sky while it glows less).
 const float kVolBodyOccPow = 1.0;
-const float kVolSootyOccPow = 0.6;
 const float kVolTipOccPow = 0.35;
+// (crown round 4) A sooty tongue's body hides as it glows (kVolBodyOccPow) up to kVolBodyClearTo of its length, its
+// hiding blending to kVolTipOccPow at kVolTipTo, and its soot is kVolBodySoot of the tip's in the body, full from
+// kVolTipTo up (from kVolBodySootFrom): seen from inside the stand the lower crown is a bright interior, the dark
+// extinction moved up into the tips and the smoke over them (round 3's 0.6 through the whole body let the cool,
+// weakly glowing parts of every torch hide the brighter layers behind them: the muddy lower crown).
+const float kVolBodyClearTo = 0.6;
+const float kVolBodySoot = 0.25, kVolBodySootFrom = 0.35;
 // The soot's temperature mottling (K, either way) and where it fades out (the detail cell over the pixel's footprint).
 const float kVolMottleK = 60.0;
 const float kVolMottleNear = 0.5, kVolMottleFar = 2.0;
@@ -1223,7 +1232,6 @@ void flameVolume(float footM) {
     // the mottling's cells: the detail's (kDetailCell of the tongue, climbing with the gas: vScroll), twice as wide
     float cellD = clamp(kDetailCell * len, kDetailCellMin, kDetailCellMax);
     float mottle = kVolMottleK * (1.0 - smoothstep(kVolMottleNear, kVolMottleFar, footM / cellD));
-    float occBody = mix(kVolBodyOccPow, kVolSootyOccPow, sooty);
     // the foot fades in over a ragged height (as the ribbon's), its rag across the body here
     float xc = dot(tc * d - foot, lat);
     vec2 rq = vec2(xc / max(kFlipBaseRagCell * len, 0.01) + floor(seed * 61.0), floor(seed * 17.0));
@@ -1237,6 +1245,9 @@ void flameVolume(float footM) {
     float softM = max(kFlameSoftDepth, kVolSoftShare * reach);
     float nearFrom = min(kFlameNearFrom, kFlameNearFromFrames * frameH);
     float nearTo = min(kFlameNearTo, kFlameNearToFrames * frameH);
+    // (crown round 4) the luminous body keeps the ribbons' near fade: the bright layer a few metres behind a figure
+    // in front of the wall stays whole; only the soot fades out farther (below)
+    float lumFrom = nearFrom, lumTo = nearTo;
     // (crown round 3) a big tongue's own, farther near fade (kVolNearFromM): only past kVolBreakFromM of length
     nearFrom = mix(nearFrom, max(nearFrom, kVolNearFromM), smoothstep(kVolBreakFromM, kVolBreakToM, len));
     nearTo = mix(nearTo, max(nearTo, kVolNearToM), smoothstep(kVolBreakFromM, kVolBreakToM, len));
@@ -1303,20 +1314,23 @@ void flameVolume(float footM) {
         float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s)) *
                      (1.0 - smoothstep((1.0 - kVolRimShare) * reach, reach, length(vec2(x, y))));
         float shape = mask * ends * erode;
-        float keep = smoothstep(0.0, softM, sceneZ - zv) * smoothstep(nearFrom, nearTo, t);
-        if (shape * keep <= 0.0) continue;
+        float soft = smoothstep(0.0, softM, sceneZ - zv);
+        float keepLum = soft * smoothstep(lumFrom, lumTo, t);
+        float keep = soft * smoothstep(nearFrom, nearTo, t);
+        if (shape * keepLum <= 0.0) continue;
         float tip = sooty * smoothstep(kVolTipFrom, kVolTipTo, yr);
-        // the luminous zone glows at its own absorption, and hides as (zone x its edges)^p: a sooty tongue's
-        // edges more than they glow, its tips more still (the mask's edge to that power too, as its mean
-        // over the step)
-        float occPow = mix(occBody, kVolTipOccPow, tip);
+        // the luminous zone glows at its own absorption, and hides as (zone x its edges)^p: as much as it glows
+        // through a sooty tongue's body, its tips more than they glow (the mask's edge to that power too, as its
+        // mean over the step)
+        float occPow = mix(kVolBodyOccPow, kVolTipOccPow, sooty * smoothstep(kVolBodyClearTo, kVolTipTo, yr));
         float maskHide = (flameVolMaskInt(yu + hu, occPow) - flameVolMaskInt(yu - hu, occPow)) / (2.0 * hu);
-        float aEmit = 1.0 - exp(-kAbs * zone * shape * keep * dt);
-        float aHide = 1.0 - exp(-kAbs * pow(zone * ends * erode, occPow) * maskHide * keep * dt);
+        float aEmit = 1.0 - exp(-kAbs * zone * shape * keepLum * dt);
+        float aHide = 1.0 - exp(-kAbs * pow(zone * ends * erode, occPow) * maskHide * keepLum * dt);
         keep *= shape;
         // its smoke outside the zone: the frame's side-on depth over the body's depth here
         float tauS = kFlipTauMax * f.g * sootHeat * (1.0 - zone) * smoothstep(0.0, kFlipSootFrom, yr) * keep * dt /
-                     max(2.0 * kVolPathShare * wd, 0.01) * (1.0 + kVolSootBoost * tip);
+                     max(2.0 * kVolPathShare * wd, 0.01) * (1.0 + kVolSootBoost * tip) *
+                     mix(1.0, mix(kVolBodySoot, 1.0, smoothstep(kVolBodySootFrom, kVolTipTo, yr)), sooty);
         float sootT = exp(-tauS);
         float above = max(s - len, 0.0) / len;
         vec3 sm = flameSmokeLight(tauSmoke + 0.5 * tauS, kFlipSmokeFire * 0.6 * heat * exp(-above),

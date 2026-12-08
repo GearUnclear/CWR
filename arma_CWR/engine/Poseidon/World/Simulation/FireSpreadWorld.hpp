@@ -968,6 +968,18 @@ float TorchMerge(float tipRatio);
 // (kTorchCrownShare of its height), widened toward kStandCrownCells of the
 // cell as it merges.
 float TorchCrownW(float treeH, float merge, float cellM);
+// (crown round 4) A torch column's tongues (FireSpreadWorld.cpp kTorchTongues
+// main, kTorchFill fill, kTorchShort short). A column of n of them keeps a
+// stable, balanced subset, each tongue at its own width: TorchTongueRank is
+// tongue j's place in the order of keeping (main, fill and short interleaved
+// by their shares), TorchTongueKeep its keep at n (1 kept, 0 dropped; the
+// one at a fractional n fades), TorchTongueCount the column's n from its
+// quality's count, its distance's level of detail (lodD: half as many per
+// level) and its share of the frame's budget.
+constexpr int kTorchTongueCount = 32;
+int TorchTongueRank(int j);
+float TorchTongueKeep(int j, float n);
+float TorchTongueCount(float qualityN, float lodD, float share);
 // The column's radius (m) at height zM above the ground: the crown's width
 // below its widest, necking above the top, tapering to 0 at the tip.
 float TorchColumnRadius(const TorchColumn& c, float zM);
