@@ -2212,3 +2212,20 @@ items:
       .githooks/game-data-allowlist.txt. No history rewrite.
     log:
       - "2026-10-26: planned with game-data-guard, which allowlists the classic-ui files only as a temporary exact-path group."
+
+  - id: player-rebel-factions
+    title: "Guerrilla: player-created rebel factions, with a White Shirt Rebellion preset (issue #237)"
+    phase: phase-2
+    status: planned
+    priority: 3
+    depends_on: [faction-island-decoupling, character-outfit-select]
+    commits: []
+    gh_issues: [237]
+    summary: >
+      At new game the player can create their own rebel faction (name, fighter
+      look from existing clothing and gear, flag or emblem) that fills every
+      resistance role like a stock faction. Presets ship as data; one is the
+      White Shirt Rebellion, named for the Bonfire trailer accident where
+      extras in the hero's white shirt made the resistance unreadable.
+    log:
+      - "2026-12-08: planned at the owner's request during the Bonfire trailer shoot."
