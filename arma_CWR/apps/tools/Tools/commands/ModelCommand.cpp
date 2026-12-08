@@ -122,6 +122,12 @@ static void setupModelInspect(CLI::App& model)
                 std::cout << "  Faces:      " << std::setw(6) << lod.faces << std::endl;
                 std::cout << "  Textures:   " << std::setw(6) << lod.textures << std::endl;
                 std::cout << "  Selections: " << std::setw(6) << lod.selections << std::endl;
+                if (lod.hasBounds)
+                {
+                    std::cout << std::fixed << std::setprecision(3) << "  Bounds:     min(" << lod.boundsMin[0] << ", "
+                              << lod.boundsMin[1] << ", " << lod.boundsMin[2] << ") max(" << lod.boundsMax[0] << ", "
+                              << lod.boundsMax[1] << ", " << lod.boundsMax[2] << ")" << std::defaultfloat << std::endl;
+                }
 
                 if (showAll || showTextures)
                 {

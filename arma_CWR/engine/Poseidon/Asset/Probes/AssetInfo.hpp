@@ -60,6 +60,9 @@ struct ModelLodInfo
     int                                          faces      = 0;
     int                                          textures   = 0;
     int                                          selections = 0;
+    bool                                         hasBounds  = false; // vertex bounds below are valid
+    float                                        boundsMin[3] = {0.0f, 0.0f, 0.0f};
+    float                                        boundsMax[3] = {0.0f, 0.0f, 0.0f};
     std::vector<std::string>                     textureNames;
     std::vector<std::pair<std::string, int>>     selectionNames;
     std::vector<ModelSectionInfo>                sectionInfos;

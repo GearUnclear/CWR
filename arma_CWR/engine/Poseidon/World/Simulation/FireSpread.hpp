@@ -1126,6 +1126,11 @@ struct BurningView
     std::uint8_t builtSides = 0;
     bool backing = false; // an ignition line's cell in its backing phase
 };
+
+// (crown round 4) A BurningView as a crown round 2 save wrote it (before
+// crownRun: 4 bytes shorter), widened to the current one (crownRun false).
+constexpr std::size_t kBurningViewBytesR2 = sizeof(BurningView) - 4;
+void BurningViewFromR2(const unsigned char* old, BurningView& v);
 // (buildings builder) A point (ox, oz) metres off a cell's centre, outside
 // its own square on a side that borders a building's bare cell (builtSides),
 // is the cell's to draw only in the quarter of that square on its side (the
@@ -1478,7 +1483,12 @@ class FireGrid
     // a new bool can sit in a struct's padding, where the layout tag would
     // not see it, so an image of 1 is refused rather than read with the
     // switches out of an old image's padding bytes).
-    static constexpr std::uint32_t kSaveVersion = 2;
+    // 3: (crown round 4) the same layout as 2, its cells' cached head fires
+    // (hCrown, the crown rate) from the current crown model. An image of 2 is
+    // read and every cached head made stale (worked out again at the next
+    // step: the crown rate changed under it in rounds 3 and 4).
+    static constexpr std::uint32_t kSaveVersion = 3;
+    static constexpr std::uint32_t kSaveVersionStaleHeads = 2;
     static std::uint32_t SaveLayout();
     void Save(SaveWriter& w) const;
     bool Load(SaveReader& r, std::uint32_t version);
@@ -1624,6 +1634,10 @@ class FireGrid
     // False when the loss let no ray reach it (no offer made).
     bool OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
                  float wind10X, float wind10Z, bool contact);
+    // (crown round 4) A torching crown's own piece of front for its crown
+    // offer: through its tree at the moment it flames (local: the giver's
+    // LocalAnchor; an ignition's own cell uses its line or point).
+    Anchor TorchPiece(const Cell& g, std::int32_t gi, std::int32_t gj, const Anchor& local, float flames);
     // OfferTo's surface fire offer (with the switch off, the crown's rate
     // rides on it as before: crown > 0).
     bool OfferSurface(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
