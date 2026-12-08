@@ -95,9 +95,10 @@ constexpr int kFlameInstanceAttribs = 5;
 constexpr int kFlameFarLocation = 5;
 constexpr int kFlameFarFloat = 4 * kFlameInstanceAttribs;
 constexpr int kFlameInstanceFloats = kFlameFarFloat + 4;
-// More than the fire ever hands over (FireSpreadWorld.cpp kMaxSheets tongues plus kMaxBedSheets of the burning
-// bed); the rest are dropped.
-constexpr int kMaxFlameSheets = 24576;
+// More than the fire ever hands over (FireSpreadWorld.cpp kMaxSheets tongues, kObjSheetReserve, the torch columns'
+// kMaxTorchSheets and kMaxBedSheets of the burning bed: 31596); the rest are dropped. (The instance buffer is
+// sized to each frame's count: the cap costs nothing until used.)
+constexpr int kMaxFlameSheets = 32768;
 
 // ---- The flipbook (tunables) ----
 // Its files beside the executable (apps/cwr/Game/CMakeLists.txt copies them

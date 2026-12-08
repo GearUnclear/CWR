@@ -29,7 +29,12 @@
 //  * Crowns: Van Wagner's (1977) critical surface intensity for torching
 //    from canopy base height and foliar moisture; active crown spread by
 //    Rothermel's (1991) 3.34 x fuel model 10 rule with Van Wagner's
-//    critical rate (3 / canopy bulk density).
+//    critical rate (3 / canopy bulk density). (Params::crown) A burning
+//    conifer crown passes the crown fire on to the closed conifer canopy
+//    round it at that rate while it burns; where the crown fire's own normal
+//    speed beats the critical rate the cell it reaches is part of an active
+//    crown fire (Cell::crownRun): its tree torches whatever its own surface
+//    fire (Van Wagner's conditional crown fire) and it passes the run on.
 //  * Torching only where a tree stands in the cell, and only a conifer (Van
 //    Wagner's formula was fitted to conifer stands; summer broadleaf foliage
 //    at 150 to 250% moisture scorches rather than torches); active crown fire
@@ -177,7 +182,7 @@ struct Fuel
     bool sheltered = false;   // under a closed canopy: the midflame wind is sheltered (WAF 0.15)
     float canopyBaseM = 4.0f; // canopy base height (m)
     float canopyTopM = 14.0f; // canopy top (m)
-    float canopyBulkKgM3 = 0.12f;
+    float canopyBulkKgM3 = 0.12f; // canopy bulk density (kg/m3): Van Wagner's critical crown rate, 3 / CBD m/min
     // The tallest tree standing in the cell (its top above the ground, m; 0
     // none) and where (m off the cell's centre): a torching crown's flame
     // stands on it. The tallest shrub's height (m; 0 none).
@@ -187,6 +192,10 @@ struct Fuel
     // That tree (or the forest block) is a conifer: only conifers torch and
     // carry a crown fire (TorchingIntensityKwM was fitted to conifers).
     bool conifer = true;
+    // (Params::crown) The canopy over the cell is mostly conifer (most of the
+    // trees within 9 m; a forest block's own kind): a sheltered cell with no
+    // tree of its own still carries a crown fire through the crowns over it.
+    bool canopyConifer = false;
     // It is an olive (partly torches: kOliveTorchKwM).
     bool olive = false;
     // The nearest road's bare running surface within reach (roadHalfM 0:
@@ -389,6 +398,25 @@ float LengthToBreadth(float wind10Mps, bool grass = false);
 constexpr float kGrassMaxRateMps = 6.5f;
 // Van Wagner (1977): the surface intensity (kW/m) that starts torching.
 float TorchingIntensityKwM(float canopyBaseM, float foliarMoisture);
+// Van Wagner (1977): the critical rate of an active crown fire, 3 / CBD
+// m/min (the least mass flow of canopy fuel into the front that keeps the
+// crown fire going, 0.05 kg/m2/s), in m/s, for a canopy bulk density in
+// kg/m3 (0.12: 25 m/min, 0.42 m/s). A crown fire whose own spread rate is
+// below it is passive: single trees torch, no crown run (Params::crown).
+float CrownCriticalMps(float canopyBulkKgM3);
+// (Params::crown) A juniper's crown base (m), open or in a stand: a class A
+// flammable evergreen with foliage to the ground that flares once the
+// surface flames at its foot pass about 0.5 m (the fire science consult,
+// crown round: CBH about 0.5 m, I0 about 60 kW/m).
+constexpr float kJuniperBaseM = 0.5f;
+// (Params::crown) A tree's crown base as a share of its height at most (the
+// consult: pine stands 4 to 6 m at 10 to 15 m tall; the flat 4 m of a closed
+// canopy stood a 5 m juniper's crown 80% up its trunk).
+constexpr float kStandBaseShare = 0.4f;
+// (Params::crown) The crown base the world gives a tree whose base was
+// baseM: a juniper's own, else no more than kStandBaseShare of its height
+// (treeHeightM 0: baseM as it was).
+float CrownBaseM(float baseM, float treeHeightM, bool juniper);
 
 // ---- The flames' shape, for the drawing (all from the fire model) ----
 // A flame's tilt from the vertical (radians) in a wind of windMps at
@@ -445,6 +473,21 @@ constexpr float kBuildUpPerMin = 0.33f;
 constexpr float kMatureLineM = 100.0f;
 // A mature fire's age (s): its build-up is complete.
 constexpr float kMatureAgeSec = 1.0e5f;
+// (Params::crown) A shorter line (or an area that many metres across)
+// starts part grown, at the share LineStartShare of its equilibrium rate, not
+// young: up to kLineLawM wide by Cheney and Gould's (1995) head-width law,
+// R / R_wide = exp(-(0.859 + 2.036 U2) / W), with its exponent at the
+// consult's worst-day 11 m/s 10 m wind (U2 about 8.5 m/s: kLineWidthK, 69%
+// at 50 m, 10% at 8 m), then straight up to the full rate at kMatureLineM
+// (the build's rule, Cheney et al. 1993: heads over 100 m run at the full
+// rate). The fire science consult (2026-11-16): "A 50 m line should start
+// at about 70%". Without the switch a line under kMatureLineM starts young.
+constexpr float kLineWidthK = 18.0f, kLineLawM = 50.0f;
+// The share (0..1) of the equilibrium rate a line widthM long starts at.
+float LineStartShare(float widthM);
+// The fire's starting age (s) that gives that share at perMin's build-up
+// (kMatureAgeSec from kMatureLineM; 0 with no build-up below it).
+float LineStartAge(float widthM, float perMin);
 // The share (0..1) of the equilibrium rate a fire ageSec old runs at.
 float BuildUp(float ageSec, float perMin);
 // The distance a fire runs over elapsedSec from the age age0Sec, in seconds
@@ -557,6 +600,10 @@ struct Anchor
     // A seed (an ignition, a spot fire): the cells near it draw its own field
     // (kSeedExactM). An area's radius (m): its edge burning at t.
     bool seed = false;
+    // (its padding made a field: an anchor copied whole from a local carried
+    // the stack's bytes into the cells and offers the save writes, so a
+    // loaded grid's image drifted from the unbroken one's: crown round)
+    std::uint8_t pad[3] = {};
     float radiusM = 0.0f;
     // The straight front it is a piece of (along u, off its centre: an
     // ignition line's whole length carried on), so a piece made from it keeps
@@ -832,6 +879,9 @@ struct Cell
     // Cached head fire of this cell's fuel for the current wind (recomputed when the wind moves).
     float hRate = 0.0f, hDirX = 1.0f, hDirZ = 0.0f, hEcc = 0.0f, hCrown = 0.0f;
     float hLB = 1.0f; // its equilibrium length to breadth (a young fire's grows to it)
+    // (Params::crown) its active crown fire's head direction (Rothermel 1991's
+    // fuel model 10 at a 0.4 wind adjustment: the crown's own wind and slope)
+    float hCrownDirX = 1.0f, hCrownDirZ = 0.0f;
     // (Params::heat, physics step 6) its fuel's backing floor and loss as
     // ray speeds (LossCut), with the head above; 0 with the switch off.
     float hBack = 0.0f, hLoss = 0.0f;
@@ -852,7 +902,8 @@ struct Cell
     float drawRate = 0.0f, drawDirX = 1.0f, drawDirZ = 0.0f, drawLB = 1.0f;
     std::uint32_t windStamp = 0;
     float canopyBaseM = 4.0f;
-    float fuelK = 1.0f; // FuelNoiseFactor: its rates' factor
+    float canopyBulk = 0.12f; // Fuel::canopyBulkKgM3 (Van Wagner's critical crown rate)
+    float fuelK = 1.0f;       // FuelNoiseFactor: its rates' factor
     // The front's direction across the cell (unit, world: its normal at the
     // centre; 0 for a point ignition or a spot fire, which lights its cell
     // from a point) and the time it takes to cross it (s).
@@ -897,9 +948,15 @@ struct Cell
     std::uint8_t mclass = 0;
     bool canopy = false;
     bool sheltered = false;
-    bool conifer = false; // Fuel::conifer
-    bool olive = false;   // Fuel::olive
+    bool conifer = false;       // Fuel::conifer
+    bool canopyConifer = false; // Fuel::canopyConifer
+    bool olive = false;         // Fuel::olive
     bool torching = false;
+    // (Params::crown) An active crown fire reached it (a burning crown's offer
+    // won, its normal speed at or over CrownCriticalMps): its tree torches
+    // whatever its surface fire, and it passes the crown fire on while its
+    // crown (or, with no tree, the canopy over it) burns (FireGrid::CrownGives).
+    bool crownRun = false;
     bool front = false; // (never set: the front list is FireGrid::_front; read offFront)
     // (physics step 14) it has left the front list (closed): its holdover may
     // relight, and a burning cell without it is a front cell (HotMaskBuild)
@@ -945,6 +1002,22 @@ struct Params
     // (TEST AID, p14 game takes) the holdovers' relight hazard times this
     // (1: the consult's; fireSpreadSet ["holdrate", k])
     float holdoverRelightK = 1.0f;
+    // (crown round, 2026-12-08) The crown fire and line maturity switch. On:
+    //  - a burning conifer crown passes an active crown fire on to the
+    //    closed conifer canopy round it (Van Wagner 1977's active and
+    //    conditional crown fire: Cell::crownRun, CrownCriticalMps), from a
+    //    cell with no tree of its own too where the canopy over it is mostly
+    //    conifer (Fuel::canopyConifer), each crown passing it on for its
+    //    own torch (kTorchDelaySec + kTorchSec), along the crown's own head;
+    //  - a line or an area shorter than kMatureLineM starts part grown
+    //    (LineStartShare) instead of young;
+    //  - (the world's fuel) a juniper's crown starts near the ground and no
+    //    crown base stands above a share of its tree's height.
+    // Off, the fire runs exactly as before. Script: fireSpreadSet ["crown",
+    // true]; env POSEIDON_XP_FIRESPREAD_CROWN. The game turns it on by
+    // default (FireWorld reads the env with default 1; "0" off); a bare grid,
+    // as the unit tests build it, stays off unless set (as heat).
+    bool crown = false;
 };
 
 // A flaming cell as the drawing and gameplay code see it (on the display
@@ -1107,7 +1180,19 @@ struct Stats
     int known = 0;
     int tiles = 0;
     int ignitions = 0;
+    // Trees that have torched since the fire started (Clear): a RUNNING
+    // TOTAL, never decremented (StatsLine torching=). Not how many burn now.
     int torching = 0;
+    // (crown round) Crowns torching AT THIS MOMENT (their crown flame alight
+    // now: TorchShape > 0, counted each step; StatsLine torchnow=) and the
+    // most at once since Clear (torchpeak=).
+    int torchingNow = 0;
+    int torchingPeak = 0;
+    // (Params::crown) Cells an active crown fire reached (Cell::crownRun,
+    // with or without a tree) and the trees it torched (running totals;
+    // StatsLine crownrun=cells/trees).
+    int crownRuns = 0;
+    int crownTorches = 0;
     int spots = 0;
     int embers = 0;        // embers thrown (each lands as a spot fire or not)
     float spotMaxM = 0.0f; // the farthest spot fire from its tree (m)
@@ -1178,10 +1263,12 @@ class FireGrid
     FireGrid& operator=(const FireGrid&) = delete;
 
     // A point and an area start as young fires (their build-up ahead), an
-    // area kMatureLineM or more across as a mature one.
+    // area kMatureLineM or more across as a mature one ((Params::crown) a
+    // smaller one part grown by its diameter: LineStartShare).
     bool Ignite(float x, float z);
     int IgniteArea(float x, float z, float radiusM);
-    // The cells along a line; kMatureLineM or longer, a mature fire.
+    // The cells along a line; kMatureLineM or longer, a mature fire
+    // ((Params::crown) a shorter one part grown: LineStartShare).
     int IgniteLine(float x0, float z0, float x1, float z1);
     // Advances by dt seconds with the 10 m wind (m/s, world x east, z north).
     void Tick(float dt, float wind10X, float wind10Z);
@@ -1229,6 +1316,15 @@ class FireGrid
     float MidflameFactor() const { return _midflameK; }
     // The physics plan's master switch (Params::heat).
     void SetHeat(bool on) { _p.heat = on; }
+    // (crown round) The crown fire and line maturity switch (Params::crown);
+    // the cached head fires go stale (a cell with no tree may now carry a
+    // crown fire). The world's fuel side (a juniper's crown base) takes it
+    // for the cells classified after it (fireSpreadClear classifies anew).
+    void SetCrown(bool on)
+    {
+        _p.crown = on;
+        _windStamp++;
+    }
     void SetWander(float deg) { _p.windWanderDeg = deg > 0.0f ? deg : 0.0f; }
     // The wander's turn (rad) at sim time t (the model's own clock: a step's
     // simTime, or DisplayTime between steps for the drawing).
@@ -1401,6 +1497,9 @@ class FireGrid
         float qx = 0.0f, qz = 0.0f;             // the source's nearest point (off its centre)
         float hx = 1.0f, hz = 0.0f, ecc = 0.0f; // the cell's ellipse then
         bool slide = false;
+        // (Params::crown) an active crown fire's offer (a burning crown's, at
+        // the cell's crown rate, its normal speed at or over the critical rate)
+        bool crown = false;
         float slideRun = 0.0f, slideX = 0.0f, slideZ = 0.0f;
     };
     struct PendingSpot
@@ -1462,6 +1561,10 @@ class FireGrid
     void SeedFields(std::int32_t i, std::int32_t j, Cell& c);
     // Its crown torches, if its tree and its fire say so.
     void DecideTorch(std::int32_t i, std::int32_t j, Cell& c);
+    // A giver passes a crown fire on now: off, any torching cell (as before);
+    // (Params::crown) a torching conifer or a crown run cell, while its crown
+    // burns (its torch age under kTorchDelaySec + kTorchSec).
+    bool CrownGives(const Cell& g, float now) const;
     // A cell catches from its best offer.
     bool CatchOffer(std::int32_t i, std::int32_t j, Cell& c, const Offer& o);
     // The giver's offers to an unburnt neighbour (Step): from its anchor
@@ -1469,6 +1572,10 @@ class FireGrid
     // False when the loss let no ray reach it (no offer made).
     bool OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
                  float wind10X, float wind10Z, bool contact);
+    // OfferTo's surface fire offer (with the switch off, the crown's rate
+    // rides on it as before: crown > 0).
+    bool OfferSurface(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n, std::int32_t ni, std::int32_t nj,
+                      bool contact, float crown = 0.0f);
     // The offer from a source to a cell (its centre at (x, z)), the time from
     // the ray (rayOk) or the cell's own ellipse alone; into the cell's slot.
     // (Params::heat) False when no ray reaches it.

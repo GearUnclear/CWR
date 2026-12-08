@@ -87,6 +87,9 @@ struct Traits
     float bodyTrace = 0; // diagnostic: log the dead body's simulation every frame for this many seconds after death
     float bodyRest = 0;  // > 0: the dead body stays where it fell (no push out of houses, no roof lift, no free fall)
     // [garagon round 3, DEATH] end
+    // [garagon loco] feet on the ground under them (0 = off, to 1): the body drops to the lower foot and each
+    // leg folds so its foot meets the ground where it is (two-bone leg IK, KaijuAim.cpp FootMoves)
+    float footGround = 0;
 };
 
 // [garagon round 3, MOTION] cleanSwitch: Man's pose code draws the primary clip only above a blend factor of

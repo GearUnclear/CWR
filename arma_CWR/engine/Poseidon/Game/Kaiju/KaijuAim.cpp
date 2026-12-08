@@ -22,6 +22,7 @@
 #include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Simulation/Animation/RtAnimation.hpp>
+#include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/Foundation/platform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -365,6 +366,11 @@ void ResolveAimFor(Object* obj)
 
 bool AimMayMove(const Object* obj)
 {
+    // [garagon loco] a unit with footGround always lays its feet on the ground
+    if (const Unit* u = FindUnit(obj); u && u->traits.footGround > 0)
+    {
+        return true;
+    }
     const AimState* aim = FindAim(obj);
     if (!aim || aim->bones.empty())
     {
@@ -375,11 +381,268 @@ bool AimMayMove(const Object* obj)
     return std::fabs(now[0]) > 1e-3f || std::fabs(now[1]) > 1e-3f;
 }
 
+
+// ---- [garagon loco] feet on the ground (trait footGround)
+//
+// The engine stands a man on the ground at his origin (Garagon's LandContact is one point between his feet), so on
+// a slope across his 20 m stance one foot floats metres above the ground and the other sinks into it. Each frame,
+// after the clip's pose: the ground under each ankle against his origin's height gives d (+ = the ground there is
+// higher); the whole body drops by the lowest d (never rises), and each leg folds (hip and knee, two-bone IK in the
+// plane of its own knee bend) so its ankle rises by d - drop. The foot keeps the clip's orientation, tilted toward
+// the ground's slope while it is down. Model space: x right, y up, z forward; the unit stands upright.
+namespace
+{
+bool AimPart(Unit* u, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape, AimPosedFn posed,
+             const void* ctx, Matrix4* out, bool* moved, int nBones);
+
+const char* const kLegBones[2][4] = {{"lstehno", "lholen", "lchodidlo", "lprsty"},
+                                     {"pstehno", "pholen", "pchodidlo", "pprsty"}};
+
+Vector3 Cross3(Vector3Par a, Vector3Par b)
+{
+    return Vector3(a.Y() * b.Z() - a.Z() * b.Y(), a.Z() * b.X() - a.X() * b.Z(), a.X() * b.Y() - a.Y() * b.X());
+}
+
+// the smallest turn that takes direction `from` onto direction `to` (Rodrigues; any handedness)
+Matrix3 TurnBetween(Vector3Par from, Vector3Par to)
+{
+    Matrix3 r;
+    const float la = from.Size(), lb = to.Size();
+    float x = 0, y = 0, z = 0, s = 0, c = 1;
+    if (la > 1e-6f && lb > 1e-6f)
+    {
+        const Vector3 a = from / la, b = to / lb;
+        Vector3 k = Cross3(a, b);
+        s = k.Size();
+        c = a.X() * b.X() + a.Y() * b.Y() + a.Z() * b.Z();
+        if (s > 1e-7f)
+        {
+            k = k / s;
+            x = k.X(), y = k.Y(), z = k.Z();
+        }
+        else
+        {
+            s = 0, c = 1;
+        }
+    }
+    const float t = 1 - c;
+    r(0, 0) = t * x * x + c, r(0, 1) = t * x * y - s * z, r(0, 2) = t * x * z + s * y;
+    r(1, 0) = t * x * y + s * z, r(1, 1) = t * y * y + c, r(1, 2) = t * y * z - s * x;
+    r(2, 0) = t * x * z - s * y, r(2, 1) = t * y * z + s * x, r(2, 2) = t * z * z + c;
+    return r;
+}
+
+Matrix4 TurnAbout(const Matrix3& r, Vector3Par pivot)
+{
+    Matrix4 m;
+    m.SetOrientation(r);
+    m.SetPosition(pivot - r * pivot);
+    return m;
+}
+
+Matrix4 Shift(Vector3Par by)
+{
+    Matrix4 m = MIdentity;
+    m.SetPosition(by);
+    return m;
+}
+
+void Compose(Matrix4* out, bool* moved, int k, int nBones, const Matrix4& m)
+{
+    if (k < 0 || k >= nBones)
+    {
+        return;
+    }
+    out[k] = moved[k] ? m * out[k] : m;
+    moved[k] = true;
+}
+
+bool FootMoves(const Object* obj, Unit& u, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape,
+               AimPosedFn posed, const void* ctx, Matrix4* out, bool* moved, int nBones)
+{
+    const float w = std::min(u.traits.footGround, 1.0f);
+    const Man* man = dyn_cast<const Man>(obj);
+    if (w <= 0 || !GLandscape || !man || man->IsDead())
+    {
+        return false;
+    }
+    if (!u.feet)
+    {
+        u.feet = std::make_unique<AimState>();
+        for (const auto& leg : kLegBones)
+        {
+            for (int j = 0; j < 3; j++)
+            {
+                AimBone b;
+                b.name = leg[j];
+                u.feet->bones.push_back(b);
+            }
+        }
+        u.feet->version = 1;
+    }
+    AimState& f = *u.feet;
+    Resolve(f, skeleton, weights, shape);
+    const float originY = obj->Position().Y();
+    // only while his origin stands on the terrain itself (not on a bridge deck or a roof, not in the air)
+    if (std::fabs(originY - GLandscape->SurfaceY(obj->Position().X(), obj->Position().Z())) > 1.0f)
+    {
+        return false;
+    }
+    Vector3 H[2], K[2], A[2];
+    float d[2] = {0, 0};
+    bool ok[2] = {false, false};
+    float drop = 0;
+    for (int leg = 0; leg < 2; leg++)
+    {
+        const int a0 = leg * 3;
+        if ((int)f.boneIndex.size() < a0 + 3 || f.boneIndex[a0] < 0 || f.boneIndex[a0 + 1] < 0 ||
+            f.boneIndex[a0 + 2] < 0 || f.pivotFrom[a0] <= 0 || f.pivotFrom[a0 + 1] <= 0 || f.pivotFrom[a0 + 2] <= 0)
+        {
+            continue;
+        }
+        H[leg] = posed(ctx, f.boneIndex[a0]).FastTransform(f.restPivot[a0]);
+        K[leg] = posed(ctx, f.boneIndex[a0 + 1]).FastTransform(f.restPivot[a0 + 1]);
+        A[leg] = posed(ctx, f.boneIndex[a0 + 2]).FastTransform(f.restPivot[a0 + 2]);
+        const Vector3 world = obj->PositionModelToWorld(A[leg]);
+        const float reach = (K[leg] - H[leg]).Size() + (A[leg] - K[leg]).Size();
+        float dd = (GLandscape->SurfaceY(world.X(), world.Z()) - originY) * w;
+        dd = std::min(std::max(dd, -0.6f * reach), 0.6f * reach);
+        d[leg] = dd;
+        ok[leg] = true;
+        drop = std::min(drop, dd);
+    }
+    if (!ok[0] && !ok[1])
+    {
+        return false;
+    }
+    // the body drops to the lower foot (every bone; the LandContact point carries no bone, so the engine's
+    // placement of his origin is unchanged)
+    const Matrix4 bodyDrop = Shift(Vector3(0, drop, 0));
+    const int toesOf[2] = {FindSkeletonBone(skeleton, kLegBones[0][3]), FindSkeletonBone(skeleton, kLegBones[1][3])};
+    for (int leg = 0; leg < 2; leg++)
+    {
+        if (!ok[leg])
+        {
+            continue;
+        }
+        const int a0 = leg * 3;
+        const Vector3 h = H[leg], k = K[leg], a = A[leg];
+        const float l1 = (k - h).Size(), l2 = (a - k).Size();
+        Vector3 tgt = a + Vector3(0, d[leg] - drop, 0);
+        Vector3 ht = tgt - h;
+        float dist = ht.Size();
+        if (l1 < 1e-3f || l2 < 1e-3f || dist < 1e-3f)
+        {
+            ok[leg] = false; // left uncorrected: it drops with the body below
+            continue;
+        }
+        const Vector3 dir = ht / dist;
+        dist = std::min(std::max(dist, std::fabs(l1 - l2) + 0.01f), l1 + l2);
+        tgt = h + dir * dist;
+        // the knee bends in the plane of the clip's own bend
+        const Vector3 ha = a - h;
+        const float haLen = ha.Size();
+        Vector3 pole = k - h;
+        if (haLen > 1e-3f)
+        {
+            const Vector3 haN = ha / haLen;
+            pole = pole - haN * (pole.X() * haN.X() + pole.Y() * haN.Y() + pole.Z() * haN.Z());
+        }
+        pole = pole - dir * (pole.X() * dir.X() + pole.Y() * dir.Y() + pole.Z() * dir.Z());
+        if (pole.Size() < 1e-3f)
+        {
+            pole = Vector3(0, 0, 1) - dir * dir.Z();
+        }
+        pole = pole / std::max(pole.Size(), 1e-6f);
+        const float along = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
+        const float out2 = std::sqrt(std::max(0.0f, l1 * l1 - along * along));
+        const Vector3 knee = h + dir * along + pole * out2;
+        const Matrix4 thigh = TurnAbout(TurnBetween(k - h, knee - h), h);
+        const Vector3 a1 = thigh.FastTransform(a);
+        const Matrix4 shin = TurnAbout(TurnBetween(a1 - knee, tgt - knee), knee) * thigh;
+        // the foot: carried to the new ankle, tilted toward the ground's slope while it is down (fades out over the
+        // first 2 m of lift above its rest height)
+        Matrix4 foot = Shift(tgt - a);
+        const Vector3 world = obj->PositionModelToWorld(a);
+        float dx = 0, dz = 0;
+        GLandscape->SurfaceY(world.X(), world.Z(), &dx, &dz);
+        const float lift = a.Y() - f.restPivot[a0 + 2].Y();
+        const float down = std::min(std::max(1.0f - lift / 2.0f, 0.0f), 1.0f) * w;
+        if (down > 0)
+        {
+            Vector3 nWorld(-dx, 1, -dz);
+            const Matrix3& rot = obj->DirModelToWorld();
+            Vector3 nModel(rot(0, 0) * nWorld.X() + rot(1, 0) * nWorld.Y() + rot(2, 0) * nWorld.Z(),
+                           rot(0, 1) * nWorld.X() + rot(1, 1) * nWorld.Y() + rot(2, 1) * nWorld.Z(),
+                           rot(0, 2) * nWorld.X() + rot(1, 2) * nWorld.Y() + rot(2, 2) * nWorld.Z());
+            nModel = nModel / std::max(nModel.Size(), 1e-6f);
+            // at most about 25 degrees, scaled by how far down the foot is
+            Vector3 up(0, 1, 0);
+            Vector3 n = up + (nModel - up) * down;
+            // at most 25 degrees of tilt
+            const float ny = std::max(n.Y(), 0.1f);
+            const float side = std::sqrt(n.X() * n.X() + n.Z() * n.Z());
+            const float most = ny * 0.4663f; // tan 25 deg
+            n = side > most ? Vector3(n.X() * most / side, ny, n.Z() * most / side) : Vector3(n.X(), ny, n.Z());
+            foot = Shift(tgt - a) * TurnAbout(TurnBetween(up, n), a);
+        }
+        Compose(out, moved, f.boneIndex[a0], nBones, bodyDrop * thigh);
+        Compose(out, moved, f.boneIndex[a0 + 1], nBones, bodyDrop * shin);
+        Compose(out, moved, f.boneIndex[a0 + 2], nBones, bodyDrop * foot);
+        const int toes = toesOf[leg];
+        if (toes >= 0)
+        {
+            Compose(out, moved, toes, nBones, bodyDrop * foot);
+        }
+    }
+    if (drop < -1e-4f)
+    {
+        // every other bone drops with the body
+        for (int b = 0; b < nBones; b++)
+        {
+            bool leg = false;
+            for (int l = 0; l < 2 && !leg; l++)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    leg = leg || (ok[l] && b == f.boneIndex[l * 3 + j]);
+                }
+                leg = leg || (ok[l] && b == toesOf[l]);
+            }
+            if (!leg)
+            {
+                Compose(out, moved, b, nBones, bodyDrop);
+            }
+        }
+    }
+    return true;
+}
+} // namespace
+
 bool AimMoves(const Object* obj, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape, AimPosedFn posed,
               const void* ctx, Matrix4* out, bool* moved, int nBones)
 {
     Unit* u = FindUnit(obj);
-    if (!u || !u->aim || u->aim->bones.empty() || !skeleton || !posed)
+    if (!u || !skeleton || !posed)
+    {
+        return false;
+    }
+    for (int k = 0; k < nBones; k++)
+    {
+        moved[k] = false;
+    }
+    // [garagon loco] the aim part only with an aim now; the feet after it
+    const bool aimAny = AimPart(u, skeleton, weights, shape, posed, ctx, out, moved, nBones);
+    const bool feetAny = u->traits.footGround > 0 && FootMoves(obj, *u, skeleton, weights, shape, posed, ctx, out, moved, nBones);
+    return aimAny || feetAny;
+}
+
+namespace
+{
+bool AimPart(Unit* u, const Skeleton* skeleton, const WeightInfo& weights, LODShape* shape, AimPosedFn posed,
+             const void* ctx, Matrix4* out, bool* moved, int nBones)
+{
+    if (!u->aim || u->aim->bones.empty())
     {
         return false;
     }
@@ -391,10 +654,6 @@ bool AimMoves(const Object* obj, const Skeleton* skeleton, const WeightInfo& wei
         return false;
     }
     Resolve(aim, skeleton, weights, shape);
-    for (int k = 0; k < nBones; k++)
-    {
-        moved[k] = false;
-    }
     nBones = std::min(nBones, (int)aim.chain.size());
     // each aim bone's own move, about its joint where the clip has put it
     const int nAim = (int)aim.bones.size();
@@ -439,5 +698,6 @@ bool AimMoves(const Object* obj, const Skeleton* skeleton, const WeightInfo& wei
     }
     return any;
 }
+} // namespace
 
 } // namespace Poseidon::Kaiju

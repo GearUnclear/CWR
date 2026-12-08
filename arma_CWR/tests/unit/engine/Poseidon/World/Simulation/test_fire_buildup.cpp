@@ -21,6 +21,7 @@
 // Gould and Catchpole 1998's pasture: 57 to 68 m/min), the owner's call.
 
 using namespace Poseidon::firespread;
+using Catch::Approx;
 
 namespace
 {
@@ -246,4 +247,66 @@ TEST_CASE("a typical-day point start under the final video's conditions grows st
         CHECK(at10.head <= 170.0f);
         CHECK(at10.head + at10.back > 1.2f * at10.wide);
     }
+}
+
+TEST_CASE("crown round: a line or area starts part grown by its width (Cheney and Gould's head-width law)",
+          "[firespread][crown]")
+{
+    // exp(-18 / W) up to 50 m (the consult's table: 8 m 10%, 16 m 32%, 30 m
+    // 55%, 50 m 69%), then straight to the full rate at kMatureLineM.
+    CHECK(LineStartShare(8.0f) == Approx(0.105f).margin(0.01f));
+    CHECK(LineStartShare(16.0f) == Approx(0.325f).margin(0.01f));
+    CHECK(LineStartShare(30.0f) == Approx(0.549f).margin(0.01f));
+    CHECK(LineStartShare(50.0f) == Approx(0.70f).margin(0.01f));
+    CHECK(LineStartShare(75.0f) == Approx(0.85f).margin(0.01f));
+    CHECK(LineStartShare(kMatureLineM) == Approx(1.0f));
+    CHECK(LineStartShare(220.0f) == Approx(1.0f));
+    CHECK(LineStartShare(0.0f) == Approx(0.0f));
+    float last = 0.0f;
+    for (float w = 1.0f; w <= 120.0f; w += 1.0f)
+    {
+        CHECK(LineStartShare(w) >= last);
+        last = LineStartShare(w);
+    }
+    // Its start age: the build-up's inverse.
+    for (float w : {8.0f, 30.0f, 50.0f, 90.0f})
+        CHECK(BuildUp(LineStartAge(w, kBuildUpPerMin), kBuildUpPerMin) == Approx(LineStartShare(w)).epsilon(1e-3));
+    CHECK(LineStartAge(120.0f, kBuildUpPerMin) == Approx(kMatureAgeSec));
+
+    // In grass on a typical day, a 50 m line's head with the switch runs
+    // farther in its first minute than the young line without it, and less
+    // far than a 100 m line.
+    auto headAfter = [](bool crown, float len)
+    {
+        Params p;
+        p.moisture.m1h = 0.06f;
+        p.moisture.m10h = 0.07f;
+        p.moisture.m100h = 0.08f;
+        p.moisture.mLive = 1.0f;
+        p.spotting = false;
+        p.windWanderDeg = 0.0f;
+        p.fuelNoise = 0.0f;
+        p.crown = crown;
+        FireGrid g(
+            p,
+            [](float, float)
+            {
+                Fuel f;
+                f.model = 1;
+                return f;
+            },
+            [](float, float) { return 0.0f; });
+        REQUIRE(g.IgniteLine(4.0f - 0.5f * len, 4.0f, 4.0f + 0.5f * len, 4.0f) > 0);
+        for (int k = 0; k < 4 * 60; ++k)
+            g.Tick(0.25f, 0.0f, 4.5f);
+        float head = 0.0f;
+        for (float z = 4.0f; z < 300.0f; z += 0.25f)
+            if (g.DrawnAgeAt(4.0f, z) >= 0.0f)
+                head = z - 4.0f;
+        return head;
+    };
+    const float young = headAfter(false, 50.0f), part = headAfter(true, 50.0f), full = headAfter(true, 100.0f);
+    INFO("50 m off " << young << " on " << part << "; 100 m on " << full);
+    CHECK(part > young + 4.0f);
+    CHECK(part < full);
 }
