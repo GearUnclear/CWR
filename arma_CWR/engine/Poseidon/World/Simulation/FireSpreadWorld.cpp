@@ -1527,6 +1527,16 @@ class FireWorld
         if (_grid)
             _grid->SetStand(on);
     }
+    // (crown round 3) The fire's quality (fireSpreadSet "quality",
+    // POSEIDON_XP_FIRESPREAD_QUALITY: 0 low, 1 medium, 2 high, the default):
+    // the surface tongues' level of detail lowered by kQualityBias levels at
+    // every distance (the kept ones carry the dropped
+    // ones' light, drawn as more tongues side by side, not stretched:
+    // FlameSheet::spread), the torch columns' by kQualityTorchShare of it
+    // (fewer tongues, each its own width).
+    void SetQuality(int q) { _quality = std::clamp(q, 0, 2); }
+    int Quality() const { return _quality; }
+    float QualityBias() const;
     // (physics plan, Phase 0 step 4) the debug heat overlay (fireSpreadSet
     // "heatOverlay"): the receptor patches coloured by the flux on them, and
     // a lattice of ground probes round (x, z) (centre false: ahead of the
@@ -1779,6 +1789,8 @@ class FireWorld
         // The crown round 2's closed stand switch (Params::stand), on by
         // default; POSEIDON_XP_FIRESPREAD_STAND=0 keeps the fire before it.
         _stand = EnvFloat("POSEIDON_XP_FIRESPREAD_STAND", 1.0f) > 0.5f;
+        // (crown round 3) the fire's quality (SetQuality), high by default
+        _quality = std::clamp(static_cast<int>(std::lround(EnvFloat("POSEIDON_XP_FIRESPREAD_QUALITY", 2.0f))), 0, 2);
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -2009,6 +2021,7 @@ class FireWorld
     std::vector<int> _pick;
     std::vector<float> _pickScore;       // by view index, this frame's
     float _lodBias = 0.0f;               // the tongues' level of detail lowered for the budget (Draw)
+    int _quality = 2;                    // (crown round 3) the fire's quality (SetQuality)
     std::vector<FlameSheet> _sheets;     // GetFlames, rebuilt each step in Draw
     std::vector<SurfaceTongue> _tongues; // one cell's surface tongues (Draw's scratch)
     // The burning bed (the realism audit's fix 7; Draw): its sheets, outside
@@ -3583,6 +3596,14 @@ constexpr float kR2X = 0.7548777f, kR2Z = 0.5698403f;
 // heat, lost about six sevenths of a front's light by 1 km).
 constexpr float kLodRad = 0.0015f;
 constexpr float kLodWiden = 1.4f, kLodWidenMax = 3.0f;
+// (crown round 3) A widened bed streak lies as floor(widen + kBedSplitRound)
+// streaks side by side, at most kBedSplitMax (bedStreak).
+constexpr float kBedSplitRound = 0.25f;
+constexpr int kBedSplitMax = 3;
+// (crown round 3) The fire's quality (FireWorld::SetQuality): its levels'
+// lowered level of detail (low, medium, high), and the torch columns' share.
+constexpr float kQualityBias[3] = {2.0f, 1.0f, 0.0f};
+constexpr float kQualityTorchShare = 0.5f;
 // The debris left burning behind the front (flamelets, glow points, stems,
 // litter) thins out from twice that (3 of the reference view's pixels): its
 // pieces lie scattered, not in a front, and each kept one carries the dropped
@@ -3898,6 +3919,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     // (FlameSheet::gain) is pushGain, set just before the call and back to 1
     // after it (fix 08), so a push that does not set it draws as before.
     float pushGain = 1.0f;
+    // (crown round 3) and its widening (FlameSheet::spread), set just before
+    // the call the same way
+    float pushSpread = 1.0f;
     // (fire-objects: the object fires' tongues may use kObjSheetReserve past the budget)
     int sheetCap = kMaxSheets;
     // (crown round) torchPush: the torch columns' tongues, counted in
@@ -3910,12 +3934,15 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     {
         const float gain = pushGain;
         pushGain = 1.0f;
+        const float spread = pushSpread;
+        pushSpread = 1.0f;
         if (torchPush ? torchSheets >= kMaxTorchSheets : static_cast<int>(_sheets.size()) - torchSheets >= sheetCap)
             return false;
         if (torchPush)
             torchSheets++;
         FlameSheet f;
         f.gain = gain;
+        f.spread = std::max(spread, 1.0f);
         f.x = fx;
         f.y = fy;
         f.z = fz;
@@ -4047,10 +4074,29 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         const float fx = v.x + s.ox, fz = v.z + s.oz;
         const float fy = GLandscape ? GLandscape->SurfaceY(fx, fz) : v.y;
         const float ty = GLandscape ? GLandscape->SurfaceY(fx + ddx * len, fz + ddz * len) : fy;
-        // (its optical path: the flaming zone's depth seen side on, at least its own width)
-        const float path = std::max(w, std::min(v.rateMps * trDraw, kBedPathMaxM));
-        return pushBed(fx, fy + kBedLift * w0, fz, ddx * len, ty - fy, ddz * len, w, heat, emissivity(absorb, path),
-                       s.key * 2246822519U + 23U, -kBedBackCoolK * x, kFootBed, fy);
+        // (crown round 3) widened by the level of detail, it lies as up to
+        // kBedSplitMax streaks side by side across its lean, each its own
+        // width and key, each with the same gain (together the widened
+        // streak's area and light), not one streak stretched into a smooth
+        // round blob (the quality sheet's low and medium columns)
+        const int n = std::clamp(static_cast<int>(std::floor(g.widen + kBedSplitRound)), 1, kBedSplitMax);
+        const float wk = w / static_cast<float>(n);
+        const float gainK = bedGain;
+        bool ok = true;
+        for (int k = 0; k < n && ok; ++k)
+        {
+            const float off = (static_cast<float>(k) - 0.5f * static_cast<float>(n - 1)) * wk;
+            const float bx = fx - ddz * off, bz = fz + ddx * off;
+            const float by = GLandscape && n > 1 ? GLandscape->SurfaceY(bx, bz) : fy;
+            const float lk = len * (n > 1 ? 0.85f + 0.3f * Hash01(s.key * 97U + static_cast<std::uint32_t>(k)) : 1.0f);
+            bedGain = gainK;
+            // (its optical path: the flaming zone's depth seen side on, at least its own width)
+            ok = pushBed(bx, by + kBedLift * w0, bz, ddx * lk, ty - fy, ddz * lk, wk, heat,
+                         emissivity(absorb, std::max(wk, std::min(v.rateMps * trDraw, kBedPathMaxM))),
+                         s.key * 2246822519U + 23U + static_cast<std::uint32_t>(k) * 7919U, -kBedBackCoolK * x,
+                         kFootBed, by);
+        }
+        return ok;
     };
     // One cell's surface flames, live (in views) or burnt out (its record,
     // drawn on while its band or tail lasts): its grid of points, each
@@ -4071,7 +4117,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         // (the level of detail at the zoom's distance; its kept tongues carry
         // the dropped ones' light, faded out at the edge of the range)
         const SurfaceGrid g = CellSurfaceTongues(v, trDraw, cellM, cell, gridX, gridZ, FlameLodDistance(dist, camLeft),
-                                                 _lodBias, _tongues);
+                                                 _lodBias + QualityBias(), _tongues);
         // (buildings builder) no flame foot inside a building's footprint and apron
         if (!_bld.empty() && BuildingsNear(v.x, v.z))
             _tongues.erase(std::remove_if(_tongues.begin(), _tongues.end(), [&](const SurfaceTongue& s)
@@ -4107,6 +4153,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             const float swayHz = band ? 1.0f / SwayPeriodSec(s.lmax) : 1.0f / (0.5f + 0.5f * Hash01(s.key + 9U));
             _footCls = band ? kFootBand : kFootTail;
             pushGain = lodGain;
+            pushSpread = g.widen;
             if (!push(fx, fz, fy, L, tilt, width, heat * (0.8f + 0.2f * Hash01(s.key + 6U)),
                       emissivity(absorb, kTongueThick * L), s.key, style, 0.0f, s.lmax,
                       FeatureRiseMps(s.lmax) * windRise, 0.0f, 0.0f, swayAmp, swayHz))
@@ -4186,8 +4233,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // neighbours': its flame over the whole cell's canopy, one wall
             // with theirs (TorchMerge, TorchCrownW); its tongues as many,
             // each wider by the root of the widening, so the wider body
-            // stays as dense
-            const float merge = standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f;
+            // stays as dense; (crown round 3) a cell an active crown run
+            // caught (BurningView::crownRun) wholly merged: the run's wall
+            const float merge = v.crownRun ? 1.0f : (standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f);
             const float crownW = TorchCrownW(H, merge, cellM);
             const float wideK = std::sqrt(crownW / crown);
             const TorchColumn col = TorchColumnOf(H, crownW, tipRatio, wind10, merge);
@@ -4208,8 +4256,10 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             auto bulgeSec = [&](float s) { return TorchBulgeSec(s, Lnom); };
             // (crown round: their own budget, so only their own distance's
             // level of detail, not the tongues' lowered one, _lodBias)
-            const float lod = std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * crown)));
-            const float widenT = std::min(kLodWidenMax, std::pow(kLodWiden, std::max(lod, 0.0f)));
+            const float lodD = std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * crown)));
+            const float widenT = std::min(kLodWidenMax, std::pow(kLodWiden, std::max(lodD, 0.0f)));
+            // (crown round 3) the quality's lowered level: fewer tongues, not wider ones
+            const float lod = lodD + kQualityTorchShare * QualityBias();
             // (the kept tongues carry the dropped ones' light: fix 08)
             const LodSet torchLod = FlameLodSet(kTorchTongues + kTorchFill + kTorchShort, lod, widenT);
             const float torchFade = FlameRangeFade(dist, drawRangeM);
@@ -4754,6 +4804,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         if (dist > drawRangeM || fl.strength <= 0.004f)
             continue;
         const float d = std::max(2.0f * p.r, 0.5f);
+        // (crown round 3: not the quality's lowered level: a plant's few big
+        // tongues thinned out read as smooth bright blobs; they are few)
         const float lod = std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * d))) + _lodBias;
         // (the kept tongues carry the dropped ones' light: fix 08)
         const LodSet flareLod = FlameLodSet(s.mainN + s.fillN, lod);
@@ -5400,7 +5452,7 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
                                    static_cast<std::uint32_t>(static_cast<int>(std::floor(v.z / cellM)) * 19349663);
         // (Params::stand) a stand's merged crown: its wider flame (Draw's)
         const float tipRatio = (v.torchMaxM + kTorchFootShare * H) / H;
-        const float merge = standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f;
+        const float merge = v.crownRun ? 1.0f : (standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f);
         const float crownW = TorchCrownW(H, merge, cellM);
         Cand c;
         c.kind = kTorchKind;
@@ -9699,6 +9751,11 @@ struct FlameDrawCounts
 };
 FlameDrawCounts s_flameDraw;
 
+float FireWorld::QualityBias() const
+{
+    return kQualityBias[std::clamp(_quality, 0, 2)];
+}
+
 std::string FireWorld::StatsLine()
 {
     char buf[768];
@@ -9768,7 +9825,8 @@ std::string FireWorld::StatsLine()
         // (cost) the worst frame's own work in ms (its wall time far over it:
         // the thread waited) and the interval's wall ms per unit of work
         const double msPerWork = s.workSum > 0.0 ? s.wallSum / s.workSum : 0.0;
-        std::snprintf(sp, sizeof(sp), ";worstcpu=%.2f;mspw=%.4f", s.worstWork * msPerWork, msPerWork);
+        std::snprintf(sp, sizeof(sp), ";worstcpu=%.2f;mspw=%.4f;lodbias=%.2f;quality=%d", s.worstWork * msPerWork,
+                      msPerWork, _lodBias, _quality);
         out += sp;
     }
     {
@@ -13203,6 +13261,16 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
             return GameValue(false);
         w.SetStand(on);
         LOG_INFO(Script, "UDFIRE;event=stand;on={}", on ? 1 : 0);
+        return GameValue(true);
+    }
+    if (!strcmpi(name, "quality"))
+    {
+        // (crown round 3) the fire's quality (FireWorld::SetQuality: 0 low,
+        // 1 medium, 2 high; POSEIDON_XP_FIRESPREAD_QUALITY), default high
+        if (a[1].GetType() != GameScalar)
+            return GameValue(false);
+        w.SetQuality(static_cast<int>(std::lround(static_cast<float>(a[1]))));
+        LOG_INFO(Script, "UDFIRE;event=quality;q={}", w.Quality());
         return GameValue(true);
     }
     if (!strcmpi(name, "moisture") || !strcmpi(name, "day"))

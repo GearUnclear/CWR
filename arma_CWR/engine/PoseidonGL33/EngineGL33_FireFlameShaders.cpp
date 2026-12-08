@@ -74,6 +74,7 @@ flat out vec4 vVolFoot;
 flat out vec4 vVolAxis;
 flat out vec4 vVolLat;
 flat out vec4 vVolDims;
+flat out float vSpread; // (crown round 3) the level of detail's widening: the sheet is this many tongues wide (1: one)
 flat out vec4 vFar;    // x the level of detail's gain, y the splat's share (0 the ribbon .. 1 the splat), z the far
                        // book's share (0 the near book .. 1 the far), w the ribbon's area (flame-target pixels^2)
 out vec2 vSplat;       // across and up the splat (-1..1 each way: its tent)
@@ -280,6 +281,7 @@ void main() {
     vVolAxis = vec4(0.0);
     vVolLat = vec4(0.0); // w 0: a ribbon
     vVolDims = vec4(0.0);
+    vSpread = max(aFar.y, 1.0);
     // (fix 08) its level of detail's gain; no splat, no far book unless the
     // flipbook tongue's own size says so below
     vFar = vec4(max(aFar.x, 0.0), 0.0, 0.0, 0.0);
@@ -448,6 +450,7 @@ flat in vec4 vVolAxis;
 flat in vec4 vVolLat;
 flat in vec4 vVolDims;
 flat in vec4 vFar;
+flat in float vSpread;
 in vec2 vSplat;
 
 layout(location = 0) out vec4 fragColor;
@@ -886,10 +889,59 @@ float flameAdapt() {
 
 // The far book's fields on the sheet's two frames, blended (at the hardware's
 // mip, or at `lod` when it is not negative).
-vec4 flameFarRead(vec2 uv, float lod) {
-    vec3 a = vec3(uv, gLayer0 + gF0), b = vec3(uv, gLayer0 + gF1);
+vec4 flameFarReadAt(vec2 uv, float f0, float f1, float lod) {
+    vec3 a = vec3(uv, gLayer0 + f0), b = vec3(uv, gLayer0 + f1);
     return lod < 0.0 ? mix(texture(flameFar, a), texture(flameFar, b), fract(vPhase))
                      : mix(textureLod(flameFar, a, lod), textureLod(flameFar, b, lod), fract(vPhase));
+}
+
+// (crown round 3) A tongue the level of detail widened (vSpread > 1: its sheet stands for that many tongues' width,
+// FlameSheet::spread) is drawn as up to three tongues side by side, each at its own aspect, never one stretched
+// (the owner's "stretch" under the budget's lowered level and far off): the middle one and two beside it, which
+// slide out from behind it as it widens (their middles kSpreadStep (vSpread - 1) of its own half widths off its
+// middle, so at vSpread 3 the three fill the sheet edge to edge) and fade in over kSpreadIn of widening, each on
+// its own frame (kSpreadFrames on and back) and turned the other way. They merge as the flames do (the most of
+// each field): a front of them reads as more tongues, not fatter ones.
+const float kSpreadIn = 0.5;
+const float kSpreadStep = 1.0;
+const float kSpreadFrames = 47.0;
+// copy j (-1, 0 or 1)'s u across its own frame (from the sheet's u, 0..1) and its weight
+vec2 flameSpreadU(float u, float j) {
+    float k = vSpread;
+    float xn = (2.0 * u - 1.0) * k - j * kSpreadStep * (k - 1.0);
+    float w = j == 0.0 ? 1.0 : smoothstep(0.0, kSpreadIn, k - 1.0);
+    return vec2(0.5 + 0.5 * (j == 0.0 ? xn : -xn), w);
+}
+float flameSpreadFrame(float f, float j) {
+    return mod(f + j * kSpreadFrames + 2.0 * kFlipFrames, kFlipFrames);
+}
+// the near book's fields at uv (lod < 0: the pixel's own mip), over the copies
+vec2 flameBookAt(vec2 uv, float f0, float f1, float lod) {
+    vec3 a = vec3(uv, gLayer0 + f0), b = vec3(uv, gLayer0 + f1);
+    return lod < 0.0 ? mix(texture(flameBook, a).rg, texture(flameBook, b).rg, fract(vPhase))
+                     : mix(textureLod(flameBook, a, lod).rg, textureLod(flameBook, b, lod).rg, fract(vPhase));
+}
+vec2 flameBookSpread(vec2 uv, float lod) {
+    if (vSpread <= 1.001) return flameBookAt(uv, gF0, gF1, lod);
+    vec2 s = vec2(0.0);
+    for (int i = -1; i <= 1; ++i) {
+        float j = float(i);
+        vec2 c = flameSpreadU(uv.x, j);
+        float a = flameSpreadFrame(gF0, j);
+        s = max(s, c.y * flameBookAt(vec2(c.x, uv.y), a, mod(a + 1.0, kFlipFrames), lod));
+    }
+    return s;
+}
+vec4 flameFarRead(vec2 uv, float lod) {
+    if (vSpread <= 1.001) return flameFarReadAt(uv, gF0, gF1, lod);
+    vec4 s = vec4(0.0);
+    for (int i = -1; i <= 1; ++i) {
+        float j = float(i);
+        vec2 c = flameSpreadU(uv.x, j);
+        float a = flameSpreadFrame(gF0, j);
+        s = max(s, c.y * flameFarReadAt(vec2(c.x, uv.y), a, mod(a + 1.0, kFlipFrames), lod));
+    }
+    return s;
 }
 
 // The black body's light and the cover of far book fields fb at emissivity
@@ -1024,6 +1076,37 @@ const float kVolRimShare = 0.15;  // (crown round 2) and over this outer share o
 // kVolBulgeGlow more; half a wave on it necks and dims as much. Nothing within kVolBulgeFoot of the tongue's
 // length of its foot: the foot stays as it is.
 const float kVolBulgeStep = 0.02; // the bulge's size comes in steps of this (kVolumeBulgeStep)
+// (crown round 3) A big tongue's breakup. The flipbook holds one tongue a few metres long; read across a 20 to 40 m
+// crown tongue its eddies and tatters grow with it into a few smooth lumps (the owner's smeared slab). A real big
+// flame is built of many smaller turbulent parts, so from kVolBreakFromM (none) to kVolBreakToM (full) of its length
+// the frame's read is warped (kVolBreakWarp of a cell either way) and the body eroded into fingers and holes by a
+// noise in cells a fixed share of the frame (kVolBreakLoop of them along the tongue a flipbook loop's climb, an
+// integer, so the noise climbs with the gas and the loop stays seamless; a second octave twice as fine). The
+// erosion's cells are kVolBreakTall times as tall as wide (kVolBreakLoop / kVolBreakTall an integer too): streaks
+// and fingers climbing with the gas, not round holes (the first try's leopard spots). It leaves the foot solid and
+// opens toward the tips (kVolBreakLo..Hi on the noise plus kVolBreakFoot at the foot falling to kVolBreakTip at the
+// tip), and patches of the body burn kVolBreakK hotter or cooler (a noise apart from the erosion's, so a hole has
+// no dark rim). kFlipRiseStyle is each style's climb a frame (frame heights: EngineGL33_FireFlames.cpp kFlipRise,
+// the generator's "rise"). A big volume tongue fades out nearer the eye than kVolNearFromM (gone) to kVolNearToM
+// (whole), past the ribbons' own fade: closer, a crown column's sooty tips over the camera read as brown mud.
+const float kVolBreakTall = 2.5;
+const float kVolNearFromM = 6.0, kVolNearToM = 18.0;
+const float kVolBreakFromM = 4.0, kVolBreakToM = 14.0;
+const float kVolBreakLoop = 40.0;
+const float kVolBreakWarp = 0.6;
+const float kVolBreakLo = 0.24, kVolBreakHi = 0.56;
+const float kVolBreakFoot = 0.6, kVolBreakTip = -0.05;
+const float kVolBreakK = 110.0;
+const float kFlipRiseStyle[4] = float[4](0.02189, 0.02305, 0.01936, 0.02288);
+// a value noise whose lattice repeats every per cells along y (the breakup's climb)
+float breakNoise(vec2 p, float per) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float y0 = mod(i.y, per), y1 = mod(i.y + 1.0, per);
+    return mix(mix(detailHash(vec2(i.x, y0)), detailHash(vec2(i.x + 1.0, y0)), u.x),
+               mix(detailHash(vec2(i.x, y1)), detailHash(vec2(i.x + 1.0, y1)), u.x), u.y);
+}
 const float kVolBulgeFoot = 0.25;
 const float kVolBulgeGlow = 0.14;
 
@@ -1154,10 +1237,20 @@ void flameVolume(float footM) {
     float softM = max(kFlameSoftDepth, kVolSoftShare * reach);
     float nearFrom = min(kFlameNearFrom, kFlameNearFromFrames * frameH);
     float nearTo = min(kFlameNearTo, kFlameNearToFrames * frameH);
+    // (crown round 3) a big tongue's own, farther near fade (kVolNearFromM): only past kVolBreakFromM of length
+    nearFrom = mix(nearFrom, max(nearFrom, kVolNearFromM), smoothstep(kVolBreakFromM, kVolBreakToM, len));
+    nearTo = mix(nearTo, max(nearTo, kVolNearToM), smoothstep(kVolBreakFromM, kVolBreakToM, len));
     float glow = kFlipGlow * kFlipStyleLight[style] * mix(kFlipDim, 1.0, heat);
     float sootHeat = mix(kFlipDimSoot, 1.0, heat);
     vec3 emit = vec3(0.0), smoke = vec3(0.0);
     float trans = 1.0, tauSmoke = 0.0, zSum = 0.0, wSum = 0.0;
+    // (crown round 3) the breakup: its share, its cells (frame heights along, metres), its climb now (cells)
+    float breakK = smoothstep(kVolBreakFromM, kVolBreakToM, len);
+    float riseF = kFlipRiseStyle[style];
+    float cellV = kFlipFrames * riseF / kVolBreakLoop;
+    float cellB = cellV * frameH;
+    float climb = vPhase * riseF / cellV;
+    float seedB = floor(seed * 131.0);
     for (int i = 0; i < steps; ++i) {
         float t = t0 + (float(i) + 0.5) * dt;
         vec3 v = t * d - foot;
@@ -1174,11 +1267,26 @@ void flameVolume(float footM) {
         float wd = girth * depth0 * pow(max(1.0 - s / (kVolDepthTop * len), kVolDepthMin), kVolDepthPow);
         if (abs(y) - hy >= wd) continue; // the whole step outside the body's depth here
         vec2 uv = vec2(0.5 + 0.5 * flip * x / (halfW * girth), s / frameH);
+        float yr = s / len;
+        float erode = 1.0, breakDK = 0.0;
+        if (breakK > 0.0) {
+            vec2 qb = vec2((x + 0.7 * y) / cellB + seedB, s / cellB - climb);
+            float n1 = breakNoise(qb, kVolBreakLoop);
+            float n2 = breakNoise(qb + vec2(37.0, 0.0), kVolBreakLoop);
+            uv += breakK * kVolBreakWarp * vec2(0.5 * (n1 - 0.5) * cellB / (halfW * girth), (n2 - 0.5) * cellV);
+            vec2 qe = vec2(qb.x, qb.y / kVolBreakTall);
+            float per = kVolBreakLoop / kVolBreakTall;
+            float n3 = breakNoise(qe + vec2(71.0, 0.0), per);
+            float n4 = breakNoise(2.0 * qe + vec2(11.0, 0.0), 2.0 * per);
+            float e = 0.6 * n3 + 0.4 * n4 + mix(kVolBreakFoot, kVolBreakTip, clamp(yr, 0.0, 1.0));
+            erode = mix(1.0, smoothstep(kVolBreakLo, kVolBreakHi, e), breakK);
+            breakDK = breakK * kVolBreakK * 2.0 * (n1 - 0.5);
+            if (erode <= 0.0) continue;
+        }
         vec2 f = mix(textureLod(flameBook, vec3(uv, layer0 + f0), lod).rg,
                      textureLod(flameBook, vec3(uv, layer0 + f1), lod).rg, fr);
         if (max(f.r, f.g) < kFlipEmpty) continue;
-        float yr = s / len;
-        float k = kFlipK0 + kFlipKSpan * f.r;
+        float k = kFlipK0 + kFlipKSpan * f.r + breakDK;
         if (mottle > 0.0 && f.r > 0.0) {
             vec2 qa = vec2(x / (2.0 * cellD) + floor(seed * 97.0), s / cellD - vScroll);
             vec2 qb = vec2(y / (2.0 * cellD) + floor(seed * 53.0) + 17.0, s / cellD - vScroll + 11.0);
@@ -1194,7 +1302,7 @@ void flameVolume(float footM) {
         // its own soft edges (the zone's, the mask, the foot and top fades), then the scene's and the eye's
         float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s)) *
                      (1.0 - smoothstep((1.0 - kVolRimShare) * reach, reach, length(vec2(x, y))));
-        float shape = mask * ends;
+        float shape = mask * ends * erode;
         float keep = smoothstep(0.0, softM, sceneZ - zv) * smoothstep(nearFrom, nearTo, t);
         if (shape * keep <= 0.0) continue;
         float tip = sooty * smoothstep(kVolTipFrom, kVolTipTo, yr);
@@ -1204,7 +1312,7 @@ void flameVolume(float footM) {
         float occPow = mix(occBody, kVolTipOccPow, tip);
         float maskHide = (flameVolMaskInt(yu + hu, occPow) - flameVolMaskInt(yu - hu, occPow)) / (2.0 * hu);
         float aEmit = 1.0 - exp(-kAbs * zone * shape * keep * dt);
-        float aHide = 1.0 - exp(-kAbs * pow(zone * ends, occPow) * maskHide * keep * dt);
+        float aHide = 1.0 - exp(-kAbs * pow(zone * ends * erode, occPow) * maskHide * keep * dt);
         keep *= shape;
         // its smoke outside the zone: the frame's side-on depth over the body's depth here
         float tauS = kFlipTauMax * f.g * sootHeat * (1.0 - zone) * smoothstep(0.0, kFlipSootFrom, yr) * keep * dt /
@@ -1384,8 +1492,9 @@ void flameNearLight(bool alone, out vec3 lightOut, out float transOut) {
     // (kFlipEmptyLod mips down, wider than the detail warp reaches) holds
     // nothing, nothing is drawn and nothing more is worked out.
     vec2 uv0 = vec2(0.5 + 0.5 * flip * vSheet.x, vSheet.y / frameH);
-    vec2 sc = max(textureLod(flameBook, vec3(uv0, layer0 + f0), kFlipEmptyLod).rg,
-                  textureLod(flameBook, vec3(uv0, layer0 + f1), kFlipEmptyLod).rg);
+    vec2 sc = vSpread <= 1.001 ? max(textureLod(flameBook, vec3(uv0, layer0 + f0), kFlipEmptyLod).rg,
+                                     textureLod(flameBook, vec3(uv0, layer0 + f1), kFlipEmptyLod).rg)
+                               : flameBookSpread(uv0, kFlipEmptyLod) * 2.0;
     if (alone && max(sc.r, sc.g) < kFlipEmpty) discard;
     vec2 dWarp = vec2(0.0);
     vec2 q = vec2(0.0);
@@ -1401,13 +1510,7 @@ void flameNearLight(bool alone, out vec3 lightOut, out float transOut) {
     // (flameOut.y 1: the debug read at the full resolution only, FLIPDEBUG.
     // A far or small tongue, whose mip would average its core with the air,
     // goes over to the far book: fix 08.)
-    vec2 s;
-    if (flameOut.y > 0.5)
-        s = mix(textureLod(flameBook, vec3(uv, layer0 + f0), 0.0).rg,
-                textureLod(flameBook, vec3(uv, layer0 + f1), 0.0).rg, fract(vPhase));
-    else
-        s = mix(texture(flameBook, vec3(uv, layer0 + f0)).rg, texture(flameBook, vec3(uv, layer0 + f1)).rg,
-                fract(vPhase));
+    vec2 s = flameBookSpread(uv, flameOut.y > 0.5 ? 0.0 : -1.0);
     // Most of the ribbon is the air round the tongue: nothing to draw there.
     if (alone && max(s.r, s.g) < kFlipEmpty) discard;
     // (a wide ribbon meets the ground or a trunk over a longer soft fade: its

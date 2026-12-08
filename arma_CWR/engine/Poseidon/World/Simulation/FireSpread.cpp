@@ -307,6 +307,14 @@ float CrownCriticalMps(float canopyBulkKgM3)
     return 3.0f / std::max(canopyBulkKgM3, 0.01f) / 60.0f;
 }
 
+float CruzActiveCrownMps(float wind10Mps, float canopyBulkKgM3, float m1h)
+{
+    const float u10Kmh = std::max(wind10Mps, 0.0f) * 3.6f;
+    const float effm = std::clamp(m1h, 0.0f, 0.6f) * 100.0f;
+    return 11.02f * std::pow(u10Kmh, 0.90f) * std::pow(std::max(canopyBulkKgM3, 0.01f), 0.19f) *
+           std::exp(-0.17f * effm) / 60.0f;
+}
+
 float CrownBaseM(float baseM, float treeHeightM, bool juniper)
 {
     if (juniper)
@@ -1548,7 +1556,11 @@ void FireGrid::UpdateHead(Cell& c, float wind10X, float wind10Z)
         // Active crown fire: Rothermel (1991), 3.34 x fuel model 10 at a 0.4 wind
         // adjustment, when it beats Van Wagner's critical rate 3 / CBD (m/min).
         const HeadFire h10 = SolveHead(SurfOf(c, 10), wind10X * 0.4f * mk, wind10Z * 0.4f * mk, c.gx, c.gz);
-        const float crown = 3.34f * h10.rateMps;
+        // (crown round 3) with the crown switch Cruz et al.'s active rate
+        // (CruzActiveCrownMps) in the open 10 m wind; off, Rothermel's as before
+        const float crown = _p.crown ? CruzActiveCrownMps(std::sqrt(wind10X * wind10X + wind10Z * wind10Z) * mk,
+                                                          c.canopyBulk, MoistureOf(c).m1h)
+                                     : 3.34f * h10.rateMps;
         if (crown * 60.0f >= 3.0f / c.canopyBulk)
         {
             c.hCrown = crown;
@@ -2865,7 +2877,18 @@ bool FireGrid::OfferTo(const Cell& g, std::int32_t gi, std::int32_t gj, Cell& n,
         // piece of front at the cell's crown rate along the crown's own head
         // (Consider takes it only where the crown fire is active there); the
         // surface fire's offer below as if no crown burnt, the sooner wins.
-        const Anchor l = LocalAnchor(g, gi, gj);
+        Anchor l = LocalAnchor(g, gi, gj);
+        // (crown round 3) A torching crown gives from when its crown flames,
+        // not from when its own surface fire reaches the cell's centre: under
+        // a closed canopy that litter fire creeps at a few cm/s, and its
+        // centre's time lay minutes past the crown's whole burn, so no crown
+        // offer ever came in time (crownrun 0/0 in every probe). A cell the
+        // crown fire itself caught keeps its own piece (CatchOffer).
+        if (g.torching && !g.crownRun && !g.hasBack && (g.frontX != 0.0f || g.frontZ != 0.0f))
+        {
+            const float flames = now - TorchAgeAt(g, static_cast<double>(now)) + kTorchDelaySec;
+            l.t = std::min(l.t, flames);
+        }
         const float grown = BuildUp(l.age + std::max(0.0f, now - l.t), _p.buildUpPerMin);
         const float ecc = EccAt(n, grown);
         float qx = 0.0f, qz = 0.0f;
@@ -3974,6 +3997,7 @@ void FireGrid::FillView(const Cell& c, std::int32_t i, std::int32_t j, BurningVi
     v.shrubH = c.shrubH;
     v.model = c.model;
     v.torching = c.torching;
+    v.crownRun = c.crownRun;
     v.sheltered = c.sheltered;
     v.treeH = c.treeH;
     v.treeOX = c.treeOX;

@@ -859,6 +859,11 @@ struct FlameSheet
     // the kept ones carry their light, so a far front is as bright as a near
     // one (the realism audit's C13).
     float gain = 1.0f;
+    // (crown round 3) Its level of detail's widening: the sheet is this many
+    // of its tongue's own widths wide (1: one tongue). The renderer draws it
+    // as that many tongues side by side at their own aspect (up to three,
+    // the shader's copies), never one tongue stretched across it.
+    float spread = 1.0f;
     FlameStyle style = FlameStyle::Front;
     // (fix 6) A big tongue drawn as a volume, not a ribbon: its visible
     // absorption coefficient (1/m; 0: a ribbon, as every small tongue). The

@@ -404,6 +404,14 @@ float TorchingIntensityKwM(float canopyBaseM, float foliarMoisture);
 // kg/m3 (0.12: 25 m/min, 0.42 m/s). A crown fire whose own spread rate is
 // below it is passive: single trees torch, no crown run (Params::crown).
 float CrownCriticalMps(float canopyBulkKgM3);
+// (crown round 3, Params::crown) An active crown fire's spread rate (m/s):
+// Cruz, Alexander and Wakimoto (2005), CROS_A = 11.02 U10^0.90 CBD^0.19
+// exp(-0.17 EFFM) m/min, the open 10 m wind U10 in km/h, the canopy bulk
+// density in kg/m3 and the fine dead fuel moisture EFFM in percent (here the
+// 1 h fuel's). Fitted to 57 experimental and wildfire crown fires; Rothermel's
+// 1991 3.34 x fuel model 10 runs about a third of it at a worst day's wind
+// (Cruz and Alexander 2010). 12.5 m/s, 0.12 kg/m3, 3.5%: about 2 m/s.
+float CruzActiveCrownMps(float wind10Mps, float canopyBulkKgM3, float m1h);
 // (Params::crown) A juniper's crown base (m), open or in a stand: a class A
 // flammable evergreen with foliage to the ground that flares once the
 // surface flames at its foot pass about 0.5 m (the fire science consult,
@@ -1073,6 +1081,7 @@ struct BurningView
     float torchSec = 0.0f;  // its torch's length (FireGrid::TorchSecOf; 0 when not torching)
     std::uint8_t model = 0;
     bool torching = false;
+    bool crownRun = false; // an active crown fire reached it (Cell::crownRun): part of a crown wall
     bool sheltered = false;
     // The exact front (FrontAgeAt; exact false: the planar front above): the
     // cell's anchor (its centre off the cell's centre, its direction and half

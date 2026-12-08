@@ -4431,12 +4431,12 @@ TEST_CASE("crown round: Van Wagner's critical crown rate and the crown bases", "
 TEST_CASE("crown round: a closed pine stand on the worst day carries a crown run cell to cell, faster than its surface",
           "[firespread][crown]")
 {
-    // The stand's rates: the sheltered litter's surface head and Rothermel's
-    // (1991) crown rate (3.34 x fuel model 10 at a 0.4 wind adjustment),
-    // over Van Wagner's critical rate at CBD 0.15.
+    // The stand's rates: the sheltered litter's surface head and Cruz et al.'s
+    // (2005) active crown rate at the 10 m wind, over Van Wagner's critical
+    // rate at CBD 0.15.
     const Moisture m = Worst().moisture;
     const float surface = SolveHead(SolveSurface(10, m), 0.0f, 0.15f * 11.0f, 0.0f, 0.0f).rateMps;
-    const float crownRate = 3.34f * SolveHead(SolveSurface(10, m), 0.0f, 0.4f * 11.0f, 0.0f, 0.0f).rateMps;
+    const float crownRate = CruzActiveCrownMps(11.0f, 0.15f, m.m1h);
     INFO("surface " << surface << " crown " << crownRate << " R0 " << CrownCriticalMps(0.15f));
     REQUIRE(crownRate > CrownCriticalMps(0.15f));
     REQUIRE(crownRate > 3.0f * surface);
@@ -4794,4 +4794,123 @@ TEST_CASE("crown round 2: the tongues a far level of detail keeps stand as irreg
     CHECK(gapFar > 2.5 * gapFull);
     CHECK(cvFar > 0.3);
     CHECK(cvFar > 0.7 * cvFull);
+}
+
+TEST_CASE("crown round 3: Cruz's active crown rate against Van Wagner's critical rate", "[firespread][crown]")
+{
+    // Cruz, Alexander and Wakimoto (2005): CROS_A = 11.02 U10^0.90 CBD^0.19
+    // exp(-0.17 EFFM) m/min, U10 in km/h, EFFM in percent. At 12.5 m/s, CBD
+    // 0.12 and 3.5 % fine fuel moisture: about 125 m/min.
+    CHECK(CruzActiveCrownMps(12.5f, 0.12f, 0.035f) == Approx(124.9f / 60.0f).epsilon(0.01));
+    // It grows with the wind and the canopy's bulk, falls with the moisture.
+    CHECK(CruzActiveCrownMps(15.0f, 0.12f, 0.04f) > CruzActiveCrownMps(11.0f, 0.12f, 0.04f));
+    CHECK(CruzActiveCrownMps(11.0f, 0.2f, 0.04f) > CruzActiveCrownMps(11.0f, 0.12f, 0.04f));
+    CHECK(CruzActiveCrownMps(11.0f, 0.12f, 0.08f) < CruzActiveCrownMps(11.0f, 0.12f, 0.04f));
+    CHECK(CruzActiveCrownMps(0.0f, 0.12f, 0.04f) == 0.0f);
+    // Van Wagner (1977): the crown fire is active where that rate reaches
+    // 3 / CBD m/min. The worst day's wind in a closed stand: active; a light
+    // wind over a thin canopy: passive (torching trees, no run).
+    CHECK(CruzActiveCrownMps(11.0f, 0.12f, 0.04f) > CrownCriticalMps(0.12f));
+    CHECK(CruzActiveCrownMps(3.0f, 0.08f, 0.04f) < CrownCriticalMps(0.08f));
+    CHECK(CruzActiveCrownMps(12.5f, 0.08f, 0.04f) > CrownCriticalMps(0.08f));
+}
+
+namespace
+{
+// Open grass (z < 40) upwind of a closed conifer stand (40 <= z < 200: 12 m
+// trees in every cell, sheltered, a timber litter floor, crown base baseM,
+// bulk cbd), a closed broadleaf stand beyond it. A 120 m line in the grass,
+// the wind along +z. Returns the stats and where the crown run went.
+struct StandEdgeRun
+{
+    Stats stats;
+    float firstRunFrontZ = -1.0f;              // the fire's farthest reach when the first crown run caught (-1: none)
+    float crownMinZ = 1e9f, crownMaxZ = -1e9f; // the crown-run cells seen flaming
+    float frontZ = 0.0f;                       // the fire's farthest reach at the end
+};
+StandEdgeRun StandEdge(float windMps, float baseM, float cbd, bool heat, float sec)
+{
+    Params p = Worst();
+    p.spotting = false;
+    p.fuelNoise = 0.0f;
+    p.windWanderDeg = 0.0f;
+    p.crown = true;
+    p.stand = true;
+    p.heat = heat;
+    FireGrid g(
+        p,
+        [=](float, float z)
+        {
+            Fuel f;
+            f.model = 1;
+            if (z >= 40.0f)
+            {
+                f = StandFuel(baseM, cbd, z < 200.0f, 12.0f);
+                f.canopyBulkKgM3 = cbd;
+            }
+            return f;
+        },
+        [](float, float) { return 0.0f; });
+    REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+    StandEdgeRun r;
+    std::vector<BurningView> views;
+    for (int k = 0; k < static_cast<int>(4.0f * sec); ++k)
+    {
+        g.Tick(0.25f, 0.0f, windMps);
+        const Stats s = g.GetStats();
+        if (r.firstRunFrontZ < 0.0f && s.crownRuns > 0)
+            r.firstRunFrontZ = s.extMaxZ;
+        if (k % 8 == 7)
+        {
+            views.clear();
+            g.CollectBurning(views);
+            for (const BurningView& v : views)
+                if (v.crownRun)
+                {
+                    r.crownMinZ = std::min(r.crownMinZ, v.z);
+                    r.crownMaxZ = std::max(r.crownMaxZ, v.z);
+                }
+        }
+    }
+    r.stats = g.GetStats();
+    r.frontZ = r.stats.extMaxZ;
+    return r;
+}
+} // namespace
+
+TEST_CASE("crown round 3: a wind-driven closed stand runs crown to crown, starting in the stand and stopping at "
+          "its end",
+          "[firespread][crown][stand]")
+{
+    for (int heat = 0; heat < 2; ++heat)
+    {
+        INFO("heat " << heat);
+        const StandEdgeRun r = StandEdge(12.5f, 4.0f, 0.12f, heat != 0, 150.0f);
+        INFO("runs " << r.stats.crownRuns << " peak alight " << r.stats.torchingPeak << " first run at front z "
+                     << r.firstRunFrontZ << " crown z " << r.crownMinZ << ".." << r.crownMaxZ << " front " << r.frontZ);
+        // It starts: no crown run while the fire is in the grass, a run of
+        // many cells once it torches the stand.
+        CHECK(r.firstRunFrontZ >= 40.0f);
+        CHECK(r.stats.crownRuns > 100);
+        // Many crowns flame at once: one wall, not a few torches.
+        CHECK(r.stats.torchingPeak > 60);
+        // It runs the stand through (160 m in well under 150 s at about
+        // Cruz's 2 m/s) and stops at the stand's end: no crown run in the
+        // broadleaf beyond it.
+        CHECK(r.crownMinZ >= 40.0f);
+        CHECK(r.crownMaxZ > 170.0f);
+        CHECK(r.crownMaxZ < 204.0f);
+    }
+}
+
+TEST_CASE("crown round 3: a light wind over a thin canopy keeps the crown fire passive", "[firespread][crown][stand]")
+{
+    // CBD 0.08: R0 37.5 m/min. At 3 m/s Cruz gives about 29 m/min: passive.
+    const StandEdgeRun light = StandEdge(3.0f, 4.0f, 0.08f, true, 240.0f);
+    INFO("light: runs " << light.stats.crownRuns << " torching " << light.stats.torching << " front " << light.frontZ);
+    CHECK(light.stats.crownRuns == 0);
+    // The same canopy in the worst day's wind runs.
+    const StandEdgeRun strong = StandEdge(12.5f, 4.0f, 0.08f, true, 150.0f);
+    INFO("strong: runs " << strong.stats.crownRuns);
+    CHECK(strong.stats.crownRuns > 50);
 }
