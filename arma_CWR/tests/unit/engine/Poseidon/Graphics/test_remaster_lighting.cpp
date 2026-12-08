@@ -2558,6 +2558,33 @@ TEST_CASE("Fire spread: the burning bed fades out near the eye and has no straig
     CHECK(std::min(nearToSizes * 0.4f, nearToMax) < 3.0f);
 }
 
+TEST_CASE("Fire spread: a widened tongue is drawn as tongues side by side, a big one broken up (crown round 3)",
+          "[Graphics][Shaders][firespread]")
+{
+    const std::string vs = gl::FireFlameVertexSource(true);
+    const std::string book = gl::FireFlameFragmentSource(true);
+    const std::string draw = ReadTextFile(Gl33Dir() / "EngineGL33_FireFlames.cpp");
+    // The level of detail's widening goes to the shader (aFar.y) ...
+    CHECK(draw.find("o[kFlameFarFloat + 1] = s.spread;") != std::string::npos);
+    CHECK(vs.find("vSpread = max(aFar.y, 1.0);") != std::string::npos);
+    // ... which draws up to three tongues at their own aspect, near and far, never one stretched.
+    CHECK(book.find("vec2 flameBookSpread(vec2 uv, float lod) {") != std::string::npos);
+    CHECK(book.find("vec2 s = flameBookSpread(uv, flameOut.y > 0.5 ? 0.0 : -1.0);") != std::string::npos);
+    CHECK(book.find("if (vSpread <= 1.001) return flameFarReadAt(uv, gF0, gF1, lod);") != std::string::npos);
+    // A big volume tongue is broken up by a noise that climbs with the gas and loops with the flipbook (an
+    // integer count of cells a loop, the erosion's taller cells too), and fades out farther from the eye.
+    CHECK(book.find("const float kVolBreakLoop = 40.0;") != std::string::npos);
+    CHECK(book.find("const float kVolBreakTall = 2.5;") != std::string::npos);
+    CHECK(book.find("float climb = vPhase * riseF / cellV;") != std::string::npos);
+    CHECK(book.find("float shape = mask * ends * erode;") != std::string::npos);
+    CHECK(book.find("nearFrom = mix(nearFrom, max(nearFrom, kVolNearFromM)") != std::string::npos);
+    // (the breakup's climb a frame is the backend's kFlipRise)
+    CHECK(book.find("const float kFlipRiseStyle[4] = float[4](0.02189, 0.02305, 0.01936, 0.02288);") !=
+          std::string::npos);
+    CHECK(draw.find("kFlipRise[Poseidon::firespread::kFlameStyles] = {0.02189f, 0.02305f, 0.01936f, 0.02288f};") !=
+          std::string::npos);
+}
+
 TEST_CASE("Fire spread: big tongues are drawn as volumes, never squashed end on (fix 6)",
           "[Graphics][Shaders][firespread]")
 {
@@ -2586,7 +2613,7 @@ TEST_CASE("Fire spread: big tongues are drawn as volumes, never squashed end on 
     CHECK(book.find("if (gFlameViewZ >= 0.0) z = gFlameViewZ;") != std::string::npos);
     // A sooty tongue's tips hide more than they glow: dark into smoke, not salmon over the sky.
     CHECK(book.find("float occPow = mix(occBody, kVolTipOccPow, tip);") != std::string::npos);
-    CHECK(book.find("pow(zone * ends, occPow) * maskHide") != std::string::npos);
+    CHECK(book.find("pow(zone * ends * erode, occPow) * maskHide") != std::string::npos);
     CHECK(book.find("float occBody = mix(kVolBodyOccPow, kVolSootyOccPow, sooty);") != std::string::npos);
     CHECK(book.find("const float kVolBodyOccPow = 1.0;") != std::string::npos);
     CHECK(book.find("const float kVolTipOccPow = 0.35;") != std::string::npos);
