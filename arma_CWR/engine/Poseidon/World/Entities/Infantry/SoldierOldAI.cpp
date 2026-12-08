@@ -284,6 +284,13 @@ bool Man::AimWeapon(int weapon, Vector3Par direction)
 
 bool Man::AimWeaponForceFire(int weapon)
 {
+    // (UD) an aimed scripted burst (`fire [muzzle, mode, magazine, aim]`)
+    // aims at its point like AI fire; the plain `fire` raises the weapon to
+    // the sky (the stock's)
+    if (Vector3 aimed; ForceFireAimDirection(weapon, aimed))
+    {
+        return AimWeapon(_currentWeapon, aimed);
+    }
     Vector3 dir = Direction();
     dir[1] = 10;
     // different direction depending on weapon type

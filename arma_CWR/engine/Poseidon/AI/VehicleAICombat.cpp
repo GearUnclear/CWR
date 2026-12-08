@@ -901,9 +901,39 @@ void EntityAI::Draw(int level, ClipFlags clipFlags, const FrameBase& pos)
     }
 }
 
+bool EntityAI::ForceFireAimDirection(int weapon, Vector3& dir) const
+{
+    if (!_forceFireAimed || weapon < 0 || weapon >= NMagazineSlots())
+    {
+        return false;
+    }
+    const Vector3 from = PositionModelToWorld(GetWeaponPoint(weapon));
+    Vector3 to = _forceFireAim;
+    // the round's drop over its flight, as the AI's own aim lifts for it
+    // (Man::CalculateAimWeapon)
+    const Magazine* magazine = GetMagazineSlot(weapon)._magazine;
+    if (magazine && magazine->_type)
+    {
+        const float time = std::min(to.Distance(from) * magazine->_type->_invInitSpeed, 4.0f);
+        to[1] += Square(time) * 0.5f * G_CONST;
+    }
+    dir = to - from;
+    if (dir.SquareSize() < 1e-4f)
+    {
+        return false;
+    }
+    dir.Normalize();
+    return true;
+}
+
 bool EntityAI::AimWeaponForceFire(int weapon)
 {
-    Vector3 dir = Direction();
+    Vector3 dir;
+    if (ForceFireAimDirection(weapon, dir))
+    {
+        return AimWeapon(_currentWeapon, dir);
+    }
+    dir = Direction();
     dir[1] = 3;
     dir.Normalize();
     return AimWeapon(_currentWeapon, dir);
