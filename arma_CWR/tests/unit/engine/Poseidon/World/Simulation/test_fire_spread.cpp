@@ -4520,3 +4520,278 @@ TEST_CASE("crown round: torchingNow counts the crowns in flame now, torching eve
         CHECK(s.torchingNow == 0); // (all burnt out: the running total stays)
     }
 }
+
+// ---- The crown round 2 (Params::stand) ----
+TEST_CASE("crown round 2: a closed stand's crown flames longer, its rise and fall as a lone tree's",
+          "[firespread][crown][stand]")
+{
+    CHECK(TorchEnvelopeOver(5.0f, kTorchSec) == TorchEnvelope(5.0f));
+    CHECK(TorchEnvelopeOver(20.0f, kTorchSec) == TorchEnvelope(20.0f));
+    // full from the rise to the fall, over at its own end
+    CHECK(TorchEnvelopeOver(kTorchDelaySec + kTorchRiseSec + 1.0f, kStandTorchSec) == Approx(1.0f));
+    CHECK(TorchEnvelopeOver(kTorchDelaySec + kStandTorchSec - kTorchFallSec - 1.0f, kStandTorchSec) == Approx(1.0f));
+    CHECK(TorchEnvelopeOver(kTorchDelaySec + kTorchSec, kStandTorchSec) > 0.5f);
+    CHECK(TorchEnvelopeOver(kTorchDelaySec + kStandTorchSec + 0.1f, kStandTorchSec) == 0.0f);
+    CHECK(TorchEnvelopeOver(kTorchDelaySec + kStandTorchSec - 1.0f, kStandTorchSec) > 0.0f);
+    // (the consult's crown residence: 40 to 60 s)
+    CHECK(kStandTorchSec >= 40.0f);
+    CHECK(kStandTorchSec <= 60.0f);
+}
+
+namespace
+{
+struct StandBurn
+{
+    Stats stats;
+    int standViews = 0, ownViews = 0; // torching views with the stand's torch length and the lone tree's
+    float maxTorchZ = -1e9f;          // the farthest torching cell's centre (m)
+};
+// A closed conifer stand (12 m trees in every cell, sheltered, a conifer
+// canopy) over a fast surface fuel (grass: the B35 wood's grass runs under
+// its pines), its crown base 6 m (its own surface fire torches none of it),
+// but for a 16 m strip by the line with a ladder (crown base 0.5 m); the
+// worst day's 11 m/s wind along +z, 240 s. crown off: the stand switch alone.
+// (Under the closed canopy the grass fire runs slowly, so the crowns torch
+// row by row behind it, a band one or two cells deep along the front: the
+// test is that the chain carries on past the ladder strip, for the stand's
+// time, not how deep the band is.)
+StandBurn StandBurnRun(bool stand)
+{
+    Params p = Worst();
+    p.spotting = false;
+    p.fuelNoise = 0.0f;
+    p.windWanderDeg = 0.0f;
+    p.crown = false;
+    p.stand = stand;
+    FireGrid g(
+        p,
+        [](float, float z)
+        {
+            Fuel f;
+            f.model = 1;
+            f.canopy = true;
+            f.sheltered = true;
+            f.conifer = true;
+            f.canopyConifer = true;
+            f.treeHeightM = 12.0f;
+            f.canopyBaseM = z < 24.0f ? 0.5f : 6.0f;
+            return f;
+        },
+        [](float, float) { return 0.0f; });
+    REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+    StandBurn r;
+    std::vector<BurningView> views;
+    for (int k = 0; k < 4 * 240; ++k)
+    {
+        g.Tick(0.25f, 0.0f, 11.0f);
+        if (k % 20 == 0)
+        {
+            g.CollectBurning(views);
+            for (const BurningView& v : views)
+                if (v.torching)
+                {
+                    r.standViews += v.torchSec == kStandTorchSec ? 1 : 0;
+                    r.ownViews += v.torchSec == kTorchSec ? 1 : 0;
+                    r.maxTorchZ = std::max(r.maxTorchZ, v.z);
+                }
+        }
+    }
+    r.stats = g.GetStats();
+    return r;
+}
+} // namespace
+
+TEST_CASE("crown round 2: a closed stand's crowns torch by contact with a burning neighbour and burn longer",
+          "[firespread][crown][stand]")
+{
+    const StandBurn off = StandBurnRun(false);
+    const StandBurn on = StandBurnRun(true);
+    INFO("off: torching " << off.stats.torching << " peak " << off.stats.torchingPeak << " contact "
+                          << off.stats.standTorches << " | on: torching " << on.stats.torching << " peak "
+                          << on.stats.torchingPeak << " contact " << on.stats.standTorches << " farthest z "
+                          << on.maxTorchZ << " (off " << off.maxTorchZ << ") | views stand " << on.standViews << " own "
+                          << on.ownViews << " (off " << off.standViews << "/" << off.ownViews << ")");
+    // Off: only the ladder strip torches, each for the lone tree's time.
+    CHECK(off.stats.standTorches == 0);
+    CHECK(off.stats.torching > 0);
+    CHECK(off.standViews == 0);
+    CHECK(off.ownViews > 0);
+    // On: the crowns light each other through the stand, for the stand's time.
+    CHECK(off.maxTorchZ < 28.0f);
+    CHECK(on.maxTorchZ > off.maxTorchZ + 16.0f); // two rows and more past the strip
+    CHECK(on.stats.standTorches > 2 * off.stats.torching);
+    CHECK(on.stats.torching > 3 * off.stats.torching);
+    CHECK(on.stats.torchingPeak >= off.stats.torchingPeak);
+    CHECK(on.ownViews == 0);
+    CHECK(on.standViews > 0);
+}
+
+TEST_CASE("crown round 2: a grass head fire running into a closed stand torches its edge, and the stand carries it",
+          "[firespread][crown][stand]")
+{
+    // Open grass (z < 40) upwind of a closed conifer stand (12 m trees in
+    // every cell, sheltered, a timber litter floor, the flat 4 m crown base):
+    // the litter fire alone never reaches the stand's torching intensity,
+    // the grass head fire does. The worst day's 11 m/s wind along +z.
+    auto run = [](bool stand)
+    {
+        Params p = Worst();
+        p.spotting = false;
+        p.fuelNoise = 0.0f;
+        p.windWanderDeg = 0.0f;
+        p.crown = false;
+        p.stand = stand;
+        FireGrid g(
+            p,
+            [](float, float z)
+            {
+                Fuel f;
+                f.model = 1;
+                if (z >= 40.0f)
+                {
+                    f.model = 10;
+                    f.canopy = true;
+                    f.sheltered = true;
+                    f.conifer = true;
+                    f.canopyConifer = true;
+                    f.treeHeightM = 12.0f;
+                    f.canopyBaseM = 4.0f;
+                }
+                return f;
+            },
+            [](float, float) { return 0.0f; });
+        REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+        for (int k = 0; k < 4 * 240; ++k)
+            g.Tick(0.25f, 0.0f, 11.0f);
+        return g.GetStats();
+    };
+    const Stats off = run(false);
+    const Stats on = run(true);
+    INFO("off: torching " << off.torching << " edge " << off.edgeTorches << " | on: torching " << on.torching
+                          << " edge " << on.edgeTorches << " contact " << on.standTorches << " peak "
+                          << on.torchingPeak);
+    // The litter fire alone torches nothing; the switch off, nor does the edge.
+    CHECK(off.torching == 0);
+    CHECK(off.edgeTorches == 0);
+    // On: the first edge crowns torch from the grass head (their neighbours
+    // along the edge by contact from them), the stand behind by contact.
+    CHECK(on.edgeTorches >= 1);
+    CHECK(on.standTorches > 20);
+    CHECK(on.torching == on.edgeTorches + on.standTorches);
+}
+
+TEST_CASE("crown round 2: no contact torching in the open, in broadleaf, or with the switch off",
+          "[firespread][crown][stand]")
+{
+    // Open-grown conifers (no closed canopy over them) torch only by their own surface fire.
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        INFO("kind " << kind);
+        Params p = Worst();
+        p.spotting = false;
+        p.fuelNoise = 0.0f;
+        p.windWanderDeg = 0.0f;
+        p.stand = true;
+        FireGrid g(
+            p,
+            [kind](float, float z)
+            {
+                Fuel f;
+                f.model = 1;
+                f.canopy = true;
+                f.sheltered = kind == 1;
+                f.conifer = kind == 0;
+                f.canopyConifer = kind == 0;
+                f.treeHeightM = 12.0f;
+                f.canopyBaseM = z < 24.0f ? 0.5f : 6.0f;
+                return f;
+            },
+            [](float, float) { return 0.0f; });
+        REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+        for (int k = 0; k < 4 * 120; ++k)
+            g.Tick(0.25f, 0.0f, 11.0f);
+        CHECK(g.GetStats().standTorches == 0);
+    }
+}
+
+TEST_CASE("crown round 2: a stand's crowns torching together merge into one wall", "[firespread][crown][stand]")
+{
+    // Alone (the lone tree's tip) nothing merges; a group at the stand's tip all of it.
+    CHECK(TorchMerge(kTorchRatio) == Approx(0.0f));
+    CHECK(TorchMerge(1.0f) == Approx(0.0f));
+    CHECK(TorchMerge(kTorchRatioMax) == Approx(1.0f));
+    CHECK(TorchMerge(TorchRatio(4)) > 0.9f);
+    CHECK(TorchMerge(TorchRatio(2)) > 0.3f);
+    CHECK(TorchMerge(TorchRatio(2)) < TorchMerge(TorchRatio(3)));
+    // (the tree's own crown: half its height across, FireSpreadWorld.cpp kTorchCrownShare)
+    // Its flame's width: the tree's own crown alone, the cell's canopy (and a
+    // little over: the neighbours' overlap) merged; never narrower than its own.
+    CHECK(TorchCrownW(12.0f, 0.0f, 8.0f) == Approx(0.5f * 12.0f));
+    CHECK(TorchCrownW(12.0f, 1.0f, 8.0f) == Approx(kStandCrownCells * 8.0f));
+    CHECK(TorchCrownW(30.0f, 1.0f, 8.0f) == Approx(0.5f * 30.0f));
+    CHECK(TorchCrownW(4.5f, 0.5f, 8.0f) > 0.5f * 4.5f);
+    // Merged it barely necks above the crowns: the neighbours' flames close
+    // the gap a lone column's neck leaves.
+    const TorchColumn alone = TorchColumnOf(12.0f, 6.0f, kTorchRatioMax, 11.0f, 0.0f);
+    const TorchColumn wall = TorchColumnOf(12.0f, 10.0f, kTorchRatioMax, 11.0f, 1.0f);
+    CHECK(alone.neckR == Approx(0.5f * kTorchNeckShare * 6.0f));
+    CHECK(wall.neckR == Approx(0.5f * kStandNeckShare * 10.0f));
+    CHECK(2.0f * wall.neckR > 8.0f); // wider than the cell's spacing: the columns touch
+    CHECK(wall.tipM == Approx(alone.tipM));
+    // A merged crown lights by its wider flame.
+    CHECK(TorchLightCd(20.0f, 20.0f, 12.0f, 10.0f) == Approx(TorchLightCd(20.0f, 20.0f, 12.0f) * 10.0f / 6.0f));
+}
+
+TEST_CASE("crown round 2: the tongues a far level of detail keeps stand as irregularly as the full set", "[firespread]")
+{
+    // A cell of short grass flame alight all over (lit at once), its level
+    // of detail raised two levels (every fourth tongue along every fourth
+    // row kept): the gaps between the kept ones along each row vary as the
+    // full set's do, not as fence posts.
+    BurningView v;
+    v.x = 4004.0f;
+    v.z = 10004.0f;
+    v.flameMaxM = 1.0f;
+    v.crossSec = 0.0f;
+    v.frontX = 0.0f;
+    v.frontZ = 1.0f;
+    v.residenceSec = 6.6f;
+    v.model = 1;
+    v.age = 1.0f;
+    const float tr = DrawResidenceSec(1, 6.6f);
+    auto gapsCv = [&](float lodBias, double& meanGap)
+    {
+        std::vector<SurfaceTongue> now;
+        const SurfaceGrid grid = CellSurfaceTongues(v, tr, 8.0f, 777U, 0.0f, 1.0f, 20.0f, lodBias, now);
+        // (a row kept two levels up is every fourth, its feet jittered up to
+        // 1.4 rows either way: binned four rows wide about the kept ones)
+        const float step = lodBias > 0.0f ? 4.0f : 1.0f;
+        std::map<int, std::vector<float>> rows;
+        for (const SurfaceTongue& s : now)
+            if (s.keep >= 0.999f)
+                rows[static_cast<int>(std::floor((s.oz / grid.a - 0.5f + 2.0f) / step))].push_back(s.ox);
+        double sum = 0.0, sum2 = 0.0;
+        int n = 0;
+        for (auto& [row, xs] : rows)
+        {
+            std::sort(xs.begin(), xs.end());
+            for (std::size_t k = 1; k < xs.size(); ++k)
+            {
+                const double g = xs[k] - xs[k - 1];
+                sum += g;
+                sum2 += g * g;
+                ++n;
+            }
+        }
+        REQUIRE(n > 8);
+        meanGap = sum / n;
+        return std::sqrt(std::max(0.0, sum2 / n - meanGap * meanGap)) / meanGap;
+    };
+    double gapFull = 0.0, gapFar = 0.0;
+    const double cvFull = gapsCv(0.0f, gapFull);
+    const double cvFar = gapsCv(2.0f, gapFar);
+    INFO("full: gap " << gapFull << " cv " << cvFull << " | two levels up: gap " << gapFar << " cv " << cvFar);
+    CHECK(gapFar > 2.5 * gapFull);
+    CHECK(cvFar > 0.3);
+    CHECK(cvFar > 0.7 * cvFull);
+}
