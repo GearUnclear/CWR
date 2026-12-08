@@ -1,0 +1,9 @@
+# Probe (not a gate): a ZSU with two riflemen in its group against Garagon (aiEngage 1).
+# Needs a kaiju binary with aiEngage and Garagon's mount tmp\@udgaragon_r6 (read only). Fires weapons
+# (allowed in kaiju tests, owner 2026-11-12); silent.
+tags = ["kaiju", "experiment", "combat", "livefire", "probe"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/features/combat/KjEngage.Eden"
+timeout = 600
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1280", "--height", "720", "--mods-dir", "..", "--mod", "@udgaragon_r6"]

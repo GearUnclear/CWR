@@ -4,6 +4,8 @@
 
 #include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp> // deep-undercover per-observer side resolution
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>          // [ai engage] trait aiEngage
+#include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/World/Entities/Infantry/Person.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Random/randomGen.hpp>
@@ -1759,7 +1761,18 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
 
     float targetInvArmor = target.type->GetInvArmor();
     float relStrength = aInfo->hit * targetInvArmor;
-    if (relStrength < 0.1)
+    // [ai engage] a kaiju with the aiEngage trait: a weapon the two armor gates below refuse is credited a
+    // small damage per hit instead (Game/Kaiju/KaijuMath.hpp EngageCreditedChange), so riflemen, MG teams
+    // and light cannon shoot at him too; a weapon that passes the gates is valued as before
+    float creditedChange = 0;
+    if (Kaiju::GTraitCount && !Kaiju::EngageStockPasses(aInfo->hit, targetInvArmor, tgtRadius))
+    {
+        if (const Kaiju::Traits* kt = Kaiju::TraitsOf(tgt))
+        {
+            creditedChange = Kaiju::EngageCreditedChange(aInfo->hit, targetInvArmor, kt->aiEngage);
+        }
+    }
+    if (relStrength < 0.1 && creditedChange <= 0)
     {
 #if DIAG_SHOOT_RESULT
         LOG_DEBUG(AI, "    x: armor strength {:.4f}", relStrength);
@@ -1768,7 +1781,11 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
     }
     float changeDammage = Square(aInfo->hit) * targetInvArmor * Square(0.27f / tgtRadius);
 
-    if (changeDammage < 0.004)
+    if (creditedChange > 0)
+    {
+        changeDammage = creditedChange;
+    }
+    else if (changeDammage < 0.004)
     {
 #if DIAG_SHOOT_RESULT
         LOG_DEBUG(AI, "    x: dammage change {:.4f}", changeDammage);
@@ -1785,6 +1802,12 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
     {
         int maxShots = mode->_reloadTime > 0 ? toIntFloor(timeToShoot / mode->_reloadTime) : 10000;
         saturateMin(maxShots, magazine->_ammo - 1);
+        if (creditedChange > 0)
+        {
+            // [ai engage] a credited burst counts for at most kEngageMaxHits hits, so it never outranks a
+            // weapon that really hurts him
+            saturateMin(maxShots, Kaiju::kEngageMaxHits - 1);
+        }
         float fNeedShots = (1 - result.dammage) / changeDammage - 1;
         saturateMin(fNeedShots, maxShots);
         int needShots = toIntCeil(fNeedShots);
