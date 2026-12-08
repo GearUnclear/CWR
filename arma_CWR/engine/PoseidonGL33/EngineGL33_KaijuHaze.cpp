@@ -353,9 +353,7 @@ bool EngineGL33::PostKaijuHaze(const PostFrame& f)
     // first level keeps its share of glowing texels for the composite.
     glUseProgram(p.progBloomUp);
     SetInt(p.progBloomUp, "srcTex", 0);
-    glEnable(GL_BLEND);
-    glBlendColor(0.0f, 0.0f, 0.0f, kHazeUpWeight);
-    glBlendFuncSeparate(GL_CONSTANT_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+    Poseidon::render::blend::AdditiveWeightedKeepAlpha(kHazeUpWeight);
     for (int i = KaijuHaze::kLevels - 1; i > 0; --i)
     {
         BindTex(0, _haze.tex[i]);
