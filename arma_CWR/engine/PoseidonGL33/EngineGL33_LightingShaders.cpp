@@ -620,6 +620,12 @@ float g_surfAlbedo = 0.0;
 float g_surfAoCode = 0.5;
 bool g_surfCover = false;
 const float kSurfInteriorShare = 0.9;
+// [garagon haze] The kaiju glow's haze target (attachment 3, EngineGL33_KaijuHaze.cpp): rgb the glow's own
+// light on a fin (display-linear, before the camera, through the fog), a its view depth times its brightest
+// channel (the resolve averages both alike, so a / max(rgb) is still the depth). Written only while the draw
+// of a kaiju whose glow hazes binds it (EngineGL33::UpdateHazeMask); ignored otherwise.
+layout(location = 3) out vec4 fragHaze;
+vec3 g_hazeSrc = vec3(0.0);
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -1410,6 +1416,9 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
         // [garagon glow 7] times the exposure ratio (vGlowOn, 1 unless a glowLight kaiju holds the anchor)
         float glowUnit = litCamera.x > 0.5 ? litGround.w / max(litCamera.w, 1e-6) * vGlowOn : 1.0;
         vec3 emitted = (a * vGlowEmit + vGlowTop) * glowUnit;
+        // [garagon haze] the haze's source: the glow a band draws (where the lit light is drawn toward the
+        // glow, vGlowMul under 1), not the light it spills on his hide, before the frame's exposure
+        g_hazeSrc = (a * vGlowEmit + vGlowTop) * smoothstep(0.0, 0.5, 1.0 - dot(vGlowMul, kLuma));
         // Light the software path adds to the vertex's lit colour before the
         // texture (the rim, the kaiju lights by day, lightAmb's cut), clamped
         // at 1 there: added here to the pixel's own light in pre-lit units
@@ -1628,6 +1637,9 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     else
         fragSurf = litFrag ? vec4(g_surfShare * fogKeep, g_surfAlbedo, g_surfSun * fogKeep, g_surfAoCode)
                            : vec4(0.0, 0.0, 0.0, r0.a);
+    // [garagon haze] the kaiju glow's haze target: the glow through the fog, its depth carried by its brightness
+    vec3 haze = max(g_hazeSrc, vec3(0.0)) * fogKeep;
+    fragHaze = vec4(haze, max(haze.r, max(haze.g, haze.b)) / max(gl_FragCoord.w, 1e-6));
 }
 )";
 

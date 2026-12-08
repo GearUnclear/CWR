@@ -331,13 +331,17 @@ bool EngineGL33::SetGlowStream(const Shape& sMesh, const Poseidon::GlowStreamVer
     glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STREAM_DRAW);
     glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(n) * sizeof(Poseidon::GlowStreamVertex), data);
     UploadVSGlow(true);
+    HazeBegin(); // [garagon haze] a hazing glow writes the haze target while its stream is bound
     return true;
 }
 
 void EngineGL33::ClearGlowStream()
 {
     if (_glContext)
+    {
         UploadVSGlow(false);
+        HazeEnd(); // [garagon haze]
+    }
 }
 
 int EngineGL33::CompareBuffers(const Shape&, const Shape&)
@@ -642,6 +646,7 @@ void EngineGL33::DestroySSAATarget()
     // The surfaces switch's target was attachment 1 of the frame target.
     DestroySurfaceTarget();
     DestroySeaWaveTarget(); // XP sea mirror: attachment 2
+    DestroyHazeTarget();    // [garagon haze] the kaiju glow's haze: attachment 3
     _ssaaFbo = _ssaaResolveFbo = _ssaaColorRb = _ssaaDepthRb = _ssaaResolveRb = 0;
     _ssaaW = _ssaaH = 0;
 }

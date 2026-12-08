@@ -280,10 +280,27 @@ uniform vec4 xpGlare;      // xy the sun's view ray at z = 1, z the strength (0 
 uniform vec4 xpGlareShape; // x the core's width (rad), y its level, z the halo's half-width (rad), w its level
 uniform vec4 xpGlareColor; // rgb the sun's colour by its peak
 uniform sampler2D xpGlareVis; // r: the disc's visible share, smoothed (1x1)
+// [garagon haze] The kaiju glow's haze (EngineGL33_KaijuHaze.cpp): the glow's own light spread past the fins,
+// display-linear, half resolution; laid on the finished frame like light on a screen, in its own blue.
+uniform sampler2D hazeTex; // unit 16 while x is above 0
+uniform vec4 hazeParams;   // x gain (0 = none: the frame as before), y red and green kept (the haze's hue pushed to
+                           // blue), z the haze taken off the glowing fin itself (hazeTex.a its share of the texel)
 out vec4 fragColor;
 )";
 
 static const char s_psPostCompositeMain[] = R"(
+// [garagon haze] The kaiju glow's haze on the display colour: added like light on a screen,
+// 1 - (1 - base)(1 - haze), never above 1; its red and green held back so it stays blue on any ground, and
+// on the fin itself blue alone, so the fin keeps glow 7's saturated blue (no pale core).
+vec3 kaijuHaze(vec3 col) {
+    vec4 t = textureLod(hazeTex, vUV, 0.0);
+    float cover = clamp(t.a, 0.0, 1.0);
+    vec3 h = max(t.rgb * hazeParams.x, vec3(0.0)) * (1.0 - hazeParams.z * cover);
+    h.rg *= hazeParams.y * (1.0 - cover);
+    vec3 lin = pow(clamp(col, 0.0, 1.0), vec3(2.2));
+    lin += (1.0 - lin) * (1.0 - exp(-h));
+    return pow(lin, vec3(1.0 / 2.2));
+}
 // Sun glare: a Gaussian core and a Lorentzian halo round the
 // sun's screen point, times the disc's visible share; the core goes toward
 // white. Round on the screen like the disc (camSunDisc): the offset on the
@@ -628,6 +645,7 @@ void main() {
         x *= 1.0 - vig * smoothstep(0.1, 1.1, dot(q, q) * 2.2);
         vec3 y = camTone(x);
         vec3 col = pow(clamp(y, 0.0, 1.0), vec3(1.0 / 2.2));
+        if (hazeParams.x > 0.0) col = kaijuHaze(col);
         col += 0.5 * (n + m - 1.0) / 255.0;
         fragColor = vec4(col, 1.0);
         return;
@@ -640,6 +658,7 @@ void main() {
     glow += combatScatter();
     lin += (1.0 - lin) * (1.0 - exp(-max(glow, vec3(0.0))));
     vec3 col = pow(lin, vec3(1.0 / 2.2));
+    if (hazeParams.x > 0.0) col = kaijuHaze(col);
     // Dither only what the composite changed: elsewhere the frame passes
     // through exactly (the 2.2 round trip is exact on 8-bit values).
     if (compParams.w > 0.5 && (keep < 0.9999 || max(glow.r, max(glow.g, glow.b)) > 1e-5)) {
@@ -1336,6 +1355,46 @@ void main() {
 }
 )";
 
+// [garagon haze] The kaiju glow's haze, first level (EngineGL33::PostKaijuHaze): the resolved haze target
+// (the glow's own light, written by the glowing kaiju's draws alone) at half resolution, a 2 x 2 box of
+// full-resolution texels. A texel keeps its glow only where the frame shows the glow: a tree or a wall drawn
+// after him and in front of a fin leaves the haze target as it was, so the glow's depth (a / its brightest
+// channel) is held against the frame's. The levels below are the bloom's (psPostBloomDown, psPostBloomUp); the
+// first level's alpha, the share of its texels that show the glow, is kept through the chain's way back up.
+static const char s_psPostHazeMaskInputs[] = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D hazeSrc;  // full resolution: rgb the glow, a its view depth times its brightest channel
+uniform sampler2D depthTex;
+uniform vec4 projInfo;      // as psPostAo
+uniform vec4 depthMap;      // ndcZ = depth * x + y
+uniform vec4 screen;        // xy full-res size, zw 1/size
+out vec4 fragColor;
+)";
+
+static const char s_psPostHazeMaskMain[] = R"(
+void main() {
+    ivec2 lim = ivec2(screen.xy) - 1;
+    ivec2 base = ivec2(gl_FragCoord.xy) * 2;
+    vec3 sum = vec3(0.0);
+    float cover = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 q = min(base + ivec2(i & 1, i >> 1), lim);
+        vec4 h = texelFetch(hazeSrc, q, 0);
+        float peak = max(h.r, max(h.g, h.b));
+        if (peak <= 1e-5) continue;
+        float zGlow = h.a / peak;
+        float d = texelFetch(depthTex, q, 0).r;
+        // the sky and a unit past the far plane hide nothing
+        float zScene = d >= 0.999999 ? 1e9 : projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x);
+        float seen = 1.0 - smoothstep(zScene * 1.02 + 0.3, zScene * 1.08 + 1.5, zGlow);
+        sum += h.rgb * seen;
+        cover += seen;
+    }
+    // a: the share of the four texels that show the glow (the composite keeps the fin itself as glow 7 drew it)
+    fragColor = vec4(sum * 0.25, cover * 0.25);
+}
+)";
+
 // Every post shader, assembled from the raw strings above: these pieces in this
 // order, in PostShader order. The lighting lab's glsl_extract.py reads this
 // table to assemble the same sources.
@@ -1417,6 +1476,8 @@ const PostShaderDef kPostShaders[] = {
     {"psPostXpCas", {s_psPostXpCasGLSL}},
     {"psPostXpBloomDown", {s_psPostBloomDownHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_psPostXpBloomDownMain}},
     {"psPostXpBloomUp", {s_psPostXpBloomUpGLSL}},
+    // [garagon haze] the kaiju glow's haze, first level (EngineGL33_KaijuHaze.cpp).
+    {"psPostHazeMask", {s_psPostHazeMaskInputs, s_psPostHazeMaskMain}},
 };
 constexpr int kPostShaderCount = static_cast<int>(Poseidon::gl33lighting::PostShader::Count);
 static_assert(std::size(kPostShaders) == static_cast<size_t>(kPostShaderCount), "one entry per PostShader");

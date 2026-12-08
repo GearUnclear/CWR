@@ -191,10 +191,11 @@ static float* LookTrait(Traits& t, const char* name)
     }
     // [garagon round 3, GLOW] look 6, the fin light, the light flares
     static const char* const glowNames[] = {"glowCore", "glowEdge", "glowHotCore", "glowStone",
-                                            "finLight", "finReach", "lightFlare",  "glowLight" /* glow 7 */};
-    float* const glowVals[] = {&t.glowCore, &t.glowEdge, &t.glowHotCore, &t.glowStone,
-                               &t.finLight, &t.finReach, &t.lightFlare,  &t.glowLight};
-    for (int i = 0; i < 8; i++)
+                                            "finLight", "finReach", "lightFlare",  "glowLight" /* glow 7 */,
+                                            "glowHaze"};
+    float* const glowVals[] = {&t.glowCore, &t.glowEdge,   &t.glowHotCore, &t.glowStone, &t.finLight,
+                               &t.finReach, &t.lightFlare, &t.glowLight,   &t.glowHaze};
+    for (int i = 0; i < 9; i++)
     {
         if (NameIs(name, glowNames[i]))
         {
@@ -207,14 +208,15 @@ static float* LookTrait(Traits& t, const char* name)
 
 // Range of the traits above: glowGain and rimLight 0..2, every other 0..1 (lightDay, lightAmb too).
 // [garagon round 3, GLOW] finLight 0..4 (0..2 before glow 7), finReach 0.5..30 m.
-// [garagon glow 7] glowLight 0..4.
+// [garagon glow 7] glowLight 0..4. [garagon haze] glowHaze 0..4.
 static float LookTraitClamp(const char* name, float value)
 {
     if (NameIs(name, "finReach"))
     {
         return std::min(std::max(value, 0.5f), 30.0f);
     }
-    if (NameIs(name, "glowLight") || NameIs(name, "finLight")) // [garagon glow 7] 0..4 (finLight was 0..2)
+    if (NameIs(name, "glowLight") || NameIs(name, "finLight") ||
+        NameIs(name, "glowHaze")) // [garagon glow 7] 0..4 (finLight was 0..2); [garagon haze] glowHaze 0..4
     {
         return std::min(std::max(value, 0.0f), 4.0f);
     }
@@ -465,7 +467,7 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
         "rimWidth",  "lightDay",    "lightAmb",  "cleanSwitch" /* [garagon round 3, MOTION] */,
         "bodyRest" /* [garagon round 3, DEATH] */,
         /* [garagon round 3, GLOW] */ "glowCore", "glowEdge", "glowHotCore", "glowStone", "finLight", "finReach",
-        "lightFlare", "glowLight" /* [garagon glow 7] */};
+        "lightFlare", "glowLight" /* [garagon glow 7] */, "glowHaze"};
     for (const char* name : names)
     {
         const ParamEntry* e = cls->FindEntry(name);

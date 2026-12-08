@@ -571,6 +571,17 @@ an intense blue that blooms and its thin edges stay deeper blue rock. The fin li
 into the hardware map in the glow's own hue (no 8-bit clip that turned a strong blue grey). The software path
 clamps all of it at 1. Detect it by the return of `kjSet [unit, "glowLight", 0]`.
 
+### Glow haze: `kjSet [unit, "glowHaze", 0..4]` (the blue haze past the fins)
+
+A glowLight glow (above) also spreads a blue haze past the fin edge, fed by the glow alone (owner, 2026-12-07: "Yes,
+add haze", "blue blue blue"). The band's own glow is written into a separate target during his draws only; the
+post pass holds it against the frame's depth (a tree in front of a fin hides its haze), blurs it over a
+seven-level chain and lays it on the finished frame like light on a screen, never above 1: past the fin in the
+glow's hue (red and green held back a little), on the fin itself blue only (no pale core). glowHaze scales it:
+default 1 (on whenever glowLight is above 0, so fins.sqs needs no change), 0 = glow 7 exactly, up to 4. The haze
+is display light after the camera: the exposure anchor and the meter never see it. The software path has none.
+A frame with no hazing kaiju runs none of it. Detect it by the return of `kjSet [unit, "glowHaze", 1]`.
+
 ### Fin light: `kjSet [unit, "finLight", 0..4]`, `kjSet [unit, "finReach", 0.5..30]` (0..2 before glow 7)
 
 The lit bands light the hide round them. Every vertex in no band gets, once per shape (the first time the fin

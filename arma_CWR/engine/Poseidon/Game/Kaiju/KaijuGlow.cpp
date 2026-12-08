@@ -1450,6 +1450,8 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
         v.topGB[0] = PackRange(a.top[1]);
         v.topGB[1] = PackRange(a.top[2]);
     }
+    // [garagon haze] a glowLight glow (glow 7) spreads a blue haze past the fins (glowHaze, 0 = none)
+    GEngine->SetGlowHaze(u->traits.glowLight > 0.0f ? u->traits.glowHaze : 0.0f);
     GHw.streamed = GEngine->SetGlowStream(shape, GStream.data(), n);
     return GHw.streamed || GHw.map != nullptr;
 }

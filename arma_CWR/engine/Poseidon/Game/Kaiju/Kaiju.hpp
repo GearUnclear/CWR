@@ -81,6 +81,7 @@ struct Traits
     float finReach = 7.0f;     // reach of the fin light on the hide (m, 0.5..30)
     float lightFlare = 1;      // lens flare of his kjLights at night (1 = stock, 0 = none)
     float glowLight = 0;       // [garagon glow 7] look 6: the fins as a light (0 = round 3's look, to 4)
+    float glowHaze = 1;        // [garagon haze] a glowLight glow's blue haze past the fins (0 = none, to 4)
     // [garagon round 3, GLOW] end
     // [garagon round 3, DEATH] the dead body (item D1, GitHub #218)
     float bodyTrace = 0; // diagnostic: log the dead body's simulation every frame for this many seconds after death

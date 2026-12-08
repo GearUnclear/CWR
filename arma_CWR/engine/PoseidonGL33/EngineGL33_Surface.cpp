@@ -134,6 +134,7 @@ void EngineGL33::EndSurfaceTarget()
 
 void EngineGL33::UpdateSurfaceMask(bool force)
 {
+    UpdateHazeMask(force); // [garagon haze] attachment 3 follows the same program and blend changes
     if (!_surfTargetOn)
         return;
     const bool want =
