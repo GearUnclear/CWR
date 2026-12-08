@@ -1134,7 +1134,7 @@ void EngineGL33::DrawFireFlames()
             s.volumeK > 0.0f ? Poseidon::firespread::VolumePuffCode(s.volumePuff, s.volumeWaveM, s.volumeBulge) : 0.0f;
         // (fix 08: aFar)
         o[kFlameFarFloat] = s.gain;
-        o[kFlameFarFloat + 1] = 0.0f;
+        o[kFlameFarFloat + 1] = s.spread; // (crown round 3: the shader's vSpread)
         o[kFlameFarFloat + 2] = 0.0f;
         o[kFlameFarFloat + 3] = 0.0f;
     }
