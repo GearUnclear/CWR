@@ -103,7 +103,7 @@
         "kjGlowB": 1.0,
         "kjTail": 1
       },
-      "kaiju": { "glow": null }
+      "kaiju": { "glow": null, "footGround": 1 }
     }
   ]
 }
