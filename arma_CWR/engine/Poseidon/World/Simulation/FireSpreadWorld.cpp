@@ -1541,6 +1541,12 @@ class FireWorld
     // FlameSheet::spread), the torch columns' by kQualityTorchShare of it
     // (fewer tongues, each its own width).
     void SetQuality(int q) { _quality = std::clamp(q, 0, 2); }
+    // (crown round 4) from a script's or the environment's number: clamped
+    // before it is rounded (a huge one overflowed lround), a NaN high
+    void SetQuality(float q)
+    {
+        SetQuality(static_cast<int>(std::lround(std::isfinite(q) ? std::clamp(q, 0.0f, 2.0f) : 2.0f)));
+    }
     int Quality() const { return _quality; }
     float QualityBias() const;
     // (physics plan, Phase 0 step 4) the debug heat overlay (fireSpreadSet
@@ -1808,7 +1814,7 @@ class FireWorld
         // default; POSEIDON_XP_FIRESPREAD_STAND=0 keeps the fire before it.
         _stand = EnvFloat("POSEIDON_XP_FIRESPREAD_STAND", 1.0f) > 0.5f;
         // (crown round 3) the fire's quality (SetQuality), high by default
-        _quality = std::clamp(static_cast<int>(std::lround(EnvFloat("POSEIDON_XP_FIRESPREAD_QUALITY", 2.0f))), 0, 2);
+        SetQuality(EnvFloat("POSEIDON_XP_FIRESPREAD_QUALITY", 2.0f));
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -3633,7 +3639,16 @@ constexpr int kBedSplitMax = 3;
 // (crown round 3) The fire's quality (FireWorld::SetQuality): its levels'
 // lowered level of detail (low, medium, high), and the torch columns' share.
 constexpr float kQualityBias[3] = {2.0f, 1.0f, 0.0f};
-constexpr float kQualityTorchShare = 0.5f;
+// (crown round 4) A torch column's tongues by quality (of its kTorchTongues +
+// kTorchFill + kTorchShort): a stable subset, the same tongues every frame,
+// balanced across the main, fill and short ones (TorchTongueRank), each at its
+// own width: fewer tongues, never wider ones.
+constexpr float kQualityTorchTongues[3] = {16.0f, 24.0f, 32.0f};
+// Far off a column keeps half as many per level of detail (no fewer than
+// kTorchTonguesMin), and when the columns in view would pass
+// kTorchBudgetShare of kMaxTorchSheets each keeps its share of it, so every
+// crown in view draws a column before any draws its full set.
+constexpr float kTorchTonguesMin = 6.0f, kTorchBudgetShare = 0.9f;
 // The debris left burning behind the front (flamelets, glow points, stems,
 // litter) thins out from twice that (3 of the reference view's pixels): its
 // pieces lie scattered, not in a front, and each kept one carries the dropped
@@ -3698,16 +3713,18 @@ constexpr float kAbsorbGrass = 2.5f, kAbsorbLitter = 3.0f, kAbsorbShrub = 5.0f, 
 // (kTorchReach of the way from its foot, give or take kTorchReachSpread);
 // kTorchFill more, kTorchFillLen of the tree's height long, stand in the
 // crown's lower two thirds and rise through it, leaning less, lit kTorchCrownK
-// hotter: the burning crown; kTorchShort more, short (kTorchShortLen of the
+// hotter (crown round 4: 120 K, was 60; the bright interior seen from inside
+// the stand): the burning crown; kTorchShort more, short (kTorchShortLen of the
 // column), escape sideways from the crown's edge. All fade in over
 // kTorchFootFade of their length from a foot in the crown (not on the
 // ground). The reach kTorchReach (give or take kTorchReachSpread) now sets
 // only a main tongue's tempo length (its flipbook's rate, as before).
 constexpr int kTorchTongues = 16, kTorchFill = 10, kTorchShort = 6;
+static_assert(kTorchTongues + kTorchFill + kTorchShort == kTorchTongueCount, "TorchTongueRank's order");
 constexpr float kTorchFootFade = 0.15f;
 constexpr float kTorchCrownShare = 0.5f, kTorchReach = 0.85f, kTorchReachSpread = 0.3f;
 constexpr float kTorchShortLen = 0.22f;
-constexpr float kTorchFillLen = 0.45f, kTorchFillDraw = 1.2f, kTorchCrownK = 60.0f;
+constexpr float kTorchFillLen = 0.45f, kTorchFillDraw = 1.2f, kTorchCrownK = 120.0f;
 // (fix 6) The column's shape (FireSpreadWorld.hpp TorchColumnOf), its tongues
 // drawn as volumes: the main tongues' tips stand between kTorchMainReachLo of
 // the way from the tree's top to the column's tip and the tip itself (more
@@ -4208,6 +4225,13 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             }
         }
     };
+    // (crown round 4) the torch columns in view share kMaxTorchSheets before any is drawn (TorchTongueCount)
+    int torchCells = 0;
+    for (int i : _pick)
+        torchCells += views[static_cast<std::size_t>(i)].torchM > 0.05f ? 1 : 0;
+    const float torchShare =
+        torchCells > 0 ? kTorchBudgetShare * static_cast<float>(kMaxTorchSheets) / static_cast<float>(torchCells)
+                       : static_cast<float>(kTorchTongues + kTorchFill + kTorchShort);
     const auto tLive = Clock::now();
     for (std::size_t n = 0; n < _pick.size(); ++n)
     {
@@ -4267,7 +4291,6 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // caught (BurningView::crownRun) wholly merged: the run's wall
             const float merge = v.crownRun ? 1.0f : (standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f);
             const float crownW = TorchCrownW(H, merge, cellM);
-            const float wideK = std::sqrt(crownW / crown);
             const TorchColumn col = TorchColumnOf(H, crownW, tipRatio, wind10, merge);
             const float tilt = col.tilt;
             const float sl = std::sin(tilt), cl = std::cos(tilt);
@@ -4287,16 +4310,15 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // (crown round: their own budget, so only their own distance's
             // level of detail, not the tongues' lowered one, _lodBias)
             const float lodD = std::log2(std::max(1.0f, FlameLodDistance(dist, camLeft) * kLodRad / (0.15f * crown)));
-            const float widenT = std::min(kLodWidenMax, std::pow(kLodWiden, std::max(lodD, 0.0f)));
-            // (crown round 3) the quality's lowered level: fewer tongues, not wider ones
-            const float lod = lodD + kQualityTorchShare * QualityBias();
-            // (the kept tongues carry the dropped ones' light: fix 08)
-            const LodSet torchLod = FlameLodSet(kTorchTongues + kTorchFill + kTorchShort, lod, widenT);
+            // (crown round 4) the quality's and the distance's tongue count, within the frame's share
+            // (TorchTongueCount); the kept tongues carry the dropped ones' light (fix 08), none is widened
+            const float torchN = TorchTongueCount(kQualityTorchTongues[std::clamp(_quality, 0, 2)], lodD, torchShare);
+            const float torchGain = static_cast<float>(kTorchTongues + kTorchFill + kTorchShort) / torchN;
             const float torchFade = FlameRangeFade(dist, drawRangeM);
             float topMax = 0.0f, drawnMax = 0.0f;
             for (int j = 0; j < kTorchTongues + kTorchFill + kTorchShort; ++j)
             {
-                const float keep = LodKeep(j, lod);
+                const float keep = TorchTongueKeep(j, torchN);
                 if (keep <= 0.0f)
                     continue;
                 const std::uint32_t key = cell * 15485863U + static_cast<std::uint32_t>(j) * 32452843U + 977U;
@@ -4375,14 +4397,16 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                         : std::max(0.2f * Lnom, (Lnom - sNom) * (kTorchReach +
                                                                  kTorchReachSpread * (2.0f * Hash01(key + 1U) - 1.0f)));
                 const FlameStyle style = Hash01(key + 2U) < 0.7f ? FlameStyle::Bushy : FlameStyle::Tongues;
-                const float widen = (shortOne ? kTorchShortWiden : (fill ? kTorchFillWiden : kTorchMainWiden)) * wideK;
+                // (crown round 4) its own frame's aspect at every quality and distance: the merged wall's
+                // width comes from its feet spread across crownW, not from wider tongues
+                const float widen = shortOne ? kTorchShortWiden : (fill ? kTorchFillWiden : kTorchMainWiden);
                 _footCls = kFootTorch;
                 // (its level of detail's keep in the gain, the dropped tongues'
                 // light carried: fix 08)
-                pushGain = keep * torchLod.gain * torchFade;
+                pushGain = keep * torchGain * torchFade;
                 torchPush = true;
                 const bool pushed =
-                    push(fx, fz, fy, L, tilt, widen * FlameFrameWidth(static_cast<int>(style), L) * widenT,
+                    push(fx, fz, fy, L, tilt, widen * FlameFrameWidth(static_cast<int>(style), L),
                          (0.6f + 0.4f * envJ) * (1.0f - 0.5f * kPuffGlow), emissivity(kAbsorbCrown, 0.3f * L), key,
                          style, 1.0f, std::max(Lown, 0.5f), FeatureRiseMps(std::max(Lown, 0.5f)) * kTorchDraught,
                          fill ? kTorchCrownK : -60.0f * up, // the column's upper tongues are its cooler tips
@@ -13680,7 +13704,7 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
         // 1 medium, 2 high; POSEIDON_XP_FIRESPREAD_QUALITY), default high
         if (a[1].GetType() != GameScalar)
             return GameValue(false);
-        w.SetQuality(static_cast<int>(std::lround(static_cast<float>(a[1]))));
+        w.SetQuality(static_cast<float>(a[1]));
         LOG_INFO(Script, "UDFIRE;event=quality;q={}", w.Quality());
         return GameValue(true);
     }
@@ -14698,6 +14722,55 @@ float TorchLightCd(float torchM, float torchMaxM, float treeH, float crownW)
     const float env = std::clamp(torchM / std::max(torchMaxM, 0.01f), 0.0f, 1.0f);
     const float w = crownW > 0.0f ? crownW : kTorchCrownShare * std::max(treeH, 1.0f);
     return kTorchLightNits * torchM * w * kTorchLightArea * (0.6f + 0.4f * env);
+}
+
+// (crown round 4) The torch tongues' order of keeping: main, fill and short
+// interleaved by their shares of the column (the one furthest behind its
+// share next), so any first n of them are a balanced set; within a kind by
+// index (their feet the R2 sequence's, so any first few of a kind stand
+// evenly through the crown).
+int TorchTongueRank(int j)
+{
+    static const std::array<int, kTorchTongueCount> rank = []
+    {
+        std::array<int, kTorchTongueCount> r{};
+        const int count[3] = {kTorchTongues, kTorchFill, kTorchShort};
+        const int first[3] = {0, kTorchTongues, kTorchTongues + kTorchFill};
+        int taken[3] = {0, 0, 0};
+        for (int k = 0; k < kTorchTongueCount; ++k)
+        {
+            int best = -1;
+            float lag = -1e9f;
+            for (int c = 0; c < 3; ++c)
+            {
+                if (taken[c] >= count[c])
+                    continue;
+                const float d =
+                    static_cast<float>(count[c]) * static_cast<float>(k + 1) / static_cast<float>(kTorchTongueCount) -
+                    static_cast<float>(taken[c]);
+                if (d > lag + 1e-6f)
+                {
+                    lag = d;
+                    best = c;
+                }
+            }
+            r[static_cast<std::size_t>(first[best] + taken[best])] = k;
+            taken[best]++;
+        }
+        return r;
+    }();
+    return j >= 0 && j < kTorchTongueCount ? rank[static_cast<std::size_t>(j)] : kTorchTongueCount;
+}
+
+float TorchTongueKeep(int j, float n)
+{
+    return std::clamp(n - static_cast<float>(TorchTongueRank(j)), 0.0f, 1.0f);
+}
+
+float TorchTongueCount(float qualityN, float lodD, float share)
+{
+    const float far = qualityN * std::exp2(-std::max(lodD, 0.0f));
+    return std::clamp(std::min(far, share), kTorchTonguesMin, static_cast<float>(kTorchTongueCount));
 }
 
 float TorchMerge(float tipRatio)
@@ -16419,20 +16492,33 @@ bool FireWorld::LoadImage(SaveReader& r)
         }
         else if (tag == kTagAfter && _grid)
         {
+            const std::uint32_t layout = ver == kAfterVersion ? body.U32() : 0u;
+            // (crown round 4) a crown round 2 save's views: BurningView before
+            // crownRun (kBurningViewBytesR2), read and widened (BurningViewFromR2)
+            const bool r2 = layout == LayoutTag({kBurningViewBytesR2, static_cast<std::size_t>(kFlameLightSlices)});
             if (ver != kAfterVersion ||
-                body.U32() != LayoutTag({sizeof(BurningView), static_cast<std::size_t>(kFlameLightSlices)}))
+                (!r2 && layout != LayoutTag({sizeof(BurningView), static_cast<std::size_t>(kFlameLightSlices)})))
             {
                 skipped++;
                 continue;
             }
             const std::size_t n = body.Count(16);
             BurningView prev;
+            unsigned char prevR2[kBurningViewBytesR2] = {};
             bool havePrev = false;
             for (std::size_t k = 0; k < n && body.Ok(); ++k)
             {
                 const std::uint64_t key = body.U64();
                 Afterburn a;
-                GetWordDelta(body, &a.v, havePrev ? &prev : nullptr, sizeof(BurningView));
+                if (r2)
+                {
+                    unsigned char old[kBurningViewBytesR2];
+                    GetWordDelta(body, old, havePrev ? prevR2 : nullptr, kBurningViewBytesR2);
+                    std::memcpy(prevR2, old, kBurningViewBytesR2);
+                    BurningViewFromR2(old, a.v);
+                }
+                else
+                    GetWordDelta(body, &a.v, havePrev ? &prev : nullptr, sizeof(BurningView));
                 prev = a.v;
                 havePrev = true;
                 a.caught = body.F64();

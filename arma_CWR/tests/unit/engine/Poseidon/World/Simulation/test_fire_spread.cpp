@@ -4914,3 +4914,169 @@ TEST_CASE("crown round 3: a light wind over a thin canopy keeps the crown fire p
     INFO("strong: runs " << strong.stats.crownRuns);
     CHECK(strong.stats.crownRuns > 50);
 }
+
+// ---- The crown round 4 ----
+namespace
+{
+// A 120 m line across a closed conifer stand (every cell a 12 m tree, its
+// trunk trunkOffZ off the cell's centre along the wind), the 12.5 m/s wind
+// along +z, crown, stand and heat on.
+struct SeedLineRun
+{
+    float firstFlameT = -1.0f;    // when a crown first showed flame (torchingNow > 0)
+    float firstRunT = -1.0f;      // when the first crown run caught
+    float firstStepMaxAge = 0.0f; // the oldest torch age among the torching seeds after the first step
+    int firstStepTorching = 0;
+    Stats stats;
+};
+SeedLineRun SeedLine(float trunkOffZ, float sec)
+{
+    Params p = Worst();
+    p.spotting = false;
+    p.fuelNoise = 0.0f;
+    p.windWanderDeg = 0.0f;
+    p.crown = true;
+    p.stand = true;
+    p.heat = true;
+    FireGrid g(
+        p,
+        [=](float, float)
+        {
+            Fuel f = StandFuel(2.0f, 0.12f, true, 12.0f);
+            f.treeOffZ = trunkOffZ;
+            return f;
+        },
+        [](float, float) { return 0.0f; });
+    REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+    SeedLineRun r;
+    std::vector<BurningView> views;
+    for (int k = 0; k < static_cast<int>(4.0f * sec); ++k)
+    {
+        g.Tick(0.25f, 0.0f, 12.5f);
+        const Stats& s = g.GetStats();
+        const float t = 0.25f * static_cast<float>(k + 1);
+        if (r.firstFlameT < 0.0f && s.torchingNow > 0)
+            r.firstFlameT = t;
+        if (r.firstRunT < 0.0f && s.crownRuns > 0)
+            r.firstRunT = t;
+        if (k == 0)
+        {
+            g.CollectBurning(views);
+            for (const BurningView& v : views)
+                if (v.torching)
+                {
+                    r.firstStepTorching++;
+                    r.firstStepMaxAge = std::max(r.firstStepMaxAge, v.torchAge);
+                }
+        }
+        if (r.firstRunT > 0.0f && s.crownRuns > 20)
+            break; // (it runs: enough seen)
+    }
+    r.stats = g.GetStats();
+    return r;
+}
+} // namespace
+
+TEST_CASE("crown round 4: an ignition line's trees torch when its fire reaches them, from either side of the line",
+          "[firespread][crown][stand]")
+{
+    // (upwind of the line its trees wait for the backing fire, which creeps
+    // through the sheltered litter at a few mm/s: minutes)
+    for (float off : {3.0f, -3.0f, 0.0f})
+    {
+        const SeedLineRun r = SeedLine(off, off < 0.0f ? 900.0f : 90.0f);
+        INFO("trunks " << off << " m downwind of the line: first flame " << r.firstFlameT << " s, first crown run "
+                       << r.firstRunT << " s; after the first step " << r.firstStepTorching
+                       << " seeds torching, oldest torch age " << r.firstStepMaxAge << " s; runs " << r.stats.crownRuns
+                       << " peak alight " << r.stats.torchingPeak);
+        // The line's trees torch (none burnt out before the first step: no
+        // torch older than the time since the line was lit) ...
+        CHECK(r.firstStepMaxAge <= 0.5f);
+        CHECK(r.firstFlameT > 0.0f);
+        // ... and a crown run starts only once a crown is in flame, never
+        // from the line the moment it was lit.
+        CHECK(r.firstRunT > 0.0f);
+        CHECK(r.firstRunT >= r.firstFlameT);
+        CHECK(r.firstRunT >= kTorchDelaySec);
+        CHECK(r.stats.crownRuns > 20);
+    }
+}
+
+TEST_CASE("crown round 4: the night's midflame factor leaves Cruz's open 10 m wind alone", "[firespread][crown]")
+{
+    // The crown rate a closed stand's cell takes is Cruz's at the open 10 m
+    // wind whatever the midflame factor; the factor slows the surface fire.
+    float hCrown[2] = {}, hRate[2] = {};
+    const float ks[2] = {1.0f, 0.5f};
+    for (int n = 0; n < 2; ++n)
+    {
+        Params p = Worst();
+        p.spotting = false;
+        p.fuelNoise = 0.0f;
+        p.windWanderDeg = 0.0f;
+        p.crown = true;
+        p.stand = true;
+        FireGrid g(
+            p, [](float, float) { return StandFuel(2.0f, 0.12f, true, 12.0f); }, [](float, float) { return 0.0f; });
+        g.SetMidflameFactor(ks[n]);
+        REQUIRE(g.IgniteLine(-60.0f, 4.0f, 60.0f, 4.0f) > 0);
+        g.Tick(0.25f, 0.0f, 12.5f);
+        const Cell* c = g.CellAtPoint(0.0f, 4.0f, false);
+        REQUIRE(c != nullptr);
+        hCrown[n] = c->hCrown;
+        hRate[n] = c->hRate;
+    }
+    INFO("hCrown " << hCrown[0] << " / " << hCrown[1] << ", hRate " << hRate[0] << " / " << hRate[1]);
+    CHECK(hCrown[0] == Approx(CruzActiveCrownMps(12.5f, 0.12f, 0.04f)).epsilon(0.02));
+    CHECK(hCrown[1] == Approx(hCrown[0]));
+    CHECK(hRate[1] < hRate[0]);
+}
+
+TEST_CASE("crown round 4: a torch column keeps a stable, balanced subset of its tongues, none widened",
+          "[firespread][crown]")
+{
+    // The order of keeping is a permutation of the 32 tongues.
+    std::vector<int> seen(kTorchTongueCount, 0);
+    for (int j = 0; j < kTorchTongueCount; ++j)
+    {
+        const int r = TorchTongueRank(j);
+        REQUIRE(r >= 0);
+        REQUIRE(r < kTorchTongueCount);
+        seen[static_cast<std::size_t>(r)]++;
+    }
+    for (int r : seen)
+        CHECK(r == 1);
+    // Each quality's set: whole tongues only (no half-weight ones), balanced
+    // across main (0..15), fill (16..25) and short (26..31), and each set
+    // inside the next (a step up only adds tongues).
+    const float sets[3] = {16.0f, 24.0f, 32.0f};
+    int lastKept[kTorchTongueCount] = {};
+    for (int q = 0; q < 3; ++q)
+    {
+        int kept = 0, mains = 0, fills = 0, shorts = 0;
+        for (int j = 0; j < kTorchTongueCount; ++j)
+        {
+            const float k = TorchTongueKeep(j, sets[q]);
+            CHECK((k == 0.0f || k == 1.0f));
+            if (k > 0.0f)
+            {
+                kept++;
+                (j < 16 ? mains : (j < 26 ? fills : shorts))++;
+            }
+            if (q > 0 && lastKept[j] == 1)
+                CHECK(k == 1.0f);
+            lastKept[j] = k > 0.0f ? 1 : 0;
+        }
+        INFO("quality set " << sets[q] << ": main " << mains << " fill " << fills << " short " << shorts);
+        CHECK(kept == static_cast<int>(sets[q]));
+        CHECK(std::abs(mains - static_cast<int>(sets[q] * 16.0f / 32.0f)) <= 1);
+        CHECK(std::abs(fills - static_cast<int>(sets[q] * 10.0f / 32.0f)) <= 1);
+        CHECK(std::abs(shorts - static_cast<int>(sets[q] * 6.0f / 32.0f)) <= 1);
+    }
+    // Near, a column keeps its quality's count; far, half per level; never
+    // more than its share of the frame's budget, never under the floor.
+    CHECK(TorchTongueCount(24.0f, 0.0f, 100.0f) == Approx(24.0f));
+    CHECK(TorchTongueCount(32.0f, 1.0f, 100.0f) == Approx(16.0f));
+    CHECK(TorchTongueCount(32.0f, 0.0f, 12.0f) == Approx(12.0f));
+    CHECK(TorchTongueCount(16.0f, 4.0f, 100.0f) >= 6.0f);
+}

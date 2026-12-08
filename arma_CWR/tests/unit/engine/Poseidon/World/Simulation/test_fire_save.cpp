@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -315,6 +316,115 @@ TEST_CASE("a grid image of another version or layout is refused and leaves no fi
         Run(*b, 10.0f);
         CHECK(b->GetStats().ignitions > 0);
     }
+}
+
+TEST_CASE("crown round 4: a version 2 grid image loads with its cached head fires made stale", "[firespread][save]")
+{
+    auto a = WorstGrid();
+    REQUIRE(a->Ignite(0.0f, 0.0f));
+    Run(*a, 60.0f);
+    const std::vector<unsigned char> img = Image(*a);
+    // the current version: exactly the saved grid
+    {
+        auto b = WorstGrid();
+        SaveReader r(img);
+        REQUIRE(b->Load(r, FireGrid::kSaveVersion));
+        CHECK(Image(*b) == img);
+    }
+    // a crown round 2 or 3 save (version 2, the same layout): read whole, its
+    // heads worked out again (the wind stamp moved on), and it burns on
+    {
+        STATIC_REQUIRE(FireGrid::kSaveVersionStaleHeads == 2);
+        auto b = WorstGrid();
+        SaveReader r(img);
+        REQUIRE(b->Load(r, FireGrid::kSaveVersionStaleHeads));
+        CHECK(r.AtEnd());
+        CHECK(Image(*b) != img);
+        CHECK(b->GetStats().ignitions == a->GetStats().ignitions);
+        Run(*a, 30.0f);
+        Run(*b, 30.0f);
+        CHECK(b->GetStats().ignitions == a->GetStats().ignitions); // (a fixed wind: the same heads again)
+    }
+}
+
+TEST_CASE("crown round 4: a grid image's tile index step past the tile is refused", "[firespread][save]")
+{
+    // A tile of one cell whose index step is a huge varint (it wrapped to a
+    // negative index): refused, nothing written outside the tile.
+    auto a = WorstGrid();
+    REQUIRE(a->Ignite(0.0f, 0.0f));
+    Run(*a, 5.0f);
+    const std::vector<unsigned char> img = Image(*a);
+    // every byte position's varint replaced in turn would be slow; instead a
+    // hand-made image: the header of a real one up to its tile count, then
+    // one tile with one cell at step 2^32 - 2
+    SaveWriter w;
+    {
+        SaveReader r(img);
+        // (the layout tag, the params, the fuel table, the classes, the midflame factor)
+        w.U32(r.U32());
+        Params p;
+        r.Pod(p);
+        w.Pod(p);
+        for (int fm = 0; fm < kFuelModels; ++fm)
+        {
+            SurfaceFire sf;
+            r.Pod(sf);
+            w.Pod(sf);
+        }
+        w.I32(r.I32());
+        std::vector<Moisture> cm;
+        std::vector<SurfaceFire> cs;
+        REQUIRE(r.PodVec(cm));
+        REQUIRE(r.PodVec(cs));
+        w.PodVec(cm);
+        w.PodVec(cs);
+        w.F32(r.F32());
+        REQUIRE(r.Ok());
+    }
+    w.Var(1);
+    w.U64(0);
+    w.Var(1);
+    w.Var(0xfffffffeull);
+    for (int k = 0; k < 64; ++k)
+        w.U32(0);
+    auto b = WorstGrid();
+    SaveReader r(w.Data());
+    CHECK_FALSE(b->Load(r, FireGrid::kSaveVersion));
+    CHECK_FALSE(b->Active());
+}
+
+TEST_CASE("crown round 4: a crown round 2 save's burnt-cell view widens to the current one", "[firespread][save]")
+{
+    BurningView v;
+    v.x = 12.5f;
+    v.z = -3.0f;
+    v.model = 10;
+    v.torching = true;
+    v.crownRun = true;
+    v.sheltered = true;
+    v.exact = true;
+    v.ancX = 1.25f;
+    v.gRun = 7.0f;
+    // its round 2 bytes: crownRun's byte and three of exact's padding out
+    const unsigned char* n = reinterpret_cast<const unsigned char*>(&v);
+    const std::size_t m = offsetof(BurningView, model);
+    std::vector<unsigned char> old(n, n + m + 2);
+    old.push_back(n[m + 3]);
+    old.push_back(n[m + 4]);
+    old.insert(old.end(), n + m + 8, n + sizeof(BurningView));
+    REQUIRE(old.size() == kBurningViewBytesR2);
+    BurningView w;
+    BurningViewFromR2(old.data(), w);
+    CHECK(w.x == v.x);
+    CHECK(w.z == v.z);
+    CHECK(w.model == 10);
+    CHECK(w.torching);
+    CHECK_FALSE(w.crownRun);
+    CHECK(w.sheltered);
+    CHECK(w.exact);
+    CHECK(w.ancX == v.ancX);
+    CHECK(w.gRun == v.gRun);
 }
 
 TEST_CASE("a replica fed the server's syncs draws what the server draws; a late joiner from a snapshot too",
