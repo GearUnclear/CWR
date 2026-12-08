@@ -455,6 +455,21 @@ constexpr float kTorchRiseSec = 5.0f;
 constexpr float kTorchFallSec = 12.0f;
 // How hard (0..1) a tree torches t seconds after the surface front reached it.
 float TorchEnvelope(float t);
+// The same over a torch of torchSec seconds (its rise and fall as above, its
+// full flame held longer or shorter between them).
+float TorchEnvelopeOver(float t, float torchSec);
+// (Params::stand) A crown in a closed conifer stand (a sheltered cell under a
+// mostly conifer canopy) flames for kStandTorchSec instead of kTorchSec: the
+// stand's canopy fuel (about 1 to 1.5 kg/m2 of foliage and fine twigs, Cruz
+// et al. 2003, against the 0.5 to 1 of an open-grown crown) and the crowns
+// burning into each other keep its flaming zone deeper (a crown fire's flame
+// depth is its spread rate times about 40 to 60 s of crown residence: Taylor
+// et al. 2004 and Butler et al. 2004, the International Crown Fire Modelling
+// Experiment). A closed stand's conifer whose neighbour's crown is alight
+// (one cell, its crowns touching) torches with it whatever its own surface
+// fire (crown to crown contact: the passive crown fire's group torching,
+// Van Wagner 1977), its crown base low enough or not.
+constexpr float kStandTorchSec = 50.0f;
 // A forest block whose shape has no height torches as trees this tall (m).
 constexpr float kTorchDefaultTreeM = 12.0f;
 
@@ -872,6 +887,11 @@ struct Cell
     // ignition or a spot fire, kMatureAgeSec for a long line).
     float fireAge0 = 0.0f;
     float flameSec = 0.0f; // how long it flames, from igniteTime
+    // (Params::stand) when its crown's torch starts (s from igniteTime) when
+    // a neighbour's crown or the open fire at the stand's edge lit it (the
+    // sooner of that and the front reaching its tree); -1: the front
+    // reaching its tree (TorchAgeAt)
+    float torchFromSec = -1.0f;
     float intensityKwM = 0.0f;
     float flameM = 0.0f;
     float heightM = 0.0f;       // ground height at its centre
@@ -1018,6 +1038,15 @@ struct Params
     // default (FireWorld reads the env with default 1; "0" off); a bare grid,
     // as the unit tests build it, stays off unless set (as heat).
     bool crown = false;
+    // (crown round 2, 2026-12-08) The closed stand switch. On (with crown
+    // or without): a closed conifer stand's crowns flame kStandTorchSec and
+    // a crown there torches by contact with a burning neighbour (kStandTorchSec
+    // above); the world draws a stand's crowns that torch together merged
+    // into one wall (FireSpreadWorld.cpp TorchColumnOf's merge). Off, as
+    // before. Script: fireSpreadSet ["stand", true]; env
+    // POSEIDON_XP_FIRESPREAD_STAND (the game's default 1). A bare grid stays
+    // off unless set.
+    bool stand = false;
 };
 
 // A flaming cell as the drawing and gameplay code see it (on the display
@@ -1041,6 +1070,7 @@ struct BurningView
     float torchM = 0.0f;    // the torching crown's flame length now (m; 0 when not torching)
     float torchMaxM = 0.0f; // and at its peak
     float torchAge = 0.0f;  // seconds since the surface front reached the tree
+    float torchSec = 0.0f;  // its torch's length (FireGrid::TorchSecOf; 0 when not torching)
     std::uint8_t model = 0;
     bool torching = false;
     bool sheltered = false;
@@ -1193,6 +1223,12 @@ struct Stats
     // StatsLine crownrun=cells/trees).
     int crownRuns = 0;
     int crownTorches = 0;
+    // (Params::stand) Crowns a burning neighbour's crown torched in a closed
+    // stand (a running total; StatsLine standtorch=).
+    int standTorches = 0;
+    // (Params::stand) A closed stand's edge crowns torched by the open
+    // fire running into it (a running total; StatsLine edgetorch=).
+    int edgeTorches = 0;
     int spots = 0;
     int embers = 0;        // embers thrown (each lands as a spot fire or not)
     float spotMaxM = 0.0f; // the farthest spot fire from its tree (m)
@@ -1325,6 +1361,9 @@ class FireGrid
         _p.crown = on;
         _windStamp++;
     }
+    // (crown round 2) The closed stand switch (Params::stand): for the crowns
+    // that torch from now on.
+    void SetStand(bool on) { _p.stand = on; }
     void SetWander(float deg) { _p.windWanderDeg = deg > 0.0f ? deg : 0.0f; }
     // The wander's turn (rad) at sim time t (the model's own clock: a step's
     // simTime, or DisplayTime between steps for the drawing).
@@ -1426,7 +1465,11 @@ class FireGrid
     // a block's payload of that version; false (a version or layout it does
     // not read, or a damaged image) leaves it cleared. The callbacks (fuel,
     // height, brand hook) are the owner's and stay as they are.
-    static constexpr std::uint32_t kSaveVersion = 1;
+    // 2: the crown fire's cell and params fields (Params::crown, ::stand;
+    // a new bool can sit in a struct's padding, where the layout tag would
+    // not see it, so an image of 1 is refused rather than read with the
+    // switches out of an old image's padding bytes).
+    static constexpr std::uint32_t kSaveVersion = 2;
     static std::uint32_t SaveLayout();
     void Save(SaveWriter& w) const;
     bool Load(SaveReader& r, std::uint32_t version);
@@ -1654,6 +1697,21 @@ class FireGrid
     // How hard (0..1) a torching cell's crown flames at that torch age (an
     // olive's briefer torch on the same shape).
     float TorchShape(const Cell& c, float torchAge) const;
+    // How long its crown flames (s, after kTorchDelaySec): an olive's
+    // kOliveTorchSec, a closed stand's kStandTorchSec (Params::stand), else
+    // kTorchSec.
+    float TorchSecOf(const Cell& c) const;
+    // (Params::stand) A closed conifer stand's cell: sheltered under a mostly
+    // conifer canopy (no olive).
+    static bool StandCell(const Cell& c) { return c.sheltered && c.canopyConifer && !c.olive; }
+    // (Params::stand) A neighbour's conifer crown alight or about to be (its
+    // torch not over at `now`), for crown to crown contact.
+    bool NeighbourCrownBurning(std::int32_t i, std::int32_t j, double now) const;
+    // (Params::stand) An open (not closed stand) neighbour burning whose head
+    // runs into the cell (its head within kEdgeHeadCos of the way to the
+    // cell) at an intensity of at least `kwM`: the fire coming out of the
+    // open into a closed stand's edge.
+    bool OpenFireRunsIn(std::int32_t i, std::int32_t j, float kwM) const;
     // Its crown flame's length (m) now: TorchRatio of the trees torching
     // round it (an olive's kOliveTorchRatio), less its foot's height, times
     // the tree's height and the envelope.

@@ -1008,8 +1008,24 @@ struct TorchColumn
 };
 // treeH the tree's height (m), crownW its crown's width at its foot (m),
 // tipRatio the flame's tip in tree heights (TorchRatio), wind10 the 10 m wind
-// (m/s). Pure (no clock).
-TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind10);
+// (m/s), merge (TorchMerge) how far it has merged with its neighbours' into
+// a stand's wall (its neck kTorchNeckShare of its width alone, toward
+// kStandNeckShare merged). Pure (no clock).
+TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind10, float merge = 0.0f);
+// (Params::stand, crown round 2) A closed stand's crowns torching together
+// burn as one flame (the consult's crown fire: a continuous wall, not a row
+// of columns): a crown merges as its neighbours join it, from none (its tip
+// at kTorchRatio tree heights: alone) to all of it (kTorchRatioMax: a group,
+// Albini's N^0.4 at about four trees); merged, its flame stands on the whole
+// cell's canopy (kStandCrownCells of the cell across, the crowns of a closed
+// canopy touch), necking little above it (kStandNeckShare).
+constexpr float kStandCrownCells = 1.25f, kStandNeckShare = 0.95f;
+// How far (0..1) a crown whose flame tip stands tipRatio tree heights up has merged.
+float TorchMerge(float tipRatio);
+// Its flame's width at the crown's foot (m): the tree's own crown
+// (kTorchCrownShare of its height), widened toward kStandCrownCells of the
+// cell as it merges.
+float TorchCrownW(float treeH, float merge, float cellM);
 // The column's radius (m) at height zM above the ground: the crown's width
 // below its widest, necking above the top, tapering to 0 at the tip.
 float TorchColumnRadius(const TorchColumn& c, float zM);
@@ -1074,8 +1090,13 @@ CellLight CellFlameLight(const BurningView& v, float trDraw, float cellM, float 
                          const float* sliceAge = nullptr);
 // A torching crown's light (cd): kTorchLightNits over its column (the flame
 // now, torchM, of its peak torchMaxM; the crown kTorchCrownShare of the tree's
-// height across), dimmer while it grows and dies.
-float TorchLightCd(float torchM, float torchMaxM, float treeH);
+// height across, or crownW when given: a stand's merged flame, TorchCrownW),
+// dimmer while it grows and dies.
+float TorchLightCd(float torchM, float torchMaxM, float treeH, float crownW = 0.0f);
+// (crown round 2, cost) The calling thread's work so far (FireThreadClock.cpp:
+// Windows its cycles in millions, elsewhere its CPU ms): only differences of
+// it mean anything.
+double FireThreadWork();
 // A flaring plant's (cd): its flame now (flameM, tilted tiltRad) over its
 // width.
 float FlareLightCd(float flameM, float widthM, float tiltRad);

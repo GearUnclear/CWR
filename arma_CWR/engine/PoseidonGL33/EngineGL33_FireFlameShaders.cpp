@@ -148,7 +148,11 @@ vec2 flameFarState(vec3 mid, float frameH, float halfW, float shown) {
 // trapezoid on the plane through the tongue's middle, from its foot's end to
 // its frame's top, each end widened by the body's reach at its own depth
 // (kVolCover of the frame's half width, times aVolume.y), never edge on.
-const float kVolCover = 0.8;     // the body's reach round its axis, a share of its frame's half width
+// (crown round 2: the coordinator's "flat star of crossed cards with hard edges" at 30 s) 0.8 cut each tongue's
+// frame off along two straight lines 0.8 of its half width out, where the frame's flame and soot still show (its
+// sides fade only over its outer 12 of 64 texels) and more so at a bulge (the body 16% wider there): hard edges
+// parallel to each tongue's axis. 1.1 covers the frame and its bulge; the reach's last kVolRimShare fades out.
+const float kVolCover = 1.1;     // the body's reach round its axis, a share of its frame's half width
 const float kVolDepthShare = 0.4; // its depth's half thickness at the foot, a share of its frame's half width
 const float kVolNearM = 0.5;      // an end nearer the eye's plane than this is held there (the camera in a flame)
 // Above its tip only the first of the frame's pockets and soot are read, up to kVolTopShare of the tongue's
@@ -1014,6 +1018,7 @@ const float kVolTipFrom = 0.5, kVolTipTo = 0.95; // where a tongue's tip begins 
 const float kVolSootBoost = 1.5;  // a sooty tongue's smoke over its tips: this much more ...
 const float kVolSootDark = 0.75;  // ... and this much darker
 const float kVolSoftShare = 0.1;  // a sample fades out over this share of the body's reach in front of the scene
+const float kVolRimShare = 0.15;  // (crown round 2) and over this outer share of its reach round the axis
 // The puff (vVolDims.w, FireSpreadWorld.hpp VolumePuffCode): the body's length and width hold steady; a bulge
 // climbs it with the gas. Where the bulge is the body is wider across and deeper by its share and glows
 // kVolBulgeGlow more; half a wave on it necks and dims as much. Nothing within kVolBulgeFoot of the tongue's
@@ -1187,7 +1192,8 @@ void flameVolume(float footM) {
         float mask = (flameVolMaskInt(yu + hu, 1.0) - flameVolMaskInt(yu - hu, 1.0)) / (2.0 * hu);
         float zv = t * zPerT;
         // its own soft edges (the zone's, the mask, the foot and top fades), then the scene's and the eye's
-        float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s));
+        float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s)) *
+                     (1.0 - smoothstep((1.0 - kVolRimShare) * reach, reach, length(vec2(x, y))));
         float shape = mask * ends;
         float keep = smoothstep(0.0, softM, sceneZ - zv) * smoothstep(nearFrom, nearTo, t);
         if (shape * keep <= 0.0) continue;
