@@ -77,9 +77,11 @@ struct Traits
     float glowEdge = 0.35f;    // look 6: brightness of a fin's thin edge against its core, fully lit (0..1)
     float glowHotCore = 0.45f; // look 6: share of the way the core goes to the hot colour at strength 1 (0..1)
     float glowStone = 0.35f;   // look 6: share of the lit stone kept under a full glow, in the glow's hue (0..1)
-    float finLight = 0;        // lit bands light the hide round them (0 = off, to 2)
+    float finLight = 0;        // lit bands light the hide round them (0 = off, to 4; to 2 before glow 7)
     float finReach = 7.0f;     // reach of the fin light on the hide (m, 0.5..30)
     float lightFlare = 1;      // lens flare of his kjLights at night (1 = stock, 0 = none)
+    float glowLight = 0;       // [garagon glow 7] look 6: the fins as a light (0 = round 3's look, to 4)
+    float glowHaze = 1;        // [garagon haze] a glowLight glow's blue haze past the fins (0 = none, to 4)
     // [garagon round 3, GLOW] end
     // [garagon round 3, DEATH] the dead body (item D1, GitHub #218)
     float bodyTrace = 0; // diagnostic: log the dead body's simulation every frame for this many seconds after death

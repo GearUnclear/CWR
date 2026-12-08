@@ -227,7 +227,7 @@ layout(std140) uniform VSConstants {
     mat4 texMat1;       // c28-c31
     vec4 texCtrl;       // c32: {genTex0, genTex1, 0, 0}
     vec4 _padClassic[37]; // c33-c69: the classic VS's local lights and light matrix
-    vec4 glowCtl;       // c70: x 1 while a kaiju's glow stream is bound (attributes 3 to 5)
+    vec4 glowCtl;       // c70: x 1 while a kaiju's glow stream is bound (attributes 3 to 5), y the glow's exposure ratio
 };
 
 layout(std140) uniform WorldInstances {
@@ -357,7 +357,8 @@ void main() {
         vGlowEmit = pow(max(target, vec3(0.0)), vec3(2.2)) * k * lerped;
         vGlowAdd = e * (1.0 - lerped);
         vGlowTop = pow(max(vec3(glowEmit.a, glowTopGB) * kGlowRange, vec3(0.0)), vec3(2.2));
-        vGlowOn = 1.0;
+        // [garagon glow 7] on, carrying the glow's exposure ratio (glowCtl.y; 1 = as before)
+        vGlowOn = glowCtl.y > 0.0 ? glowCtl.y : 1.0;
         vFogTC += (1.0 - vFogTC) * clamp(glowMul.a, 0.0, 1.0);
     } else {
         vGlowMul = vec3(1.0);
@@ -619,6 +620,12 @@ float g_surfAlbedo = 0.0;
 float g_surfAoCode = 0.5;
 bool g_surfCover = false;
 const float kSurfInteriorShare = 0.9;
+// [garagon haze] The kaiju glow's haze target (attachment 3, EngineGL33_KaijuHaze.cpp): rgb the glow's own
+// light on a fin (display-linear, before the camera, through the fog), a its view depth times its brightest
+// channel (the resolve averages both alike, so a / max(rgb) is still the depth). Written only while the draw
+// of a kaiju whose glow hazes binds it (EngineGL33::UpdateHazeMask); ignored otherwise.
+layout(location = 3) out vec4 fragHaze;
+vec3 g_hazeSrc = vec3(0.0);
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -1404,10 +1411,14 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
     // other draws skip it.
     float glowKeep = 1.0;
     float glowShare = 0.0;
-    if (vGlowOn > 0.5) {
+    if (vGlowOn > 0.0) {
         float before = max(dot(radiance, kLuma), 1e-5);
-        float glowUnit = litCamera.x > 0.5 ? litGround.w / max(litCamera.w, 1e-6) : 1.0;
+        // [garagon glow 7] times the exposure ratio (vGlowOn, 1 unless a glowLight kaiju holds the anchor)
+        float glowUnit = litCamera.x > 0.5 ? litGround.w / max(litCamera.w, 1e-6) * vGlowOn : 1.0;
         vec3 emitted = (a * vGlowEmit + vGlowTop) * glowUnit;
+        // [garagon haze] the haze's source: the glow a band draws (where the lit light is drawn toward the
+        // glow, vGlowMul under 1), not the light it spills on his hide, before the frame's exposure
+        g_hazeSrc = (a * vGlowEmit + vGlowTop) * smoothstep(0.0, 0.5, 1.0 - dot(vGlowMul, kLuma));
         // Light the software path adds to the vertex's lit colour before the
         // texture (the rim, the kaiju lights by day, lightAmb's cut), clamped
         // at 1 there: added here to the pixel's own light in pre-lit units
@@ -1423,7 +1434,10 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
         radiance = max(radiance * vGlowMul + glow, vec3(0.0));
         float after = max(dot(radiance, kLuma), 1e-5);
         glowKeep = dot(vGlowMul, kLuma);
-        glowShare = clamp(dot(emitted, kLuma) / after, 0.0, 1.0);
+        // [garagon glow 7] the light the glow casts on his own hide (lightAdd: the fin light, the kaiju
+        // lights, the rim) keeps its colour under the night eye as the glow does; it was greyed by the
+        // rod vision, so a blue fin light read white-grey on his back by night
+        glowShare = clamp(dot(emitted + max(lightAdd, vec3(0.0)), kLuma) / after, 0.0, 1.0);
         float rescale = glowKeep * before / after;
         g_surfShare = clamp(g_surfShare * rescale, 0.0, 1.0);
         g_surfSun = clamp(g_surfSun * rescale, 0.0, 1.0);
@@ -1623,6 +1637,9 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     else
         fragSurf = litFrag ? vec4(g_surfShare * fogKeep, g_surfAlbedo, g_surfSun * fogKeep, g_surfAoCode)
                            : vec4(0.0, 0.0, 0.0, r0.a);
+    // [garagon haze] the kaiju glow's haze target: the glow through the fog, its depth carried by its brightness
+    vec3 haze = max(g_hazeSrc, vec3(0.0)) * fogKeep;
+    fragHaze = vec4(haze, max(haze.r, max(haze.g, haze.b)) / max(gl_FragCoord.w, 1e-6));
 }
 )";
 

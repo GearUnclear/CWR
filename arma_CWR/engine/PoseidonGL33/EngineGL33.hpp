@@ -883,6 +883,44 @@ class EngineGL33 : public Engine
     bool _seaWaveFrameValid = false;
     bool _seaWaveOpen = false;
     bool _seaWaveFailed = false;
+    // [garagon haze] The kaiju glow's haze (EngineGL33_KaijuHaze.cpp): a glowLight kaiju's draws write the
+    // glow's own light into attachment 3 of the frame target (fragHaze), in the draw buffers only while
+    // that glow stream is bound; the post pass blurs it and lays it on the frame in its own blue. No other
+    // draw writes it and a frame without such a kaiju runs none of it.
+    struct KaijuHaze
+    {
+        unsigned int rb = 0;  // RGBA16F, the frame target's samples (attachment 3)
+        unsigned int fbo = 0; // the frame target it is attached to
+        int w = 0, h = 0, samples = 0;
+        bool failed = false;
+        bool open = false;     // draw buffer 3 on (a hazing glow stream is bound)
+        bool maskOn = true;    // attachment 3's colour mask
+        float drawWeight = 0;  // SetGlowHaze: the next glow stream's weight
+        float frameWeight = 0; // the largest weight drawn this frame
+        uint32_t frame = 0;
+        bool frameValid = false;
+        // The post pass's half-resolution chain (made on first use, with the post targets' size).
+        static constexpr int kLevels = 7;
+        unsigned int srcTex = 0, srcFbo = 0; // the target resolved, full resolution
+        unsigned int tex[kLevels] = {}, levelFbo[kLevels] = {};
+        int lw[kLevels] = {}, lh[kLevels] = {};
+        int postW = 0, postH = 0;
+        unsigned int progMask = 0;
+        bool progTried = false;
+        bool resolved = false; // this frame's target is in srcTex
+        bool bound = false;    // the composite's unit holds tex[0] (HazeCompositeBind)
+        unsigned int prevTex = 0, prevSampler = 0;
+    };
+    KaijuHaze _haze;
+    void SetGlowHaze(float weight) override;
+    void HazeBegin();
+    void HazeEnd();
+    void UpdateHazeMask(bool force = false);
+    void DestroyHazeTarget();
+    void DestroyHazePost();
+    bool HazeThisFrame() const;
+    void HazeCompositeBind(unsigned int prog, bool on);
+    void HazeCompositeUnbind();
     // Shore ribbons (EngineGL33_ShoreRibbons.cpp, under Shore Water's surf):
     // breaking-wave ribbons along the coastline, drawn by EndSea after the
     // sea's own draws. Active: the surf runs and the Surf option (or
@@ -1499,6 +1537,12 @@ class EngineGL33 : public Engine
         // rest (exposureLog2 - preExposureLog2).
         float preExposureLog2 = 0.0f;
         std::uint32_t preExposureFrame = 0xffffffffu;
+        // [garagon glow 7] The kaiju glow's exposure anchor (HoldGlowExposure): the pre-exposure the glow is
+        // drawn at. It follows the pre-exposure, and holds while a kaiju asks (a lit glowLight fin), so the
+        // glow is constant scene light then: the meter can no longer chase a glow that never dims with it.
+        float glowAnchorLog2 = 0.0f;
+        std::uint32_t glowHoldFrame = 0;
+        bool glowHeld = false;
         // The physical sky, recomputed when the sun moved, and the reference.
         Poseidon::remaster::PhysicalSky physical;
         float physicalHaze = -1.0f;
@@ -1617,6 +1661,9 @@ class EngineGL33 : public Engine
     void PostXpBloomChain(const PostFrame& f, float tail);
     void PostShafts(const PostFrame& f);
     void PostComposite(const PostFrame& f);
+    // [garagon haze] the kaiju glow's haze target resolved (PostResolve), and its chain built (PostComposite)
+    void HazeResolve(const PostFrame& f);
+    bool PostKaijuHaze(const PostFrame& f); // true: _haze.tex[0] holds this frame's haze
     // Sun glare (the Graphics page's Sun Glare option, first the experiment
     // lane xp-atmosphere; EngineGL33_XpAtmosphere.cpp): the strength
     // SetLookOptions set (0 = off: no pass runs and the composite skips the
@@ -2173,6 +2220,7 @@ class EngineGL33 : public Engine
     void DrawSectionTL(const Shape& sMesh, int beg, int end) override;
     bool SetGlowStream(const Shape& sMesh, const Poseidon::GlowStreamVertex* data, int count) override;
     void ClearGlowStream() override;
+    void HoldGlowExposure() override; // [garagon glow 7]
 
     void InitGL();
     void ShutdownGL();

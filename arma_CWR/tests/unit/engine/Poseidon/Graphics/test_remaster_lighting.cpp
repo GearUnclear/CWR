@@ -1184,8 +1184,9 @@ TEST_CASE("Remaster shaders compile under glslang and their varyings match", "[G
     // injection, integration, near field, apply, horizon ring and night glow,
     // the far slice's depth put-back (a far-drawn unit's frames),
     // the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE)
-    // and the xp-post switches' three (CAS, bloom down and up)
-    CHECK(post == 40);
+    // and the xp-post switches' three (CAS, bloom down and up),
+    // and the kaiju glow haze's first level ([garagon haze])
+    CHECK(post == 41);
 }
 
 TEST_CASE("xp-foliage: the experimental switches compile and leave the prelude alone while off",
@@ -3174,7 +3175,8 @@ TEST_CASE("Kaiju glow stream: the remastered object program reads and applies it
     CHECK(Poseidon::kGlowStreamRange == 4.0f);
     CHECK(sizeof(Poseidon::GlowStreamVertex) == 16);
     CHECK(vs.find("if (glowCtl.x > 0.5) {") != std::string::npos);
-    CHECK(vs.find("vGlowOn = 1.0;") != std::string::npos);
+    // [garagon glow 7] on carries the glow's exposure ratio (glowCtl.y), 1 when it is not set
+    CHECK(vs.find("vGlowOn = glowCtl.y > 0.0 ? glowCtl.y : 1.0;") != std::string::npos);
     // every other remastered VS writes the stock values
     for (int v : {0, 2})
     {
@@ -3187,10 +3189,40 @@ TEST_CASE("Kaiju glow stream: the remastered object program reads and applies it
     CHECK(common.find("flat in float vGlowOn;") != std::string::npos);
     const size_t shade = common.find("vec3 shadeRemastered(");
     REQUIRE(shade != std::string::npos);
-    const size_t glow = common.find("if (vGlowOn > 0.5) {", shade);
+    const size_t glow = common.find("if (vGlowOn > 0.0) {", shade);
     REQUIRE(glow != std::string::npos);
     CHECK(common.find("radiance = max(radiance * vGlowMul + glow, vec3(0.0));", glow) != std::string::npos);
     // before the shares are taken, inside shadeRemastered
     CHECK(glow < common.find("ambientShare = clamp(", shade));
     CHECK(glow < common.find("vec3 display = litDisplay(radiance);", shade));
+}
+
+// [garagon haze] Garagon's glow 7 fins spread a blue haze past their edge, fed by the kaiju glow alone
+// (EngineGL33_KaijuHaze.cpp): the object program writes the band's own glow into the haze target (location 3),
+// the post pass's first level holds it against the frame's depth, and the composite lays it on the finished
+// frame only while hazeParams.x is above 0, so a frame with no hazing kaiju is exactly as before.
+TEST_CASE("Kaiju glow haze: fed by the glow alone, off by a zero gain", "[Graphics][Shaders][remaster][glow-gpu]")
+{
+    const std::string common = gl::RemasterFragmentCommon();
+    CHECK(common.find("layout(location = 3) out vec4 fragHaze;") != std::string::npos);
+    CHECK(common.find("vec3 g_hazeSrc = vec3(0.0);") != std::string::npos);
+    // set inside the glow branch only (a draw without a glow stream writes zero)
+    const size_t glow = common.find("if (vGlowOn > 0.0) {");
+    REQUIRE(glow != std::string::npos);
+    const size_t src = common.find("g_hazeSrc = (a * vGlowEmit + vGlowTop)");
+    REQUIRE(src != std::string::npos);
+    CHECK(src > glow);
+    CHECK(common.find("fragHaze = vec4(haze,") != std::string::npos);
+    const std::string comp = gl::PostShaderSource(gl::PostShader::Composite);
+    CHECK(comp.find("uniform vec4 hazeParams;") != std::string::npos);
+    // both branches (the photoreal camera and the classic glow), behind the gain
+    size_t at = comp.find("if (hazeParams.x > 0.0) col = kaijuHaze(col);");
+    REQUIRE(at != std::string::npos);
+    CHECK(comp.find("if (hazeParams.x > 0.0) col = kaijuHaze(col);", at + 1) != std::string::npos);
+    // blue: red and green held back, a screen add never above 1
+    CHECK(comp.find("h.rg *= hazeParams.y * (1.0 - cover);") != std::string::npos);
+    CHECK(comp.find("lin += (1.0 - lin) * (1.0 - exp(-h));") != std::string::npos);
+    const std::string mask = gl::PostShaderSource(gl::PostShader::HazeMask);
+    CHECK(mask.find("float zGlow = h.a / peak;") != std::string::npos);
+    CHECK(gl::PostShaderName(gl::PostShader::HazeMask) == std::string("psPostHazeMask"));
 }

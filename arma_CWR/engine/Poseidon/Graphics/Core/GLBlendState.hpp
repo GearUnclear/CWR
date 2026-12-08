@@ -52,6 +52,15 @@ inline void AlphaBlendKeepAlpha()
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 }
 
+// [garagon haze] The kaiju glow haze's chain (EngineGL33_KaijuHaze.cpp): the source times a constant weight
+// added onto the destination's colour, the destination's alpha kept. Leaves the blend colour set to the weight.
+inline void AdditiveWeightedKeepAlpha(float weight)
+{
+    glEnable(GL_BLEND);
+    glBlendColor(0.0f, 0.0f, 0.0f, weight);
+    glBlendFuncSeparate(GL_CONSTANT_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+}
+
 inline void AdditiveKeepAlpha()
 {
     glEnable(GL_BLEND);

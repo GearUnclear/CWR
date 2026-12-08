@@ -883,8 +883,8 @@ int FillBandDraws(Unit& u, const BandMap* map, BandDraw* draw)
         if (draw[b].look6)
         {
             draw[b].look5 = false;
-            draw[b].l6 = GlowLook6At(s, u.traits.glowCol, u.traits.glowHot, u.traits.glowGain, night,
-                                     u.traits.glowCore, u.traits.glowEdge, u.traits.glowHotCore, u.traits.glowStone);
+            draw[b].l6 = GlowLook6At(s, u.traits.glowCol, u.traits.glowHot, u.traits.glowGain, night, u.traits.glowCore,
+                                     u.traits.glowEdge, u.traits.glowHotCore, u.traits.glowStone, u.traits.glowLight);
             draw[b].texShare = u.traits.glowTex;
             draw[b].facetShare = u.traits.glowFacet;
             draw[b].core = (int)map->core.size() == map->nVertex ? map->core.data() : nullptr;
@@ -1087,6 +1087,71 @@ HwDraw GHw;
 std::vector<GlowAffine> GAffine;
 std::vector<GlowStreamVertex> GStream;
 GlowScratch GScratch;
+
+// [garagon glow 7] The fin light straight into the hardware map when glowLight is on (round 3's way, through
+// the 8-bit scratch below, clips every channel at 0.75 of white, so a strong blue light came out grey-white
+// on his hide). Same term as ApplyFinLight; each part is scaled down as a whole when its brightest channel
+// passes its ceiling, so the light keeps the glow's saturated hue however strong it is.
+constexpr float kFinLitMax = 1.0f; // light added to the lit colour (under the texture), brightest channel
+constexpr float kFinTopMax = 0.6f; // light added on top of the texture, brightest channel
+constexpr float kFinTop7 = 0.2f;   // share added on top of the texture (round 3's 0.3 read as a blue fog on his hide)
+void FinLightDirect(const Unit& u, const BandMap& map, const BandDraw* draw, int nBands, const Shape& src, int n,
+                    std::vector<GlowAffine>& out, bool& any)
+{
+    float level[kMaxGlowBands];
+    float col[kMaxGlowBands][3];
+    bool lit = false;
+    for (int b = 0; b < nBands; b++)
+    {
+        const float s = std::min(std::max(draw[b].strength, 0.0f), 2.0f);
+        const float e = std::min(s, 1.0f), h = Clamp01(s - 1.0f);
+        level[b] = e * (1.0f + 0.3f * h);
+        for (int c = 0; c < 3; c++)
+        {
+            col[b][c] =
+                u.traits.glowGain * (Clamp01(u.traits.glowCol[c]) * (1.0f - h) + Clamp01(u.traits.glowHot[c]) * h);
+        }
+        lit = lit || level[b] > 0.01f;
+    }
+    if (!lit || (int)map.nearBand.size() < n)
+    {
+        return;
+    }
+    const float strength = u.traits.finLight, reach = u.traits.finReach;
+    for (int i = 0; i < n; i++)
+    {
+        const int nb = map.nearBand[i];
+        if (!nb || nb > nBands || level[nb - 1] <= 0.01f || map.nearDist[i] >= reach)
+        {
+            continue;
+        }
+        const int b = nb - 1;
+        Vector3 toFin = src.Pos(map.nearVert[i]) - src.Pos(i);
+        const float d2 = toFin.SquareSize();
+        const float facing = d2 > 1e-6f ? -(src.Norm(i) * toFin) * InvSqrt(d2) : 1.0f;
+        const float t = FinLightTerm(strength * level[b], reach, map.nearDist[i], facing);
+        if (t <= 1e-3f)
+        {
+            continue;
+        }
+        float lo[3], hi[3], mLo = 0.0f, mHi = 0.0f;
+        for (int c = 0; c < 3; c++)
+        {
+            lo[c] = (1.0f - kFinTop7) * t * col[b][c];
+            hi[c] = kFinTop7 * t * col[b][c];
+            mLo = std::max(mLo, lo[c]);
+            mHi = std::max(mHi, hi[c]);
+        }
+        const float sLo = mLo > kFinLitMax ? kFinLitMax / mLo : 1.0f;
+        const float sHi = mHi > kFinTopMax ? kFinTopMax / mHi : 1.0f;
+        for (int c = 0; c < 3; c++)
+        {
+            out[i].emit[c] += lo[c] * sLo;
+            out[i].top[c] += hi[c] * sHi;
+        }
+        any = true;
+    }
+}
 
 short PackRange(float value)
 {
@@ -1314,7 +1379,7 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
         {
             ApplyKaijuLights(*obj, *u, m, draw, nBands, GScratch, shape, worldToModel, lights, spec, 0, 0, n);
         }
-        if (fin) // [garagon round 3, GLOW]
+        if (fin && u->traits.glowLight <= 0.0f) // [garagon round 3, GLOW] (glow 7: FinLightDirect below)
         {
             ApplyFinLight(*u, *map, draw, nBands, GScratch, shape, 0, n);
         }
@@ -1335,6 +1400,24 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
                     GAffine[i].top[k] += ds[k] / 255.0f;
                     any = true;
                 }
+            }
+        }
+    }
+
+    if (fin && u->traits.glowLight > 0.0f) // [garagon glow 7] the fin light in the glow's own hue
+    {
+        FinLightDirect(*u, *map, draw, nBands, shape, n, GAffine, any);
+    }
+    // [garagon glow 7] a lit glowLight fin is a light: the camera holds the glow's exposure anchor, so it
+    // closes down on it as on any bright light instead of chasing a glow that never dims with it
+    if (inBands && GEngine)
+    {
+        for (int b = 0; b < nBands; b++)
+        {
+            if (draw[b].look6 && draw[b].l6.light > 0.0f && draw[b].strength > 0.02f)
+            {
+                GEngine->HoldGlowExposure();
+                break;
             }
         }
     }
@@ -1367,6 +1450,8 @@ bool BeginHardwareGlow(const IAnimator* source, const Shape& shape, const LightL
         v.topGB[0] = PackRange(a.top[1]);
         v.topGB[1] = PackRange(a.top[2]);
     }
+    // [garagon haze] a glowLight glow (glow 7) spreads a blue haze past the fins (glowHaze, 0 = none)
+    GEngine->SetGlowHaze(u->traits.glowLight > 0.0f ? u->traits.glowHaze : 0.0f);
     GHw.streamed = GEngine->SetGlowStream(shape, GStream.data(), n);
     return GHw.streamed || GHw.map != nullptr;
 }

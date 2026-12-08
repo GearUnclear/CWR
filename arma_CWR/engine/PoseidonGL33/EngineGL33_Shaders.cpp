@@ -1304,7 +1304,11 @@ void EngineGL33::UploadVSCrown(const float center[3], const float invHalf[3])
 // [glow-gpu] Switches the object vertex shaders' glow stream (attributes 3 to 5) on or off.
 void EngineGL33::UploadVSGlow(bool on)
 {
-    const float v[4] = {on ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    // y [garagon glow 7]: the glow's light against the frame's pre-exposure, pre / anchor (1 while the anchor
+    // follows; below 1 as the camera closes down on a held glow, so the glow dims with the frame)
+    const float ratio =
+        _camera.glowHeld && _camera.frameOn ? std::exp2(_camera.preExposureLog2 - _camera.glowAnchorLog2) : 1.0f;
+    const float v[4] = {on ? 1.0f : 0.0f, on ? ratio : 0.0f, 0.0f, 0.0f};
     if (memcmp(s_vsShadow + VSConst::SlotGlow * 4, v, sizeof(v)) == 0)
         return;
     memcpy(s_vsShadow + VSConst::SlotGlow * 4, v, sizeof(v));

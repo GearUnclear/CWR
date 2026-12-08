@@ -289,6 +289,9 @@ enum class PostShader : int
     XpCas,       // POSEIDON_XP_CAS: the TAA sharpen, contrast-adaptive, brightness only
     XpBloomDown, // POSEIDON_XP_BLOOM: 13-tap downsample, Karis average on the first level
     XpBloomUp,   // POSEIDON_XP_BLOOM: the upsample with a weight (the glow's extra tail)
+    // [garagon haze] The kaiju glow's haze, its first level (EngineGL33_KaijuHaze.cpp): run inside the
+    // Composite stage, only in a frame a glowing kaiju with a haze drew.
+    HazeMask,
     Count,
 };
 // The override file stem (vsPost, psPostAo, ...) and the assembled source.

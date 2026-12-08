@@ -609,6 +609,14 @@ constexpr float kGlow6Edge = 0.35f;   // glowEdge: brightness of the thin edge a
 constexpr float kGlow6HotCore = 0.45f; // glowHotCore: share of the way the core goes to the hot colour at 1
 constexpr float kGlow6Stone = 0.35f;  // glowStone: share of the lit stone kept under a full glow (hue tinted)
 constexpr float kGlow6Ramp = 0.25f;   // longest stretch of the strength over which one vertex goes from rock to lit
+// [garagon glow 7, 2026-12-07] glowLight (0..4, 0 = round 3's look exactly): the fins as a light source. Round 3's
+// glow is capped at the texel's own colour (a blue that can never be brighter than the rock is), so the fins
+// read as blue paint. With glowLight > 0 the textured glow is held at kGlow6BodyCap and never spilled flat onto
+// the top (a mid blue in which the rock's texture and facets stay), and a core light is laid on top of the
+// texture: glowLight * coverage * c cubed * sqrt(strength) * (1 + strength over 1), in the glow
+// colour itself (the owner, 2026-12-07: "blue blue blue", no white core), so the thick middle of a fin is an
+// intense saturated blue above display white (it blooms blue) and its thin edges stay blue rock.
+constexpr float kGlow6BodyCap = 0.6f; // the textured glow's ceiling: a mid blue the core light stands out of
 
 struct GlowLook6
 {
@@ -623,12 +631,14 @@ struct GlowLook6
     float hot[3] = {};  // the hot colour trait times the gain
     float tint[3] = {1, 1, 1}; // the colour trait with its strongest channel at 1 (the hue of the kept stone)
     float fogLift = 0;
+    float light = 0; // [garagon glow 7] glowLight 0..4: light above white (0 = round 3's look)
 };
 
 inline GlowLook6 GlowLook6At(float strength, const float col[3], const float hot[3], float gain, float night,
-                             float spread, float edge, float hotCore, float stone)
+                             float spread, float edge, float hotCore, float stone, float light = 0.0f)
 {
     GlowLook6 l;
+    l.light = light < 0.0f ? 0.0f : (light > 4.0f ? 4.0f : light);
     l.s = strength < 0.0f ? 0.0f : (strength > 2.0f ? 2.0f : strength);
     l.e = l.s < 1.0f ? l.s : 1.0f;
     l.h = Clamp01(l.s - 1.0f);
@@ -665,6 +675,18 @@ inline float Glow6Coverage(const GlowLook6& l, float core)
     return Smooth01((l.e - t0) / ramp);
 }
 
+// [garagon glow 7] The core's light of one vertex, in the glow colour (added on top of the texture; 0 when glowLight is
+// 0). a: the vertex's coverage times its weight; facet: as look 5.
+inline void Glow6CoreLight(const GlowLook6& l, float core, float a, float facet, float out[3])
+{
+    const float c = Clamp01(core);
+    const float k = l.light * a * c * c * c * std::sqrt(l.e) * (1.0f + l.h) * Clamp01(facet);
+    for (int i = 0; i < 3; i++)
+    {
+        out[i] = k * l.col[i];
+    }
+}
+
 // One band vertex in look 6. lit / litSpec: the engine's lit colour and its added colour (0..1 a channel).
 // texAvg, texShare, facet, weight: as look 5. core: the vertex's core weight. Out: the colour that multiplies
 // the texel and the colour added on top. Strength 0 gives back lit and litSpec exactly (plain lit stone).
@@ -682,6 +704,13 @@ inline void GlowLook6Vertex(const GlowLook6& l, const float lit[3], const float 
     const float back = (1.0f - a) * (1.0f - a);
     const float w = Clamp01(texShare);
     const float lum = 0.3f * lit[0] + 0.59f * lit[1] + 0.11f * lit[2];
+    // [garagon glow 7] glowLight: a core light on top (clamped here at 1, as the software path holds every
+    // colour; the hardware path carries it above white, GlowAffineLook6)
+    float coreLight[3] = {0, 0, 0};
+    if (l.light > 0.0f)
+    {
+        Glow6CoreLight(l, c, a, facet, coreLight);
+    }
     for (int i = 0; i < 3; i++)
     {
         const float g = b * (l.col[i] * (1.0f - hm) + l.hot[i] * hm);
@@ -695,7 +724,7 @@ inline void GlowLook6Vertex(const GlowLook6& l, const float lit[3], const float 
         }
         const float stoneCol = lit[i] * back + a * l.stone * lum * l.tint[i];
         col[i] = Clamp01(stoneCol + mul);
-        add[i] = Clamp01(litSpec[i] * back + g * (1.0f - w) + spill);
+        add[i] = Clamp01(litSpec[i] * back + g * (1.0f - w) + spill + coreLight[i]);
     }
 }
 
@@ -833,6 +862,33 @@ inline GlowAffine GlowAffineLook6(const GlowLook6& l, const float texAvg[3], flo
                                   float weight)
 {
     GlowAffine a;
+    if (l.light > 0.0f)
+    {
+        // [garagon glow 7] glowLight: the same look written out: the lit stone's share before the software
+        // path's cap at 1 (exact under a grey light), the textured glow up to kGlow6BodyCap with no flat spill
+        // onto the top, the untextured share and the core light on top, above white.
+        const float c = Clamp01(core);
+        const float cov = Glow6Coverage(l, c) * Clamp01(weight);
+        const float prof = l.edge + (1.0f - l.edge) * c;
+        const float b = cov * prof * std::sqrt(l.e) * Clamp01(facet);
+        const float hm = Clamp01(l.h + l.hotCore * c * c * c * l.e * (1.0f - l.h));
+        const float back = (1.0f - cov) * (1.0f - cov);
+        const float w = Clamp01(texShare);
+        float coreLight[3];
+        Glow6CoreLight(l, c, cov, facet, coreLight);
+        for (int i = 0; i < 3; i++)
+        {
+            const float g = b * (l.col[i] * (1.0f - hm) + l.hot[i] * hm);
+            const float avg = texAvg[i] > 0.05f ? texAvg[i] : 0.05f;
+            const float m = back + cov * l.stone * l.tint[i];
+            a.mul[i] = Clamp01(m);
+            const float e = g * w / avg;
+            a.emit[i] = e < kGlow6BodyCap ? e : kGlow6BodyCap;
+            a.top[i] = g * (1.0f - w) + coreLight[i];
+        }
+        a.fogLift = Clamp01(l.fogLift * Clamp01(weight) * Glow6Coverage(l, core));
+        return a;
+    }
     constexpr float kProbe = 1.0f / 64.0f;
     const float zero[3] = {0, 0, 0}, probe[3] = {kProbe, kProbe, kProbe};
     float c0[3], a0[3], cp[3], ap[3];

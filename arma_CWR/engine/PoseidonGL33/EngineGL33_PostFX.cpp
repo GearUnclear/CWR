@@ -296,6 +296,7 @@ void EngineGL33::DestroyPostTargets()
     _taa.history.exists = false; // the TAA history went with its targets
     DestroySsrTargets();
     DestroyFarSlice(); // its put-back target holds the resolved depth
+    DestroyHazePost(); // [garagon haze]
 }
 
 void EngineGL33::DestroyPostPrograms()
@@ -331,6 +332,10 @@ void EngineGL33::DestroyPostPrograms()
     p.airUnavailable = false;
     DestroySsrPrograms();
     DestroyXpSunGlare();
+    if (_haze.progMask) // [garagon haze]
+        glDeleteProgram(_haze.progMask);
+    _haze.progMask = 0;
+    _haze.progTried = false;
     DestroyXpRain();
 }
 
@@ -621,6 +626,7 @@ void EngineGL33::EndWorldScene()
         FlushAndFreeAllQueues(_queueNo);
     // Surface light: the world's draws are in; the HUD and the post pass
     // draw buffer 0 only.
+    HazeEnd(); // [garagon haze] (a glow stream is never left bound past the world; a guard)
     EndSurfaceTarget();
     const bool surfWritten = _surfFrameWritten;
     _surfFrameWritten = false;
@@ -866,6 +872,8 @@ void EngineGL33::PostResolve(const PostFrame& f)
     FarSliceDepth(f);
     // A vehicle interior's glass: the world seen through it is fogged.
     FarInteriorGlass(f);
+    // [garagon haze] the kaiju glow's haze target (attachment 3), when a hazing glow drew this frame.
+    HazeResolve(f);
 }
 
 void EngineGL33::BeginPostFullscreen()
@@ -1124,10 +1132,13 @@ void EngineGL33::PostComposite(const PostFrame& f)
     // The camera meters this frame for the frames to come.
     if (f.camera)
         PostCameraMeter(f);
+    // [garagon haze] the kaiju glow's haze chain (none in a frame without a hazing kaiju).
+    const bool haze = PostKaijuHaze(f);
     // Sun glare (the Sun Glare option): its visibility pass, then the
     // composite's glare terms (a zero gain skips them).
     const XpSunGlareFrame glare = PostXpSunGlare(f);
     glUseProgram(p.progComposite);
+    HazeCompositeBind(p.progComposite, haze); // [garagon haze] hazeParams.x 0 without it
     Set4(p.progComposite, "xpGlare", glare.sunX, glare.sunY, glare.on ? glare.gain : 0.0f, 0.0f);
     Set4(p.progComposite, "xpGlareShape", glare.coreRad, glare.coreLevel, glare.haloRad, glare.haloLevel);
     Set4(p.progComposite, "xpGlareColor", glare.r, glare.g, glare.b, 0.0f);
@@ -1254,6 +1265,7 @@ void EngineGL33::PostComposite(const PostFrame& f)
         Set4(p.progComposite, "camParams", 0.0f, 1.0f, 0.0f, 0.0f);
     }
     DrawTo(plan.Runs(rm::PostStage::Sharpen) ? p.taaInFbo : _ssaaFbo, f.w, f.h);
+    HazeCompositeUnbind(); // [garagon haze]
     if (glare.on)
     {
         glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kCombatMaskUnit);
