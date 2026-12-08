@@ -162,8 +162,9 @@ _k = _this select 0
 ; light on the ground and the trees round him at dusk and by night (the engine uses no point lights by day):
 ; [model offset [right, forward, up], colour, brightness at strength 1 (1 = full out to 50 m)]; [] for none.
 ? isNil "KJG_SPINE_LIGHT" : KJG_SPINE_LIGHT = [[0, -16, 20], [0.12, 0.45, 1.1], 0.35]
+; Owner 2026-12-07 after the haze board: "You over did it on garagon it was perfect looking last review". The trailer keeps glow 7 with no haze (glowHaze 0); the trait stays in the engine.
 ? isNil "KJG_GLOW7" : KJG_GLOW7 = 1
-? isNil "KJG_GLOW7_SET" : KJG_GLOW7_SET = [["glowLight", 4], ["glowColR", 0.12], ["glowColG", 0.42], ["glowColB", 1], ["glowHotR", 0.18], ["glowHotG", 0.5], ["glowHotB", 1], ["glowHotCore", 0.3], ["glowFacet", 0], ["glowEdge", 0.75], ["glowStone", 0.1], ["finLight", 3], ["finReach", 8]]
+? isNil "KJG_GLOW7_SET" : KJG_GLOW7_SET = [["glowLight", 4], ["glowColR", 0.12], ["glowColG", 0.42], ["glowColB", 1], ["glowHotR", 0.18], ["glowHotG", 0.5], ["glowHotB", 1], ["glowHotCore", 0.3], ["glowFacet", 0], ["glowEdge", 0.75], ["glowStone", 0.1], ["finLight", 3], ["finReach", 8], ["glowHaze", 0]]
 ; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
 ? isNil "KJG_SPRITE" : KJG_SPRITE = 1.6
 ? isNil "KJG_SPRITE_GAP" : KJG_SPRITE_GAP = 0.15
