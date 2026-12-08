@@ -251,6 +251,28 @@ TEST_CASE("a grid saved mid fire and loaded continues exactly as the unbroken on
     CHECK(end.size() < static_cast<std::size_t>(known) * sizeof(Cell));
 }
 
+TEST_CASE("the crown fire's switches come back with a saved grid", "[firespread][save][crown]")
+{
+    for (int k = 0; k < 4; ++k)
+    {
+        const bool crown = (k & 1) != 0, stand = (k & 2) != 0;
+        INFO("crown " << crown << " stand " << stand);
+        auto a = WorstGrid();
+        a->SetCrown(crown);
+        a->SetStand(stand);
+        REQUIRE(a->Ignite(0.0f, 0.0f));
+        Run(*a, 20.0f);
+        const std::vector<unsigned char> img = Image(*a);
+        auto b = WorstGrid();
+        b->SetCrown(!crown);
+        b->SetStand(!stand);
+        SaveReader r(img);
+        REQUIRE(b->Load(r, FireGrid::kSaveVersion));
+        CHECK(b->GetParams().crown == crown);
+        CHECK(b->GetParams().stand == stand);
+    }
+}
+
 TEST_CASE("a grid image of another version or layout is refused and leaves no fire", "[firespread][save]")
 {
     auto a = WorstGrid();
@@ -263,6 +285,14 @@ TEST_CASE("a grid image of another version or layout is refused and leaves no fi
         CHECK_FALSE(b->Load(r, FireGrid::kSaveVersion + 1));
         CHECK_FALSE(b->Active());
         CHECK(b->GetStats().ignitions == 0);
+    }
+    {
+        // an image from before the crown fire's fields (version 1) too
+        STATIC_REQUIRE(FireGrid::kSaveVersion >= 2);
+        auto b = WorstGrid();
+        SaveReader r(img);
+        CHECK_FALSE(b->Load(r, 1));
+        CHECK_FALSE(b->Active());
     }
     {
         // another build's structs (its layout tag)

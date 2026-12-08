@@ -322,15 +322,20 @@ float FlameTiltRad(float windMps, float flameM)
 
 float TorchEnvelope(float t)
 {
+    return TorchEnvelopeOver(t, kTorchSec);
+}
+
+float TorchEnvelopeOver(float t, float torchSec)
+{
     const float a = t - kTorchDelaySec;
-    if (a <= 0.0f || a >= kTorchSec)
+    if (a <= 0.0f || a >= torchSec)
         return 0.0f;
     auto smooth = [](float x)
     {
         x = std::clamp(x, 0.0f, 1.0f);
         return x * x * (3.0f - 2.0f * x);
     };
-    return smooth(a / kTorchRiseSec) * smooth((kTorchSec - a) / kTorchFallSec);
+    return smooth(a / kTorchRiseSec) * smooth((torchSec - a) / kTorchFallSec);
 }
 
 float TorchRatio(int treesTorching)
@@ -1566,6 +1571,7 @@ bool FireGrid::Admit(Cell& c)
     c.gapDrawn = false;
     c.hasBack = false;
     c.torching = false;
+    c.torchFromSec = -1.0f;
     c.crownRun = false;
     return true;
 }
@@ -1579,7 +1585,57 @@ bool FireGrid::CrownGives(const Cell& g, float now) const
     // canopy over it), for its crown's burn.
     if (!((g.torching && g.conifer && !g.olive) || g.crownRun))
         return false;
-    return TorchAgeAt(g, static_cast<double>(now)) < kTorchDelaySec + kTorchSec;
+    return TorchAgeAt(g, static_cast<double>(now)) < kTorchDelaySec + TorchSecOf(g);
+}
+
+float FireGrid::TorchSecOf(const Cell& c) const
+{
+    if (c.olive)
+        return kOliveTorchSec;
+    return _p.stand && StandCell(c) ? kStandTorchSec : kTorchSec;
+}
+
+bool FireGrid::NeighbourCrownBurning(std::int32_t i, std::int32_t j, double now) const
+{
+    for (int dj = -1; dj <= 1; ++dj)
+        for (int di = -1; di <= 1; ++di)
+        {
+            if (di == 0 && dj == 0)
+                continue;
+            const Cell* o = CellAtConst(i + di, j + dj);
+            if (!o || !o->torching || !o->conifer || o->olive || o->treeH <= 0.0f)
+                continue;
+            // (its crown alight, or set to torch as the front reaches its
+            // tree: a cell caught at its edge before the front reached the
+            // neighbour's tree would otherwise break the chain)
+            if (TorchAgeAt(*o, now) < kTorchDelaySec + TorchSecOf(*o))
+                return true;
+        }
+    return false;
+}
+
+// (Params::stand) How near the open fire's head must point at the edge cell
+// (the cosine between its head and the way to the cell): a head or a
+// shoulder, not a flank running along the edge.
+constexpr float kEdgeHeadCos = 0.5f;
+
+bool FireGrid::OpenFireRunsIn(std::int32_t i, std::int32_t j, float kwM) const
+{
+    for (int dj = -1; dj <= 1; ++dj)
+        for (int di = -1; di <= 1; ++di)
+        {
+            if (di == 0 && dj == 0)
+                continue;
+            const Cell* o = CellAtConst(i + di, j + dj);
+            if (!o || o->state != CellState::Burning || o->model == 0 || StandCell(*o) || o->intensityKwM < kwM)
+                continue;
+            // the way from it to the cell, against its head
+            const float wx = static_cast<float>(-di), wz = static_cast<float>(-dj);
+            const float wl = std::sqrt(wx * wx + wz * wz);
+            if ((wx * o->hDirX + wz * o->hDirZ) / wl >= kEdgeHeadCos)
+                return true;
+        }
+    return false;
 }
 
 void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
@@ -1600,19 +1656,48 @@ void FireGrid::DecideTorch(std::int32_t i, std::int32_t j, Cell& c)
     const bool oliveTorch = c.olive && c.intensityKwM >= kOliveTorchKwM &&
                             static_cast<float>((oh * 2654435761u) >> 8) / 16777216.0f < kOliveTorchShare;
     const bool crownTorch = c.crownRun && c.conifer && !c.olive;
+    // (Params::stand) a closed stand's conifer beside a burning crown: crown
+    // to crown contact (kStandTorchSec)
+    const bool surfaceTorch = c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar);
+    const bool contactTorch = _p.stand && c.canopy && c.treeH > 0.0f && c.conifer && StandCell(c) && !crownTorch &&
+                              !surfaceTorch && NeighbourCrownBurning(i, j, _stats.simTime);
+    // (Params::stand) a closed stand's edge: the open fire's head running
+    // into it brings its own flame to the edge crowns (Van Wagner's test with
+    // the arriving fire's intensity, not the sheltered litter's; the edge
+    // trees are open grown on that side, their foliage as low as the stand's
+    // crown base or lower), so a grass head fire torches the edge and the
+    // stand carries it on crown to crown (contactTorch, the crown fire)
+    const bool edgeTorch = _p.stand && c.canopy && c.treeH > 0.0f && c.conifer && StandCell(c) && !crownTorch &&
+                           !surfaceTorch && !contactTorch &&
+                           OpenFireRunsIn(i, j, TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar));
     if (c.canopy && c.treeH > 0.0f &&
-        ((c.conifer && (crownTorch || c.intensityKwM >= TorchingIntensityKwM(c.canopyBaseM, MoistureOf(c).foliar))) ||
-         oliveTorch))
+        ((c.conifer && (crownTorch || contactTorch || edgeTorch || surfaceTorch)) || oliveTorch))
     {
         // The crown torches (its flame: TorchFlameM, TorchRatio x the
         // tree's height) once the front reaches its tree, and the cell flames
         // until it has burnt out. The surface flame keeps Byram's length.
         c.torching = true;
-        const float treeAt = AlongFront(c.crossSec, c.frontX, c.frontZ, c.treeOX, c.treeOZ, _p.cellM) * c.crossSec;
-        c.flameSec = std::max(c.flameSec, treeAt + kTorchDelaySec + kTorchSec + _p.stepSec);
+        float treeAt = AlongFront(c.crossSec, c.frontX, c.frontZ, c.treeOX, c.treeOZ, _p.cellM) * c.crossSec;
+        // (Params::stand) a crown lit by its neighbour's or by the open
+        // fire at the edge catches now, not when its own litter fire (a
+        // sheltered floor's creeps at a few cm/s) reaches the trunk
+        if (contactTorch || edgeTorch)
+        {
+            const float now = std::max(0.0f, static_cast<float>(_stats.simTime - static_cast<double>(c.igniteTime)));
+            if (now < treeAt)
+            {
+                c.torchFromSec = now;
+                treeAt = now;
+            }
+        }
+        c.flameSec = std::max(c.flameSec, treeAt + kTorchDelaySec + TorchSecOf(c) + _p.stepSec);
         _stats.torching++; // (a running total: Stats::torching)
         if (crownTorch)
             _stats.crownTorches++;
+        if (contactTorch)
+            _stats.standTorches++;
+        if (edgeTorch)
+            _stats.edgeTorches++;
         _torches.push_back({i, j});
     }
 }
@@ -2026,7 +2111,7 @@ float FireGrid::TorchAgeOf(const Cell& c) const
 float FireGrid::TorchShape(const Cell& c, float torchAge) const
 {
     if (!c.olive)
-        return TorchEnvelope(torchAge);
+        return TorchEnvelopeOver(torchAge, TorchSecOf(c));
     // the olive's briefer torch: the same shape over kOliveTorchSec
     return TorchEnvelope(kTorchDelaySec + (torchAge - kTorchDelaySec) * (kTorchSec / kOliveTorchSec));
 }
@@ -2070,6 +2155,8 @@ float FireGrid::TorchFlameM(const Cell& c, std::int32_t i, std::int32_t j, float
 float FireGrid::TorchAgeAt(const Cell& c, double t) const
 {
     const float age = static_cast<float>(t - static_cast<double>(c.igniteTime));
+    if (c.torchFromSec >= 0.0f)
+        return age - c.torchFromSec;
     return age - AlongFront(c.crossSec, c.frontX, c.frontZ, c.treeOX, c.treeOZ, _p.cellM) * c.crossSec;
 }
 
@@ -3623,7 +3710,7 @@ void FireGrid::Torches(float wind10X, float wind10Z)
         if (!c || !c->torching)
             continue;
         const float age = TorchAgeAt(*c, now);
-        const float torchSec = c->olive ? kOliveTorchSec : kTorchSec;
+        const float torchSec = TorchSecOf(*c);
         if (age >= kTorchDelaySec + torchSec)
             continue; // its torch is over
         _torches[w++] = key;
@@ -3894,6 +3981,7 @@ void FireGrid::FillView(const Cell& c, std::int32_t i, std::int32_t j, BurningVi
     if (c.torching)
     {
         v.torchAge = TorchAgeOf(c);
+        v.torchSec = TorchSecOf(c);
         v.torchM = TorchFlameM(c, i, j, &v.torchMaxM);
     }
 }

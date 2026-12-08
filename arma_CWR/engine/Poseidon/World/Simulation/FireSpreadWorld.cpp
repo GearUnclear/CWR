@@ -489,7 +489,21 @@ struct Stats
     double msGrid = 0, msSmoke = 0, msDraw = 0, msPlay = 0, msTotal = 0;
     // Draw's parts: the live cells, the burnt-out cells' bands and tails, the debris (ms, the last frame).
     double msDrawLive = 0, msDrawAfter = 0, msDrawDebris = 0;
+    // (crown round 2) and its tail: the sparks, the plume and its shadow, the lights
+    double msSparks = 0, msPlume = 0, msLights = 0;
     double msTotalMax = 0;
+    // The worst frame since the last stats line, by part (ms): grid, smoke,
+    // draw, play, Draw's live cells, records, debris, sparks, plume, lights.
+    double worst[10] = {};
+    // (cost) the thread's work in that worst frame (FireThreadWork) and the
+    // wall time and work of every frame since the last line: the worst
+    // frame's work in ms is worstWork x wallSum / workSum (its wall time far
+    // over that: the thread waited, the fire did not work)
+    double worstWork = 0, wallSum = 0, workSum = 0;
+    // The fire's light on the player now (lux: its lights as handed to the
+    // renderer, each at its falloff, no flicker, every direction alike) and
+    // the sun's elevation (deg).
+    float luxPlayer = 0.0f, sunDeg = 0.0f;
     int flamePuffs = 0, smokePuffs = 0, lights = 0, damaged = 0, fled = 0, trees = 0;
     // The last frame's light (UpdateLights): the flames' candela in reach, the
     // fill's, the lights picked and fading, the halo's cells, and the picks
@@ -1286,6 +1300,7 @@ class FireWorld
             p.windWanderSeed = kWanderSeed;
             p.heat = _heat;
             p.crown = _crown;
+            p.stand = _stand;
             _grid = std::make_unique<FireGrid>(
                 p, [this](float x, float z) { return FuelAt(x, z); },
                 [](float x, float z) { return GLandscape ? GLandscape->SurfaceY(x, z) : 0.0f; });
@@ -1508,6 +1523,16 @@ class FireWorld
             _grid->SetCrown(on);
     }
     bool Crown() const { return _crown; }
+    // (crown round 2) The closed stand switch (Params::stand; fireSpreadSet
+    // "stand", POSEIDON_XP_FIRESPREAD_STAND, on by default): a closed
+    // conifer stand's crowns burn longer, torch by contact and merge into
+    // one wall. For the crowns that torch from now on.
+    void SetStand(bool on)
+    {
+        _stand = on;
+        if (_grid)
+            _grid->SetStand(on);
+    }
     // (physics plan, Phase 0 step 4) the debug heat overlay (fireSpreadSet
     // "heatOverlay"): the receptor patches coloured by the flux on them, and
     // a lattice of ground probes round (x, z) (centre false: ahead of the
@@ -1769,6 +1794,9 @@ class FireWorld
         // The crown round's switch (Params::crown), on by default;
         // POSEIDON_XP_FIRESPREAD_CROWN=0 keeps the fire before it.
         _crown = EnvFloat("POSEIDON_XP_FIRESPREAD_CROWN", 1.0f) > 0.5f;
+        // The crown round 2's closed stand switch (Params::stand), on by
+        // default; POSEIDON_XP_FIRESPREAD_STAND=0 keeps the fire before it.
+        _stand = EnvFloat("POSEIDON_XP_FIRESPREAD_STAND", 1.0f) > 0.5f;
         _smokeBudget = EnvFloat("POSEIDON_XP_FIRESPREAD_SMOKE", kPlumeRate);
         // (buildings builder) a test aid only: the object fires' clocks run
         // this many times faster (1: real time)
@@ -1969,6 +1997,7 @@ class FireWorld
     std::vector<Flare> _flares;
     std::unordered_set<std::uint64_t> _flared;
     std::vector<FlameSheet> _volSheets; // (fix 6) the volume tongues, moved to the end of the list far to near
+    std::vector<std::pair<float, int>> _volOrder; // (their squared distances and indices, sorted far to near)
     // Each plant's own fire (UpdatePlants): the plants, by their foot
     // (PlantKey), the 8 m cells registered with their plants, the cells seen
     // burning, the plants a seen cell's flames will reach (scheduled), the
@@ -2044,6 +2073,7 @@ class FireWorld
     float _wanderDeg = kWindWanderDeg; // the wind's wander (deg, standard deviation; 0 none)
     bool _heat = false;                // the physics plan's master switch (Params::heat)
     bool _crown = false;               // the crown round's switch (Params::crown)
+    bool _stand = false;               // the crown round 2's switch (Params::stand)
     int _moistureDeletesLogged = 0;    // (Bug B probe) the grid's moisture crossings logged so far
     // (Params::heat, physics step 8) A wall FuelAt sees: a stone or brick
     // wall (by its shape's name) as the grid's occluder, its footprint's
@@ -3204,6 +3234,7 @@ void FireWorld::Simulate(float dt)
     if (!_grid || dt <= 0.0f)
         return;
     const auto t0 = Clock::now();
+    const double work0 = FireThreadWork();
     _clock += dt;
     if (ShellsPending())
         DrainShells();
@@ -3421,6 +3452,17 @@ void FireWorld::Simulate(float dt)
         HeatOverlayDraw();
     _stats.msPlay = MsSince(t3);
     _stats.msTotal = MsSince(t0);
+    const double work = FireThreadWork() - work0;
+    _stats.wallSum += _stats.msTotal;
+    _stats.workSum += work;
+    if (_stats.msTotal > _stats.msTotalMax)
+    {
+        _stats.worstWork = work;
+        const double parts[10] = {_stats.msGrid,     _stats.msSmoke,     _stats.msDraw,       _stats.msPlay,
+                                  _stats.msDrawLive, _stats.msDrawAfter, _stats.msDrawDebris, _stats.msSparks,
+                                  _stats.msPlume,    _stats.msLights};
+        std::copy(std::begin(parts), std::end(parts), std::begin(_stats.worst));
+    }
     _stats.msTotalMax = std::max(_stats.msTotalMax, _stats.msTotal);
 }
 
@@ -3540,6 +3582,19 @@ constexpr float kTongueSpread = 0.3f, kTongueWidthSpread = 0.25f, kLeanJitterRad
 constexpr float kTongueSpacing = 0.3f, kTongueSpacingMinM = 0.18f, kRowStagger = 0.5f;
 constexpr float kRowSpacing = 0.5f, kRowSpacingMinM = 0.25f, kRowSpacingMaxM = 1.0f;
 constexpr float kGridJitter = 0.35f;
+// (crown round 2: the picket fence the coordinator saw at 34 s) The level of
+// detail keeps every other tongue along a row per level (LodKeep: by its
+// index's trailing zeros), so with a fixed jitter of a spacing the tongues
+// left far off (or near the camera with the budget's bias up) stood as
+// evenly as fence posts. A tongue that outlives n levels is jittered by
+// kGridJitter of 2^min(n, level) spacings instead (n at most
+// kLodJitterLevels along a row, kLodJitterRows across them, the level the
+// continuous one in use): the kept ones stay as irregular as the full set
+// at every level, the full set near the camera is as before (its rows'
+// stagger intact), a foot drifts only as slowly as the level itself (the
+// camera's distance, the budget's bias at its rate), and one jittered past
+// its row's chord is reflected back into it.
+constexpr int kLodJitterLevels = 3, kLodJitterRows = 2;
 // (The feet no longer wander along the front: the consult's seventh round
 // corrected its second, the peaks' sideways motion is the upper flame's:
 // FireSpreadWorld.hpp kSwayBand, kPeakSwing.)
@@ -3649,7 +3704,7 @@ constexpr float kTorchFillLen = 0.45f, kTorchFillDraw = 1.2f, kTorchCrownK = 60.
 // ratio eases toward the model's over kTorchTipEaseSec.
 constexpr float kTorchMainReachLo = 0.15f, kTorchMainReachPow = 0.7f, kTorchMainTurn = 1.2f;
 constexpr float kTorchMainSideLo = 0.2f, kTorchMainSideSpan = 0.6f;
-constexpr float kTorchFillTilt = 0.6f, kTorchShortOut = 0.5f;
+constexpr float kTorchFillTilt = 0.6f, kTorchShortOut = 0.3f;
 constexpr float kTorchMainWiden = 0.65f, kTorchFillWiden = 1.2f, kTorchShortWiden = 0.8f, kTorchSoot = 1.0f;
 constexpr float kTorchClimb = 0.6f, kTorchTipEaseSec = 2.0f;
 
@@ -3702,6 +3757,16 @@ float Pulse(std::uint32_t key, float t, float period, float duty)
         return k * k * (3.0f - 2.0f * k);
     };
     return ss(0.0f, 0.1f, s) * (1.0f - ss(duty, duty + 0.1f, s));
+}
+
+int LodLevelOf(int i, int cap)
+{
+    if (i == 0)
+        return cap;
+    int level = 0;
+    for (unsigned u = static_cast<unsigned>(i < 0 ? -i : i); (u & 1U) == 0 && level < cap; u >>= 1)
+        ++level;
+    return level;
 }
 
 float LodKeep(int i, float lod)
@@ -3838,6 +3903,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     const float wind10 = std::sqrt(wx * wx + wz * wz);
     const float wdx = wind10 > 0.01f ? wx / wind10 : 0.0f, wdz = wind10 > 0.01f ? wz / wind10 : 1.0f;
     const float cellM = _grid->GetParams().cellM;
+    const bool standOn = _grid->GetParams().stand;
     auto cellKey = [&](const BurningView& v)
     {
         return static_cast<std::uint32_t>(static_cast<int>(std::floor(v.x / cellM)) * 73856093) ^
@@ -3970,7 +4036,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
         r.frame = _drawFrame;
         r.trDraw = BandResidenceSec(DrawResidenceSec(v.model, v.residenceSec), v.rateMps, v.flameMaxM);
         if (v.torching)
-            r.torchEndAt = _clock - v.torchAge + kTorchDelaySec + kTorchSec;
+            r.torchEndAt = _clock - v.torchAge + kTorchDelaySec + (v.torchSec > 0.0f ? v.torchSec : kTorchSec);
     }
     auto lingerBin = [](float a)
     {
@@ -4146,7 +4212,15 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                     eased <= 0.0f ? tipRatio : eased + (tipRatio - eased) * (1.0f - std::exp(-dt / kTorchTipEaseSec));
                 tipRatio = eased;
             }
-            const TorchColumn col = TorchColumnOf(H, crown, tipRatio, wind10);
+            // (Params::stand) a closed stand's crown merged with its
+            // neighbours': its flame over the whole cell's canopy, one wall
+            // with theirs (TorchMerge, TorchCrownW); its tongues as many,
+            // each wider by the root of the widening, so the wider body
+            // stays as dense
+            const float merge = standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f;
+            const float crownW = TorchCrownW(H, merge, cellM);
+            const float wideK = std::sqrt(crownW / crown);
+            const TorchColumn col = TorchColumnOf(H, crownW, tipRatio, wind10, merge);
             const float tilt = col.tilt;
             const float sl = std::sin(tilt), cl = std::cos(tilt);
             const float g0 = GLandscape ? GLandscape->SurfaceY(tx, tz) : v.y;
@@ -4183,7 +4257,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 // its foot: up the crown (0 its foot, 1 its top), within the
                 // cone's radius there (a short one at the cone's edge)
                 const float up = shortOne ? 0.2f + 0.7f * qa : (fill ? 0.65f * qa : 0.9f * qa);
-                const float coneR = 0.5f * crown * (1.0f - 0.75f * up);
+                const float coneR = 0.5f * crownW * (1.0f - 0.75f * up);
                 const float rr = coneR * (shortOne ? 0.85f + 0.15f * Hash01(key) : std::sqrt(Hash01(key)));
                 const float ang = 6.2831853f * qb;
                 const float rx = std::cos(ang), rz = std::sin(ang);
@@ -4251,7 +4325,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                         : std::max(0.2f * Lnom, (Lnom - sNom) * (kTorchReach +
                                                                  kTorchReachSpread * (2.0f * Hash01(key + 1U) - 1.0f)));
                 const FlameStyle style = Hash01(key + 2U) < 0.7f ? FlameStyle::Bushy : FlameStyle::Tongues;
-                const float widen = shortOne ? kTorchShortWiden : (fill ? kTorchFillWiden : kTorchMainWiden);
+                const float widen = (shortOne ? kTorchShortWiden : (fill ? kTorchFillWiden : kTorchMainWiden)) * wideK;
                 _footCls = kFootTorch;
                 // (its level of detail's keep in the gain, the dropped tongues'
                 // light carried: fix 08)
@@ -5079,26 +5153,42 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     // (FlameSheet::volumeLen), not its length now: the tongues of one column
     // overlap, and sorted by their length now they swapped places as each
     // puffed, a whole patch of the column changing from one frame to the next.
+    // (crown round 2, cost) each one's distance worked out once and its
+    // index sorted, not the sheets themselves with two square roots a compare
     _volSheets.clear();
-    for (const FlameSheet& f : _sheets)
-        if (f.volumeK > 0.0f)
-            _volSheets.push_back(f);
+    _volOrder.clear();
+    {
+        const float cx = cam.X(), cy = cam.Y(), cz = cam.Z();
+        std::size_t w = 0;
+        for (std::size_t k = 0; k < _sheets.size(); ++k)
+        {
+            const FlameSheet& f = _sheets[k];
+            if (f.volumeK > 0.0f)
+            {
+                const float now = std::sqrt(f.leanX * f.leanX + f.height * f.height + f.leanZ * f.leanZ);
+                const float h = f.volumeLen > 0.0f && now > 1e-3f ? 0.5f * f.volumeLen / now : 0.5f;
+                const float x = f.x + h * f.leanX - cx, y = f.y + h * f.height - cy, z = f.z + h * f.leanZ - cz;
+                _volOrder.emplace_back(x * x + y * y + z * z, static_cast<int>(_volSheets.size()));
+                _volSheets.push_back(f);
+            }
+            else
+            {
+                if (w != k)
+                    _sheets[w] = f;
+                ++w;
+            }
+        }
+        _sheets.resize(w);
+    }
     if (!_volSheets.empty())
     {
-        _sheets.erase(
-            std::remove_if(_sheets.begin(), _sheets.end(), [](const FlameSheet& f) { return f.volumeK > 0.0f; }),
-            _sheets.end());
-        const float cx = cam.X(), cy = cam.Y(), cz = cam.Z();
-        auto far2 = [&](const FlameSheet& f)
-        {
-            const float now = std::sqrt(f.leanX * f.leanX + f.height * f.height + f.leanZ * f.leanZ);
-            const float h = f.volumeLen > 0.0f && now > 1e-3f ? 0.5f * f.volumeLen / now : 0.5f;
-            const float x = f.x + h * f.leanX - cx, y = f.y + h * f.height - cy, z = f.z + h * f.leanZ - cz;
-            return x * x + y * y + z * z;
-        };
-        std::sort(_volSheets.begin(), _volSheets.end(),
-                  [&](const FlameSheet& u, const FlameSheet& w) { return far2(u) > far2(w); });
-        _sheets.insert(_sheets.end(), _volSheets.begin(), _volSheets.end());
+        // (far to near; a tie keeps the list's order, as the stable order of
+        // equal keys did not matter before either: the keys are distances)
+        std::sort(_volOrder.begin(), _volOrder.end(), [](const std::pair<float, int>& u, const std::pair<float, int>& v)
+                  { return u.first > v.first || (u.first == v.first && u.second < v.second); });
+        _sheets.reserve(_sheets.size() + _volSheets.size());
+        for (const auto& [d2, k] : _volOrder)
+            _sheets.push_back(_volSheets[static_cast<std::size_t>(k)]);
     }
     if (_footOn)
         _foot.EndFrame();
@@ -5145,14 +5235,20 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
     }
 
     // Sparks: thrown up by this frame's flames (EmitSparks).
+    const auto tSparks = Clock::now();
     EmitSparks(dt, views, cam, wx, wz);
 
     // Smoke: the plume (EmitPlume) and its shadow.
+    const auto tPlume = Clock::now();
+    _stats.msSparks = std::chrono::duration<double, std::milli>(tPlume - tSparks).count();
     EmitPlume(dt, views, cam, wx, wz);
     UpdatePlumeShadow(dt, wx, wz);
 
     // Light: the flames' own (UpdateLights).
+    const auto tLights = Clock::now();
+    _stats.msPlume = std::chrono::duration<double, std::milli>(tLights - tPlume).count();
     UpdateLights(dt, cam, wx, wz);
+    _stats.msLights = MsSince(tLights);
 }
 
 void FireWorld::ClearLights()
@@ -5181,6 +5277,7 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
     const float t = static_cast<float>(std::fmod(_clock, 3600.0));
     const float wind10 = std::sqrt(wx * wx + wz * wz);
     const float wdx = wind10 > 0.01f ? wx / wind10 : 0.0f, wdz = wind10 > 0.01f ? wz / wind10 : 1.0f;
+    const bool standOn = _grid->GetParams().stand;
     constexpr std::uint64_t kBlockKind = 1, kTorchKind = 2, kFlareKind = 3, kFillKind = 4, kObjectKind = 5;
     auto idOf = [](std::uint64_t kind, std::uint64_t key) { return (kind << 60) | (key & 0x0FFFFFFFFFFFFFFFULL); };
     auto blockKey = [](int bx, int bz)
@@ -5331,20 +5428,24 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
         const float Lnom = std::max(0.5f, (kTorchRatio - kTorchFootShare) * H);
         const std::uint32_t cell = static_cast<std::uint32_t>(static_cast<int>(std::floor(v.x / cellM)) * 73856093) ^
                                    static_cast<std::uint32_t>(static_cast<int>(std::floor(v.z / cellM)) * 19349663);
+        // (Params::stand) a stand's merged crown: its wider flame (Draw's)
+        const float tipRatio = (v.torchMaxM + kTorchFootShare * H) / H;
+        const float merge = standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f;
+        const float crownW = TorchCrownW(H, merge, cellM);
         Cand c;
         c.kind = kTorchKind;
         c.id = idOf(kTorchKind, PlantCellKey(v.x, v.z, cellM));
-        c.cd = TorchLightCd(Lcol, v.torchMaxM, H);
+        c.cd = TorchLightCd(Lcol, v.torchMaxM, H, crownW);
         // a point up its column, on its axis: fix 06's drawn column (TorchColumnOf, bent over by
         // TorchColumnOffset), 0.4 of the way from the crown's foot to its tip as the torch stands now
-        const TorchColumn col = TorchColumnOf(H, crown, (v.torchMaxM + kTorchFootShare * H) / H, wind10);
+        const TorchColumn col = TorchColumnOf(H, crownW, tipRatio, wind10, merge);
         const float zc = col.crownBaseM +
                          0.4f * (col.tipM - col.crownBaseM) * std::min(v.torchM / std::max(v.torchMaxM, 0.01f), 1.0f);
         const float off = TorchColumnOffset(col, zc);
         c.x = tx + wdx * off;
         c.z = tz + wdz * off;
         c.y = g0 + zc;
-        c.core = std::max(0.25f * Lcol, 2.0f);
+        c.core = std::max(std::max(0.25f * Lcol, 0.5f * crownW), 2.0f);
         // In step with the drawn column's puff (Draw): a bulge that climbs the column (fix 6's follow-up: the
         // column itself no longer stretches), brighter where it is. The light brightens as the bulge passes
         // its point, so its phase lags the crown's foot by the bulge's climb to 0.4 of the tree's full column
@@ -5704,6 +5805,30 @@ void FireWorld::UpdateLights(float dt, Vector3Par cam, float wx, float wz)
         ++used;
     }
     _stats.lights = used;
+    // (crown round 2, a measuring aid) the lights' lux on the player's chest
+    // (the shaders' falloff: power over core^2 + d^2 inside its window)
+    _stats.luxPlayer = 0.0f;
+    if (GLOB_WORLD && GLOB_WORLD->PlayerOn())
+    {
+        const Vector3 pp = GLOB_WORLD->PlayerOn()->Position();
+        double e = 0.0;
+        for (const LightSlot& s : _lightSlots)
+        {
+            if (s.id == 0 || s.power <= 0.0f)
+                continue;
+            const float dx = s.x - pp.X(), dy = s.y - (pp.Y() + 1.3f), dz = s.z - pp.Z();
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            const float range = std::clamp(std::sqrt(s.power / kLightRangeLux), 60.0f, kLightRangeMaxM);
+            if (d2 >= range * range)
+                continue;
+            const float x = d2 / (range * range);
+            const float win = (1.0f - x * x) * (1.0f - x * x);
+            e += static_cast<double>(s.power) * win / (s.core * s.core + d2);
+        }
+        _stats.luxPlayer = static_cast<float>(e);
+    }
+    if (const LightSun* sun = GLOB_SCENE ? GLOB_SCENE->MainLight() : nullptr)
+        _stats.sunDeg = std::asin(std::clamp(-sun->Direction().Y(), -1.0f, 1.0f)) * 57.29578f;
 }
 
 namespace
@@ -9745,6 +9870,24 @@ std::string FireWorld::StatsLine()
         std::snprintf(sp, sizeof(sp), ";torchnow=%d;torchpeak=%d;crownrun=%d/%d;crown=%d;tsheets=%d", g.torchingNow,
                       g.torchingPeak, g.crownRuns, g.crownTorches, _crown ? 1 : 0, s.torchSheets);
         out += sp;
+        // (crown round 2) the closed stand switch (Params::stand), the crowns
+        // torched by contact (Stats::standTorches), the fire's light on the
+        // player (lux, the lights as handed over: Stats::luxPlayer) and the
+        // sun's elevation (deg), and the worst frame's parts since the last
+        // line (ms: grid, smoke, draw, play; Draw's live cells, records,
+        // debris, sparks, plume, lights)
+        std::snprintf(sp, sizeof(sp), ";stand=%d;standtorch=%d;edgetorch=%d;luxp=%.0f;sun=%.1f",
+                      _grid && _grid->GetParams().stand ? 1 : 0, g.standTorches, g.edgeTorches, s.luxPlayer, s.sunDeg);
+        out += sp;
+        std::snprintf(sp, sizeof(sp), ";worst=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f/%.2f", s.worst[0],
+                      s.worst[1], s.worst[2], s.worst[3], s.worst[4], s.worst[5], s.worst[6], s.worst[7], s.worst[8],
+                      s.worst[9]);
+        out += sp;
+        // (cost) the worst frame's own work in ms (its wall time far over it:
+        // the thread waited) and the interval's wall ms per unit of work
+        const double msPerWork = s.workSum > 0.0 ? s.wallSum / s.workSum : 0.0;
+        std::snprintf(sp, sizeof(sp), ";worstcpu=%.2f;mspw=%.4f", s.worstWork * msPerWork, msPerWork);
+        out += sp;
     }
     {
         // Each plant's own fire: the plants known, reached by the drawn
@@ -10005,6 +10148,8 @@ std::string FireWorld::StatsLine()
     _stats.winSightCalls = 0;
     _stats.winSightNs = 0;
     _stats.msTotalMax = 0.0;
+    std::fill(std::begin(_stats.worst), std::end(_stats.worst), 0.0);
+    _stats.worstWork = _stats.wallSum = _stats.workSum = 0.0;
     return out;
 }
 
@@ -11474,8 +11619,9 @@ void FireWorld::HeatShadowRun(double simT)
             k.tx = v.x + cell->treeOX;
             k.tz = v.z + cell->treeOZ;
             k.treeH = cell->treeH;
-            k.torchM =
-                cell->olive ? v.torchM : v.torchMaxM * TorchEnvelope(v.torchAge + static_cast<float>(gridT - display));
+            k.torchM = cell->olive ? v.torchM
+                                   : v.torchMaxM * TorchEnvelopeOver(v.torchAge + static_cast<float>(gridT - display),
+                                                                     v.torchSec > 0.0f ? v.torchSec : kTorchSec);
         }
         _heatSnap.push_back(k);
     }
@@ -13455,6 +13601,21 @@ GameValue FireSpreadSet(const GameState* state, GameValuePar oper1)
         LOG_INFO(Script, "UDFIRE;event=crown;on={}", on ? 1 : 0);
         return GameValue(true);
     }
+    if (!strcmpi(name, "stand"))
+    {
+        // The crown round 2's closed stand switch (Params::stand; true or 1
+        // on, false or 0 off; POSEIDON_XP_FIRESPREAD_STAND), default on.
+        bool on = false;
+        if (a[1].GetType() == GameBool)
+            on = static_cast<GameBoolType>(a[1]);
+        else if (a[1].GetType() == GameScalar)
+            on = static_cast<float>(a[1]) > 0.5f;
+        else
+            return GameValue(false);
+        w.SetStand(on);
+        LOG_INFO(Script, "UDFIRE;event=stand;on={}", on ? 1 : 0);
+        return GameValue(true);
+    }
     if (!strcmpi(name, "moisture") || !strcmpi(name, "day"))
     {
         // (dynamic moisture) ["moisture", "model" | "fixed"]: the field (with
@@ -14462,12 +14623,25 @@ CellLight CellFlameLight(const BurningView& v, float trDraw, float cellM, float 
     return out;
 }
 
-float TorchLightCd(float torchM, float torchMaxM, float treeH)
+float TorchLightCd(float torchM, float torchMaxM, float treeH, float crownW)
 {
     if (torchM <= 0.05f)
         return 0.0f;
     const float env = std::clamp(torchM / std::max(torchMaxM, 0.01f), 0.0f, 1.0f);
-    return kTorchLightNits * torchM * kTorchCrownShare * std::max(treeH, 1.0f) * kTorchLightArea * (0.6f + 0.4f * env);
+    const float w = crownW > 0.0f ? crownW : kTorchCrownShare * std::max(treeH, 1.0f);
+    return kTorchLightNits * torchM * w * kTorchLightArea * (0.6f + 0.4f * env);
+}
+
+float TorchMerge(float tipRatio)
+{
+    return std::clamp((tipRatio - kTorchRatio) / (kTorchRatioMax - kTorchRatio), 0.0f, 1.0f);
+}
+
+float TorchCrownW(float treeH, float merge, float cellM)
+{
+    const float own = kTorchCrownShare * std::max(treeH, 1.0f);
+    const float wall = std::max(own, kStandCrownCells * cellM);
+    return own + (wall - own) * std::clamp(merge, 0.0f, 1.0f);
 }
 
 float FlareLightCd(float flameM, float widthM, float tiltRad)
@@ -14576,7 +14750,7 @@ void LightPick::Update(const LightCandidate* c, int n, float dt)
     }
 }
 
-TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind10)
+TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind10, float merge)
 {
     TorchColumn c;
     const float H = std::max(treeH, 1.0f);
@@ -14588,7 +14762,7 @@ TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind1
     c.tipM = std::max(tipRatio * H, H + 0.5f);
     // (a short flame, an olive's, necks halfway from the top to its tip)
     c.neckM = std::min(H + kTorchNeckRise * W, 0.5f * (H + c.tipM));
-    c.neckR = 0.5f * kTorchNeckShare * W;
+    c.neckR = 0.5f * (kTorchNeckShare + (kStandNeckShare - kTorchNeckShare) * std::clamp(merge, 0.0f, 1.0f)) * W;
     c.axisM = c.crownBaseM + kTorchAxisAt * crownLen;
     const float zMid = std::max(c.axisM, 2.0f * kTorchWindZ0);
     c.windMps = std::max(wind10, 0.0f) * std::log(zMid / kTorchWindZ0) / std::log(10.0f / kTorchWindZ0);
@@ -14744,6 +14918,8 @@ SurfaceGrid CellSurfaceTongues(const BurningView& v, float trDraw, float cellM, 
         }
         // (every other row half a spacing along: the rows behind fill the gaps)
         const float stagger = (i & 1) != 0 ? kRowStagger : 0.0f;
+        const float rowJitter =
+            std::exp2(std::clamp(lodA, 0.0f, static_cast<float>(LodLevelOf(i + 4096, kLodJitterRows))));
         const int j0 = static_cast<int>(std::floor(t0 / b)) - 1, j1 = static_cast<int>(std::ceil(t1 / b));
         for (int j = j0; j <= j1; ++j)
         {
@@ -14754,8 +14930,20 @@ SurfaceGrid CellSurfaceTongues(const BurningView& v, float trDraw, float cellM, 
                                       static_cast<std::uint32_t>(j + 4096) * 2246822519U;
             // its foot: jittered in its grid square, fixed for its life
             const float h1 = Hash01(key + 1U), h2 = Hash01(key + 2U);
-            const float along = (static_cast<float>(j) + 0.5f + stagger + kGridJitter * (2.0f * h1 - 1.0f)) * b;
-            const float depth = ra + kGridJitter * (2.0f * h2 - 1.0f) * a;
+            const float jitter =
+                std::exp2(std::clamp(lodB, 0.0f, static_cast<float>(LodLevelOf(j + 4096, kLodJitterLevels))));
+            float along = (static_cast<float>(j) + 0.5f + stagger + kGridJitter * jitter * (2.0f * h1 - 1.0f)) * b;
+            const float depth = ra + kGridJitter * rowJitter * (2.0f * h2 - 1.0f) * a;
+            // (only a foot jittered past a spacing, whose own place is on the
+            // chord, is reflected: the count, and so the light, as before)
+            const float home = (static_cast<float>(j) + 0.5f + stagger) * b;
+            if (jitter > 1.0f && home >= t0 && home <= t1)
+            {
+                if (along < t0)
+                    along = 2.0f * t0 - along;
+                else if (along > t1)
+                    along = 2.0f * t1 - along;
+            }
             if (along < t0 || along > t1)
                 continue;
             const float ox = depth * fdx + along * sdx, oz = depth * fdz + along * sdz;
@@ -15815,6 +16003,7 @@ bool FireWorld::LoadImage(SaveReader& r)
             haveGrid = true;
             // (Params::crown) the saved fire's switch (its grid's Params)
             _crown = _grid->GetParams().crown;
+            _stand = _grid->GetParams().stand;
         }
         else if (tag == kTagMoist)
         {
@@ -16289,7 +16478,9 @@ bool FireWorld::LoadImage(SaveReader& r)
 namespace
 {
 constexpr std::uint32_t kMpMagic = FireTag('U', 'D', 'F', 'M'), kMpEventMagic = FireTag('U', 'D', 'F', 'E');
-constexpr std::uint32_t kMpFormat = 1;
+// 2: the crown switches (Params::crown, ::stand) after heat (crown round 2:
+// a client drew the stand's torches and reported crown= by its own).
+constexpr std::uint32_t kMpFormat = 2;
 constexpr double kMpSyncSec = 1.0, kMpAskSec = 3.0, kMpStatSec = 10.0;
 constexpr int kMpKindDelta = 0, kMpKindSnapshot = 1, kMpKindEvent = 2, kMpKindAsk = 3;
 constexpr std::uint64_t kMpBuilding = 0x21, kMpWreck = 0x22, kMpLook = 0x23, kMpQuiet = 0x24, kMpVehicle = 0x25,
@@ -16496,6 +16687,8 @@ void FireWorld::MpWrite(SaveWriter& w, bool snapshot)
     w.U32(_mpEpoch);
     w.F64(_clock);
     w.Bool(_heat);
+    w.Bool(_crown);
+    w.Bool(_stand);
     w.F32(_wanderDeg);
     w.Bool(_windOverride);
     w.F32(_windX);
@@ -16766,6 +16959,7 @@ bool FireWorld::MpApply(SaveReader& r)
     const std::uint32_t epoch = r.U32();
     const double clock = r.F64();
     const bool heat = r.Bool();
+    const bool crown = r.Bool(), stand = r.Bool();
     const float wander = r.F32();
     const bool windOverride = r.Bool();
     const float windX = r.F32(), windZ = r.F32(), objTime = r.F32(), objTimeK = r.F32();
@@ -16790,6 +16984,10 @@ bool FireWorld::MpApply(SaveReader& r)
     (void)clock;
     if (heat != _heat)
         SetHeat(heat);
+    // (the server's crown switches: the replica's torches drawn as its, and
+    // its stats line's crown= and stand= the server's)
+    SetCrown(crown);
+    SetStand(stand);
     SetWander(wander);
     _windOverride = windOverride;
     _windX = windX;
