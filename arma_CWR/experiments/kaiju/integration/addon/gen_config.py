@@ -109,8 +109,9 @@ VEHICLE = r'''
 @REGIONS@
         // ---- toughness: the combat feature's values, chosen from live-fire runs (its NOTES, "Who
         // shoots him"). armor decides WHO FIRES: the AI's two gates read it and the geometry radius;
-        // at 700 tank guns, launchers, missiles and rockets fire, and rifles, machine guns, grenades
-        // and the 30 mm cannon stay silent (with the cannon let in, gunships used nothing else).
+        // at 700 tank guns, launchers, missiles and rockets pass them, and rifles, machine guns, grenades
+        // and the 30 mm cannon do not (with the cannon let in, gunships used nothing else). The trait
+        // aiEngage (class Kaiju below) lets those weapons fire too, valued under any weapon that passes.
         // armorStructural is the real toughness (armor x it): no stock round moves the engine's
         // damage value by more than 0.3. Zone factors 150: no head, body or leg rule can fire.
         // His health is the script's (kj\combat); the engine's damage value is only the messenger.
@@ -155,6 +156,7 @@ VEHICLE = r'''
             glow = 0.7;                 // the furnace on the body is lit from the moment he is made
             farGlow = 0.9;              // by night the far draw keeps this much of his own colour
             plantBlend = 1;             // the standing foot stays planted while a walk blends in from a stand
+            aiEngage = 1;               // hostile AI fires every weapon at him, rifles and MGs too (Target.cpp)
         };
     };
 '''

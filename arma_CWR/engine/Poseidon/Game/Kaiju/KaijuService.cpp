@@ -334,6 +334,10 @@ bool SetTrait(Object* obj, const char* name, float value)
     {
         t.footGround = std::min(std::max(value, 0.0f), 1.0f);
     }
+    else if (NameIs(name, "aiEngage")) // [ai engage]
+    {
+        t.aiEngage = std::min(std::max(value, 0.0f), 1.0f);
+    }
     else
     {
         return false;
@@ -446,6 +450,10 @@ bool GetTrait(const Object* obj, const char* name, float& value)
     {
         value = t->footGround;
     }
+    else if (NameIs(name, "aiEngage")) // [ai engage]
+    {
+        value = t->aiEngage;
+    }
     else
     {
         return false;
@@ -468,7 +476,7 @@ void ApplyTypeConfig(Object* obj, const ParamEntry& typeCfg)
         "rimWidth",  "lightDay",    "lightAmb",  "cleanSwitch" /* [garagon round 3, MOTION] */,
         "bodyRest" /* [garagon round 3, DEATH] */,
         /* [garagon round 3, GLOW] */ "glowCore", "glowEdge", "glowHotCore", "glowStone", "finLight", "finReach",
-        "lightFlare", "footGround" /* [garagon loco] */};
+        "lightFlare", "footGround" /* [garagon loco] */, "aiEngage" /* [ai engage] */};
     for (const char* name : names)
     {
         const ParamEntry* e = cls->FindEntry(name);

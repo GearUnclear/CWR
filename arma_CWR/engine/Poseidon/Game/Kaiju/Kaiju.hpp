@@ -86,6 +86,10 @@ struct Traits
     // [garagon loco] feet on the ground under them (0 = off, to 1): the body drops to the lower foot and each
     // leg folds so its foot meets the ground where it is (two-bone leg IK, KaijuAim.cpp FootMoves)
     float footGround = 0;
+    // [ai engage] hostile AI shoots at the unit with every weapon (0 = stock, to 1): a weapon the stock armor
+    // gates refuse (rifles, MGs, grenades, light cannon) is credited a small damage per hit instead
+    // (KaijuMath.hpp EngageCreditedChange, read by Target.cpp EntityAI::WhatShootResult)
+    float aiEngage = 0;
 };
 
 // [garagon round 3, MOTION] cleanSwitch: Man's pose code draws the primary clip only above a blend factor of

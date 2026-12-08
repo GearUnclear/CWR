@@ -4,8 +4,11 @@
 //
 //  An East rifle section stands 150 m in front of him: four riflemen, two PK
 //  machine gunners, a sniper.
-//    1. Left to themselves, with him revealed as an enemy, for 30 s: not one
-//       round. Riflemen do not waste themselves on him.
+//    1. Left to themselves, with him revealed as an enemy, for 30 s. With the
+//       engine trait aiEngage on (class Kaiju, the default since the owner's
+//       2026-12-08 call: hostile AI engages a kaiju with every weapon) they
+//       open fire on their own; with it off (an older binary or mount) not
+//       one round, the stock armor gates refuse every rifle.
 //    2. Then they are brought to 42 m and every one of them is made to fire at
 //       him for 75 s (the engine's forced shot). Hundreds of rounds strike him. Nothing: his health is
 //       whole, the wound stage is 0, no hit signal is raised, he does not
@@ -49,7 +52,9 @@ triSimFrames 40
 if (true) then { kjsG reveal kjtDed; kjsT = time }
 triSimUntil { time > kjsT + 30 }
 logInfo format ["KJS left alone 30 s: rounds %1 %2, knows %3, behaviour %4, hurt %5, his side %6, they %7 m off", kjtShotCount, kjtShots, (kjtMenAll select 0) knowsAbout kjtDed, behaviour (kjtMenAll select 0), KJ_hurtCount, side kjtDed, kjtDed distance (kjtMenAll select 0)]
-[(kjtShotCount) == (0), "kjtShotCount == 0"] call kjtCheck
+kjsEngage = 0
+if (KJCB_native) then { kjsEngage = call compile "kjGet [kjtDed, ""aiEngage""]" }
+if (kjsEngage > 0) then { [(kjtShotCount) > (0), "aiEngage on: kjtShotCount > 0"] call kjtCheck } else { [(kjtShotCount) == (0), "kjtShotCount == 0"] call kjtCheck }
 [((kjtMenAll select 0) knowsAbout kjtDed) > (1.4), "(kjtMenAll select 0) knowsAbout kjtDed > 1.4"] call kjtCheck
 triScreenshot "s01_holding_fire"
 
