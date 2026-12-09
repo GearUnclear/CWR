@@ -1760,10 +1760,11 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
     float objectSize = toRadius;
     Vector3Val objectPos = to;
     Vector3Val sensorPos = from;
-    // (ex, #229 blast realism) a blast's shielding (ExplosionDammage's
-    // ObjIntersectIFire) is the land's and the objects' only: the fire's
-    // smoke blocks sight, not a blast (with the realism off, the stock's)
-    const bool shieldOnly = isect == ObjIntersectIFire && firespread::BlastRealism();
+    // (fire lane) The land's and the objects' cover only. The fire's smoke is
+    // air, like the fog: it dims how readily a target is seen (EntityAI::
+    // CalcVisibility, firespread::SmokeSight), never this share of the target
+    // left uncovered, which the AI's fire test reads against MinVisibleFire
+    // (0.63) and a blast's shielding reads too.
 
     Vector3 objDir = objectPos - sensorPos;
     float dist2 = objDir.SquareSize();
@@ -1841,7 +1842,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
 
         if (minVis < 1e-3)
         {
-            return minVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
+            return minVis;
         }
     }
 
@@ -1932,7 +1933,7 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
         }
     }
 
-    return minVis * context.objVis * (shieldOnly ? 1.0f : firespread::SmokeSight(from, to));
+    return minVis * context.objVis;
 }
 
 void Landscape::IsInside(StaticArrayAuto<OLink<Object>>& objects, Object* ignore, Vector3Par pos, ObjIntersect isect)

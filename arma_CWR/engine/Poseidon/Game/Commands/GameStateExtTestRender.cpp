@@ -1,4 +1,6 @@
 #include <Evaluator/express.hpp>
+// (before the headers that bring in <windows.h> and its `far` macro)
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 using namespace Poseidon;
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/Foundation/Logging/Logging.hpp>
@@ -759,7 +761,8 @@ GameValue TriFogSight(const GameState* /*state*/, GameValuePar arg)
 /// ai=1) and the same line through the medium the renderer's fog drew this
 /// frame. "vis=<CalcVisibility> ai=<0|1> classic=<..> size=<..> Tai=<..>
 /// drawn=<0|1> Tdrawn=<..> dist=<m> fogAi=<vis / size, the fog share AI
-/// took>". Never contains ';'.
+/// took, the fire's smoke in it> smoke=<the fire's smoke transmittance on the
+/// same line, firespread::SmokeSight>". Never contains ';'.
 GameValue TriAiSight(const GameState* /*state*/, GameValuePar arg)
 {
     if (arg.GetType() != GameArray)
@@ -789,11 +792,12 @@ GameValue TriAiSight(const GameState* /*state*/, GameValuePar arg)
     remaster::FogMedium drawnMedium;
     const bool drawn = remaster::GetDrawnFogMedium(drawnMedium);
     const float tDrawn = drawn && map ? remaster::FogSightTransmittanceThrough(drawnMedium, *map, from, to) : 1.0f;
+    const float smoke = firespread::SmokeSight(eye, aim);
     char buf[320];
     snprintf(buf, sizeof(buf),
-             "vis=%.5f ai=%d classic=%.4f size=%.4f Tai=%.4f drawn=%d Tdrawn=%.4f dist=%.0f fogAi=%.4f", vis,
+             "vis=%.5f ai=%d classic=%.4f size=%.4f Tai=%.4f drawn=%d Tdrawn=%.4f dist=%.0f fogAi=%.4f smoke=%.4f", vis,
              volumetric ? 1 : 0, classic, size, tAi, drawn ? 1 : 0, tDrawn, std::sqrt(dist2),
-             size > 0.0f ? vis / size : 0.0f);
+             size > 0.0f ? vis / size : 0.0f, smoke);
     return GameValue(buf);
 }
 
