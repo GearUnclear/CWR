@@ -81,6 +81,14 @@ constexpr float kFogHistoryShare = 0.12f; // this frame's share in the blend wit
 constexpr float kFogHistoryCut = 60.0f;   // a camera jump longer than this (m) starts the history again
 constexpr float kFogMistDrift = 1.6f;     // m/s the mist banks drift with the wind at least
 constexpr float kFogSkyFade = 0.044f;     // the sky keeps the clear air with exp(-sin(elevation) / this): 2.5 deg
+// The translucent cover (psFogApply's fogCover): the resolved world against the
+// TAA's opaque copy, from this difference (display levels, the TAA's particle
+// mask's low step) to whole cover at the high one, on two units the apply
+// borrows (no world pass reads them during the post pass; handed back).
+constexpr float kFogCoverLow = 2.0f / 255.0f;
+constexpr float kFogCoverHigh = 16.0f / 255.0f;
+constexpr int kFogCoverOpaqueUnit = 10;
+constexpr int kFogCoverWorldUnit = 11;
 // The near field marches the sun when it is this close to the view axis (deg):
 // its forward lobe's excess over the isotropic level is gone 50 degrees off
 // the sun, and the frame reaches about 40 degrees off the axis.
@@ -1203,8 +1211,30 @@ void EngineGL33::PostFog(const PostFrame& f)
     // A far-drawn unit's mark (of the depth the fog reads, saved or resolved).
     int farSaved[2];
     BindFarMask(apply, farSaved, /*onWorldSave*/ true);
+    // The translucent cover (smoke over a fogged far hill keeps its own light):
+    // only on a frame whose opaque copy is its own (a TAA frame,
+    // CopyOpaqueForTaa) whose frame is the resolved world (no reflections laid
+    // on it, which the copy lacks), outside night vision and a vehicle
+    // interior; otherwise the fog goes over everything, as before.
+    const bool cover = !nvg && !interior && _taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter() &&
+                       p.opaqueTex && p.colorTex && f.frameColor == p.colorTex;
+    SetInt(apply, "fogOpaqueTex", kFogCoverOpaqueUnit);
+    SetInt(apply, "fogWorldTex", kFogCoverWorldUnit);
+    Set4(apply, "fogCover", cover ? 1.0f : 0.0f, kFogCoverLow, kFogCoverHigh, 0.0f);
+    BorrowedUnit coverOpaque, coverWorld;
+    if (cover)
+    {
+        coverOpaque.Bind(kFogCoverOpaqueUnit, p.opaqueTex);
+        coverWorld.Bind(kFogCoverWorldUnit, p.colorTex);
+        glActiveTexture(GL_TEXTURE0);
+        GL33Bind::Invalidate();
+    }
     // Under night vision straight into the frame target (no composite follows).
     DrawTo(nvg ? _ssaaFbo : _fog.outFbo, f.w, f.h);
+    coverWorld.Restore();
+    coverOpaque.Restore();
+    if (cover)
+        GL33Bind::Invalidate();
     UnbindFarMask(farSaved);
 
     // Hand the units back: no glow, 3D volume or floor left bound.

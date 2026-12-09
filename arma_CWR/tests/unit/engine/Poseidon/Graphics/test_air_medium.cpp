@@ -500,6 +500,48 @@ TEST_CASE("Air pass: the march and the apply paste the remastered prelude's piec
     CHECK(march.find("layout(location = 1) out vec4 fragMist;") != std::string::npos);
 }
 
+TEST_CASE("Air pass: the haze lies behind translucent cover and reaches the far plane",
+          "[remaster][AirMedium][Shaders][GL33]")
+{
+    const std::string apply = gl::PostShaderSource(gl::PostShader::AirApply);
+    // Only the cleared depth is sky: the last metres before the far plane
+    // (a far hill's top cut by the view distance) take the haze too.
+    CHECK(apply.find("bool sky = d >= 1.0;") != std::string::npos);
+    CHECK(apply.find("bool sky = d >= 0.999999;") == std::string::npos);
+    // Smoke over a far hill keeps its own light in the share it covers; with
+    // no cover (or no opaque copy this frame) the apply is C T + S as before.
+    CHECK(apply.find("cover = smoothstep(airCover.y, airCover.z, max(dw.r, max(dw.g, dw.b)));") != std::string::npos);
+    CHECK(apply.find("lin += (1.0 - cover) * (linB * T + scat - linB);") != std::string::npos);
+    CHECK(apply.find("lin = lin * T + scat;") != std::string::npos);
+    CHECK(apply.find("float cover = 0.0;") != std::string::npos);
+    // The driver feeds the cover only from this frame's opaque copy, on units
+    // outside the material units, and hands them back.
+    const std::string air = ReadTextFile(Gl33Dir() / "EngineGL33_PostAir.cpp");
+    CHECK(air.find("_taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter()") != std::string::npos);
+    CHECK(air.find("opaqueUnit.Bind(kAirOpaqueUnit, p.opaqueTex);") != std::string::npos);
+    CHECK(air.find("worldUnit.Bind(kAirWorldUnit, p.colorTex);") != std::string::npos);
+    CHECK(air.find("opaqueUnit.Restore();") != std::string::npos);
+    CHECK(air.find("constexpr int kAirOpaqueUnit = 6;") != std::string::npos);
+    CHECK(air.find("constexpr int kAirWorldUnit = 12;") != std::string::npos);
+
+    // The volumetric fog's apply (volFog, the default) follows the same two rules.
+    const std::string fogApply = gl::PostShaderSource(gl::PostShader::FogApply);
+    CHECK(fogApply.find("return d >= 1.0 ? 1e6 :") != std::string::npos);
+    CHECK(fogApply.find("return d >= 0.999999 ? 1e6 :") == std::string::npos);
+    // Land near the far end takes the volume whole: only the dome fades it above the horizon.
+    CHECK(fogApply.find("float w = sky ? mix(exp(-max(s, 0.0) / fogApply.z), 1.0, wet) : 1.0;") != std::string::npos);
+    CHECK(fogApply.find("cover = smoothstep(fogCover.y, fogCover.z, max(dw.r, max(dw.g, dw.b)));") !=
+          std::string::npos);
+    CHECK(CountOf(fogApply, "outLin = lin0 + (1.0 - cover) * (") == 2);
+    // The world before the translucents takes the same base steps as the frame.
+    CHECK(fogApply.find("baseB = mix(baseB, airAt, hb * greyFill);") != std::string::npos);
+    CHECK(fogApply.find("baseB = linB * plate;") != std::string::npos);
+    const std::string fog = ReadTextFile(Gl33Dir() / "EngineGL33_PostFog.cpp");
+    CHECK(fog.find("!nvg && !interior && _taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter()") !=
+          std::string::npos);
+    CHECK(fog.find("coverOpaque.Restore();") != std::string::npos);
+}
+
 TEST_CASE("Air pass: off leaves every draw and the post pass as they were", "[remaster][AirMedium][Shaders][GL33]")
 {
     // The classic fog's factor is scaled by 1 + litHaze.x, which the engine

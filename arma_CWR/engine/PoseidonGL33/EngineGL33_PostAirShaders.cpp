@@ -393,6 +393,14 @@ uniform vec4 airCamera;
 // visibility floor.
 uniform sampler2D farMask;    // unit 16 (kFarMaskUnit)
 uniform vec4 farKeep;
+// The translucent objects over each pixel (smoke, dust, fireballs: drawn after
+// the opaque world without depth): the resolved world (airWorldTex, before the
+// reflections) against the TAA's copy of it from before them (airOpaqueTex,
+// BeginTranslucentObjects); airCover x 1 = the copy is this frame's, yz the
+// difference (display levels) from which the cover starts and where it is whole.
+uniform sampler2D airWorldTex;  // unit 12 (kAirWorldUnit)
+uniform sampler2D airOpaqueTex; // unit 6 (kAirOpaqueUnit)
+uniform vec4 airCover;
 uniform sampler2D tex0;       // the dome shading's names (unused here)
 uniform sampler2D skyDensity;
 vec3 vWorldRel = vec3(0.0);
@@ -438,7 +446,28 @@ void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     vec4 c = texelFetch(colorTex, ip, 0);
     float d = texelFetch(depthTex, ip, 0).r;
-    bool sky = d >= 0.999999;
+    // The sky is the cleared depth, exactly 1 (the dome and the clouds write
+    // none). Not the post passes' usual d >= 0.999999: with the near plane at
+    // 0.07 to 0.2 m that also takes the last 1 to 4 % of the view distance
+    // (30 to 90 m at 2.5 km), so the top strip of a far hill cut by the far
+    // plane went unhazed: a dark ridge line in the haze, a black rim under smoke.
+    bool sky = d >= 1.0;
+    // Translucent objects over this pixel (smoke, dust, fireballs): the haze
+    // belongs to the opaque world behind them. The world before them (the
+    // TAA's copy, cb) is hazed and the frame keeps its translucent light on
+    // top: C' = C + (1 - cover) (B T + S - B), cover the share they hide. A
+    // smoke column 50 m out keeps its own colour over a hazed hill 2 km behind
+    // it, as over the sky (it took the hill's haze, and the hill's outline
+    // showed through). With no copy or nothing drawn over the pixel: C T + S.
+    float cover = 0.0;
+    bool covered = false;
+    vec3 cb = vec3(0.0);
+    if (airCover.x > 0.5) {
+        cb = texelFetch(airOpaqueTex, ip, 0).rgb;
+        vec3 dw = abs(texelFetch(airWorldTex, ip, 0).rgb - cb);
+        covered = max(dw.r, max(dw.g, dw.b)) > 0.0;
+        cover = smoothstep(airCover.y, airCover.z, max(dw.r, max(dw.g, dw.b)));
+    }
     float z = sky ? 6e4 : min(projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x), 6e4);
     vec2 ndc = (vUV - worldRect.xy) / worldRect.zw * 2.0 - 1.0;
     vec3 rel = viewToWorld * vec3(ndc.x * projInfo.z, ndc.y * projInfo.w, 1.0) * z;
@@ -551,8 +580,13 @@ void main() {
             scat *= (1.0 - keep) / (1.0 - T);
             T = keep;
         }
-        added += scat;
-        lin = lin * T + scat;
+        added += scat * (1.0 - cover);
+        if (covered) {
+            vec3 linB = cam ? camDecode(cb) : toLinear(cb);
+            lin += (1.0 - cover) * (linB * T + scat - linB);
+        } else {
+            lin = lin * T + scat;
+        }
     }
 
     // Beams: the local contrast of the scattering (what stands above its

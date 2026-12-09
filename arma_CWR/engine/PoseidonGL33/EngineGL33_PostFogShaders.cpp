@@ -1010,6 +1010,14 @@ layout(location = 1) out vec4 fogVeil;
 // clear sky at the same darkness.
 uniform vec4 fogClassicW;
 uniform vec4 fogClassicC;
+// The translucent objects over each pixel (smoke, dust, fireballs: drawn after
+// the opaque world without depth): the resolved world (fogWorldTex) against
+// the TAA's copy of it from before them (fogOpaqueTex, BeginTranslucentObjects);
+// fogCover x 1 = the copy is this frame's, yz the difference (display levels)
+// from which the cover starts and where it is whole.
+uniform sampler2D fogWorldTex;  // unit 11 (kFogCoverWorldUnit)
+uniform sampler2D fogOpaqueTex; // unit 10 (kFogCoverOpaqueUnit)
+uniform vec4 fogCover;
 )";
 
 // The apply's main (after its inputs and the LitConstants block: the sun's
@@ -1056,9 +1064,12 @@ float fogLayerTau(float sigma0, float H, float s, float L) {
     return sigma0 * H * (1.0 - exp(-x)) / s;
 }
 
+// The sky is the cleared depth, exactly 1 (the dome, the clouds and the
+// horizon polygon write none). d >= 0.999999 also took the last 1 to 4 % of
+// the view distance (the near plane is 0.07 to 0.2 m): a far hill's top.
 float fogViewZ(vec2 uv) {
     float d = textureLod(depthTex, uv, 0.0).r;
-    return d >= 0.999999 ? 1e6 : projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x);
+    return d >= 1.0 ? 1e6 : projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x);
 }
 
 // A gap in nearer geometry: the further of the two nearest depths on either
@@ -1229,6 +1240,26 @@ void main() {
     bool cam = litCamera.x > 0.5;
     vec3 lin0 = cam ? camDecode(c.rgb) : pow(clamp(c.rgb, 0.0, 1.0), vec3(2.2));
     vec3 base = lin0;
+    // Translucent objects over this pixel (smoke, dust, fireballs): the fog
+    // belongs to the opaque world behind them. The world before them (the
+    // TAA's copy, linB) is fogged as every other pixel (baseB takes the same
+    // steps as base), and the frame keeps its translucent light on top:
+    // C' = C + (1 - cover) (F(B) - B), cover the share they hide (from the
+    // difference to the copy). A smoke column 50 m out keeps its own light
+    // over a fogged hill 2 km behind it, as over the sky (it took the hill's
+    // fog, and the hill's outline showed through it), and faint smoke over
+    // the horizon fill keeps its shade over the air that replaces the fill.
+    // With no copy, or nothing drawn over the pixel, it is F(C) as before.
+    float cover = 0.0;
+    vec3 linB = lin0;
+    if (fogCover.x > 0.5 && !snap) {
+        ivec2 ip = ivec2(gl_FragCoord.xy);
+        vec3 cb = texelFetch(fogOpaqueTex, ip, 0).rgb;
+        vec3 dw = abs(texelFetch(fogWorldTex, ip, 0).rgb - cb);
+        cover = smoothstep(fogCover.y, fogCover.z, max(dw.r, max(dw.g, dw.b)));
+        if (max(dw.r, max(dw.g, dw.b)) > 0.0) linB = cam ? camDecode(cb) : pow(clamp(cb, 0.0, 1.0), vec3(2.2));
+    }
+    vec3 baseB = linB;
     // The sky (and the far horizon polygon): the dome already holds the clear
     // atmosphere above the horizon, so it takes the clear haze and air only
     // near the horizon (fading over a few degrees above it); the weather fog,
@@ -1249,7 +1280,11 @@ void main() {
                          fogLayerTau(fogSkyClear.w * exp(-max(y0 - fogSkyDust.w, 0.0) / hd), hd, s, L) +
                          fogLayerTau(fogSkyClear.z * exp(-max(y0, 0.0) / 8000.0), 8000.0, s, L);
         float wet = (tauW + tauLow) / max(tauW + tauLow + tauClear, 1e-9);
-        float w = mix(exp(-max(s, 0.0) / fogApply.z), 1.0, wet);
+        // Only the dome holds the clear air above the horizon. Land near the
+        // far end (a far hill's top cut by the view distance) holds none: it
+        // takes the volume whole, or that strip stood unfogged as a dark band
+        // along the ridge (a grey line in the sky where the hill is fogged out).
+        float w = sky ? mix(exp(-max(s, 0.0) / fogApply.z), 1.0, wet) : 1.0;
         vec3 airC = S / max(1.0 - T, 1e-3);
         float airL = 1.0 - T > 1e-3 ? dot(airC, kApplyLuma) : dot(lin0, kApplyLuma);
         // The clear air past the far end, out to sea level under the horizon
@@ -1289,7 +1324,9 @@ void main() {
             // (A lighter surface and thicker air over it: the darker band read
             // as a murky brown strip under a dawn sky; the far air at the
             // horizon is as bright as the sky.)
-            base = lin0 * mix(mix(vec3(0.62, 0.66, 0.72), vec3(0.80, 0.83, 0.88), n), vec3(1.0), max(rest, wetSky));
+            vec3 plate = mix(mix(vec3(0.62, 0.66, 0.72), vec3(0.80, 0.83, 0.88), n), vec3(1.0), max(rest, wetSky));
+            base = lin0 * plate;
+            baseB = linB * plate;
         }
         if (!(under)) {
             S *= w;
@@ -1344,6 +1381,7 @@ void main() {
         float sW = normalize(viewToWorld * vec3(ndcW.x * projInfo.z, ndcW.y * projInfo.w, 1.0)).y;
         float hb = exp(-max(sW - kApplyFillTop, 0.0) / 0.09);
         base = mix(base, airAt, hb * greyFill);
+        baseB = mix(baseB, airAt, hb * greyFill);
     }
     // The far slice's unit sits at its stand-in depth (0.9 of the far plane,
     // FarSliceStandInDepth): the air in front of him is this column's, in its
@@ -1353,6 +1391,7 @@ void main() {
     // the far plane, and the far plates above would take his place.
     if (farUnit) {
         base = lin0;
+        baseB = linB;
         if (1.0 - T > 1e-3) {
             S *= (1.0 - farKeep.y) / (1.0 - T);
             T = farKeep.y;
@@ -1374,6 +1413,7 @@ void main() {
     vec3 col;
     if (cam) {
         vec3 outLin = fogApply.y > 0.5 ? S : base * T + S;
+        if (fogApply.y < 0.5 && fogCover.x > 0.5 && !snap) outLin = lin0 + (1.0 - cover) * (baseB * T + S - linB);
         if (snap) {
             // The overlay's darkening (its share of the world it left), and
             // whatever it drew brighter than the world (a reticle, the
@@ -1394,6 +1434,11 @@ void main() {
         vec3 e = fogExpand(base);
         vec3 lin = mix(base, e, T);
         vec3 outLin = fogApply.y > 0.5 ? S : fogShoulder(lin * T + S) + (base - fogShoulder(e)) * T;
+        if (fogApply.y < 0.5 && fogCover.x > 0.5 && !snap) {
+            vec3 eB = fogExpand(baseB);
+            vec3 outB = fogShoulder(mix(baseB, eB, T) * T + S) + (baseB - fogShoulder(eB)) * T;
+            outLin = lin0 + (1.0 - cover) * (outB - linB);
+        }
         col = pow(max(outLin, vec3(0.0)), vec3(1.0 / 2.2));
     }
     if (fogApply.x > 0.5) {

@@ -65,6 +65,15 @@ constexpr float kAirMistFullFrom = 600.0f; // m: the valley mist shows from the 
 constexpr float kAirVisMaxSunDeg = 50.0f;  // the horizon map stores angles up to 45 deg: no ridge shades the air above
 constexpr float kAirSunMinSin = -0.035f;   // the sun's beams fade in from 2 deg under the horizon
 constexpr float kAirSunFullSin = 0.0175f;  // to 1 deg above it
+// The translucent cover (psPostAirApply's airCover): the resolved world against
+// the TAA's opaque copy, from this difference (display levels, the TAA's
+// particle mask's low step) to whole cover at the high one.
+constexpr float kAirCoverLow = 2.0f / 255.0f;
+constexpr float kAirCoverHigh = 16.0f / 255.0f;
+// The units the apply borrows for the two (no world pass reads them during the
+// post pass; handed back as they were).
+constexpr int kAirOpaqueUnit = 6;
+constexpr int kAirWorldUnit = 12;
 
 void SetMat3(GLuint prog, const char* name, const float* columnMajor)
 {
@@ -364,7 +373,28 @@ void EngineGL33::PostAir(const PostFrame& f)
     // A far-drawn unit's mark (it reads the resolved depth, not a saved one).
     int farSaved[2];
     BindFarMask(prog, farSaved, /*onWorldSave*/ false);
+    // The translucent cover: only on a frame whose opaque copy is its own (a
+    // TAA frame, CopyOpaqueForTaa) and whose frame is the resolved world (no
+    // reflections laid on it, which the copy lacks); otherwise the haze goes
+    // over everything, as before.
+    const bool cover = _taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter() && p.opaqueTex &&
+                       p.colorTex && f.frameColor == p.colorTex;
+    SetInt(prog, "airOpaqueTex", kAirOpaqueUnit);
+    SetInt(prog, "airWorldTex", kAirWorldUnit);
+    Set4(prog, "airCover", cover ? 1.0f : 0.0f, kAirCoverLow, kAirCoverHigh, 0.0f);
+    BorrowedUnit opaqueUnit, worldUnit;
+    if (cover)
+    {
+        opaqueUnit.Bind(kAirOpaqueUnit, p.opaqueTex);
+        worldUnit.Bind(kAirWorldUnit, p.colorTex);
+        glActiveTexture(GL_TEXTURE0);
+        GL33Bind::Invalidate();
+    }
     DrawTo(p.airOutFbo, f.w, f.h);
+    worldUnit.Restore();
+    opaqueUnit.Restore();
+    if (cover)
+        GL33Bind::Invalidate();
     UnbindFarMask(farSaved);
     glActiveTexture(GL_TEXTURE0);
 }
