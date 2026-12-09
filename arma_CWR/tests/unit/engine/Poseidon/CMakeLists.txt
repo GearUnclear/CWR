@@ -182,6 +182,8 @@ set(POSEIDON_TEST_SOURCES
     Graphics/test_canopy.cpp
     Graphics/test_volumetric_fog.cpp
     Graphics/test_air_medium.cpp
+    Graphics/test_trans_fog_families.cpp
+    Graphics/test_fog_before_translucents.cpp
     Graphics/test_night_lights.cpp
     Graphics/test_screen_reflections.cpp
     Graphics/test_wet_weather.cpp

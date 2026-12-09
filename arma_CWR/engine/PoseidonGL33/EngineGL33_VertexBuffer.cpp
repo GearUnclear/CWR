@@ -453,7 +453,12 @@ void EngineGL33::Clear(bool clearZ, bool clear, PackedColor color)
         // out of the cockpit as anywhere else, so no view shows less air than
         // AI sight is cut by (EngineGL33_PostFog.cpp).
         if (_worldPassOpen || NightVisionFogOpen())
+        {
+            // The interior is near: it takes no translucent fog volume
+            // (the world before it was fogged before its translucents).
+            SetTransFogDraws(false);
             SaveWorldBeforeInterior();
+        }
         if (_worldPassOpen)
         {
             _worldDepthCleared = true; // the post pass's other stages have no world depth this frame
