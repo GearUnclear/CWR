@@ -5080,3 +5080,43 @@ TEST_CASE("crown round 4: a torch column keeps a stable, balanced subset of its 
     CHECK(TorchTongueCount(32.0f, 0.0f, 12.0f) == Approx(12.0f));
     CHECK(TorchTongueCount(16.0f, 4.0f, 100.0f) >= 6.0f);
 }
+
+TEST_CASE("fire round 5: each tongue's flipbook clock runs at its own rate and tempo, from its seed alone",
+          "[firespread]")
+{
+    // Deterministic, 0 at the start, only forward; its mean rate within kFlipRateSpread of the gas's; its fastest
+    // within the peak it reports; and across many tongues the rates spread wide, so no two march in step.
+    double lo = 10.0, hi = 0.0;
+    int differ = 0;
+    for (int i = 0; i < 400; ++i)
+    {
+        const float seed = (static_cast<float>(i) + 0.5f) / 400.0f;
+        CHECK(FlameTempoClock(seed, 0.0) == Approx(0.0).margin(1e-9));
+        CHECK(FlameTempoClock(seed, 37.25) == FlameTempoClock(seed, 37.25));
+        double peak = 0.0;
+        (void)FlameTempoClock(seed, 0.0, &peak);
+        CHECK(peak <= (1.0 + kFlipRateSpread) * (1.0 + kFlipTempoSwing) + 1e-9);
+        double last = 0.0, fastest = 0.0;
+        for (int k = 1; k <= 1200; ++k)
+        {
+            const double t = k / 60.0;
+            const double c = FlameTempoClock(seed, t);
+            REQUIRE(c > last);
+            fastest = std::max(fastest, (c - last) * 60.0);
+            last = c;
+        }
+        CHECK(fastest <= peak + 1e-6);
+        const double mean = FlameTempoClock(seed, 600.0) / 600.0;
+        CHECK(mean >= 1.0 - kFlipRateSpread - 0.02);
+        CHECK(mean <= 1.0 + kFlipRateSpread + 0.02);
+        lo = std::min(lo, mean);
+        hi = std::max(hi, mean);
+        // the next tongue's clock is not this one's
+        const float next = (static_cast<float>(i) + 1.5f) / 400.0f;
+        if (std::abs(FlameTempoClock(next, 30.0) - FlameTempoClock(seed, 30.0)) > 0.5)
+            differ++;
+    }
+    CHECK(lo < 0.8);
+    CHECK(hi > 1.2);
+    CHECK(differ > 360);
+}

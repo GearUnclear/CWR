@@ -545,7 +545,18 @@ void flameWrite(vec3 light, float trans) {
     if (litCamera.x > 0.5) fogC *= pow(max(litCamera.w, 0.0), 1.0 / 2.2);
     vec3 lit = light * fogKeep + flameToLinear(fogC) * (occ * (1.0 - fogKeep));
     if (flameOut.x > 0.5) {
-        vec3 code = litCamera.x > 0.5 ? camFold(lit * kFlameCamGain) : pow(flameTonemap(lit), vec3(1.0 / 2.2));
+        // Straight into the frame after the fog before the translucent stage
+        // (litTransFog.w): the fog in front of the flame at its own depth (a
+        // volume tongue's light-weighted depth, else the quad's). The flame
+        // is premultiplied, so its light is dimmed by the transmittance and
+        // the air's light in front of it is added as far as it covers what is
+        // behind: light T + S (1 - trans). Into the linear target the merge
+        // takes the fog instead (that target is half the frame's size, which
+        // the volume's lookup does not expect).
+        float fogZ = gFlameViewZ >= 0.0 ? gFlameViewZ : 1.0 / max(gl_FragCoord.w, 1e-6);
+        vec4 tFog = transFogAt(gl_FragCoord.xy, fogZ);
+        vec3 code = litCamera.x > 0.5 ? camFold(transFogLight(lit * kFlameCamGain, tFog, occ))
+                                      : pow(transFogLight(flameTonemap(lit), tFog, occ), vec3(1.0 / 2.2));
         fragColor = vec4(code, occ);
         fragSurf = vec4(0.0, 0.0, 0.0, occ);
     } else {
@@ -1080,6 +1091,11 @@ const float kVolSootBoost = 1.5;  // a sooty tongue's smoke over its tips: this 
 const float kVolSootDark = 0.75;  // ... and this much darker
 const float kVolSoftShare = 0.1;  // a sample fades out over this share of the body's reach in front of the scene
 const float kVolRimShare = 0.15;  // (crown round 2) and over this outer share of its reach round the axis
+// (fire grow-in) A big tongue's breakup warp (kVolBreakWarp) reads the frame up to half a cell in from where the
+// sample is, so near its sides the frame's flame and soot (a sooty pool's brown) were read right up to the body's
+// side, where the march stopped dead: a dark slab with straight sides parallel to the tongue's axis over a tanker's
+// pool (fuel-m1 X01, BUGS 19:22). The body now fades out over its outer kVolSideFade of its half width there.
+const float kVolSideFade = 0.25;
 // The puff (vVolDims.w, FireSpreadWorld.hpp VolumePuffCode): the body's length and width hold steady; a bulge
 // climbs it with the gas. Where the bulge is the body is wider across and deeper by its share and glows
 // kVolBulgeGlow more; half a wave on it necks and dims as much. Nothing within kVolBulgeFoot of the tongue's
@@ -1089,9 +1105,9 @@ const float kVolBulgeStep = 0.02; // the bulge's size comes in steps of this (kV
 // crown tongue its eddies and tatters grow with it into a few smooth lumps (the owner's smeared slab). A real big
 // flame is built of many smaller turbulent parts, so from kVolBreakFromM (none) to kVolBreakToM (full) of its length
 // the frame's read is warped (kVolBreakWarp of a cell either way) and the body eroded into fingers and holes by a
-// noise in cells a fixed share of the frame (kVolBreakLoop of them along the tongue a flipbook loop's climb, an
+// noise in cells a fixed share of the frame (kVolBreakLoops' count of them, one a tongue, along it a flipbook loop's climb, an
 // integer, so the noise climbs with the gas and the loop stays seamless; a second octave twice as fine). The
-// erosion's cells are kVolBreakTall times as tall as wide (kVolBreakLoop / kVolBreakTall an integer too): streaks
+// erosion's cells are kVolBreakTall times as tall as wide (each loop count / kVolBreakTall an integer too): streaks
 // and fingers climbing with the gas, not round holes (the first try's leopard spots). It leaves the foot solid and
 // opens toward the tips (kVolBreakLo..Hi on the noise plus kVolBreakFoot at the foot falling to kVolBreakTip at the
 // tip), and patches of the body burn kVolBreakK hotter or cooler (a noise apart from the erosion's, so a hole has
@@ -1101,11 +1117,20 @@ const float kVolBulgeStep = 0.02; // the bulge's size comes in steps of this (kV
 const float kVolBreakTall = 2.5;
 const float kVolNearFromM = 6.0, kVolNearToM = 18.0;
 const float kVolBreakFromM = 4.0, kVolBreakToM = 14.0;
-const float kVolBreakLoop = 40.0;
 const float kVolBreakWarp = 0.6;
 const float kVolBreakLo = 0.24, kVolBreakHi = 0.56;
 const float kVolBreakFoot = 0.6, kVolBreakTip = -0.05;
 const float kVolBreakK = 110.0;
+// (fire round 5) The owner's flat card look. Every big tongue's breakup had its cells the same share of its frame, so a
+// crown wall of like-sized tongues showed one even pattern of scales: each now takes its own count of cells a loop
+// from kVolBreakLoops (by its seed; each a whole number, and over kVolBreakTall too, so its loop stays seamless): its
+// cells 0.8 to 1.33 times the old size. Above its tip a big tongue's shed pockets (each a few metres of gas at a 30 m
+// tongue's scale) read as blobs floating detached over the wall: from kVolBreakFromM to kVolBreakToM of length it reads
+// the frame only up to kVolTopShareBig of its length (kVolTopShare for the small ones), and above its tip the
+// erosion gains kVolBreakAbove per length, so what is left of a pocket frays into wisps.
+const float kVolBreakLoops[5] = float[5](30.0, 35.0, 40.0, 45.0, 50.0);
+const float kVolTopShareBig = 1.22;
+const float kVolBreakAbove = 1.6;
 const float kFlipRiseStyle[4] = float[4](0.02189, 0.02305, 0.01936, 0.02288);
 // a value noise whose lattice repeats every per cells along y (the breakup's climb)
 float breakNoise(vec2 p, float per) {
@@ -1185,7 +1210,7 @@ void flameVolume(float footM) {
     if (rho2 >= reach * reach) discard;
     float halfT = sqrt(reach * reach - rho2) / max(sqrt(s2), 1e-3);
     float t0 = tc - halfT, t1 = tc + halfT;
-    float topS = min(frameH, kVolTopShare * len);
+    float topS = min(frameH, mix(kVolTopShare, kVolTopShareBig, smoothstep(kVolBreakFromM, kVolBreakToM, len)) * len);
     if (abs(b) > 1e-4) {
         float ta = tc + (-0.02 * frameH - sc) / b, tb = tc + (topS - sc) / b;
         t0 = max(t0, min(ta, tb));
@@ -1258,7 +1283,8 @@ void flameVolume(float footM) {
     // (crown round 3) the breakup: its share, its cells (frame heights along, metres), its climb now (cells)
     float breakK = smoothstep(kVolBreakFromM, kVolBreakToM, len);
     float riseF = kFlipRiseStyle[style];
-    float cellV = kFlipFrames * riseF / kVolBreakLoop;
+    float loopB = kVolBreakLoops[int(clamp(floor(fract(seed * 29.37) * 5.0), 0.0, 4.0))];
+    float cellV = kFlipFrames * riseF / loopB;
     float cellB = cellV * frameH;
     float climb = vPhase * riseF / cellV;
     float seedB = floor(seed * 131.0);
@@ -1275,6 +1301,7 @@ void flameVolume(float footM) {
                                      : 0.0;
         float girth = 1.0 + bulgeAmp * bulge;
         if (abs(x) >= halfW * girth) continue;
+        float side = 1.0 - smoothstep((1.0 - kVolSideFade) * halfW * girth, halfW * girth, abs(x));
         float wd = girth * depth0 * pow(max(1.0 - s / (kVolDepthTop * len), kVolDepthMin), kVolDepthPow);
         if (abs(y) - hy >= wd) continue; // the whole step outside the body's depth here
         vec2 uv = vec2(0.5 + 0.5 * flip * x / (halfW * girth), s / frameH);
@@ -1282,14 +1309,15 @@ void flameVolume(float footM) {
         float erode = 1.0, breakDK = 0.0;
         if (breakK > 0.0) {
             vec2 qb = vec2((x + 0.7 * y) / cellB + seedB, s / cellB - climb);
-            float n1 = breakNoise(qb, kVolBreakLoop);
-            float n2 = breakNoise(qb + vec2(37.0, 0.0), kVolBreakLoop);
+            float n1 = breakNoise(qb, loopB);
+            float n2 = breakNoise(qb + vec2(37.0, 0.0), loopB);
             uv += breakK * kVolBreakWarp * vec2(0.5 * (n1 - 0.5) * cellB / (halfW * girth), (n2 - 0.5) * cellV);
             vec2 qe = vec2(qb.x, qb.y / kVolBreakTall);
-            float per = kVolBreakLoop / kVolBreakTall;
+            float per = loopB / kVolBreakTall;
             float n3 = breakNoise(qe + vec2(71.0, 0.0), per);
             float n4 = breakNoise(2.0 * qe + vec2(11.0, 0.0), 2.0 * per);
-            float e = 0.6 * n3 + 0.4 * n4 + mix(kVolBreakFoot, kVolBreakTip, clamp(yr, 0.0, 1.0));
+            float e = 0.6 * n3 + 0.4 * n4 + mix(kVolBreakFoot, kVolBreakTip, clamp(yr, 0.0, 1.0)) -
+                      kVolBreakAbove * max(yr - 1.0, 0.0);
             erode = mix(1.0, smoothstep(kVolBreakLo, kVolBreakHi, e), breakK);
             breakDK = breakK * kVolBreakK * 2.0 * (n1 - 0.5);
             if (erode <= 0.0) continue;
@@ -1313,7 +1341,7 @@ void flameVolume(float footM) {
         // its own soft edges (the zone's, the mask, the foot and top fades), then the scene's and the eye's
         float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s)) *
                      (1.0 - smoothstep((1.0 - kVolRimShare) * reach, reach, length(vec2(x, y))));
-        float shape = mask * ends * erode;
+        float shape = mask * ends * erode * side;
         float soft = smoothstep(0.0, softM, sceneZ - zv);
         float keepLum = soft * smoothstep(lumFrom, lumTo, t);
         float keep = soft * smoothstep(nearFrom, nearTo, t);
@@ -1649,10 +1677,12 @@ void main() {
 //     bilinear, each kept only as far as the full-resolution scene here lies
 //     behind that texel's flames (their weighted depth): a trunk or a man in
 //     front of a fire cuts it at its own edge, not at the half resolution's.
-//   - The fog: with the volumetric fog this frame (flameMerge.z), the flames'
-//     light dims by the medium's transmittance up to their depth and what
-//     they hide is replaced by the air's light in front of them (the frame
-//     already holds the fog up to the scene behind them):
+//   - The fog: with this frame's translucent fog volume (flameMerge.z;
+//     EngineGL33::TransFogVolume, the volumetric fog's or the air pass's),
+//     the flames' light dims by the medium's transmittance up to their depth
+//     and what they hide is replaced by the air's light in front of them (the
+//     frame already holds the fog up to the scene behind them, laid on it
+//     before the translucent stage):
 //     C' = C a + L T(zf) + S(zf) (1 - a), with the volume read as psFogApply
 //     reads it (fogAt).
 //   - The TAA's particle mask (flameMerge.w): the opaque world copy it
@@ -1678,7 +1708,7 @@ uniform sampler2D flameTex;  // unit 2: the flames (half size): rgb the light th
 uniform sampler2D flameZTex; // unit 3: their depth (half size): r the weighted view depth (km), g the weight
 uniform sampler2D depthTex;  // unit 4: the world's depth (full size)
 uniform sampler2D worldTex;  // unit 5: the world as resolved, which the TAA's mask reads
-uniform sampler3D fogVolume; // unit 6: the volumetric fog's integration (rgb light toward the eye, a transmittance)
+uniform sampler3D fogVolume; // unit 6: the translucent fog volume (EngineGL33::TransFogVolume: rgb light toward the eye, a transmittance)
 uniform vec4 flameMerge;     // x 1 = the photoreal camera's coding, y 1 = blend over the frame, z 1 = fog volume, w 1 = TAA mark
 uniform vec4 flameProj;      // x _33, y _43 (view z = y / (ndc z - x)), z w: ndc z = depth z + w
 uniform vec4 flameFogDepth;  // x the volume's far end (m), y its slice spacing k, z its slices
@@ -1885,8 +1915,9 @@ const char* FireFlameVertexSource(bool flipbook)
 
 const char* FireFlameFragmentSource(bool flipbook)
 {
-    static const std::string head = std::string("#version 330 core\n") + LitConstantsBlock() + kCameraCodecGLSL +
-                                    kFireFlameTonemapGLSL + kFireFlameCommonGLSL;
+    // The translucent fog (TransFogGLSL) after the LitConstants block it reads.
+    static const std::string head = std::string("#version 330 core\n") + LitConstantsBlock() + TransFogGLSL() +
+                                    kCameraCodecGLSL + kFireFlameTonemapGLSL + kFireFlameCommonGLSL;
     static const std::string procedural = head + kFireFlameFragmentGLSL;
     static const std::string book = head + kFireFlameFlipbookGLSL;
     return flipbook ? book.c_str() : procedural.c_str();

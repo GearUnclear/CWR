@@ -181,6 +181,12 @@ void main() {
     vec3 light = sparkBlackBodyColour(vKelvin) * (nits * kSparkNitToScene * kSparkGlow * scale * keep * exp2(sparkOut.z));
     if (max(light.r, max(light.g, light.b)) < 1e-6) discard;
     if (sparkOut.x > 0.5) {
+        // Straight into the frame after the fog before the translucent stage
+        // (litTransFog.w): a spark only adds light, so the fog in front of it
+        // at its depth only dims it (light T). Its quad is drawn flat on the
+        // screen (w 1), so the depth is the streak's own, not gl_FragCoord's.
+        // Into the linear target the merge takes the fog instead.
+        light = transFogLight(light, transFogAt(gl_FragCoord.xy, vStreak.w), 0.0);
         vec3 code = litCamera.x > 0.5 ? camFold(light) : pow(light, vec3(1.0 / 2.2));
         fragColor = vec4(code, 0.0);
         fragSurf = vec4(0.0);
@@ -203,8 +209,9 @@ const char* FireSparkVertexSource()
 
 const char* FireSparkFragmentSource()
 {
-    static const std::string s =
-        std::string("#version 330 core\n") + LitConstantsBlock() + kCameraCodecGLSL + kFireSparkFragmentGLSL;
+    // The translucent fog (TransFogGLSL) after the LitConstants block it reads.
+    static const std::string s = std::string("#version 330 core\n") + LitConstantsBlock() + TransFogGLSL() +
+                                 kCameraCodecGLSL + kFireSparkFragmentGLSL;
     return s.c_str();
 }
 
