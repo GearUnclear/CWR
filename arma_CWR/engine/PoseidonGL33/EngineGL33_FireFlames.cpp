@@ -1011,14 +1011,18 @@ SheetPhase SheetFrame(const Poseidon::firespread::FlameSheet& s, double time)
     const float length = std::max(s.lengthRef, 0.05f);
     const int style = std::clamp(static_cast<int>(s.style), 0, Poseidon::firespread::kFlameStyles - 1);
     const float perFrame = kFlipRise[style] * length / Poseidon::firespread::FlameTipShare(style); // m a frame
-    const float fps =
-        std::clamp(s.rise > 0.0f ? s.rise / perFrame : kFlipFpsNoRise / std::sqrt(length), kFlipFpsMin, kFlipFpsMax);
+    // (fire round 5) its own rate and tempo (FlameTempoClock), from its seed and the fire's clock; its fastest
+    // within kFlipFpsMax
+    double peak = 1.0;
+    const double clock = Poseidon::firespread::FlameTempoClock(s.seed, time, &peak);
+    const float fps = std::clamp(s.rise > 0.0f ? s.rise / perFrame : kFlipFpsNoRise / std::sqrt(length), kFlipFpsMin,
+                                 kFlipFpsMax / static_cast<float>(peak));
     const double frames = static_cast<double>(f.bookFrames);
     SheetPhase p;
-    p.frame = static_cast<float>(std::fmod(static_cast<double>(s.seed) * frames + time * fps, frames));
+    p.frame = static_cast<float>(std::fmod(static_cast<double>(s.seed) * frames + clock * fps, frames));
     const float cell = std::clamp(kDetailCell * length, kDetailCellMin, kDetailCellMax);
     const float rise = s.rise > 0.0f ? s.rise : perFrame * fps;
-    p.scroll = static_cast<float>(std::fmod(static_cast<double>(s.seed) * kDetailPeriod + time * (rise / cell),
+    p.scroll = static_cast<float>(std::fmod(static_cast<double>(s.seed) * kDetailPeriod + clock * (rise / cell),
                                             static_cast<double>(kDetailPeriod)));
     return p;
 }

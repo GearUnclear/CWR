@@ -301,6 +301,19 @@ inline float FeatureRiseMps(float lengthM)
 {
     return kFeatureRiseK * std::sqrt(std::max(lengthM, 0.05f));
 }
+// (fire round 5) The owner: "all the animations loop at the same speed
+// playing the same animation". A tongue's flipbook clock (s) at the fire's
+// time (s): it plays at its own rate, kFlipRateSpread either way of its gas's
+// (from its seed), and that rate itself swings kFlipTempoSwing either way over
+// its own period of kFlipTempoSecLo to kFlipTempoSecHi seconds at its own
+// phase, so no two tongues stay in step and none repeats its loop on a fixed
+// beat. Pure (the seed and the fire's clock: the same in saves, replays and
+// multiplayer); it only runs forward (the swing under 1) and is 0 at time 0.
+// peak (if given) gets its fastest rate (its rate times 1 + the swing), for
+// the renderer's cap on frames a second.
+constexpr float kFlipRateSpread = 0.3f;
+constexpr float kFlipTempoSwing = 0.3f, kFlipTempoSecLo = 2.5f, kFlipTempoSecHi = 7.0f;
+double FlameTempoClock(float seed, double time, double* peak = nullptr);
 inline float LickHz(float lengthM)
 {
     return kLickK / std::sqrt(std::max(lengthM, 0.05f));
