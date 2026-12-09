@@ -286,6 +286,15 @@ void EngineGL33::PostAir(const PostFrame& f)
              vis ? static_cast<float>(rm::kHazeVisSteps) : 0.0f, f.noiseShift);
         Set4(prog, "airSun", sunBeams, m.beamAir, rm::kBeamG, rm::kHazeNearDistance);
         Set4(prog, "airSpots", static_cast<float>(spots), static_cast<float>(rm::kAirSpotSteps), 0.0f, 0.0f);
+        // The sky's columns to the far plane (the translucent fog volume's air;
+        // only before the translucent stage, when the volume is built).
+        {
+            const float nd = f.depthScale + f.depthBias - f.projInfo[0];
+            float zFar = std::fabs(nd) > 1e-9f ? f.projInfo[1] / nd : 0.0f;
+            if (!(zFar > 0.0f) || !std::isfinite(zFar))
+                zFar = 6e4f;
+            Set4(prog, "airColumn", _preFog.building ? std::min(zFar, 6e4f) : 0.0f, 0.0f, 0.0f, 0.0f);
+        }
         if (spots > 0)
         {
             const GLint lp = glGetUniformLocation(prog, "airSpotPos");

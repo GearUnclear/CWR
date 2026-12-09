@@ -650,7 +650,7 @@ void EngineGL33::PostXpRain(const PostFrame& f, bool nightLights)
         glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kTransFogUnit);
         glGetIntegerv(GL_TEXTURE_BINDING_3D, &prevTransFogTex);
         glBindTexture(GL_TEXTURE_3D, transFogTex);
-        SetTransFogDraws(true);
+        SetTransFogDraws(true, /*afterWorld*/ true); // after EndWorldScene: the post pass's draw
     }
     glActiveTexture(GL_TEXTURE0);
 
