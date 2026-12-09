@@ -10573,7 +10573,12 @@ void FireWorld::EvictWreck()
 
 WreckState FireWorld::WreckStateNow(const Wreck& w) const
 {
-    return w.inv ? WreckFuelState(w.fuel, w.tl, w.diamM) : WreckStateAt(w.tl, static_cast<float>(w.age), w.diamM);
+    // (fire grow-in) what it holds between its fixed steps: stepped on by the
+    // rest of its clock, so its flames grow in frame by frame (a new
+    // tanker's pool rose in 0.5 s jumps: nothing for a second, then most of
+    // its height in one frame)
+    return w.inv ? WreckFuelStateAt(w.fuel, static_cast<float>(w.invAcc), w.tl, w.diamM)
+                 : WreckStateAt(w.tl, static_cast<float>(w.age), w.diamM);
 }
 
 void FireWorld::BuildWreckFuelFor(Wreck& w, const WreckConfig& cfg, float fuelL, float loadL, const Object* o,

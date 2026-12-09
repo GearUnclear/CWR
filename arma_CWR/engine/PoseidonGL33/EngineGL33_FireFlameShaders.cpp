@@ -1080,6 +1080,11 @@ const float kVolSootBoost = 1.5;  // a sooty tongue's smoke over its tips: this 
 const float kVolSootDark = 0.75;  // ... and this much darker
 const float kVolSoftShare = 0.1;  // a sample fades out over this share of the body's reach in front of the scene
 const float kVolRimShare = 0.15;  // (crown round 2) and over this outer share of its reach round the axis
+// (fire grow-in) A big tongue's breakup warp (kVolBreakWarp) reads the frame up to half a cell in from where the
+// sample is, so near its sides the frame's flame and soot (a sooty pool's brown) were read right up to the body's
+// side, where the march stopped dead: a dark slab with straight sides parallel to the tongue's axis over a tanker's
+// pool (fuel-m1 X01, BUGS 19:22). The body now fades out over its outer kVolSideFade of its half width there.
+const float kVolSideFade = 0.25;
 // The puff (vVolDims.w, FireSpreadWorld.hpp VolumePuffCode): the body's length and width hold steady; a bulge
 // climbs it with the gas. Where the bulge is the body is wider across and deeper by its share and glows
 // kVolBulgeGlow more; half a wave on it necks and dims as much. Nothing within kVolBulgeFoot of the tongue's
@@ -1285,6 +1290,7 @@ void flameVolume(float footM) {
                                      : 0.0;
         float girth = 1.0 + bulgeAmp * bulge;
         if (abs(x) >= halfW * girth) continue;
+        float side = 1.0 - smoothstep((1.0 - kVolSideFade) * halfW * girth, halfW * girth, abs(x));
         float wd = girth * depth0 * pow(max(1.0 - s / (kVolDepthTop * len), kVolDepthMin), kVolDepthPow);
         if (abs(y) - hy >= wd) continue; // the whole step outside the body's depth here
         vec2 uv = vec2(0.5 + 0.5 * flip * x / (halfW * girth), s / frameH);
@@ -1324,7 +1330,7 @@ void flameVolume(float footM) {
         // its own soft edges (the zone's, the mask, the foot and top fades), then the scene's and the eye's
         float ends = smoothstep(base0, base1, s) * (1.0 - smoothstep(topS - kVolTopFade * len, topS, s)) *
                      (1.0 - smoothstep((1.0 - kVolRimShare) * reach, reach, length(vec2(x, y))));
-        float shape = mask * ends * erode;
+        float shape = mask * ends * erode * side;
         float soft = smoothstep(0.0, softM, sceneZ - zv);
         float keepLum = soft * smoothstep(lumFrom, lumTo, t);
         float keep = soft * smoothstep(nearFrom, nearTo, t);

@@ -283,7 +283,7 @@ void StepWreckFuel(WreckFuel& w, float dt)
     }
     w.poolKw = PoolHrrKw(w.tank.fuel, w.poolM2);
     if (w.poolKw > 0.0f && w.poolLitT < 0.0f)
-        w.poolLitT = w.t;
+        w.poolLitT = std::max(w.t - dt, 0.0f); // (fire grow-in) lit within this step: from its start
     w.poolPeakM2 = std::max(w.poolPeakM2, w.poolM2);
     // the truck over its burning load: flame contact on its tyres and underside
     float f[kVehicleParts] = {};
@@ -359,7 +359,8 @@ WreckState WreckFuelState(const WreckFuel& w, const WreckTimeline& tl, float dia
     if (tanker && w.poolM2 > 0.05f)
     {
         s.poolAreaM2 = w.poolM2;
-        s.poolFlameM = ThomasPoolFlameM(Disc(w.poolM2)) * Smooth(0.0f, 1.5f, t - std::max(w.poolLitT, 0.0f));
+        s.poolGrow = Smooth(0.0f, kPoolFlameGrowSec, t - std::max(w.poolLitT, 0.0f));
+        s.poolFlameM = ThomasPoolFlameM(Disc(w.poolM2)) * s.poolGrow;
         s.poolMW = w.poolKw * 1e-3f;
     }
     else if (!tanker && qFuel > 0.0f && w.spillM2 > 0.0f)
@@ -430,6 +431,15 @@ WreckState WreckFuelState(const WreckFuel& w, const WreckTimeline& tl, float dia
     s.smoking = s.smoke > 0.01f;
     s.done = out && after >= G && s.smoke < 0.05f && t >= cookEnd;
     return s;
+}
+
+WreckState WreckFuelStateAt(const WreckFuel& w, float sinceStepS, const WreckTimeline& tl, float diameterM)
+{
+    if (!(sinceStepS > 0.0f))
+        return WreckFuelState(w, tl, diameterM);
+    WreckFuel now = w;
+    StepWreckFuel(now, sinceStepS);
+    return WreckFuelState(now, tl, diameterM);
 }
 
 float WreckLoadBurnS(const WreckFuel& w)

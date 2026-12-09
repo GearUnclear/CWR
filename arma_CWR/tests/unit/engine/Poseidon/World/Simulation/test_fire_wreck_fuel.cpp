@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace Poseidon::firespread;
 
@@ -353,4 +354,111 @@ TEST_CASE("Wreck fuel is deterministic", "[firespread][heat][vehicle]")
     }
     CHECK(WreckFuelKw(a) == WreckFuelKw(b));
     CHECK(a.loadM3 == b.loadM3);
+}
+
+TEST_CASE("fire grow-in: a new tanker's pool flames grow in frame by frame, not in one frame",
+          "[firespread][heat][vehicle]")
+{
+    // The world's loop (FireSpreadWorld.cpp UpdateWrecks): what it holds is
+    // stepped every 0.5 s of its clock; between steps it is drawn stepped on
+    // by the rest (WreckFuelStateAt). The X01 shot's call: a tanker ripped
+    // open (its load on the ground at once), its own fuel burning, killed.
+    constexpr float kStep = 0.5f, kFrame = 1.0f / 60.0f;
+    for (const TankBreach breach : {TankBreach::Rupture, TankBreach::Holes})
+        for (std::uint32_t seed = 1; seed <= 6; ++seed)
+        {
+            WreckFuelSpec spec;
+            spec.cls = WreckClass::Tanker;
+            spec.fuelL = 150.0f;
+            spec.loadL = 5000.0f;
+            spec.breach = breach;
+            spec.killed = true;
+            WreckFuel w = BuildWreckFuel(spec, seed);
+            const WreckTimeline tl;
+            float acc = 0.0f, prevPool = 0.0f, prevBody = 0.0f, maxJump = 0.0f, maxBodyJump = 0.0f, firstAt = -1.0f;
+            float at05 = 0.0f, at15 = 0.0f, prevGrow = 0.0f;
+            bool growMonotone = true;
+            std::vector<float> pools;
+            for (int f = 1; f <= static_cast<int>(4.0f / kFrame); ++f)
+            {
+                acc += kFrame;
+                while (acc >= kStep)
+                {
+                    StepWreckFuel(w, kStep);
+                    acc -= kStep;
+                }
+                const WreckState s = WreckFuelStateAt(w, acc, tl, 4.0f);
+                const float tt = static_cast<float>(f) * kFrame;
+                maxJump = std::max(maxJump, std::fabs(s.poolFlameM - prevPool));
+                maxBodyJump = std::max(maxBodyJump, std::fabs(s.bodyFlameM - prevBody));
+                if (firstAt < 0.0f && s.poolFlameM > 0.05f)
+                    firstAt = tt;
+                if (std::fabs(tt - 0.5f) < 0.5f * kFrame)
+                    at05 = s.poolFlameM;
+                if (std::fabs(tt - 1.5f) < 0.5f * kFrame)
+                    at15 = s.poolFlameM;
+                if (s.poolFlameM > 0.0f)
+                {
+                    growMonotone = growMonotone && s.poolGrow + 1e-6f >= prevGrow;
+                    prevGrow = s.poolGrow;
+                }
+                prevPool = s.poolFlameM;
+                prevBody = s.bodyFlameM;
+                pools.push_back(s.poolFlameM);
+            }
+            const float full = ThomasPoolFlameM(std::sqrt(4.0f * std::max(w.poolPeakM2, 0.01f) / 3.14159265f));
+            INFO("breach " << TankBreachName(breach) << " seed " << seed << " full " << full << " first " << firstAt
+                           << " at0.5 " << at05 << " at1.5 " << at15 << " maxJump " << maxJump);
+            CHECK(growMonotone);
+            CHECK(maxBodyJump < 0.25f);
+            if (breach == TankBreach::Rupture)
+            {
+                // ripped open: its flames show within the first quarter
+                // second, small at first, rising to near full by 1.5 s; no
+                // frame grows them more than 4 % of their full height (the old
+                // 0.5 s steps jumped from nothing to a third, then most of it)
+                CHECK(full >= 12.0f);
+                CHECK(firstAt > 0.0f);
+                CHECK(firstAt <= 0.25f);
+                CHECK(at05 < 0.4f * full);
+                CHECK(at15 >= 0.8f * full);
+                CHECK(maxJump <= 0.04f * full);
+            }
+            else
+                CHECK(maxJump <= 0.5f); // a leak pool grows over seconds: never a jump either
+            // At a whole step the drawn state is that step's (no seam).
+            WreckFuel a = BuildWreckFuel(spec, seed), b = a;
+            StepWreckFuel(a, kStep);
+            const WreckState sa = WreckFuelState(a, tl, 4.0f), sb = WreckFuelStateAt(b, kStep, tl, 4.0f);
+            CHECK(sb.poolFlameM == Catch::Approx(sa.poolFlameM).margin(1e-4));
+            CHECK(sb.bodyFlameM == Catch::Approx(sa.bodyFlameM).margin(1e-4));
+            // The same clock draws the same (pause, saves, replays).
+            WreckFuel c = BuildWreckFuel(spec, seed);
+            StepWreckFuel(c, kStep);
+            const WreckState s1 = WreckFuelStateAt(c, 0.3f, tl, 4.0f), s2 = WreckFuelStateAt(c, 0.3f, tl, 4.0f);
+            CHECK(s1.poolFlameM == s2.poolFlameM);
+            CHECK(s1.poolGrow == s2.poolGrow);
+        }
+}
+
+TEST_CASE("fire grow-in: a growing pool's tongues brighten with it; the timeline's stay as they were",
+          "[firespread][heat][vehicle]")
+{
+    WreckTimeline tl;
+    tl.cls = WreckClass::Tanker;
+    tl.poolFlameM = 16.0f;
+    WreckDay day;
+    WreckState s;
+    s.poolFlameM = 16.0f;
+    s.poolAreaM2 = 80.0f;
+    ObjectFire full, young;
+    WreckPoolFire(tl, s, day, 3.6f, 1.25f, full);
+    s.poolGrow = 0.0f;
+    s.poolFlameM = 0.5f;
+    WreckPoolFire(tl, s, day, 3.6f, 1.25f, young);
+    CHECK(full.heat == Catch::Approx(1.0f));
+    CHECK(young.heat < 0.5f * full.heat);
+    CHECK(young.heat > 0.0f);
+    // the timeline's clock (heat off) never sets it: full brightness as before
+    CHECK(WreckState{}.poolGrow == 1.0f);
 }
