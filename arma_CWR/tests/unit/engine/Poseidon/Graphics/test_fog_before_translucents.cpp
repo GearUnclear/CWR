@@ -1,0 +1,623 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <glslang/Public/ResourceLimits.h>
+#include <glslang/Public/ShaderLang.h>
+
+#include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+#include <PoseidonGL33/EngineGL33_Lighting.hpp>
+
+#include <SDL3/SDL.h>
+#include <glad/gl.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// The fog before the translucent stage (EngineGL33_PreFog.cpp): the volumetric
+// fog and the air pass fog the opaque world by its own depth before anything
+// translucent is drawn, and every draw after it (smoke, dust, fireballs, glass,
+// roads, flames, sparks, rain) takes the fog in front of its own depth from the
+// translucent fog volume through the shared TransFogGLSL() (transFogAt,
+// transFogLight). Before, the fog was laid on the finished frame by the opaque
+// depth, so smoke 50 m out took the fog of the land 2 km behind it and the
+// land's outline showed through.
+//
+// The shader text tests check that every translucent family calls the shared
+// fog, and the GL test draws a particle through the shared GLSL over two
+// different fogged far backgrounds: its pixels must not depend on what lies
+// behind it. The suite cannot run the real PostFog pipeline (it needs the
+// whole engine and a world); the in-game proof covers the pipeline itself.
+
+namespace
+{
+
+namespace gl = Poseidon::gl33lighting;
+namespace rm = Poseidon::remaster;
+
+std::string ReadTextFile(const std::filesystem::path& p)
+{
+    std::ifstream f(p);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+std::filesystem::path Gl33Dir()
+{
+    return std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "engine" / "PoseidonGL33";
+}
+
+int CountOf(const std::string& haystack, const std::string& needle)
+{
+    int n = 0;
+    for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + needle.size()))
+        ++n;
+    return n;
+}
+
+// A raw string constant's text in a source file (const char name[] = R"(...)").
+std::string RawBlock(const std::string& src, const std::string& symbol)
+{
+    const std::string head = "const char " + symbol + "[] = R\"(";
+    const size_t at = src.find(head);
+    if (at == std::string::npos)
+        return {};
+    const size_t start = at + head.size();
+    const size_t close = src.find(")\"", start);
+    return close == std::string::npos ? std::string() : src.substr(start, close - start);
+}
+
+// Plain GLSL 3.30 core validation, as the driver takes it.
+bool Compiles(const std::string& src, EShLanguage stage, std::string& log)
+{
+    glslang::TShader shader(stage);
+    const char* strings[1] = {src.c_str()};
+    shader.setStrings(strings, 1);
+    shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientNone, 0);
+    const bool ok = shader.parse(GetDefaultResources(), 330, false, EShMsgDefault);
+    log = shader.getInfoLog();
+    return ok;
+}
+
+struct GlslangInit
+{
+    GlslangInit() { glslang::InitializeProcess(); }
+    ~GlslangInit() { glslang::FinalizeProcess(); }
+};
+
+// The shared fog's text without the sampler (a context under 17 fragment
+// units). The flag is the process's: it goes back on whatever happens.
+std::string TransFogWithoutSampler()
+{
+    struct Restore
+    {
+        ~Restore() { gl::SetTransFogSamplerAvailable(true); }
+    } restore;
+    gl::SetTransFogSamplerAvailable(false);
+    return gl::TransFogGLSL();
+}
+
+// A particle's fragment shader made of the shared pieces only: its light
+// through the fog in front of its own depth (the view depth from
+// gl_FragCoord.w, as finishFragment takes it), its alpha kept.
+const char kProbeMain[] = R"(
+uniform vec4 particle;   // rgb the particle's light (linear), a its alpha
+uniform float inscatter; // 1 alpha-blended, 0 additive
+layout(location = 0) out vec4 fragColor;
+void main() {
+    vec4 fog = transFogAt(gl_FragCoord.xy, 1.0 / max(gl_FragCoord.w, 1e-6));
+    fragColor = vec4(transFogLight(particle.rgb, fog, inscatter), particle.a);
+}
+)";
+
+std::string ProbeFragment(bool sampler)
+{
+    return std::string("#version 330 core\n") + gl::LitConstantsBlock() +
+           (sampler ? gl::TransFogGLSL() : TransFogWithoutSampler()) + kProbeMain;
+}
+
+} // namespace
+
+TEST_CASE("Translucent fog: every translucent family takes the shared fog at its own depth",
+          "[AirMedium][Graphics][Shaders]")
+{
+    REQUIRE(gl::TransFogSamplerAvailable());
+    const std::string fogText = gl::TransFogGLSL();
+    REQUIRE_FALSE(fogText.empty());
+    // The shared fog: on only while litTransFog.w is 1 and the fragment lies
+    // inside the volume; else no fog at all.
+    CHECK(fogText.find("uniform sampler3D transFog;") != std::string::npos);
+    CHECK(fogText.find("vec4 transFogAt(vec2 fragXY, float viewZ) {") != std::string::npos);
+    CHECK(fogText.find("if (litTransFog.w > 0.5 && viewZ > 0.0 && viewZ < 0.999 * litTransFog.x) {") !=
+          std::string::npos);
+    CHECK(fogText.find("return vec4(0.0, 0.0, 0.0, 1.0);") != std::string::npos);
+    CHECK(fogText.find("vec3 transFogLight(vec3 lin, vec4 fog, float inscatter) {") != std::string::npos);
+    CHECK(fogText.find("return lin * fog.a + fog.rgb * inscatter;") != std::string::npos);
+
+    // The remastered prelude (particles, cloudlets, glass, roads: every lit
+    // world program) ends in finishFragment, which takes the fog at the
+    // fragment's own depth. Additive draws (litFlags.x -1) only fade by the
+    // transmittance; everything else adds the air's light in front of it.
+    const char* finishText = gl::RemasterFragmentPiece(gl::FragmentPiece::Finish);
+    REQUIRE(finishText != nullptr);
+    const std::string finish = finishText;
+    CHECK(finish.rfind(fogText, 0) == 0); // the shared text, pasted once at the piece's head
+    const std::string common = gl::RemasterFragmentCommon();
+    CHECK(CountOf(common, fogText) == 1);
+    CHECK(common.find(gl::LitConstantsBlock()) < common.find(fogText));
+    CHECK(CountOf(common, "transFogAt(gl_FragCoord.xy, 1.0 / max(gl_FragCoord.w, 1e-6))") == 1);
+    CHECK(common.find("float tFogIn = litFlags.x < -0.5 ? 0.0 : 1.0;") != std::string::npos);
+    CHECK(CountOf(common, "transFogLight(") == 3); // the definition and finishFragment's two (camera, classic)
+    CHECK(CountOf(common, ", tFog, tFogIn)") == 2);
+    const size_t finishFn = common.find("void finishFragment(");
+    REQUIRE(finishFn != std::string::npos);
+    CHECK(common.find("transFogAt(gl_FragCoord.xy", finishFn) != std::string::npos);
+    for (int ps = 0; ps <= 3; ++ps) // PSNormal, PSDetail, PSGrass, PSWater
+    {
+        CAPTURE(ps);
+        const char* main = gl::RemasterFragmentMain(ps);
+        REQUIRE(main != nullptr);
+        CHECK(std::string(main).find("finishFragment(") != std::string::npos);
+    }
+
+    // The world-space rain pastes the same text and calls it (the fire
+    // spread's flames and sparks do too, on the branches that carry them).
+    const std::string rainSrc = ReadTextFile(Gl33Dir() / "EngineGL33_XpRain.cpp");
+    const std::string rainFs = RawBlock(rainSrc, "kXpRainFS");
+    REQUIRE_FALSE(rainFs.empty());
+    CHECK(rainFs.find("transFogAt(") != std::string::npos);
+    CHECK(rainFs.find("transFogLight(") != std::string::npos);
+    CHECK(rainSrc.find("Poseidon::gl33lighting::TransFogGLSL() + kXpRainCameraGLSL + kXpRainFS") != std::string::npos);
+
+    // The shared text compiles after the LitConstants block, with the sampler
+    // and without it (UD_NO_TRANS_FOG: transFogAt then returns no fog).
+    GlslangInit init;
+    for (const bool sampler : {true, false})
+    {
+        CAPTURE(sampler);
+        const std::string src = ProbeFragment(sampler);
+        std::string log;
+        const bool ok = Compiles(src, EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
+        CHECK((src.find("#define UD_NO_TRANS_FOG 1\n") != std::string::npos) == !sampler);
+    }
+    CHECK(gl::TransFogSamplerAvailable());
+}
+
+namespace
+{
+
+// A hidden window with an OpenGL 3.3 core context, torn down in reverse.
+struct HiddenGlContext
+{
+    bool video = false;
+    SDL_Window* window = nullptr;
+    SDL_GLContext context = nullptr;
+    std::string why;
+
+    bool Open()
+    {
+        if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+        {
+            why = std::string("SDL video: ") + SDL_GetError();
+            return false;
+        }
+        video = true;
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        window = SDL_CreateWindow("UD translucent fog test", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        if (!window)
+        {
+            why = std::string("SDL window: ") + SDL_GetError();
+            return false;
+        }
+        context = SDL_GL_CreateContext(window);
+        if (!context)
+        {
+            why = std::string("GL 3.3 context: ") + SDL_GetError();
+            return false;
+        }
+        const int version = gladLoadGL(reinterpret_cast<GLADloadfunc>(SDL_GL_GetProcAddress));
+        if (version == 0 || GLAD_VERSION_MAJOR(version) * 10 + GLAD_VERSION_MINOR(version) < 33)
+        {
+            why = "GL 3.3 entry points";
+            return false;
+        }
+        GLint combined = 0;
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &combined);
+        if (combined <= gl::kTransFogUnit)
+        {
+            why = "too few texture units";
+            return false;
+        }
+        return true;
+    }
+
+    ~HiddenGlContext()
+    {
+        if (context)
+            SDL_GL_DestroyContext(context);
+        if (window)
+            SDL_DestroyWindow(window);
+        if (video)
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    }
+};
+
+GLuint CompileGl(GLenum type, const std::string& src, std::string& log)
+{
+    const GLuint s = glCreateShader(type);
+    const char* text = src.c_str();
+    glShaderSource(s, 1, &text, nullptr);
+    glCompileShader(s);
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok)
+    {
+        char buf[2048] = {};
+        glGetShaderInfoLog(s, sizeof(buf), nullptr, buf);
+        log = buf;
+        glDeleteShader(s);
+        return 0;
+    }
+    return s;
+}
+
+GLuint LinkGl(const std::string& vsSrc, const std::string& fsSrc, std::string& log)
+{
+    const GLuint vs = CompileGl(GL_VERTEX_SHADER, vsSrc, log);
+    const GLuint fs = vs ? CompileGl(GL_FRAGMENT_SHADER, fsSrc, log) : 0;
+    if (!vs || !fs)
+    {
+        if (vs)
+            glDeleteShader(vs);
+        return 0;
+    }
+    const GLuint p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glLinkProgram(p);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok)
+    {
+        char buf[2048] = {};
+        glGetProgramInfoLog(p, sizeof(buf), nullptr, buf);
+        log = buf;
+        glDeleteProgram(p);
+        return 0;
+    }
+    return p;
+}
+
+// A quad centred on the screen, half extent quad.x in NDC, at clip w quad.y
+// (so gl_FragCoord.w is 1 / quad.y: the view depth of a perspective draw).
+const char kQuadVS[] = R"(#version 330 core
+uniform vec2 quad;
+void main() {
+    vec2 p = vec2((gl_VertexID & 1) != 0 ? 1.0 : -1.0, (gl_VertexID & 2) != 0 ? 1.0 : -1.0) * quad.x;
+    gl_Position = vec4(p * quad.y, 0.0, quad.y);
+}
+)";
+
+const char kFlatFS[] = R"(#version 330 core
+uniform vec4 colour;
+layout(location = 0) out vec4 fragColor;
+void main() { fragColor = colour; }
+)";
+
+constexpr int kSize = 64;
+constexpr int kCells = 2;
+constexpr int kSlices = 32;
+constexpr float kFar = 3000.0f;
+constexpr float kParticleZ = 50.0f;
+
+// The volume's slice s (its far face): the transmittance falls and the
+// light toward the eye rises with depth. The values are exact in half
+// floats (multiples of 1/64 and 1/512), so the GPU holds what the CPU uses.
+std::array<float, 4> SliceTexel(int s)
+{
+    const float n = static_cast<float>(s + 1);
+    return {n * 2.0f / 512.0f, n * 3.0f / 512.0f, n * 4.0f / 512.0f, 1.0f - n / 64.0f};
+}
+
+// transFogAt on the CPU for this volume (uniform across the columns): the
+// slice coordinate of the view depth, the linear filter between the two
+// texels around it (clamped at the ends), and the first slice's fade in.
+std::array<float, 4> FogAtOnCpu(float viewZ, float k)
+{
+    const float t = k < 1e-3f ? viewZ / kFar : std::log(1.0f + viewZ * (std::exp(k) - 1.0f) / kFar) / k;
+    const float f = std::clamp(t, 0.0f, 1.0f) * static_cast<float>(kSlices);
+    const float u = f - 1.0f; // texel space: (f - 0.5) / slices * slices - 0.5
+    const float base = std::floor(u);
+    const float frac = u - base;
+    const int i0 = std::clamp(static_cast<int>(base), 0, kSlices - 1);
+    const int i1 = std::clamp(static_cast<int>(base) + 1, 0, kSlices - 1);
+    const auto a = SliceTexel(i0);
+    const auto b = SliceTexel(i1);
+    std::array<float, 4> v{};
+    for (int c = 0; c < 4; ++c)
+        v[c] = a[c] + (b[c] - a[c]) * frac;
+    const float k0 = std::clamp(f, 0.0f, 1.0f);
+    return {v[0] * k0, v[1] * k0, v[2] * k0, 1.0f + (v[3] - 1.0f) * k0};
+}
+
+struct Rgba
+{
+    float c[4] = {};
+};
+
+} // namespace
+
+TEST_CASE("Translucent fog: a particle takes the fog at its own depth whatever land lies behind it",
+          "[AirMedium][GL33][render]")
+{
+    REQUIRE(gl::TransFogSamplerAvailable());
+    HiddenGlContext ctx;
+    if (!ctx.Open())
+        SKIP("no GL 3.3 context (" + ctx.why + ")");
+
+    std::string log;
+    const GLuint flat = LinkGl(kQuadVS, kFlatFS, log);
+    CAPTURE(log);
+    REQUIRE(flat != 0);
+    const GLuint probe = LinkGl(kQuadVS, ProbeFragment(true), log);
+    CAPTURE(log);
+    REQUIRE(probe != 0);
+    const GLuint probeNoSampler = LinkGl(kQuadVS, ProbeFragment(false), log);
+    CAPTURE(log);
+    REQUIRE(probeNoSampler != 0);
+    CHECK(glGetUniformLocation(probe, "transFog") >= 0);
+    CHECK(glGetUniformLocation(probeNoSampler, "transFog") < 0);
+
+    // The rig's block, zero but for the translucent fog's three slots.
+    const float k = rm::FogDepthK(kFar, kSlices);
+    std::vector<float> lit(static_cast<size_t>(gl::LitConst::Count) * 4, 0.0f);
+    auto setSlot = [&lit](int slot, float x, float y, float z, float w)
+    {
+        lit[static_cast<size_t>(slot) * 4 + 0] = x;
+        lit[static_cast<size_t>(slot) * 4 + 1] = y;
+        lit[static_cast<size_t>(slot) * 4 + 2] = z;
+        lit[static_cast<size_t>(slot) * 4 + 3] = w;
+    };
+    setSlot(gl::LitConst::TransFogScreen, 1.0f / kSize, 1.0f / kSize, 0.0f, 0.0f);
+    setSlot(gl::LitConst::TransFogRect, 0.0f, 0.0f, 1.0f, 1.0f);
+    GLuint ubo = 0;
+    glGenBuffers(1, &ubo);
+    auto uploadLit = [&](bool on)
+    {
+        setSlot(gl::LitConst::TransFog, on ? kFar : 0.0f, on ? k : 0.0f, on ? static_cast<float>(kSlices) : 0.0f,
+                on ? 1.0f : 0.0f);
+        glBindBuffer(GL_UNIFORM_BUFFER, ubo);
+        glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(lit.size() * sizeof(float)), lit.data(),
+                     GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_UNIFORM_BUFFER, gl::kLitBinding, ubo);
+    };
+    {
+        const GLuint block = glGetUniformBlockIndex(probe, "LitConstants");
+        REQUIRE(block != GL_INVALID_INDEX);
+        glUniformBlockBinding(probe, block, gl::kLitBinding);
+        GLint blockSize = 0;
+        glGetActiveUniformBlockiv(probe, block, GL_UNIFORM_BLOCK_DATA_SIZE, &blockSize);
+        CHECK(blockSize == static_cast<GLint>(gl::LitConst::Count) * 16);
+        // Without the sampler nothing may read the block (a driver may drop it).
+        const GLuint other = glGetUniformBlockIndex(probeNoSampler, "LitConstants");
+        if (other != GL_INVALID_INDEX)
+            glUniformBlockBinding(probeNoSampler, other, gl::kLitBinding);
+    }
+
+    // The translucent fog volume on its unit.
+    std::vector<float> volume(static_cast<size_t>(kCells * kCells * kSlices) * 4);
+    for (int s = 0; s < kSlices; ++s)
+        for (int i = 0; i < kCells * kCells; ++i)
+        {
+            const auto v = SliceTexel(s);
+            for (int c = 0; c < 4; ++c)
+                volume[(static_cast<size_t>(s) * kCells * kCells + static_cast<size_t>(i)) * 4 + c] = v[c];
+        }
+    GLuint fogTex = 0;
+    glGenTextures(1, &fogTex);
+    glActiveTexture(GL_TEXTURE0 + gl::kTransFogUnit);
+    glBindTexture(GL_TEXTURE_3D, fogTex);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA16F, kCells, kCells, kSlices, 0, GL_RGBA, GL_FLOAT, volume.data());
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAX_LEVEL, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glUseProgram(probe);
+    glUniform1i(glGetUniformLocation(probe, "transFog"), gl::kTransFogUnit);
+
+    // The frame target: half floats, as the world's.
+    GLuint colorTex = 0, fbo = 0, vao = 0;
+    glGenTextures(1, &colorTex);
+    glBindTexture(GL_TEXTURE_2D, colorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kSize, kSize, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex, 0);
+    REQUIRE(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glViewport(0, 0, kSize, kSize);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+
+    // The far land as the fog before the translucent stage leaves it: its own
+    // colour through the volume's far slice (the apply's C T + S). Two of them,
+    // a bright one and a dark one.
+    const auto farFog = SliceTexel(kSlices - 1);
+    auto foggedLand = [&farFog](float r, float g, float b)
+    {
+        Rgba out;
+        const float c[3] = {r, g, b};
+        for (int i = 0; i < 3; ++i)
+            out.c[i] = c[i] * farFog[3] + farFog[i];
+        out.c[3] = 1.0f;
+        return out;
+    };
+    const Rgba bright = foggedLand(0.85f, 0.80f, 0.70f);
+    const Rgba dark = foggedLand(0.04f, 0.05f, 0.03f);
+
+    // One frame: the land, then the particle over it, alpha-blended (or added).
+    auto drawFrame = [&](const Rgba& land, GLuint prog, const float particle[4], float inscatter, bool additive)
+    {
+        glDisable(GL_BLEND);
+        glUseProgram(flat);
+        glUniform2f(glGetUniformLocation(flat, "quad"), 1.0f, 1.0f);
+        glUniform4f(glGetUniformLocation(flat, "colour"), land.c[0], land.c[1], land.c[2], land.c[3]);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glEnable(GL_BLEND);
+        if (additive)
+            glBlendFunc(GL_ONE, GL_ONE);
+        else
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(prog);
+        glUniform2f(glGetUniformLocation(prog, "quad"), 0.5f, kParticleZ);
+        glUniform4f(glGetUniformLocation(prog, "particle"), particle[0], particle[1], particle[2], particle[3]);
+        glUniform1f(glGetUniformLocation(prog, "inscatter"), inscatter);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+        glFinish();
+    };
+    // Pixels well inside the particle (it covers 16 to 47) and one of the land.
+    const int inside[3][2] = {{24, 24}, {32, 32}, {40, 44}};
+    auto readAt = [](int x, int y)
+    {
+        Rgba out;
+        glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, out.c);
+        return out;
+    };
+    const float tol = 1.0f / 255.0f;
+
+    // A reddish puff, far from the air's own colour, so the fog shows on it.
+    const float smoke[4] = {0.90f, 0.10f, 0.05f, 1.0f};
+    const auto fog = FogAtOnCpu(kParticleZ, k);
+    // The particle sits well inside the volume, in neither end slice.
+    CHECK(fog[3] < 0.95f);
+    CHECK(fog[3] > farFog[3]);
+
+    SECTION("an opaque particle is the same over bright and dark land, its own C T + S")
+    {
+        uploadLit(true);
+        drawFrame(bright, probe, smoke, 1.0f, false);
+        const Rgba landBright = readAt(4, 4);
+        std::vector<Rgba> overBright;
+        for (const auto& p : inside)
+            overBright.push_back(readAt(p[0], p[1]));
+        drawFrame(dark, probe, smoke, 1.0f, false);
+        const Rgba landDark = readAt(4, 4);
+        // The two lands really differ behind the particle.
+        CHECK(landBright.c[0] - landDark.c[0] > 0.2f);
+        for (int c = 0; c < 3; ++c)
+        {
+            CHECK(std::fabs(landBright.c[c] - bright.c[c]) <= tol);
+            CHECK(std::fabs(landDark.c[c] - dark.c[c]) <= tol);
+        }
+        for (size_t i = 0; i < std::size(inside); ++i)
+        {
+            const Rgba overDark = readAt(inside[i][0], inside[i][1]);
+            for (int c = 0; c < 3; ++c)
+            {
+                CAPTURE(i, c, overBright[i].c[c], overDark.c[c], smoke[c], fog[c], fog[3]);
+                const float expected = smoke[c] * fog[3] + fog[c];
+                CHECK(std::fabs(overBright[i].c[c] - overDark.c[c]) <= tol);
+                CHECK(std::fabs(overBright[i].c[c] - expected) <= 3.0f * tol);
+                // And it is fogged: not the particle's own colour.
+                CHECK(std::fabs(overBright[i].c[c] - smoke[c]) > 3.0f * tol);
+            }
+        }
+    }
+
+    SECTION("a half-transparent particle adds the same light over bright and dark land")
+    {
+        uploadLit(true);
+        const float half[4] = {smoke[0], smoke[1], smoke[2], 0.5f};
+        for (const Rgba* land : {&bright, &dark})
+        {
+            drawFrame(*land, probe, half, 1.0f, false);
+            const Rgba px = readAt(32, 32);
+            for (int c = 0; c < 3; ++c)
+            {
+                // What the particle laid over the land, the land's share taken out.
+                const float own = (px.c[c] - land->c[c] * (1.0f - half[3])) / half[3];
+                const float expected = smoke[c] * fog[3] + fog[c];
+                CAPTURE(c, px.c[c], land->c[c], own, expected);
+                CHECK(std::fabs(own - expected) <= 4.0f * tol);
+            }
+        }
+    }
+
+    SECTION("an additive particle only fades by the fog in front of it")
+    {
+        uploadLit(true);
+        const float spark[4] = {0.30f, 0.20f, 0.10f, 1.0f};
+        for (const Rgba* land : {&bright, &dark})
+        {
+            drawFrame(*land, probe, spark, 0.0f, true);
+            const Rgba px = readAt(32, 32);
+            for (int c = 0; c < 3; ++c)
+            {
+                const float expected = land->c[c] + spark[c] * fog[3];
+                CAPTURE(c, px.c[c], expected);
+                CHECK(std::fabs(px.c[c] - expected) <= 3.0f * tol);
+            }
+        }
+    }
+
+    SECTION("with litTransFog.w off (the opaque stage, an interior, an overlay) the particle is its own colour")
+    {
+        uploadLit(false);
+        for (const Rgba* land : {&bright, &dark})
+        {
+            drawFrame(*land, probe, smoke, 1.0f, false);
+            const Rgba px = readAt(32, 32);
+            for (int c = 0; c < 3; ++c)
+            {
+                CAPTURE(c, px.c[c]);
+                CHECK(std::fabs(px.c[c] - smoke[c]) <= tol);
+            }
+        }
+    }
+
+    SECTION("built without the sampler (UD_NO_TRANS_FOG) the particle is its own colour")
+    {
+        uploadLit(true);
+        drawFrame(dark, probeNoSampler, smoke, 1.0f, false);
+        const Rgba px = readAt(32, 32);
+        for (int c = 0; c < 3; ++c)
+        {
+            CAPTURE(c, px.c[c]);
+            CHECK(std::fabs(px.c[c] - smoke[c]) <= tol);
+        }
+    }
+
+    CHECK(glGetError() == GL_NO_ERROR);
+    glBindVertexArray(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(0);
+    glDeleteVertexArrays(1, &vao);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &colorTex);
+    glDeleteTextures(1, &fogTex);
+    glDeleteBuffers(1, &ubo);
+    glDeleteProgram(flat);
+    glDeleteProgram(probe);
+    glDeleteProgram(probeNoSampler);
+}

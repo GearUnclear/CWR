@@ -84,66 +84,16 @@ constexpr float kLampLobe = 0.55f;
 // Local lights the drops take (the frame's strongest lamps and low beams).
 constexpr int kRainLights = 8;
 
-const char kXpRainVS[] = R"(#version 330 core
-uniform vec4 rnBox;      // xyz the box's size (m)
-uniform vec4 rnMin;      // xyz the box's minimum corner from the camera (m), w the shutter (s)
-uniform vec4 rnShift[4]; // per layer: xyz the wrap shift (m)
-uniform vec4 rnVel[4];   // per layer: xyz the drops' velocity relative to the camera (m/s), w the layer's size
-uniform vec4 rnMisc;     // x the opacity of a drop of the least width, y the fog's extinction (1/m), z the least width (px)
-uniform sampler2D coverTex; // unit 3: the smoke grid (r cover, g cover times depth in m), rows top down
-uniform vec4 rnCover;    // x 1 = the grid is in use
-uniform vec4 rnRect;     // the 3D viewport in the frame (x, y, w, h; 0..1, y up)
-uniform vec4 rnViewX;    // camera-relative world to view: view = (dot(p, X), dot(p, Y), dot(p, Z))
-uniform vec4 rnViewY;
-uniform vec4 rnViewZ;
-uniform vec4 rnProj;     // x _11, y _22, zw the 3D viewport (px)
-uniform vec4 rnSky;      // rgb the sky's light on a drop (scene light at the exposure), w the drop diameter (m)
-uniform vec4 rnKey;      // rgb the key's light at the exposure, w its lobe g
-uniform vec4 rnToward;   // xyz toward the key (world), w the lights' lobe g
-uniform vec4 rnLightPos[8]; // xyz camera-relative (m), w the intensity (the physical model's peak)
-uniform vec4 rnLightCol[8]; // rgb linear colour at the exposure, w 1 = a low beam
-uniform vec4 rnLightDir[8]; // xyz the low beam's axis, w the reach squared (m^2)
-uniform vec4 rnCount;    // x lights
+// The camera's colour and tone curve (the composite's), shared by the vertex
+// shader (the drop's colour with the analytic fog) and the fragment shader
+// (the drop's colour through the translucent fog volume, per pixel).
+const char kXpRainCameraGLSL[] = R"(
 uniform vec4 camParams;  // z the curve (as the composite's)
 uniform vec4 camCurve;
 uniform vec4 camNight;   // z the curve's white, w stops past it to white
 uniform vec4 camColor0;
 uniform vec4 camColor1;
 uniform vec4 camColor2;
-out vec4 vColor;   // rgb display, a opacity
-out vec4 vStreak;  // px: x across from the axis, y along from the head, z the streak's length, w its half width
-out float vViewZ;
-
-uint hashU(uint x) {
-    x ^= x >> 16; x *= 0x7feb352du;
-    x ^= x >> 15; x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-float h01(uint x) { return float(hashU(x) & 0xffffffu) / 16777216.0; }
-
-// Henyey-Greenstein, times 4 pi (1 on average over the sphere).
-float hg(float c, float g) {
-    float d = 1.0 + g * g - 2.0 * g * c;
-    return (1.0 - g * g) / (d * sqrt(d));
-}
-
-// The low beam (FrameLights.hpp LowBeamPattern, the lit shaders' lowBeamPattern).
-float lowBeamPattern(vec3 L, vec3 beam) {
-    float c = dot(L, beam);
-    if (c <= 0.0) return 0.0;
-    vec3 right = vec3(beam.z, 0.0, -beam.x) * inversesqrt(max(beam.x * beam.x + beam.z * beam.z, 1e-12));
-    vec3 u = cross(beam, right);
-    float ah = atan(dot(L, right), c);
-    float av = atan(dot(L, u), c);
-    float cut = 1.0 - smoothstep(-0.005, 0.025, av);
-    float hv = (av + 0.03) / 0.05;
-    float vert = exp(-hv * hv) + 0.02 * smoothstep(-0.6, -0.1, av);
-    float h1 = ah / 0.25;
-    float h2 = ah / 0.6;
-    float horiz = exp(-h1 * h1) + 0.15 * exp(-h2 * h2);
-    return vert * horiz * cut;
-}
 
 // The composite's tone curve (EngineGL33_PostShaders.cpp camCurveY, camTone).
 float camCurveY(float x) {
@@ -180,6 +130,63 @@ vec3 cameraDisplay(vec3 x) {
     x = max(vec3(dot(camColor0.xyz, x), dot(camColor1.xyz, x), dot(camColor2.xyz, x)), vec3(0.0));
     return pow(clamp(camTone(x), 0.0, 1.0), vec3(1.0 / 2.2));
 }
+)";
+
+const char kXpRainVS[] = R"(
+uniform vec4 rnBox;      // xyz the box's size (m)
+uniform vec4 rnMin;      // xyz the box's minimum corner from the camera (m), w the shutter (s)
+uniform vec4 rnShift[4]; // per layer: xyz the wrap shift (m)
+uniform vec4 rnVel[4];   // per layer: xyz the drops' velocity relative to the camera (m/s), w the layer's size
+uniform vec4 rnMisc;     // x the opacity of a drop of the least width, y the fog's extinction (1/m), z the least width (px)
+uniform sampler2D coverTex; // unit 3: the smoke grid (r cover, g cover times depth in m), rows top down
+uniform vec4 rnCover;    // x 1 = the grid is in use
+uniform vec4 rnRect;     // the 3D viewport in the frame (x, y, w, h; 0..1, y up)
+uniform vec4 rnViewX;    // camera-relative world to view: view = (dot(p, X), dot(p, Y), dot(p, Z))
+uniform vec4 rnViewY;
+uniform vec4 rnViewZ;
+uniform vec4 rnProj;     // x _11, y _22, zw the 3D viewport (px)
+uniform vec4 rnSky;      // rgb the sky's light on a drop (scene light at the exposure), w the drop diameter (m)
+uniform vec4 rnKey;      // rgb the key's light at the exposure, w its lobe g
+uniform vec4 rnToward;   // xyz toward the key (world), w the lights' lobe g
+uniform vec4 rnLightPos[8]; // xyz camera-relative (m), w the intensity (the physical model's peak)
+uniform vec4 rnLightCol[8]; // rgb linear colour at the exposure, w 1 = a low beam
+uniform vec4 rnLightDir[8]; // xyz the low beam's axis, w the reach squared (m^2)
+uniform vec4 rnCount;    // x lights
+out vec4 vColor;   // rgb display, a opacity (with the analytic fog)
+out vec4 vLight;   // rgb the drop's light at the exposure, a its opacity (both before any fog)
+out vec4 vStreak;  // px: x across from the axis, y along from the head, z the streak's length, w its half width
+out float vViewZ;
+
+uint hashU(uint x) {
+    x ^= x >> 16; x *= 0x7feb352du;
+    x ^= x >> 15; x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+float h01(uint x) { return float(hashU(x) & 0xffffffu) / 16777216.0; }
+
+// Henyey-Greenstein, times 4 pi (1 on average over the sphere).
+float hg(float c, float g) {
+    float d = 1.0 + g * g - 2.0 * g * c;
+    return (1.0 - g * g) / (d * sqrt(d));
+}
+
+// The low beam (FrameLights.hpp LowBeamPattern, the lit shaders' lowBeamPattern).
+float lowBeamPattern(vec3 L, vec3 beam) {
+    float c = dot(L, beam);
+    if (c <= 0.0) return 0.0;
+    vec3 right = vec3(beam.z, 0.0, -beam.x) * inversesqrt(max(beam.x * beam.x + beam.z * beam.z, 1e-12));
+    vec3 u = cross(beam, right);
+    float ah = atan(dot(L, right), c);
+    float av = atan(dot(L, u), c);
+    float cut = 1.0 - smoothstep(-0.005, 0.025, av);
+    float hv = (av + 0.03) / 0.05;
+    float vert = exp(-hv * hv) + 0.02 * smoothstep(-0.6, -0.1, av);
+    float h1 = ah / 0.25;
+    float h2 = ah / 0.6;
+    float horiz = exp(-h1 * h1) + 0.15 * exp(-h2 * h2);
+    return vert * horiz * cut;
+}
 
 vec3 toView(vec3 p) { return vec3(dot(p, rnViewX.xyz), dot(p, rnViewY.xyz), dot(p, rnViewZ.xyz)); }
 
@@ -201,6 +208,7 @@ void main() {
     vec3 vh = toView(rel);
     vec3 vt = toView(tail);
     vColor = vec4(0.0);
+    vLight = vec4(0.0);
     vStreak = vec4(0.0);
     vViewZ = 0.0;
     if ((vh.z < kNear && vt.z < kNear) || edge <= 0.0) {
@@ -262,20 +270,44 @@ void main() {
     vec3 col = cameraDisplay(mix(rnSky.rgb, L, T));
     float nearFade = smoothstep(kNear, 1.2, zMid);
     // sqrt: the drops a pixel does not resolve still add up along its streak
-    float a = rnMisc.x * sqrt(cover) * trailKeep * (0.55 + 0.45 * rLight) * edge * nearFade * T * smoke;
-    vColor = vec4(col, a);
+    float a0 = rnMisc.x * sqrt(cover) * trailKeep * (0.55 + 0.45 * rLight) * edge * nearFade * smoke;
+    vColor = vec4(col, a0 * T);
+    // Unfogged, for the translucent fog volume (the fragment shader, while
+    // litTransFog.w is 1): the analytic fog above is then not used.
+    vLight = vec4(L, a0);
 }
 )";
 
-const char kXpRainFS[] = R"(#version 330 core
+// The fragment shader follows the LitConstants block, the translucent fog
+// (TransFogGLSL) and the camera's curve (kXpRainCameraGLSL).
+const char kXpRainFS[] = R"(
 in vec4 vColor;
+in vec4 vLight;
 in vec4 vStreak;
 in float vViewZ;
 uniform sampler2D depthTex; // unit 2: the world's depth (resolved)
 uniform vec4 projInfo;      // x = _33, y = _43 (viewZ = y / (ndcZ - x))
 uniform vec4 depthMap;      // ndcZ = depth * x + y
 uniform vec4 rnDepthScale;  // xy the world's depth texels per target pixel (1, or the render scale below 100%)
+// The translucent fog volume's light (the frame's units) to the drop's (at
+// the exposure): x the exposure the composite applies to the frame.
+uniform vec4 rnFog;
+uniform vec4 rnFogPx;       // the 3D viewport in the target drawn into (px): xy its corner, zw its size
 out vec4 fragColor;
+
+// After the fog before the translucent stage (litTransFog.w): the drop's
+// colour and opacity through the fog in front of it at its own depth, by the
+// alpha rule (its light T + S, its opacity unchanged), in place of the
+// analytic fog. The target may be the window-sized display set (a Render
+// Scale below 100%): the pixel is taken to the frame target's through the
+// 3D viewport, as the volume's lookup expects.
+vec4 rainFogged() {
+    if (litTransFog.w < 0.5) return vColor;
+    vec2 cuv = (gl_FragCoord.xy - rnFogPx.xy) / max(rnFogPx.zw, vec2(1.0));
+    vec2 fogXY = (litTransFogRect.xy + cuv * litTransFogRect.zw) / max(litTransFogScreen.xy, vec2(1e-9));
+    vec4 tFog = transFogAt(fogXY, vViewZ);
+    return vec4(cameraDisplay(transFogLight(vLight.rgb, vec4(tFog.rgb * rnFog.x, tFog.a), 1.0)), vLight.a);
+}
 void main() {
     float d = texelFetch(depthTex, ivec2(gl_FragCoord.xy * rnDepthScale.xy), 0).r;
     float zs = d >= 0.999999 ? 1e6 : projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x);
@@ -288,11 +320,29 @@ void main() {
     // Brightest at the head (the drop), fading up the trail.
     float s = clamp(vStreak.y / max(vStreak.z, 1e-3), 0.0, 1.0);
     float body = mix(1.0, 0.4, smoothstep(0.0, 1.0, s));
-    float a = vColor.a * across * ends * body * occ;
+    vec4 c = rainFogged();
+    float a = c.a * across * ends * body * occ;
     if (a < 1.0 / 1024.0) discard;
-    fragColor = vec4(vColor.rgb, a);
+    fragColor = vec4(c.rgb, a);
 }
 )";
+
+// The programs' sources: the vertex shader with the camera's curve, the
+// fragment shader with the LitConstants block, the translucent fog and the
+// camera's curve. Joined once (TransFogGLSL follows the context's units, set
+// before the world's programs are built).
+const std::string& XpRainVertexSource()
+{
+    static const std::string s = std::string("#version 330 core\n") + kXpRainCameraGLSL + kXpRainVS;
+    return s;
+}
+
+const std::string& XpRainFragmentSource()
+{
+    static const std::string s = std::string("#version 330 core\n") + Poseidon::gl33lighting::LitConstantsBlock() +
+                                 Poseidon::gl33lighting::TransFogGLSL() + kXpRainCameraGLSL + kXpRainFS;
+    return s;
+}
 
 GLuint CompileXpRain()
 {
@@ -314,8 +364,8 @@ GLuint CompileXpRain()
         }
         return s;
     };
-    const GLuint vs = compile(GL_VERTEX_SHADER, kXpRainVS);
-    const GLuint fs = compile(GL_FRAGMENT_SHADER, kXpRainFS);
+    const GLuint vs = compile(GL_VERTEX_SHADER, XpRainVertexSource().c_str());
+    const GLuint fs = compile(GL_FRAGMENT_SHADER, XpRainFragmentSource().c_str());
     GLuint prog = 0;
     if (vs && fs)
     {
@@ -333,6 +383,20 @@ GLuint CompileXpRain()
             glDeleteProgram(prog);
             prog = 0;
         }
+    }
+    if (prog)
+    {
+        // The fragment shader reads the rig (LitConstants, binding 3) for the
+        // translucent fog's switch and layout, and the volume on its own unit
+        // (left on unit 0 the 3D sampler would clash with the 2D textures there).
+        const GLuint block = glGetUniformBlockIndex(prog, "LitConstants");
+        if (block != GL_INVALID_INDEX)
+            glUniformBlockBinding(prog, block, Poseidon::gl33lighting::kLitBinding);
+        GLint prevProg = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+        glUseProgram(prog);
+        SetInt(prog, "transFog", Poseidon::gl33lighting::kTransFogUnit);
+        glUseProgram(static_cast<GLuint>(prevProg));
     }
     if (vs)
         glDeleteShader(vs);
@@ -566,6 +630,28 @@ void EngineGL33::PostXpRain(const PostFrame& f, bool nightLights)
     Set4(prog, "rnDepthScale", static_cast<float>(f.w) / static_cast<float>(tw),
          static_cast<float>(f.h) / static_cast<float>(th), 0.0f, 0.0f);
     BindTex(2, _post.depthTex);
+    // After the fog before the translucent stage the frame behind the drops
+    // is fogged by its own depth: each drop takes the fog in front of it from
+    // the translucent fog volume (litTransFog.w on for this draw, the volume
+    // on its unit) instead of the analytic fog. Without the volume's sampler
+    // (a context with too few units) the analytic fog stays.
+    unsigned int transFogTex = 0;
+    float transFogLayout[3] = {0.0f, 0.0f, 0.0f};
+    const bool transFog = PreFogFrame() && Poseidon::gl33lighting::TransFogSamplerAvailable() &&
+                          TransFogVolume(transFogTex, transFogLayout) && transFogTex;
+    Set4(prog, "rnFog", f.exposure, 0.0f, 0.0f, 0.0f);
+    Set4(prog, "rnFogPx", static_cast<float>(vx), static_cast<float>(vy), static_cast<float>(vw),
+         static_cast<float>(vh));
+    GLint prevTransFogTex = 0;
+    if (transFog)
+    {
+        // Unit 26 lies outside the bind cache (units 0 to 7): its 3D binding
+        // is put back as it was after the draw.
+        glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kTransFogUnit);
+        glGetIntegerv(GL_TEXTURE_BINDING_3D, &prevTransFogTex);
+        glBindTexture(GL_TEXTURE_3D, transFogTex);
+        SetTransFogDraws(true);
+    }
     glActiveTexture(GL_TEXTURE0);
 
     glBindFramebuffer(GL_FRAMEBUFFER, _ssaaFbo);
@@ -574,6 +660,13 @@ void EngineGL33::PostXpRain(const PostFrame& f, bool nightLights)
     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, drops);
     Poseidon::render::blend::Opaque();
     glViewport(0, 0, tw, th);
+    if (transFog)
+    {
+        SetTransFogDraws(false);
+        glActiveTexture(GL_TEXTURE0 + Poseidon::gl33lighting::kTransFogUnit);
+        glBindTexture(GL_TEXTURE_3D, static_cast<GLuint>(prevTransFogTex));
+        glActiveTexture(GL_TEXTURE0);
+    }
 
     if (_xpRain.logged < 3)
     {

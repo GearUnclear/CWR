@@ -419,6 +419,9 @@ layout(std140) uniform LitConstants {
     vec4 litWater2;       // 91: shore water: x parts mask (1 shallow, 2 foam, 4 wet sand, 8 wave masking; 0 off), y time (s), z sea surface (m), w swash line (m)
     vec4 litXpNight;      // 92: lamp shadows: x 0, y light bounce gain, z lamps in the combat mask, w 0
     vec4 litXpClouds;     // 93: volumetric clouds (POSEIDON_XP_CLOUDS): x 1 = the dome and sun disk read xpClouds, yz painted give-way range, w layer height / haze; x 0: y 1 / shadow map size (0 off), z cloud base (m)
+    vec4 litTransFog;     // 94: translucent fog: x the volume's far end (m), y slice spacing k, z slices, w 1 = on
+    vec4 litTransFogScreen; // 95: translucent fog: xy 1 / the frame target's size
+    vec4 litTransFogRect; // 96: translucent fog: the 3D viewport in the frame target's uv
 };
 )";
 
@@ -1170,8 +1173,53 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
 }
 )";
 
+// The fog in front of a translucent fragment (EngineGL33_PreFog.cpp): the
+// opaque world is fogged before the translucent stage, by its own depth, and
+// every draw after it (smoke, dust, fireballs, glass, roads, flames, sparks,
+// rain) takes the fog in front of its own fragment from the translucent fog
+// volume, which holds for each column of the fog grid the light scattered
+// toward the eye (rgb) and the transmittance (a) up to each slice's far face,
+// as the apply laid them on the opaque world at that depth. An alpha-blended
+// fragment becomes C T + S over the fogged world (exact for one layer: the
+// world behind keeps its own fog through the layer's 1 - alpha); an additive
+// one C T (the air in front is already in the frame). With litTransFog.w 0
+// (the opaque stage, a vehicle interior, an overlay, the HUD) nothing changes.
+// The macro holds the text once for the prelude's Finish piece and for
+// TransFogGLSL() (the flames, the sparks, the rain).
+#define UD_TRANS_FOG_GLSL                                                                                              \
+    R"(
+#ifndef UD_NO_TRANS_FOG
+uniform sampler3D transFog; // unit 26 (kTransFogUnit): rgb light toward the eye, a transmittance
+#endif
+// The fog in front of the point at view depth viewZ (m) under the frame
+// target's pixel fragXY: rgb the light scattered toward the eye, a the
+// transmittance (vec4(0, 0, 0, 1): none). The lookup is the fog apply's: the
+// volume's texel s holds the far face of slice s, half a texel back.
+vec4 transFogAt(vec2 fragXY, float viewZ) {
+#ifndef UD_NO_TRANS_FOG
+    if (litTransFog.w > 0.5 && viewZ > 0.0 && viewZ < 0.999 * litTransFog.x) {
+        vec2 cuv = (fragXY * litTransFogScreen.xy - litTransFogRect.xy) / litTransFogRect.zw;
+        float t = litTransFog.y < 1e-3 ? viewZ / litTransFog.x
+                                       : log(1.0 + viewZ * (exp(litTransFog.y) - 1.0) / litTransFog.x) / litTransFog.y;
+        float f = clamp(t, 0.0, 1.0) * litTransFog.z;
+        vec4 v = textureLod(transFog, vec3(cuv, (f - 0.5) / litTransFog.z), 0.0);
+        float k0 = clamp(f, 0.0, 1.0);
+        return vec4(max(v.rgb, vec3(0.0)) * k0, mix(1.0, clamp(v.a, 0.0, 1.0), k0));
+    }
+#endif
+    return vec4(0.0, 0.0, 0.0, 1.0);
+}
+// The fragment's light (linear, the frame's units: what camDecode or the 2.2
+// power of the stored code gives back) through the fog in front of it.
+// inscatter 1 for an alpha-blended or opaque draw, 0 for an additive one,
+// the coverage for a premultiplied one.
+vec3 transFogLight(vec3 lin, vec4 fog, float inscatter) {
+    return lin * fog.a + fog.rgb * inscatter;
+}
+)"
+
 // Finish: alpha, the night eye and fog, the tail every main ends with.
-static const char s_psRemasterFinish[] = R"(
+static const char s_psRemasterFinish[] = UD_TRANS_FOG_GLSL R"(
 // The sun disk under the photoreal camera (sky mode 3; PhotoCamera.hpp
 // kSunDiscRadiusDeg, kSunDiscLevel, kSunDiscWhite): a disc of kCamSunRadius
 // around the sun's direction, anti-aliased over its rim, at kCamSunLevel in the
@@ -1276,9 +1324,20 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     // (AirMedium.hpp and VolumetricFog.hpp FogEdgeScale) and the post pass
     // takes over the distance before it.
     r0.rgb = mix(fogC, r0.rgb, min(vFogTC * (1.0 + litHaze.x), 1.0));
+    // After the fog before the translucent stage (litTransFog.w): the fog in
+    // front of this fragment at its own depth (the world behind it is fogged
+    // already). Additive draws (litFlags.x -1) only fade.
+    vec4 tFog = transFogAt(gl_FragCoord.xy, 1.0 / max(gl_FragCoord.w, 1e-6));
+    bool tFogOn = tFog.a < 1.0 || max(tFog.r, max(tFog.g, tFog.b)) > 0.0;
+    float tFogIn = litFlags.x < -0.5 ? 0.0 : 1.0;
     if (litCamera.x > 0.5) {
         vec3 lin = toLinear(r0.rgb);
-        r0.rgb = camScene ? camEncode(lin) : camFold(lin);
+        // The fog works in the frame's light (scene light at the frame's
+        // pre-exposure): a lit fragment's light takes the pre-exposure first.
+        if (tFogOn)
+            r0.rgb = camFold(transFogLight(camScene ? lin * litCamera.w : lin, tFog, tFogIn));
+        else
+            r0.rgb = camScene ? camEncode(lin) : camFold(lin);
         if (litFlags.x < -0.5 && !camSun) r0.rgb *= litCamera.y;
         // The dome's smooth gradients (a sunset's glow) are stored in eight
         // bits and stretched by the camera's curve: half an LSB of white
@@ -1292,6 +1351,8 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
             h ^= h >> 15;
             r0.rgb += (float(h & 0xffffu) / 65535.0 - float(h >> 16) / 65535.0) * (0.5 / 255.0);
         }
+    } else if (tFogOn) {
+        r0.rgb = toDisplay(transFogLight(toLinear(r0.rgb), tFog, tFogIn));
     }
     fragColor = alphaRef.w > 0.5 ? vec4(1.0, 0.0, 0.0, 1.0) : r0;
     // The surface target: lit fragments hand the post pass what it may
@@ -2184,17 +2245,48 @@ const char* RemasterVertexSource(int vs)
     }
 }
 
+namespace
+{
+const char kTransFogGLSL[] = UD_TRANS_FOG_GLSL;
+bool s_transFogSampler = true;
+} // namespace
+
+void SetTransFogSamplerAvailable(bool available)
+{
+    s_transFogSampler = available;
+}
+
+bool TransFogSamplerAvailable()
+{
+    return s_transFogSampler;
+}
+
+std::string TransFogGLSL()
+{
+    return std::string(s_transFogSampler ? "" : "#define UD_NO_TRANS_FOG 1\n") + kTransFogGLSL;
+}
+
 const char* RemasterFragmentCommon()
 {
-    // Joined once, on first use (thread-safe static).
-    static const std::string common = []
+    // Joined once each, on first use (thread-safe statics). Without the
+    // translucent fog volume's sampler (a context under 18 fragment units,
+    // TransFogSamplerAvailable) the prelude is built without it.
+    auto join = [](bool transFog)
     {
         std::string joined;
         for (const char* piece : kFragmentPieces)
             joined += piece;
+        if (!transFog)
+        {
+            // After the #version line.
+            const size_t eol = joined.find('\n');
+            joined.insert(eol == std::string::npos ? joined.size() : eol + 1, "#define UD_NO_TRANS_FOG 1\n");
+        }
         return joined;
-    }();
-    return common.c_str();
+    };
+    static const std::string common = join(true);
+    static const std::string commonNoFog = join(false);
+    return s_transFogSampler ? common.c_str() : commonNoFog.c_str();
 }
 
 const char* RemasterFragmentPiece(FragmentPiece piece)

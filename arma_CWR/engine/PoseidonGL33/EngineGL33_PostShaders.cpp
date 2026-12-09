@@ -742,6 +742,17 @@ void main() {
 }
 )";
 
+// The fogged opaque frame back into the frame target before the translucent
+// stage (EngineGL33::PreFogCopyBack): every sample of colour attachment 0 takes
+// the texel, alpha (the ambient share after the fog) included.
+static const char s_psFogCopyBackGLSL[] = R"(#version 330 core
+uniform sampler2D srcTex;
+layout(location = 0) out vec4 o;
+void main() {
+    o = texelFetch(srcTex, ivec2(gl_FragCoord.xy), 0);
+}
+)";
+
 // TAA resolve (the Temporal stage; Graphics/Remaster/TemporalAA.hpp).
 // This frame was drawn with a sub-pixel jitter; the history is the resolved
 // frame before it, with each pixel's view depth in alpha. Per pixel:
@@ -1190,7 +1201,8 @@ const PostShaderDef kPostShaders[] = {
     {"psFogNear",
      {Poseidon::gl33lighting::kPostFogNearHeadGLSL, Poseidon::gl33lighting::kPostFogSharedInputsGLSL,
       Poseidon::gl33lighting::kLitConstantsBlockGLSL, Poseidon::gl33lighting::kRemasterTerrainCloudsGLSL,
-      Poseidon::gl33lighting::kPostFogMediumGLSL, Poseidon::gl33lighting::kPostFogNearMainGLSL}},
+      Poseidon::gl33lighting::kPostFogMediumGLSL, Poseidon::gl33lighting::kPostFogLampGLSL,
+      Poseidon::gl33lighting::kPostFogNearMainGLSL}},
     {"psFogApply",
      {Poseidon::gl33lighting::kPostFogApplyGLSL, Poseidon::gl33lighting::kLitConstantsBlockGLSL,
       Poseidon::gl33lighting::kCameraCodecGLSL, Poseidon::gl33lighting::kPostFogApplyMainGLSL}},
@@ -1201,6 +1213,11 @@ const PostShaderDef kPostShaders[] = {
      {Poseidon::gl33lighting::kPostFogGlowGLSL, Poseidon::gl33lighting::kCameraCodecGLSL,
       Poseidon::gl33lighting::kPostFogGlowMainGLSL}},
     {"psPostTaaUp", {s_psPostTaaInputs, s_psPostTaaUpMain}},
+    // The fog before the translucent stage (EngineGL33_PreFog.cpp).
+    {"psFogTrans",
+     {Poseidon::gl33lighting::kPostFogTransHeadGLSL, Poseidon::gl33lighting::kLitConstantsBlockGLSL,
+      Poseidon::gl33lighting::kPostFogLampGLSL, Poseidon::gl33lighting::kPostFogTransMainGLSL}},
+    {"psFogCopyBack", {s_psFogCopyBackGLSL}},
 };
 constexpr int kPostShaderCount = static_cast<int>(Poseidon::gl33lighting::PostShader::Count);
 static_assert(std::size(kPostShaders) == static_cast<size_t>(kPostShaderCount), "one entry per PostShader");

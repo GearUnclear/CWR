@@ -956,17 +956,39 @@ std::vector<std::filesystem::path> Gl33Sources(const std::string& prefix)
     return out;
 }
 
-// Every `char name[] = R"(...)"` raw string of a C++ source, by name.
+// The body of `#define NAME R"(...)"` in a C++ source (a raw string held in a
+// macro and pasted in front of others), or empty.
+std::string RawMacro(const std::string& src, const std::string& name)
+{
+    const std::regex define("#define\\s+" + name + "\\s*(?:\\\\\\s*)?R\"\\(");
+    std::smatch m;
+    if (!std::regex_search(src, m, define))
+        return {};
+    const size_t body = static_cast<size_t>(m.position(0) + m.length(0));
+    const size_t end = src.find(")\"", body);
+    return end == std::string::npos ? std::string() : src.substr(body, end - body);
+}
+
+// Every `char name[] = R"(...)"` raw string of a C++ source, by name. A raw
+// string may follow macros that hold raw strings themselves
+// (`char name[] = UD_TRANS_FOG_GLSL R"(...)"`): their text comes first, as the
+// compiler joins them.
 std::map<std::string, std::string> RawStrings(const std::string& src)
 {
     std::map<std::string, std::string> out;
-    static const std::regex header(R"(\bchar\s+(\w+)\s*\[\s*\]\s*=\s*R\"\()");
+    static const std::regex header(R"(\bchar\s+(\w+)\s*\[\s*\]\s*=\s*((?:[A-Z_][A-Z0-9_]*\s+)*)R\"\()");
+    static const std::regex macroName(R"([A-Z_][A-Z0-9_]*)");
     for (auto it = std::sregex_iterator(src.begin(), src.end(), header); it != std::sregex_iterator(); ++it)
     {
         const size_t body = static_cast<size_t>(it->position() + it->length());
         const size_t end = src.find(")\"", body);
-        if (end != std::string::npos)
-            out[(*it)[1].str()] = src.substr(body, end - body);
+        if (end == std::string::npos)
+            continue;
+        std::string text;
+        const std::string macros = (*it)[2].str();
+        for (auto m = std::sregex_iterator(macros.begin(), macros.end(), macroName); m != std::sregex_iterator(); ++m)
+            text += RawMacro(src, m->str());
+        out[(*it)[1].str()] = text + src.substr(body, end - body);
     }
     return out;
 }
@@ -1038,6 +1060,21 @@ struct GlslangInit
     GlslangInit() { glslang::InitializeProcess(); }
     ~GlslangInit() { glslang::FinalizeProcess(); }
 };
+
+// The source after glslang's preprocessor (the #ifdef'd-out text gone, the
+// comments dropped), or empty on an error.
+std::string Preprocessed(const std::string& src, EShLanguage stage, std::string& log)
+{
+    glslang::TShader shader(stage);
+    const char* strings[1] = {src.c_str()};
+    shader.setStrings(strings, 1);
+    glslang::TShader::ForbidIncluder includer;
+    std::string out;
+    const bool ok = shader.preprocess(GetDefaultResources(), 330, ECoreProfile, false, false, EShMsgDefault, &out,
+                                      includer);
+    log = shader.getInfoLog();
+    return ok ? out : std::string();
+}
 
 // `<qualifier> <type> <name>;` declarations (varyings) of a GLSL block.
 std::set<std::string> Varyings(const std::string& glsl, const std::string& qualifier)
@@ -1155,8 +1192,13 @@ TEST_CASE("Remaster shaders compile under glslang and their varyings match", "[G
     // its blur, the surfaces' horizon occlusion and its accumulation
     // over frames, the photoreal camera's meter, and the volumetric fog's
     // injection, integration, near field, apply, horizon ring and night glow,
-    // and the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE)
-    CHECK(post == 36);
+    // the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE),
+    // and the fog before the translucent stage's two (the translucent fog
+    // volume and the copy back into the frame target)
+    CHECK(post == 38);
+    CHECK(static_cast<int>(gl::PostShader::Count) == 38);
+    CHECK(gl::PostShaderName(gl::PostShader::FogTrans) == std::string("psFogTrans"));
+    CHECK(gl::PostShaderName(gl::PostShader::FogCopyBack) == std::string("psFogCopyBack"));
 }
 
 TEST_CASE("Every raw GLSL string of the lighting and post sources reaches a compiled program",
@@ -1645,6 +1687,9 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
         {"litWater2", LC::Water2, 1},
         {"litXpNight", LC::XpNight, 1},
         {"litXpClouds", LC::XpClouds, 1},
+        {"litTransFog", LC::TransFog, 1},
+        {"litTransFogScreen", LC::TransFogScreen, 1},
+        {"litTransFogRect", LC::TransFogRect, 1},
     };
     // Walks the members of one declaration, slot by slot.
     auto checkBlock = [](const std::string& block)
@@ -1744,7 +1789,13 @@ TEST_CASE("Remaster LitConstants GLSL block matches the LitConst slot layout", "
     CHECK(static_cast<int>(LC::XpNight) == static_cast<int>(LC::Water2) + 1);
     // The experiment xp-clouds' slot follows it.
     CHECK(static_cast<int>(LC::XpClouds) == static_cast<int>(LC::XpNight) + 1);
-    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::XpClouds) + 1);
+    // The translucent fog's three slots (EngineGL33_PreFog.cpp) follow the
+    // xp-clouds slot and end the block.
+    CHECK(static_cast<int>(LC::TransFog) == 94);
+    CHECK(static_cast<int>(LC::TransFog) == static_cast<int>(LC::XpClouds) + 1);
+    CHECK(static_cast<int>(LC::TransFogScreen) == static_cast<int>(LC::TransFog) + 1);
+    CHECK(static_cast<int>(LC::TransFogRect) == static_cast<int>(LC::TransFogScreen) + 1);
+    CHECK(static_cast<int>(LC::Count) == static_cast<int>(LC::TransFogRect) + 1);
 
     // The decoded horizon range in the shader is the encoder's.
     std::ostringstream range;
@@ -1758,18 +1809,26 @@ TEST_CASE("Remaster texture units come from one table that binds every sampler",
 {
     // The table's units are distinct, clear of the material units 0 and 1 and
     // the upload unit 7, and within the 16 units GL 3.3 guarantees, except the
-    // decal batch's array (W4-1) on unit 16: 0 to 15 are all taken, and GL 3.3
-    // guarantees 48 combined units (the sampler count per program stays 16).
+    // decal batch's array (W4-1) on unit 16, the volumetric clouds on unit 17
+    // and the translucent fog volume on unit 26 (kept on the fire-spread
+    // branches' unit, past their 18 to 25): 0 to 15 are all taken, and GL 3.3
+    // guarantees 48 combined units.
     std::set<int> units;
     std::set<std::string> names;
     CHECK(gl::kDecalLayerUnit == 16);
+    CHECK(gl::kXpCloudsUnit == 17);
+    CHECK(gl::kTransFogUnit == 26);
+    for (const int other : {gl::kDecalLayerUnit, gl::kXpCloudsUnit})
+        CHECK(gl::kTransFogUnit != other);
+    CHECK(gl::kTransFogUnit < 48); // GL 3.3's combined units
     for (const auto& s : gl::kLitSamplers)
     {
         CAPTURE(s.name, s.unit);
         CHECK(s.unit >= 2);
         CHECK(s.unit != 7);
         CHECK((s.unit <= 15 || (s.unit == gl::kDecalLayerUnit && std::string(s.name) == "decalLayers") ||
-               (s.unit == gl::kXpCloudsUnit && std::string(s.name) == "xpClouds")));
+               (s.unit == gl::kXpCloudsUnit && std::string(s.name) == "xpClouds") ||
+               (s.unit == gl::kTransFogUnit && std::string(s.name) == "transFog")));
         CHECK(units.insert(s.unit).second);
         CHECK(names.insert(s.name).second);
     }
@@ -1798,6 +1857,67 @@ TEST_CASE("Remaster texture units come from one table that binds every sampler",
     {
         CAPTURE(name);
         CHECK(declared.count(name) == 1);
+    }
+    // The translucent fog volume (transFog) adds one sampler to a program.
+    // On this branch the sea's program already reads 17 without it (the
+    // shared set, xpClouds and seaNext), so with it the most is 18; the target
+    // cards have 32, and a context with fewer than 18 fragment units builds
+    // the programs without the volume (InitPixelShaders).
+    auto samplersOf = [](const std::string& program)
+    {
+        std::set<std::string> own;
+        for (auto it = std::sregex_iterator(program.begin(), program.end(), sampler); it != std::sregex_iterator();
+             ++it)
+            own.insert((*it)[1].str());
+        return own;
+    };
+    REQUIRE(gl::TransFogSamplerAvailable());
+    for (const std::string& program : RemasterPrograms())
+    {
+        const std::set<std::string> own = samplersOf(program);
+        CAPTURE(own.size());
+        CHECK(own.size() <= 18);
+        CHECK(own.size() - own.count("transFog") <= 17);
+    }
+    const std::string common = gl::RemasterFragmentCommon();
+    CHECK(common.find("uniform sampler3D transFog;") != std::string::npos);
+    CHECK(common.find("#define UD_NO_TRANS_FOG") == std::string::npos);
+
+    // Without the sampler (TransFogSamplerAvailable off, a context under 18
+    // fragment units) the prelude is built with UD_NO_TRANS_FOG: after the
+    // preprocessor no program declares transFog, each keeps the count it had
+    // before the volume (17 at most, the sea's), and each still compiles. The
+    // flag is the process's, so it goes back on.
+    GlslangInit init;
+    struct SamplerFlag
+    {
+        ~SamplerFlag() { gl::SetTransFogSamplerAvailable(true); }
+    } restore;
+    gl::SetTransFogSamplerAvailable(false);
+    const std::string noFog = gl::RemasterFragmentCommon();
+    gl::SetTransFogSamplerAvailable(true);
+    CHECK(noFog != common);
+    CHECK(std::string(gl::RemasterFragmentCommon()) == common);
+    const size_t define = noFog.find("#define UD_NO_TRANS_FOG 1\n");
+    const size_t decl = noFog.find("uniform sampler3D transFog;");
+    REQUIRE(define != std::string::npos);
+    REQUIRE(decl != std::string::npos);
+    CHECK(define < decl);
+    static const std::regex transFogDecl(R"(sampler3D\s+transFog)");
+    for (int ps = 0; ps <= 3; ++ps) // PSNormal, PSDetail, PSGrass, PSWater
+    {
+        CAPTURE(ps);
+        const std::string program = noFog + gl::RemasterFragmentMain(ps);
+        std::string log;
+        const std::string pre = Preprocessed(program, EShLangFragment, log);
+        CAPTURE(log);
+        REQUIRE_FALSE(pre.empty());
+        CHECK_FALSE(std::regex_search(pre, transFogDecl));
+        CHECK(samplersOf(pre).size() <= 17);
+        CHECK(pre.find("transFogAt(") != std::string::npos); // the prelude still calls it: no fog
+        const bool ok = Compiles(program, EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
     }
 }
 

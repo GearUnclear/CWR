@@ -16,6 +16,33 @@ inline void BindTex(int unit, GLuint tex)
     glBindTexture(GL_TEXTURE_2D, tex);
 }
 
+// A unit borrowed outside kPostUnits for one draw: its 2D texture and sampler
+// object, put back by Restore (the air and fog applies' translucent cover).
+struct BorrowedUnit
+{
+    int unit = -1;
+    GLint tex = 0;
+    GLint sampler = 0;
+    void Bind(int u, GLuint t)
+    {
+        unit = u;
+        glActiveTexture(GL_TEXTURE0 + u);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+        glGetIntegerv(GL_SAMPLER_BINDING, &sampler);
+        glBindSampler(static_cast<GLuint>(u), 0);
+        glBindTexture(GL_TEXTURE_2D, t);
+    }
+    void Restore()
+    {
+        if (unit < 0)
+            return;
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(tex));
+        glBindSampler(static_cast<GLuint>(unit), static_cast<GLuint>(sampler));
+        unit = -1;
+    }
+};
+
 inline void DrawTo(GLuint fbo, int vw, int vh)
 {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
