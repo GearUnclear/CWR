@@ -255,3 +255,18 @@ arma_CWR/thirdparty/classic-ui/optionsScrollListSlots.hpp
 arma_CWR/thirdparty/classic-ui/optionsShell.hpp
 arma_CWR/thirdparty/classic-ui/optionsTemplates.hpp
 arma_CWR/thirdparty/classic-ui/optionsUI.hpp
+
+# ---------------------------------------------------------------------------
+# Our own creature experiment add-ons (kaiju Dedushka and Garagon, chupacabra,
+# hen), configs written by hand in this repo; they start with class CfgPatches /
+# CfgManActions so the config-dump rule trips. No Bohemia or LoBo bytes.
+# Owner OK 2026-12-09 ("allow whatever sure").
+arma_CWR/experiments/animals/hen/addon/udhen/config.cpp   # our hen add-on config
+arma_CWR/experiments/cryptid/addon/udchupa/config.cpp   # our chupacabra add-on config
+arma_CWR/experiments/kaiju/addon/uddedushka/config.cpp   # our Dedushka kaiju add-on config
+arma_CWR/experiments/kaiju/features/anim/moves_dedushka.hpp   # our Dedushka move set
+arma_CWR/experiments/kaiju/features/beam/addon/kjbeam/config.cpp   # our kaiju beam add-on config
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/config.cpp   # our kaiju roar add-on config
+arma_CWR/experiments/kaiju/features/sound-vst/addon/kj_roar/config.cpp   # our kaiju roar (VST render) add-on config
+arma_CWR/experiments/kaiju/garagon/engine/gar_engine/config.cpp   # our Garagon engine add-on config
+arma_CWR/experiments/kaiju/integration/addon/kjbeam/config.cpp   # our kaiju beam integration config
