@@ -545,7 +545,18 @@ void flameWrite(vec3 light, float trans) {
     if (litCamera.x > 0.5) fogC *= pow(max(litCamera.w, 0.0), 1.0 / 2.2);
     vec3 lit = light * fogKeep + flameToLinear(fogC) * (occ * (1.0 - fogKeep));
     if (flameOut.x > 0.5) {
-        vec3 code = litCamera.x > 0.5 ? camFold(lit * kFlameCamGain) : pow(flameTonemap(lit), vec3(1.0 / 2.2));
+        // Straight into the frame after the fog before the translucent stage
+        // (litTransFog.w): the fog in front of the flame at its own depth (a
+        // volume tongue's light-weighted depth, else the quad's). The flame
+        // is premultiplied, so its light is dimmed by the transmittance and
+        // the air's light in front of it is added as far as it covers what is
+        // behind: light T + S (1 - trans). Into the linear target the merge
+        // takes the fog instead (that target is half the frame's size, which
+        // the volume's lookup does not expect).
+        float fogZ = gFlameViewZ >= 0.0 ? gFlameViewZ : 1.0 / max(gl_FragCoord.w, 1e-6);
+        vec4 tFog = transFogAt(gl_FragCoord.xy, fogZ);
+        vec3 code = litCamera.x > 0.5 ? camFold(transFogLight(lit * kFlameCamGain, tFog, occ))
+                                      : pow(transFogLight(flameTonemap(lit), tFog, occ), vec3(1.0 / 2.2));
         fragColor = vec4(code, occ);
         fragSurf = vec4(0.0, 0.0, 0.0, occ);
     } else {
@@ -1666,10 +1677,12 @@ void main() {
 //     bilinear, each kept only as far as the full-resolution scene here lies
 //     behind that texel's flames (their weighted depth): a trunk or a man in
 //     front of a fire cuts it at its own edge, not at the half resolution's.
-//   - The fog: with the volumetric fog this frame (flameMerge.z), the flames'
-//     light dims by the medium's transmittance up to their depth and what
-//     they hide is replaced by the air's light in front of them (the frame
-//     already holds the fog up to the scene behind them):
+//   - The fog: with this frame's translucent fog volume (flameMerge.z;
+//     EngineGL33::TransFogVolume, the volumetric fog's or the air pass's),
+//     the flames' light dims by the medium's transmittance up to their depth
+//     and what they hide is replaced by the air's light in front of them (the
+//     frame already holds the fog up to the scene behind them, laid on it
+//     before the translucent stage):
 //     C' = C a + L T(zf) + S(zf) (1 - a), with the volume read as psFogApply
 //     reads it (fogAt).
 //   - The TAA's particle mask (flameMerge.w): the opaque world copy it
@@ -1695,7 +1708,7 @@ uniform sampler2D flameTex;  // unit 2: the flames (half size): rgb the light th
 uniform sampler2D flameZTex; // unit 3: their depth (half size): r the weighted view depth (km), g the weight
 uniform sampler2D depthTex;  // unit 4: the world's depth (full size)
 uniform sampler2D worldTex;  // unit 5: the world as resolved, which the TAA's mask reads
-uniform sampler3D fogVolume; // unit 6: the volumetric fog's integration (rgb light toward the eye, a transmittance)
+uniform sampler3D fogVolume; // unit 6: the translucent fog volume (EngineGL33::TransFogVolume: rgb light toward the eye, a transmittance)
 uniform vec4 flameMerge;     // x 1 = the photoreal camera's coding, y 1 = blend over the frame, z 1 = fog volume, w 1 = TAA mark
 uniform vec4 flameProj;      // x _33, y _43 (view z = y / (ndc z - x)), z w: ndc z = depth z + w
 uniform vec4 flameFogDepth;  // x the volume's far end (m), y its slice spacing k, z its slices
@@ -1902,8 +1915,9 @@ const char* FireFlameVertexSource(bool flipbook)
 
 const char* FireFlameFragmentSource(bool flipbook)
 {
-    static const std::string head = std::string("#version 330 core\n") + LitConstantsBlock() + kCameraCodecGLSL +
-                                    kFireFlameTonemapGLSL + kFireFlameCommonGLSL;
+    // The translucent fog (TransFogGLSL) after the LitConstants block it reads.
+    static const std::string head = std::string("#version 330 core\n") + LitConstantsBlock() + TransFogGLSL() +
+                                    kCameraCodecGLSL + kFireFlameTonemapGLSL + kFireFlameCommonGLSL;
     static const std::string procedural = head + kFireFlameFragmentGLSL;
     static const std::string book = head + kFireFlameFlipbookGLSL;
     return flipbook ? book.c_str() : procedural.c_str();

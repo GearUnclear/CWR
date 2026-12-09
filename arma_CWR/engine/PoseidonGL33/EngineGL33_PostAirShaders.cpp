@@ -393,16 +393,11 @@ uniform vec4 airCamera;
 // visibility floor.
 uniform sampler2D farMask;    // unit 16 (kFarMaskUnit)
 uniform vec4 farKeep;
-// The translucent objects over each pixel (smoke, dust, fireballs: drawn after
-// the opaque world without depth): the resolved world (airWorldTex, before the
-// reflections) against the TAA's copy of it from before them (airOpaqueTex,
-// BeginTranslucentObjects); airCover x 1 = the copy is this frame's, yz the
-// difference (display levels) from which the cover starts and where it is whole,
-// w 1 = the copy's alpha holds what the alpha-blended draws hide
-// (AlphaBlendTrackCover, CoverSplit).
-uniform sampler2D airWorldTex;  // unit 12 (kAirWorldUnit)
-uniform sampler2D airOpaqueTex; // unit 6 (kAirOpaqueUnit)
-uniform vec4 airCover;
+// The translucent fog volume's pass (EngineGL33_PreFog.cpp; 0 for the apply): xy
+// the fog grid's cells, z its slices, w this draw's slice; and its slices'
+// depths, x far (m), y k, z 1 / (exp(k) - 1).
+uniform vec4 transGrid;
+uniform vec4 transDepth;
 uniform sampler2D tex0;       // the dome shading's names (unused here)
 uniform sampler2D skyDensity;
 vec3 vWorldRel = vec3(0.0);
@@ -444,7 +439,89 @@ vec3 airSkyLimit(vec3 rel) {
     return c;
 }
 
+// The haze and the valley mist in front of the point rel (camera-relative, at
+// distance dist), in closed form: their transmittance T and the light they
+// scatter toward the eye (the frame's units). vis is the density-weighted sun
+// visibility along the ray (the march's third channel), mist the valley
+// mist's top and density factor (the march's second target). The apply lays
+// it over the opaque world at its depth (before the translucent stage), the
+// translucent fog volume (this program with transGrid on) at each slice's far face for the
+// translucent draws, so both take the same air at the same depth.
+void airHaze(vec3 rel, float dist, float vis, vec2 mist, out vec3 T, out vec3 scat) {
+    T = vec3(1.0);
+    scat = vec3(0.0);
+    if (!(dist > airMedium.z && (airMedium.x > 0.0 || airMedium.y > 0.0))) return;
+    bool cam = litCamera.x > 0.5;
+    float pre = cam ? litCamera.w : 1.0;
+    vec3 dir = rel / dist;
+    float t0 = airMedium.z;
+    float len = dist - t0;
+    float yA = litCamPos.y + dir.y * t0;
+    float yB = litCamPos.y + rel.y;
+    vec3 tauAir = airMedium.x * (cam ? airCamera.x : 1.0) * vec3(0.85, 1.0, 1.2) *
+                  airExpLength(max(yA, kAirSeaFloor), max(yB, kAirSeaFloor), len, kAirHazeScaleHeight);
+    // The mist shows from the near distance and in full from airMedium.w
+    // on: no cool lift over the mid field.
+    float mistTau = airMedium.y * mist.y * airLayerLength(yA, yB, len, mist.x, kAirMistFall) *
+                    smoothstep(t0, airMedium.w, dist);
+    vec3 tau = tauAir + vec3(mistTau);
+    T = exp(-tau);
+    vis = clamp(vis, 0.0, 1.0);
+    // The air, like the fog it replaces, stays on the sun: under the
+    // moon key litSunDir and litSun carry the moon, the sky's sun is set.
+    float sunOn = smoothstep(-0.035, 0.0175, skySunDir().y) * litSunDir.w;
+    vec3 skyLim = toLinear(airSkyLimit(rel)) * pre;
+    if (cam) {
+        // The sky toward a low sun is its aureole, the light of the whole
+        // hazy path to the horizon: a cypress a few hundred metres out
+        // sees only its own short stretch of that air, so near surfaces
+        // fade toward the horizon sky of the sun's side azimuth (capped at
+        // airCamera.y of it), far ridges toward the full glow.
+        vec3 s = skySunDir();
+        vec3 side = vec3(-s.z, 0.0, s.x);
+        side = dot(side, side) > 1e-6 ? normalize(side) * 1000.0 : vec3(1000.0, 0.0, 0.0);
+        float refLum = dot(toLinear(airSkyLimit(side)) * pre, kLuma);
+        float cap = refLum * mix(airCamera.y, 8.0, smoothstep(500.0, 4000.0, dist));
+        float limLum = dot(skyLim, kLuma);
+        if (limLum > cap) skyLim *= cap / limLum;
+    }
+    float skyLum = dot(skyLim, kLuma);
+    vec3 zen = litZenith.rgb / max(dot(litZenith.rgb, kLuma), 1e-4);
+    vec3 airAmb = mix(zen * (skyLum * kAirHazeShadowAmbient), skyLim, mix(1.0, vis, sunOn));
+    vec3 sunL = skySunRadiance() * (litZenith.w * sunOn * pre);
+    float cs = dot(dir, skySunDir());
+    vec3 mistAmb = mix(vec3(skyLum), skyLim, 0.6) * mix(0.62, 0.85, vis);
+    vec3 mistSun = sunL * ((0.10 + 0.07 * airHG(cs, 0.5)) * vis);
+    scat = (tauAir * airAmb + vec3(mistTau) * (mistAmb + mistSun)) / max(tau, vec3(1e-6)) * (1.0 - T);
+    // The world drew this pixel with the classic fog's edge, f of it left
+    // and the rest the sky limit. The haze goes on top as if that edge fog
+    // came after it, mix(limit, C T + S, f): toward the view distance the
+    // mist, too, dissolves into the sky (no hard line where the mist's far
+    // edge meets the horizon). For the air alone S is limit (1 - T) and
+    // this is C T + S.
+    float fEdge = airFog.z > 0.5 ? clamp(1.0 - (dist - airFog.x) * airFog.y, 0.0, 1.0) : 1.0;
+    scat = mix(skyLim * (1.0 - T), scat, fEdge);
+}
+
 void main() {
+    if (transGrid.x > 0.5) {
+    // The translucent fog volume (transGrid.x on; EngineGL33_PreFog.cpp): this slice's far face in each
+    // column of the fog grid, with the column's sun visibility and mist (the
+    // half-resolution march's, at the column's centre). Its transmittance is
+    // the haze's in brightness (the translucent fog keeps one channel).
+    vec2 cuvT = gl_FragCoord.xy / transGrid.xy;
+    float tz = transDepth.y < 1e-3 ? transDepth.x * (transGrid.w + 1.0) / transGrid.z
+                                   : transDepth.x * (exp(transDepth.y * (transGrid.w + 1.0) / transGrid.z) - 1.0) * transDepth.z;
+    vec2 ndcT = cuvT * 2.0 - 1.0;
+    vec3 relT = viewToWorld * vec3(ndcT.x * projInfo.z, ndcT.y * projInfo.w, 1.0) * tz;
+    vec2 uvT = worldRect.xy + cuvT * worldRect.zw;
+    float visT = airHalf.z > 0.5 ? textureLod(airTex, uvT, 0.0).b : 1.0;
+    vec2 mistT = airHalf.z > 0.5 ? textureLod(airMistTex, uvT, 0.0).rg : vec2(-1e4, 0.0);
+    vec3 TT, ST;
+    airHaze(relT, length(relT), visT, mistT, TT, ST);
+    fragColor = vec4(ST, dot(TT, kLuma));
+    return;
+    }
     ivec2 ip = ivec2(gl_FragCoord.xy);
     vec4 c = texelFetch(colorTex, ip, 0);
     float d = texelFetch(depthTex, ip, 0).r;
@@ -454,29 +531,9 @@ void main() {
     // (30 to 90 m at 2.5 km), so the top strip of a far hill cut by the far
     // plane went unhazed: a dark ridge line in the haze, a black rim under smoke.
     bool sky = d >= 1.0;
-    // Translucent objects over this pixel (smoke, dust, fireballs): the haze
-    // belongs to the opaque world behind them. The world before them (the
-    // TAA's copy, cb) is hazed and the frame keeps its translucent light on
-    // top: C' = C + (1 - cover) (B T + S - B), cover the share they hide. A
-    // smoke column 50 m out keeps its own colour over a hazed hill 2 km behind
-    // it, as over the sky (it took the hill's haze, and the hill's outline
-    // showed through). With no copy or nothing drawn over the pixel: C T + S.
-    float cover = 0.0;
-    bool covered = false;
-    vec3 cb = vec3(0.0);
-    if (airCover.x > 0.5) {
-        vec4 cb4 = texelFetch(airOpaqueTex, ip, 0);
-        vec4 cw4 = texelFetch(airWorldTex, ip, 0);
-        cb = cb4.rgb;
-        vec3 dw = abs(cw4.rgb - cb);
-        cover = smoothstep(airCover.y, airCover.z, max(dw.r, max(dw.g, dw.b)));
-        // What the alpha-blended draws hide, as they recorded it (CoverSplit
-        // put it in the copy's alpha): a dark column over a dark far hill
-        // changes the colour too little for the rule above.
-        if (airCover.w > 0.5)
-            cover = max(cover, clamp(cb4.a, 0.0, 1.0));
-        covered = max(dw.r, max(dw.g, dw.b)) > 0.0 || cover > 0.0;
-    }
+    // The frame is the opaque world alone: the air pass runs before the
+    // translucent stage (EngineGL33_PreFog.cpp), and smoke, dust and fireballs
+    // drawn after it take the air in front of their own depth (transFogAt).
     float z = sky ? 6e4 : min(projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x), 6e4);
     vec2 ndc = (vUV - worldRect.xy) / worldRect.zw * 2.0 - 1.0;
     vec3 rel = viewToWorld * vec3(ndc.x * projInfo.z, ndc.y * projInfo.w, 1.0) * z;
@@ -534,54 +591,8 @@ void main() {
     // lobe of the sun. vis is the density-weighted sun visibility along the
     // ray (the march's third channel).
     if (!sky && dist > airMedium.z && (airMedium.x > 0.0 || airMedium.y > 0.0)) {
-        vec3 dir = rel / dist;
-        float t0 = airMedium.z;
-        float len = dist - t0;
-        float yA = litCamPos.y + dir.y * t0;
-        float yB = litCamPos.y + rel.y;
-        vec3 tauAir = airMedium.x * (cam ? airCamera.x : 1.0) * vec3(0.85, 1.0, 1.2) *
-                      airExpLength(max(yA, kAirSeaFloor), max(yB, kAirSeaFloor), len, kAirHazeScaleHeight);
-        // The mist shows from the near distance and in full from airMedium.w
-        // on: no cool lift over the mid field.
-        float mistTau = airMedium.y * mist.y * airLayerLength(yA, yB, len, mist.x, kAirMistFall) *
-                        smoothstep(t0, airMedium.w, dist);
-        vec3 tau = tauAir + vec3(mistTau);
-        vec3 T = exp(-tau);
-        float vis = clamp(air.b, 0.0, 1.0);
-        // The air, like the fog it replaces, stays on the sun: under the
-        // moon key litSunDir and litSun carry the moon, the sky's sun is set.
-        float sunOn = smoothstep(-0.035, 0.0175, skySunDir().y) * litSunDir.w;
-        vec3 skyLim = toLinear(airSkyLimit(rel)) * pre;
-        if (cam) {
-            // The sky toward a low sun is its aureole, the light of the whole
-            // hazy path to the horizon: a cypress a few hundred metres out
-            // sees only its own short stretch of that air, so near surfaces
-            // fade toward the horizon sky of the sun's side azimuth (capped at
-            // airCamera.y of it), far ridges toward the full glow.
-            vec3 s = skySunDir();
-            vec3 side = vec3(-s.z, 0.0, s.x);
-            side = dot(side, side) > 1e-6 ? normalize(side) * 1000.0 : vec3(1000.0, 0.0, 0.0);
-            float refLum = dot(toLinear(airSkyLimit(side)) * pre, kLuma);
-            float cap = refLum * mix(airCamera.y, 8.0, smoothstep(500.0, 4000.0, dist));
-            float limLum = dot(skyLim, kLuma);
-            if (limLum > cap) skyLim *= cap / limLum;
-        }
-        float skyLum = dot(skyLim, kLuma);
-        vec3 zen = litZenith.rgb / max(dot(litZenith.rgb, kLuma), 1e-4);
-        vec3 airAmb = mix(zen * (skyLum * kAirHazeShadowAmbient), skyLim, mix(1.0, vis, sunOn));
-        vec3 sunL = skySunRadiance() * (litZenith.w * sunOn * pre);
-        float cs = dot(dir, skySunDir());
-        vec3 mistAmb = mix(vec3(skyLum), skyLim, 0.6) * mix(0.62, 0.85, vis);
-        vec3 mistSun = sunL * ((0.10 + 0.07 * airHG(cs, 0.5)) * vis);
-        vec3 scat = (tauAir * airAmb + vec3(mistTau) * (mistAmb + mistSun)) / max(tau, vec3(1e-6)) * (1.0 - T);
-        // The world drew this pixel with the classic fog's edge, f of it left
-        // and the rest the sky limit. The haze goes on top as if that edge fog
-        // came after it, mix(limit, C T + S, f): toward the view distance the
-        // mist, too, dissolves into the sky (no hard line where the mist's far
-        // edge meets the horizon). For the air alone S is limit (1 - T) and
-        // this is C T + S.
-        float fEdge = airFog.z > 0.5 ? clamp(1.0 - (dist - airFog.x) * airFog.y, 0.0, 1.0) : 1.0;
-        scat = mix(skyLim * (1.0 - T), scat, fEdge);
+        vec3 T, scat;
+        airHaze(rel, dist, air.b, mist, T, scat);
         // The far slice's unit (at its stand-in depth): the air in front of
         // him in this column's colour, so that he keeps the far draw's floor.
         if (farKeep.x > 0.5 && texelFetch(farMask, ip, 0).r > 0.5 && all(greaterThan(1.0 - T, vec3(1e-3)))) {
@@ -589,13 +600,8 @@ void main() {
             scat *= (1.0 - keep) / (1.0 - T);
             T = keep;
         }
-        added += scat * (1.0 - cover);
-        if (covered) {
-            vec3 linB = cam ? camDecode(cb) : toLinear(cb);
-            lin += (1.0 - cover) * (linB * T + scat - linB);
-        } else {
-            lin = lin * T + scat;
-        }
+        added += scat;
+        lin = lin * T + scat;
     }
 
     // Beams: the local contrast of the scattering (what stands above its

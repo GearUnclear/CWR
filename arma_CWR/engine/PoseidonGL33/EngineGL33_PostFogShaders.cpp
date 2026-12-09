@@ -607,9 +607,10 @@ uniform vec4 fogLightDir[16]; // xyz the low beam's axis, w the air's scattering
 out vec4 fragColor;
 )";
 
-// psFogNear's main: the sun's beams and the lamps' light in the air, per
-// pixel at half resolution, linear (exposed like the shading).
-const char kPostFogNearMainGLSL[] = R"(
+// The lamps' light in the air in closed form (fogLampAir), shared by the near
+// field (psFogNear) and the translucent fog volume (psFogTrans): after the
+// lamp uniforms (fogLightPos, fogLightCol, fogLightDir) and fogHG / kFogIso.
+const char kPostFogLampGLSL[] = R"(
 // FrameLights.hpp's low beam (kLowBeam*; the shading's lowBeamPattern).
 const float kAirBeamCutLow = -0.005;
 const float kAirBeamCutHigh = 0.025;
@@ -686,7 +687,12 @@ vec3 fogLampAir(int i, vec3 d, float tEnd) {
     }
     return fogLightCol[i].rgb * (sig * sum * (u1 - u0) / (6.0 * h));
 }
+)";
 
+// psFogNear's main (after kPostFogLampGLSL): the sun's beams and the lamps'
+// light in the air, per pixel at half resolution, linear (exposed like the
+// shading).
+const char kPostFogNearMainGLSL[] = R"(
 void main() {
     float z = texture(linDepth, vUV).r;
     vec2 cuv = (vUV - worldRect.xy) / worldRect.zw;
@@ -1014,15 +1020,6 @@ layout(location = 1) out vec4 fogVeil;
 // clear sky at the same darkness.
 uniform vec4 fogClassicW;
 uniform vec4 fogClassicC;
-// The translucent objects over each pixel (smoke, dust, fireballs: drawn after
-// the opaque world without depth): the resolved world (fogWorldTex) against
-// the TAA's copy of it from before them (fogOpaqueTex, BeginTranslucentObjects);
-// fogCover x 1 = the copy is this frame's, yz the difference (display levels)
-// from which the cover starts and where it is whole, w 1 = the copy's alpha
-// holds what the alpha-blended draws hide (AlphaBlendTrackCover, CoverSplit).
-uniform sampler2D fogWorldTex;  // unit 11 (kFogCoverWorldUnit)
-uniform sampler2D fogOpaqueTex; // unit 10 (kFogCoverOpaqueUnit)
-uniform vec4 fogCover;
 )";
 
 // The apply's main (after its inputs and the LitConstants block: the sun's
@@ -1244,35 +1241,11 @@ void main() {
     // with no shoulder of its own (the camera's curve comes after).
     bool cam = litCamera.x > 0.5;
     vec3 lin0 = cam ? camDecode(c.rgb) : pow(clamp(c.rgb, 0.0, 1.0), vec3(2.2));
+    // The frame is the opaque world alone: the fog runs before the
+    // translucent stage (EngineGL33_PreFog.cpp), and smoke, dust, fireballs
+    // and glass drawn after it take the fog in front of their own depth
+    // (transFogAt), never the fog of the land behind them.
     vec3 base = lin0;
-    // Translucent objects over this pixel (smoke, dust, fireballs): the fog
-    // belongs to the opaque world behind them. The world before them (the
-    // TAA's copy, linB) is fogged as every other pixel (baseB takes the same
-    // steps as base), and the frame keeps its translucent light on top:
-    // C' = C + (1 - cover) (F(B) - B), cover the share they hide (from the
-    // difference to the copy). A smoke column 50 m out keeps its own light
-    // over a fogged hill 2 km behind it, as over the sky (it took the hill's
-    // fog, and the hill's outline showed through it), and faint smoke over
-    // the horizon fill keeps its shade over the air that replaces the fill.
-    // With no copy, or nothing drawn over the pixel, it is F(C) as before.
-    float cover = 0.0;
-    vec3 linB = lin0;
-    if (fogCover.x > 0.5 && !snap) {
-        ivec2 ip = ivec2(gl_FragCoord.xy);
-        vec4 cb4 = texelFetch(fogOpaqueTex, ip, 0);
-        vec4 cw4 = texelFetch(fogWorldTex, ip, 0);
-        vec3 cb = cb4.rgb;
-        vec3 dw = abs(cw4.rgb - cb);
-        cover = smoothstep(fogCover.y, fogCover.z, max(dw.r, max(dw.g, dw.b)));
-        // What the alpha-blended draws hide, as they recorded it (CoverSplit
-        // put it in the copy's alpha): a dark column over a dark far hill
-        // changes the colour too little for the rule above.
-        if (fogCover.w > 0.5)
-            cover = max(cover, clamp(cb4.a, 0.0, 1.0));
-        if (max(dw.r, max(dw.g, dw.b)) > 0.0 || cover > 0.0)
-            linB = cam ? camDecode(cb) : pow(clamp(cb, 0.0, 1.0), vec3(2.2));
-    }
-    vec3 baseB = linB;
     // The sky (and the far horizon polygon): the dome already holds the clear
     // atmosphere above the horizon, so it takes the clear haze and air only
     // near the horizon (fading over a few degrees above it); the weather fog,
@@ -1339,7 +1312,6 @@ void main() {
             // horizon is as bright as the sky.)
             vec3 plate = mix(mix(vec3(0.62, 0.66, 0.72), vec3(0.80, 0.83, 0.88), n), vec3(1.0), max(rest, wetSky));
             base = lin0 * plate;
-            baseB = linB * plate;
         }
         if (!(under)) {
             S *= w;
@@ -1394,7 +1366,6 @@ void main() {
         float sW = normalize(viewToWorld * vec3(ndcW.x * projInfo.z, ndcW.y * projInfo.w, 1.0)).y;
         float hb = exp(-max(sW - kApplyFillTop, 0.0) / 0.09);
         base = mix(base, airAt, hb * greyFill);
-        baseB = mix(baseB, airAt, hb * greyFill);
     }
     // The far slice's unit sits at its stand-in depth (0.9 of the far plane,
     // FarSliceStandInDepth): the air in front of him is this column's, in its
@@ -1404,7 +1375,6 @@ void main() {
     // the far plane, and the far plates above would take his place.
     if (farUnit) {
         base = lin0;
-        baseB = linB;
         if (1.0 - T > 1e-3) {
             S *= (1.0 - farKeep.y) / (1.0 - T);
             T = farKeep.y;
@@ -1426,7 +1396,6 @@ void main() {
     vec3 col;
     if (cam) {
         vec3 outLin = fogApply.y > 0.5 ? S : base * T + S;
-        if (fogApply.y < 0.5 && fogCover.x > 0.5 && !snap) outLin = lin0 + (1.0 - cover) * (baseB * T + S - linB);
         if (snap) {
             // The overlay's darkening (its share of the world it left), and
             // whatever it drew brighter than the world (a reticle, the
@@ -1447,11 +1416,6 @@ void main() {
         vec3 e = fogExpand(base);
         vec3 lin = mix(base, e, T);
         vec3 outLin = fogApply.y > 0.5 ? S : fogShoulder(lin * T + S) + (base - fogShoulder(e)) * T;
-        if (fogApply.y < 0.5 && fogCover.x > 0.5 && !snap) {
-            vec3 eB = fogExpand(baseB);
-            vec3 outB = fogShoulder(mix(baseB, eB, T) * T + S) + (baseB - fogShoulder(eB)) * T;
-            outLin = lin0 + (1.0 - cover) * (outB - linB);
-        }
         col = pow(max(outLin, vec3(0.0)), vec3(1.0 / 2.2));
     }
     if (fogApply.x > 0.5) {
@@ -1468,6 +1432,105 @@ void main() {
     float surfL = dot(base * T, kApplyLuma);
     float allL = surfL + dot(S, kApplyLuma);
     fogVeil = vec4(allL > 1e-6 ? clamp(surfL / allL, 0.0, 1.0) : clamp(T, 0.0, 1.0));
+}
+)";
+
+// The translucent fog volume (psFogTrans; EngineGL33_PreFog.cpp): one slice
+// of the fog grid a draw, each texel the fog a translucent fragment at that
+// column's slice far face takes (TransFogGLSL's transFogAt reads it as the
+// apply reads the integration): the integrated volume's light and
+// transmittance there, thickened to the classic weather floor as the apply
+// thickens the land, plus the lamps' light in the air up to that depth
+// (kPostFogLampGLSL, the near field's closed form) and the night glow laid
+// into the fog in front of it, as the apply lays both over the land. The
+// sun's marched beams (the near field's first metres) are not in it.
+const char kPostFogTransHeadGLSL[] = R"(#version 330 core
+uniform sampler3D fogVolume;  // unit 2: the integrated volume (rgb light toward the eye, a transmittance)
+uniform sampler2D glowTex;    // unit 13 (kFogGlowUnit): the night glow (linear rgb, a = luminance x depth)
+uniform vec4 fogGrid;         // xy cells, z slices, w this draw's slice
+uniform vec4 fogDepth;        // x far (m), y k, z 1 / (exp(k) - 1)
+uniform vec4 projInfo;        // z = 1/_11, w = 1/_22
+uniform vec4 worldRect;       // the 3D viewport in uv (the glow's)
+uniform mat3 viewToWorld;     // view-space direction to world (camera-relative)
+uniform vec4 fogClassicW;     // the classic weather floor (the apply's)
+uniform vec4 fogClassicC;
+uniform vec4 fogNearCtl;      // y lights
+uniform vec4 fogLightPos[16]; // the near field's lamps
+uniform vec4 fogLightCol[16];
+uniform vec4 fogLightDir[16];
+uniform vec4 fogGlow;         // x the night glow's gain (0 = none)
+layout(location = 0) out vec4 fragColor;
+const float kFogPi = 3.14159265;
+const float kFogIso = 1.0 / (4.0 * 3.14159265);
+float fogHG(float c, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * kFogPi * pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5));
+}
+)";
+
+const char kPostFogTransMainGLSL[] = R"(
+float fogSliceDepth(float t) {
+    return fogDepth.y < 1e-3 ? fogDepth.x * t : fogDepth.x * (exp(fogDepth.y * t) - 1.0) * fogDepth.z;
+}
+// The apply's classic weather floor (fogClassicKeep, fogClassicFloor).
+float transClassicKeep(vec4 r, float d) {
+    float range = r.y - r.x;
+    float lin = range > 1e-3 ? clamp(1.0 - (d - r.x) / range, 0.0, 1.0) : (d < r.y ? 1.0 : 0.0);
+    float dt = min(d, r.z);
+    float tac = dt <= r.x ? 1.0 : exp(2.9957323 * (r.x - dt) / max(r.z, 0.1));
+    return min(lin, tac);
+}
+float transClassicFloor(float d) {
+    if (fogClassicW.w < 0.5) return 1.0;
+    float w = transClassicKeep(fogClassicW, d);
+    float c = transClassicKeep(fogClassicC, d);
+    return w >= c ? 1.0 : (c > 1e-6 ? w / c : 0.0);
+}
+// The apply's fogAt: the volume's transmittance at a view depth.
+float transVolumeT(vec2 cuv, float z) {
+    float t = fogDepth.y < 1e-3 ? z / fogDepth.x : log(1.0 + max(z, 0.0) * (exp(fogDepth.y) - 1.0) / fogDepth.x) / fogDepth.y;
+    float f = clamp(t, 0.0, 1.0) * fogGrid.z;
+    float k0 = clamp(f, 0.0, 1.0);
+    return mix(1.0, clamp(textureLod(fogVolume, vec3(cuv, (f - 0.5) / fogGrid.z), 0.0).a, 0.0, 1.0), k0);
+}
+void main() {
+    ivec2 cell = ivec2(gl_FragCoord.xy);
+    int s = int(fogGrid.w + 0.5);
+    vec4 v = texelFetch(fogVolume, ivec3(cell, s), 0);
+    vec3 S = max(v.rgb, vec3(0.0));
+    float T = clamp(v.a, 0.0, 1.0);
+    vec2 cuv = (vec2(cell) + 0.5) / fogGrid.xy;
+    float z = fogSliceDepth((float(s) + 1.0) / fogGrid.z);
+    vec2 ndc = cuv * 2.0 - 1.0;
+    vec3 dirZ = viewToWorld * vec3(ndc.x * projInfo.z, ndc.y * projInfo.w, 1.0);
+    float len = length(dirZ);
+    float dist = z * len;
+    if (1.0 - T > 1e-3) {
+        vec3 airAt = S / (1.0 - T);
+        float floorT = transClassicFloor(dist);
+        if (floorT < T) {
+            S += (T - floorT) * airAt;
+            T = floorT;
+        }
+    }
+    vec3 lamps = vec3(0.0);
+    int lights = int(fogNearCtl.y);
+    vec3 d = dirZ / len;
+    for (int i = 0; i < 16; ++i) {
+        if (i >= lights) break;
+        lamps += fogLampAir(i, d, dist);
+    }
+    if (litCamera.x > 0.5) lamps *= litCamera.w;
+    S += lamps;
+    if (fogGlow.x > 0.0) {
+        vec4 g = textureLod(glowTex, worldRect.xy + cuv * worldRect.zw, 0.0);
+        float lg = dot(g.rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (lg > 1e-6) {
+            float zs = min(g.a / lg, z);
+            S += g.rgb * ((1.0 - transVolumeT(cuv, zs)) * fogGlow.x);
+        }
+    }
+    fragColor = vec4(S, T);
 }
 )";
 

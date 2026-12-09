@@ -825,30 +825,14 @@ void main() {
 }
 )";
 
-// The translucent cover split (EngineGL33::CoverSplit, after the resolve of a
-// frame whose alpha-blended draws recorded what they hide: the frame alpha
-// cleared to 0 after the opaque copy, then dst.a = src.a + dst.a (1 - src.a),
-// render::blend::AlphaBlendTrackCover). Mode 0: the cover out of the resolved
-// frame's alpha into coverTex. Mode 1 (alpha only, into the frame): the copy's
-// ambient share back, 1 - (1 - share) (1 - cover) (what the smoke hides is not
-// occluded). Mode 2 (alpha only, into the copy): the cover, which the fog's and
-// the haze's apply read beside the copy's colour.
-static const char s_psPostCoverSplitGLSL[] = R"(#version 330 core
-uniform sampler2D srcA;  // mode 0: the resolved frame; mode 1: the opaque copy
-uniform sampler2D srcB;  // modes 1 and 2: coverTex
-uniform vec4 coverSplit; // x the mode
+// The fogged opaque frame back into the frame target before the translucent
+// stage (EngineGL33::PreFogCopyBack): every sample of colour attachment 0 takes
+// the texel, alpha (the ambient share after the fog) included.
+static const char s_psFogCopyBackGLSL[] = R"(#version 330 core
+uniform sampler2D srcTex;
 layout(location = 0) out vec4 o;
 void main() {
-    ivec2 ip = ivec2(gl_FragCoord.xy);
-    if (coverSplit.x < 0.5) {
-        o = vec4(clamp(texelFetch(srcA, ip, 0).a, 0.0, 1.0), 0.0, 0.0, 1.0);
-    } else if (coverSplit.x < 1.5) {
-        float c = texelFetch(srcB, ip, 0).r;
-        float s = clamp(texelFetch(srcA, ip, 0).a, 0.0, 1.0);
-        o = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - s) * (1.0 - c));
-    } else {
-        o = vec4(0.0, 0.0, 0.0, texelFetch(srcB, ip, 0).r);
-    }
+    o = texelFetch(srcTex, ivec2(gl_FragCoord.xy), 0);
 }
 )";
 
@@ -1487,7 +1471,8 @@ const PostShaderDef kPostShaders[] = {
     {"psFogNear",
      {Poseidon::gl33lighting::kPostFogNearHeadGLSL, Poseidon::gl33lighting::kPostFogSharedInputsGLSL,
       Poseidon::gl33lighting::kLitConstantsBlockGLSL, Poseidon::gl33lighting::kRemasterTerrainCloudsGLSL,
-      Poseidon::gl33lighting::kPostFogMediumGLSL, Poseidon::gl33lighting::kPostFogNearMainGLSL}},
+      Poseidon::gl33lighting::kPostFogMediumGLSL, Poseidon::gl33lighting::kPostFogLampGLSL,
+      Poseidon::gl33lighting::kPostFogNearMainGLSL}},
     {"psFogApply",
      {Poseidon::gl33lighting::kPostFogApplyGLSL, Poseidon::gl33lighting::kLitConstantsBlockGLSL,
       Poseidon::gl33lighting::kCameraCodecGLSL, Poseidon::gl33lighting::kPostFogApplyMainGLSL}},
@@ -1505,7 +1490,11 @@ const PostShaderDef kPostShaders[] = {
     {"psPostXpBloomUp", {s_psPostXpBloomUpGLSL}},
     // [garagon haze] the kaiju glow's haze, first level (EngineGL33_KaijuHaze.cpp).
     {"psPostHazeMask", {s_psPostHazeMaskInputs, s_psPostHazeMaskMain}},
-    {"psPostCoverSplit", {s_psPostCoverSplitGLSL}},
+    // The fog before the translucent stage (EngineGL33_PreFog.cpp).
+    {"psFogTrans",
+     {Poseidon::gl33lighting::kPostFogTransHeadGLSL, Poseidon::gl33lighting::kLitConstantsBlockGLSL,
+      Poseidon::gl33lighting::kPostFogLampGLSL, Poseidon::gl33lighting::kPostFogTransMainGLSL}},
+    {"psFogCopyBack", {s_psFogCopyBackGLSL}},
 };
 constexpr int kPostShaderCount = static_cast<int>(Poseidon::gl33lighting::PostShader::Count);
 static_assert(std::size(kPostShaders) == static_cast<size_t>(kPostShaderCount), "one entry per PostShader");

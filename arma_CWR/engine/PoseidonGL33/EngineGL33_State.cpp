@@ -144,15 +144,7 @@ void EngineGL33::ApplyBlendMode(BlendMode mode)
             Poseidon::render::blend::Opaque();
             break;
         case BlendMode::AlphaBlend:
-            if (keepAlpha && _taa.coverTrack && _taa.frame == GetFrameCounter())
-            {
-                Poseidon::render::blend::AlphaBlendTrackCover();
-                // The surface and haze targets keep their alpha (codes, shares).
-                if (GLAD_GL_ARB_draw_buffers_blend && glad_glBlendFuncSeparateiARB)
-                    for (GLuint b = 1; b < 4; ++b)
-                        glBlendFuncSeparateiARB(b, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-            }
-            else if (keepAlpha)
+            if (keepAlpha)
                 Poseidon::render::blend::AlphaBlendKeepAlpha();
             else
                 Poseidon::render::blend::AlphaBlend();

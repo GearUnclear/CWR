@@ -122,6 +122,11 @@ bool EnsureSparkProgram()
     const GLint depth = glGetUniformLocation(p, "sparkDepth");
     if (depth >= 0)
         glUniform1i(depth, kFlameDepthUnit);
+    // The translucent fog volume (TransFogGLSL; absent when the context has
+    // too few units). Left on unit 0 it would clash with the 2D textures there.
+    const GLint transFog = glGetUniformLocation(p, "transFog");
+    if (transFog >= 0)
+        glUniform1i(transFog, kTransFogUnit);
     glUseProgram(static_cast<GLuint>(prevProg));
     g.prog = p;
     LOG_INFO(Graphics, "GL33 fire sparks: program built");

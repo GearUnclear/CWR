@@ -50,9 +50,22 @@ SHADOW_DEPTH_RELPATH = "arma_CWR/engine/PoseidonGL33/EngineGL33_ShadowDepth.cpp"
 _RAW_DECL = re.compile(
     r"""(?:\bstatic\s+)?(?:\bconst\s+)?\bchar\s*(?:\*\s*)?(?:\bconst\s+)?
         (?P<name>[A-Za-z_]\w*)\s*(?:\[\s*\d*\s*\])?\s*=\s*
+        (?:(?P<macro>[A-Z_][A-Z0-9_]*)\s+)?
         R"(?P<delim>[^()\\\s"]{0,16})\(""",
     re.VERBOSE,
 )
+
+# A macro that holds one raw string and prefixes a declaration's own
+# (`char NAME[] = MACRO R"(...)";`: the prelude's Finish piece takes the
+# translucent fog text this way):  #define MACRO \  R"( BODY )"
+_RAW_MACRO = r'#define\s+{name}\s*\\\s*R"\((?P<body>.*?)\)"'
+
+
+def _macro_body(text: str, name: str) -> str:
+    m = re.search(_RAW_MACRO.format(name=re.escape(name)), text, re.S)
+    if not m:
+        raise ValueError(f"raw-string macro {name} not found")
+    return m.group("body")
 
 
 def _strip_line_comments_mask(text: str) -> list[tuple[int, int]]:
@@ -96,7 +109,8 @@ def extract_glsl(text: str) -> dict[str, str]:
         # Comments that start inside a raw string are not comments; drop the
         # spans that overlap this body so later matches are judged correctly.
         comment_spans = [s for s in comment_spans if not (body_start <= s[0] < end)]
-        out[m.group("name")] = text[body_start:end]
+        prefix = _macro_body(text, m.group("macro")) if m.group("macro") else ""
+        out[m.group("name")] = prefix + text[body_start:end]
         pos = end + len(terminator)
     return out
 

@@ -81,14 +81,6 @@ constexpr float kFogHistoryShare = 0.12f; // this frame's share in the blend wit
 constexpr float kFogHistoryCut = 60.0f;   // a camera jump longer than this (m) starts the history again
 constexpr float kFogMistDrift = 1.6f;     // m/s the mist banks drift with the wind at least
 constexpr float kFogSkyFade = 0.044f;     // the sky keeps the clear air with exp(-sin(elevation) / this): 2.5 deg
-// The translucent cover (psFogApply's fogCover): the resolved world against the
-// TAA's opaque copy, from this difference (display levels, the TAA's particle
-// mask's low step) to whole cover at the high one, on two units the apply
-// borrows (no world pass reads them during the post pass; handed back).
-constexpr float kFogCoverLow = 2.0f / 255.0f;
-constexpr float kFogCoverHigh = 16.0f / 255.0f;
-constexpr int kFogCoverOpaqueUnit = 10;
-constexpr int kFogCoverWorldUnit = 11;
 // The near field marches the sun when it is this close to the view axis (deg):
 // its forward lobe's excess over the isotropic level is gone 50 degrees off
 // the sun, and the frame reaches about 40 degrees off the axis.
@@ -426,6 +418,17 @@ void EngineGL33::DestroyFogResources()
             glDeleteProgram(*prog);
         *prog = 0;
     }
+    // The fog before the translucent stage's volume and programs.
+    DestroyTransFog();
+    for (unsigned int* prog : {&_preFog.progFogTrans, &_preFog.progCopyBack})
+    {
+        if (*prog)
+            glDeleteProgram(*prog);
+        *prog = 0;
+    }
+    _preFog.failed = false;
+    _preFog.draws = false;
+    _preFog.frame = 0xffffffffu;
     _fog.grid = rm::FogGrid{};
     _fog.outW = _fog.outH = 0;
     _fog.nearW = _fog.nearH = 0;
@@ -654,7 +657,9 @@ unsigned int EngineGL33::PostSceneTex(const PostFrame& f) const
     // the Air stage ran.
     if (f.flameScene)
         return f.flameScene;
-    if (!f.plan.Runs(rm::PostStage::Air))
+    // The fog or the air ran before the translucent stage (EngineGL33_PreFog.cpp):
+    // the frame holds it.
+    if (!f.plan.Runs(rm::PostStage::Air) || PreFogFrame())
         return f.frameColor;
     if (!f.plan.fog)
         return _post.airOutTex;
@@ -665,6 +670,10 @@ unsigned int EngineGL33::PostSceneTex(const PostFrame& f) const
 unsigned int EngineGL33::PostFogVeilTex(const PostFrame& f) const
 {
     if (!f.plan.Runs(rm::PostStage::Air) || !f.plan.fog)
+        return 0;
+    // Before the translucent stage the fog saw the world only: a vehicle
+    // interior drawn after it has no share of it.
+    if (PreFogFrame() && (!_preFog.fog || _fog.intFrame == GetFrameCounter()))
         return 0;
     const bool fogged = _fog.appliedFrame == GetFrameCounter() && _fog.outTex && _fog.veilTex;
     return fogged ? _fog.veilTex : 0;
@@ -859,15 +868,9 @@ void EngineGL33::PostFog(const PostFrame& f)
         SetInt(ring, "colorTex", 0);
         SetInt(ring, "ringPrev", 3);
         SetInt(ring, "depthTex", 5);
-        // The sky's colour without the smoke and fireballs over it: the TAA's
-        // copy of the opaque frame when it is this frame's and the frame is
-        // the resolved world (the apply's cover rule). A fireball over the
-        // horizon tinted the air in its azimuth, and far land, which takes
-        // that air, turned pink behind it while the grey sky kept its own.
-        const bool ringOpaque = !interior && sceneIn == f.frameColor && _taa.opaqueCopied && _taa.frameOn &&
-                                _taa.frame == GetFrameCounter() && p.opaqueTex && p.colorTex &&
-                                f.frameColor == p.colorTex;
-        BindTex(0, ringOpaque ? p.opaqueTex : sceneIn);
+        // The fog runs before the translucent stage (EngineGL33_PreFog.cpp):
+        // the frame holds no smoke or fireball to tint the sky's colour.
+        BindTex(0, sceneIn);
         BindTex(3, _fog.ringTex[_fog.ringCur]);
         BindTex(5, worldDepth);
         Set4(ring, "ringView0", rot[0], rot[1], rot[2], 0.0f);
@@ -1064,6 +1067,36 @@ void EngineGL33::PostFog(const PostFrame& f)
         }
     }
     const bool nearOn = beams || lights > 0;
+    // The lamps' uniforms (psFogNear, and psFogTrans's lamps in front of a
+    // translucent fragment).
+    auto setLamps = [&](GLuint prog)
+    {
+        if (lights <= 0)
+            return;
+        float pos[kFogMaxLights * 4] = {}, col[kFogMaxLights * 4] = {}, dir[kFogMaxLights * 4] = {};
+        for (int i = 0; i < lights; ++i)
+        {
+            const AirLight& a = air[i];
+            for (int c = 0; c < 3; ++c)
+            {
+                pos[i * 4 + c] = a.pos[c];
+                col[i * 4 + c] = a.col[c];
+                dir[i * 4 + c] = a.dir[c];
+            }
+            pos[i * 4 + 3] = a.reach;
+            col[i * 4 + 3] = a.beam ? 1.0f : 0.0f;
+            dir[i * 4 + 3] = a.sigma;
+        }
+        const GLint lp = glGetUniformLocation(prog, "fogLightPos");
+        const GLint lc = glGetUniformLocation(prog, "fogLightCol");
+        const GLint ld = glGetUniformLocation(prog, "fogLightDir");
+        if (lp >= 0)
+            glUniform4fv(lp, lights, pos);
+        if (lc >= 0)
+            glUniform4fv(lc, lights, col);
+        if (ld >= 0)
+            glUniform4fv(ld, lights, dir);
+    };
     if (nearOn)
     {
         const GLuint nearProg = _fog.progNear;
@@ -1080,32 +1113,7 @@ void EngineGL33::PostFog(const PostFrame& f)
         const float beamGain = rm::kFogBeamGain * std::min(m.sun, 4.0f);
         Set4(nearProg, "fogNearSun", beamGain, beamGain, beamGain, beams ? 1.0f : 0.0f);
         Set4(nearProg, "fogNearCtl", rm::kFogBeamReach, static_cast<float>(lights), zFar, 0.0f);
-        if (lights > 0)
-        {
-            float pos[kFogMaxLights * 4] = {}, col[kFogMaxLights * 4] = {}, dir[kFogMaxLights * 4] = {};
-            for (int i = 0; i < lights; ++i)
-            {
-                const AirLight& a = air[i];
-                for (int c = 0; c < 3; ++c)
-                {
-                    pos[i * 4 + c] = a.pos[c];
-                    col[i * 4 + c] = a.col[c];
-                    dir[i * 4 + c] = a.dir[c];
-                }
-                pos[i * 4 + 3] = a.reach;
-                col[i * 4 + 3] = a.beam ? 1.0f : 0.0f;
-                dir[i * 4 + 3] = a.sigma;
-            }
-            const GLint lp = glGetUniformLocation(nearProg, "fogLightPos");
-            const GLint lc = glGetUniformLocation(nearProg, "fogLightCol");
-            const GLint ld = glGetUniformLocation(nearProg, "fogLightDir");
-            if (lp >= 0)
-                glUniform4fv(lp, lights, pos);
-            if (lc >= 0)
-                glUniform4fv(lc, lights, col);
-            if (ld >= 0)
-                glUniform4fv(ld, lights, dir);
-        }
+        setLamps(nearProg);
         DrawTo(_fog.nearFbo, _fog.nearW, _fog.nearH);
     }
     // The post pass's unit 2: no sampler object (BeginPostFullscreen).
@@ -1219,31 +1227,43 @@ void EngineGL33::PostFog(const PostFrame& f)
     // A far-drawn unit's mark (of the depth the fog reads, saved or resolved).
     int farSaved[2];
     BindFarMask(apply, farSaved, /*onWorldSave*/ true);
-    // The translucent cover (smoke over a fogged far hill keeps its own light):
-    // only on a frame whose opaque copy is its own (a TAA frame,
-    // CopyOpaqueForTaa) whose frame is the resolved world (no reflections laid
-    // on it, which the copy lacks), outside night vision and a vehicle
-    // interior; otherwise the fog goes over everything, as before.
-    const bool cover = !nvg && !interior && _taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter() &&
-                       p.opaqueTex && p.colorTex && f.frameColor == p.colorTex;
-    SetInt(apply, "fogOpaqueTex", kFogCoverOpaqueUnit);
-    SetInt(apply, "fogWorldTex", kFogCoverWorldUnit);
-    Set4(apply, "fogCover", cover ? 1.0f : 0.0f, kFogCoverLow, kFogCoverHigh, cover && _taa.coverSplit ? 1.0f : 0.0f);
-    BorrowedUnit coverOpaque, coverWorld;
-    if (cover)
-    {
-        coverOpaque.Bind(kFogCoverOpaqueUnit, p.opaqueTex);
-        coverWorld.Bind(kFogCoverWorldUnit, p.colorTex);
-        glActiveTexture(GL_TEXTURE0);
-        GL33Bind::Invalidate();
-    }
     // Under night vision straight into the frame target (no composite follows).
     DrawTo(nvg ? _ssaaFbo : _fog.outFbo, f.w, f.h);
-    coverWorld.Restore();
-    coverOpaque.Restore();
-    if (cover)
-        GL33Bind::Invalidate();
     UnbindFarMask(farSaved);
+
+    // ---- 5. The translucent fog volume ------------------------------------------
+    // Run before the translucent stage (EngineGL33_PreFog.cpp): the fog each
+    // translucent fragment takes in front of its own depth (transFogAt), from
+    // the integrated volume (still on unit 2), the classic weather floor, the
+    // lamps' light in the air and the night glow (still on its unit), as the
+    // apply lays them over the land.
+    _preFog.volume = false;
+    if (_preFog.building && !nvg && _preFog.progFogTrans && EnsureTransFog(grid.cellsX, grid.cellsY, grid.slices))
+    {
+        const GLuint tp = _preFog.progFogTrans;
+        glUseProgram(tp);
+        SetInt(tp, "fogVolume", 2);
+        SetInt(tp, "glowTex", kFogGlowUnit);
+        Set4(tp, "fogDepth", zFar, k, invEk, 0.0f);
+        Set4(tp, "projInfo", f.projInfo[0], f.projInfo[1], f.projInfo[2], f.projInfo[3]);
+        Set4(tp, "worldRect", f.rect[0], f.rect[1], f.rect[2], f.rect[3]);
+        SetMat3(tp, "viewToWorld", viewToWorld);
+        Set4(tp, "fogClassicW", m.classicWeather.start, m.classicWeather.end, m.classicWeather.tactical,
+             m.classicFloor ? 1.0f : 0.0f);
+        Set4(tp, "fogClassicC", m.classicClear.start, m.classicClear.end, m.classicClear.tactical, 0.0f);
+        Set4(tp, "fogNearCtl", 0.0f, static_cast<float>(lights), zFar, 0.0f);
+        setLamps(tp);
+        Set4(tp, "fogGlow", glow ? glowGain : 0.0f, 0.0f, 0.0f, 0.0f);
+        for (int s = 0; s < grid.slices; ++s)
+        {
+            Set4(tp, "fogGrid", static_cast<float>(grid.cellsX), static_cast<float>(grid.cellsY),
+                 static_cast<float>(grid.slices), static_cast<float>(s));
+            DrawTo(_preFog.transFbos[static_cast<size_t>(s)], grid.cellsX, grid.cellsY);
+        }
+        _preFog.zFar = zFar;
+        _preFog.k = k;
+        _preFog.volume = true;
+    }
 
     // Hand the units back: no glow, 3D volume or floor left bound.
     glActiveTexture(GL_TEXTURE0 + kFogGlowUnit);

@@ -376,7 +376,6 @@ bool EngineGL33::EnsurePostResources(int w, int h)
         // The far slice's put-back (FarSliceDepth): without it a far-drawn
         // unit's frames keep the squeezed depth, as before it existed.
         _farSlice.prog = link(PostShader::FarDepth);
-        _coverSplit.prog = link(PostShader::CoverSplit);
         if (!_farSlice.prog)
             LOG_ERROR(Graphics, "GL33 post: the far slice's depth put-back failed to build; it is off");
         // EX9-WEAK (Q-4): the upsampling resolve, used while the world draws
@@ -625,13 +624,9 @@ void EngineGL33::EndWorldScene()
     // timestamp, so the world section holds all of them).
     if (_remasterPrograms || (_gpuTiming && worldDrawn))
         FlushAndFreeAllQueues(_queueNo);
-    // The translucent stage is over: blended draws keep the alpha again.
-    if (_taa.coverTrack)
-    {
-        FlushAndFreeAllQueues(_queueNo);
-        _taa.coverTrack = false;
-        ApplyBlendMode(_currentBlendMode);
-    }
+    // The world's draws are in: nothing after them takes the translucent fog
+    // volume (EngineGL33_PreFog.cpp).
+    SetTransFogDraws(false);
     // Surface light: the world's draws are in; the HUD and the post pass
     // draw buffer 0 only.
     HazeEnd(); // [garagon haze] (a glow stream is never left bound past the world; a guard)
@@ -669,7 +664,7 @@ void EngineGL33::EndWorldScene()
         ApplyDepthMode(_currentDepthMode);
     // Night vision draws the world through the classic programs, with no
     // world pass to end: the fog is laid over its frame on its own.
-    if (!worldDrawn && _fog.nvg)
+    if (!worldDrawn && _fog.nvg && !PreFogFrame())
         PostFogNightVision();
     if (!worldDrawn || !_glContext || !_lightingActive || !_lighting.postEffects || !SSAAActive() ||
         _portraitTargetSize)
@@ -828,6 +823,10 @@ void EngineGL33::RunPostStage(rm::PostStage stage, PostFrame& f)
             PostSsr(f);
             break;
         case rm::PostStage::Air:
+            // Already run on the opaque world before the translucent stage
+            // (EngineGL33_PreFog.cpp): the frame holds the fog.
+            if (PreFogFrame())
+                break;
             if (f.plan.fog)
                 PostFog(PostFogFrame(f)); // the volumetric fog in place of the air pass, EngineGL33_PostFog.cpp
             else
@@ -875,9 +874,6 @@ void EngineGL33::PostResolve(const PostFrame& f)
         glBlitFramebuffer(0, 0, f.w, f.h, 0, 0, f.w, f.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
     }
-    // The alpha-blended draws' record of what they hide, split out of the
-    // frame alpha (a TAA frame's translucent stage, AlphaBlendTrackCover).
-    _taa.coverSplit = _taa.coverTracked && _taa.frame == GetFrameCounter() && CoverSplit(f);
     // A unit drawn past the far plane into the depth range's far slice: the
     // depth back to the world's projection over [0, 1] (no-op otherwise).
     FarSliceDepth(f);

@@ -277,6 +277,11 @@ bool EnsureFlameProgram(bool flipbook)
     const GLint depth = glGetUniformLocation(p, "flameDepth");
     if (depth >= 0)
         glUniform1i(depth, kFlameDepthUnit);
+    // The translucent fog volume (TransFogGLSL; absent when the context has
+    // too few units). Left on unit 0 it would clash with the 2D textures there.
+    const GLint transFog = glGetUniformLocation(p, "transFog");
+    if (transFog >= 0)
+        glUniform1i(transFog, kTransFogUnit);
     glUseProgram(static_cast<GLuint>(prevProg));
     fp.prog = p;
     LOG_INFO(Graphics, "GL33 fire flames: {} program built", flipbook ? "flipbook" : "procedural");
@@ -1360,10 +1365,12 @@ void EngineGL33::MergeFireFlames(PostFrame& f)
     GpuMark(Poseidon::gpu::Mark::FlameMergeBegin);
     using namespace Poseidon::gl33post;
     const std::uint32_t frame = GetFrameCounter();
-    // The volumetric fog applied this frame (the scene the merge reads is its
-    // output): the flames take its medium up to their own depth.
-    const bool fog = f.plan.Runs(rm::PostStage::Air) && f.plan.fog && _fog.appliedFrame == frame && _fog.integTex &&
-                     _fog.grid.slices > 0 && (FlameDebugBits() & 1) == 0;
+    // This frame's translucent fog volume (the fog before the translucent
+    // stage laid the volumetric fog or the air pass on the world the merge
+    // reads): the flames take the medium up to their own depth.
+    GLuint fogTex = 0;
+    float fogLayout[3] = {0.0f, 0.0f, 0.0f};
+    const bool fog = TransFogVolume(fogTex, fogLayout) && fogTex && fogLayout[2] > 0.0f && (FlameDebugBits() & 1) == 0;
     // The TAA reads its opaque copy of this frame: the flames mark it.
     const GLuint taaFbo = f.plan.Runs(rm::PostStage::Temporal) && _taa.opaqueCopied && _taa.frame == frame
                               ? FlameMergeTaaFbo(_post.opaqueTex)
@@ -1380,7 +1387,7 @@ void EngineGL33::MergeFireFlames(PostFrame& f)
     // composite applies to the merged frame.
     SetFlameFilm(fl.mergeProg, f.camera, f.exposure, _lighting.camFlameKnee);
     Set4(fl.mergeProg, "flameProj", f.projInfo[0], f.projInfo[1], f.depthScale, f.depthBias);
-    Set4(fl.mergeProg, "flameFogDepth", _fog.prevFar, _fog.prevK, static_cast<float>(_fog.grid.slices), 0.0f);
+    Set4(fl.mergeProg, "flameFogDepth", fogLayout[0], fogLayout[1], fogLayout[2], 0.0f);
     Set4(fl.mergeProg, "flameRect", f.rect[0], f.rect[1], f.rect[2], f.rect[3]);
     Set4(fl.mergeProg, "flameMergeDebug", (FlameDebugBits() & 4) ? 1.0f : 0.0f, 1.0f / static_cast<float>(FlameScale()),
          (FlameDebugBits() & 16) ? 1.0f : 0.0f, (FlameDebugBits() & 32) ? 1.0f : 0.0f);
@@ -1401,7 +1408,7 @@ void EngineGL33::MergeFireFlames(PostFrame& f)
         glActiveTexture(GL_TEXTURE0 + 6);
         glGetIntegerv(GL_SAMPLER_BINDING, &sampler6);
         glBindSampler(6, 0);
-        glBindTexture(GL_TEXTURE_3D, _fog.integTex);
+        glBindTexture(GL_TEXTURE_3D, fogTex);
     }
     if (taaFbo)
     {

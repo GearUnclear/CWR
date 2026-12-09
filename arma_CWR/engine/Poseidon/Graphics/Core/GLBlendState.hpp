@@ -113,26 +113,6 @@ inline void DimBySourceKeepAlpha()
     glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 }
 
-// Alpha blending whose destination alpha records what the draws hide:
-// dst.a = src.a + dst.a (1 - src.a), from a frame alpha cleared to 0, is one
-// minus the transmittance of every layer on the pixel. The translucent stage
-// of a TAA frame (EngineGL33::ApplyBlendMode), after the opaque copy: the fog
-// and the haze read the share of the far world that smoke hides from it
-// (EngineGL33::CoverSplit, EngineGL33_PostFog.cpp's cover).
-inline void AlphaBlendTrackCover()
-{
-    glEnable(GL_BLEND);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-}
-
-// The source's alpha replaces the destination's, its colour kept
-// (EngineGL33::CoverSplit puts the ambient share back into the frame alpha).
-inline void ReplaceAlphaKeepColour()
-{
-    glEnable(GL_BLEND);
-    glBlendFuncSeparate(GL_ZERO, GL_ONE, GL_ONE, GL_ZERO);
-}
-
 // Smoke over the flames (fix 02): the source laid over what is there as the
 // frame blends it (rgb: src.rgb src.a + dst.rgb (1 - src.a)), and the alpha
 // the share of what lies behind that the layers leave (dst.a *= 1 - src.a).

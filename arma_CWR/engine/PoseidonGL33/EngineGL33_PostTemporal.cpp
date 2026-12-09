@@ -61,8 +61,6 @@ void EngineGL33::ApplyTaaJitter()
         _taa.frameOn = true;
         _taa.frame = frame;
         _taa.opaqueCopied = false;
-        _taa.coverTrack = false;
-        _taa.coverTracked = false;
         _taa.jitterPx = rm::TaaJitterPixels(_taa.sequence);
         rm::TaaCamera& cam = _taa.camera;
         const GfxMatrix& v = _frameState.view;
@@ -109,6 +107,12 @@ void EngineGL33::BeginTranslucentObjects()
     // Experiment xp-particles: the opaque depth for the soft particles (a
     // no-op unless POSEIDON_XP_SOFT_PARTICLES=1).
     XpCopySceneDepth();
+    // The volumetric fog or the air pass on the opaque world, by its own
+    // depth, before anything translucent is drawn (EngineGL33_PreFog.cpp):
+    // smoke, fire and glass then take the fog in front of their own depth
+    // and never the fog of the land behind them. It leaves the fogged frame
+    // in the TAA's opaque copy; without it the copy is the unfogged frame.
+    FogBeforeTranslucents();
     CopyOpaqueForTaa();
     // The fire spread's flame sheets (POSEIDON_XP_FIRESPREAD) are the first
     // translucent draw: after the TAA's copy, so its particle mask sees them
@@ -116,12 +120,15 @@ void EngineGL33::BeginTranslucentObjects()
     DrawFireFlames();
 }
 
-void EngineGL33::CopyOpaqueForTaa()
+void EngineGL33::CopyOpaqueForTaa(bool force)
 {
-    // Once, in a TAA frame's world pass, and only into targets that already
-    // exist at this size (creating them here would reset the viewport of a
-    // cropped world pass; the post pass creates them at the end of the frame).
-    if (!_taa.frameOn || _taa.frame != GetFrameCounter() || !_worldEffectsOn || _taa.opaqueCopied || !SSAAActive())
+    // Once, in a TAA frame's world pass (or when the fog before the
+    // translucent stage asks for it, force), and only into targets that
+    // already exist at this size (creating them here would reset the viewport
+    // of a cropped world pass; the post pass creates them at the end of the
+    // frame).
+    const bool taaFrame = _taa.frameOn && _taa.frame == GetFrameCounter();
+    if (!(taaFrame || force) || !_worldEffectsOn || (_taa.opaqueCopied && !force) || !SSAAActive())
         return;
     int w = 0, h = 0;
     RenderTargetSize(w, h);
@@ -134,35 +141,15 @@ void EngineGL33::CopyOpaqueForTaa()
     if (scissor)
         glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, _ssaaFbo);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, _post.opaqueFbo);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, _ssaaFbo); // the viewport is not framebuffer state: it stays
-    // The cover record (below) starts from a frame alpha of 0; the copy keeps
-    // the ambient share, which CoverSplit puts back after the resolve.
-    const bool track = _lightingActive && _coverSplit.prog && !_coverSplit.failed;
-    if (track)
-    {
-        GLboolean mask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
-        glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
-        glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-        const GLfloat zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        glClearBufferfv(GL_COLOR, 0, zero);
-        glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
-    }
     if (scissor)
         glEnable(GL_SCISSOR_TEST);
-    _taa.opaqueCopied = true;
-    // From here the alpha-blended draws (smoke, dust, glass) record what they
-    // hide in the frame alpha: one minus it is the opaque pixel's one minus
-    // alpha (the copy holds it) times the layers' transmittance, which the
-    // fog's and the haze's cover read (a dark smoke column over a dark far
-    // hill changes its colour too little for the colour rule alone).
-    if (track)
-    {
-        _taa.coverTrack = true;
-        _taa.coverTracked = true;
-        ApplyBlendMode(_currentBlendMode);
-    }
+    // The TAA's particle mask compares the resolved frame with this copy.
+    if (taaFrame)
+        _taa.opaqueCopied = true;
 }
 
 void EngineGL33::PostTemporal(const PostFrame& f)
