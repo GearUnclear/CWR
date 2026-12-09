@@ -118,6 +118,10 @@ constexpr float kShellSmokeCarSec = 900.0f, kShellSmokeTruckSec = 1800.0f, kShel
 constexpr float kNominalCarKw = 4000.0f, kNominalTruckKw = 8000.0f, kNominalArmourKw = 6000.0f;
 // The first kFuelEmberSec of a burning fuel spill throws its close embers.
 constexpr float kFuelEmberSec = 180.0f;
+// (fire grow-in) A load pool's flames rise from its feet to their full
+// height over this long from its lighting (a fuel fire flashes up fast, but
+// not in one frame), its tongues' brightness with them (WreckState poolGrow).
+constexpr float kPoolFlameGrowSec = 1.2f;
 // A tanker's char from its pool engulfing it: burnt through after kEngulfCharSec over kEngulfKw.
 constexpr float kEngulfKw = 5000.0f, kEngulfCharSec = 900.0f;
 
@@ -158,6 +162,12 @@ bool WreckFuelFlaming(const WreckFuel& w);
 // (jets; its blasts and crackle the caller keeps on the timeline's clock).
 // done waits for that cook-off's end too.
 WreckState WreckFuelState(const WreckFuel& w, const WreckTimeline& tl, float diameterM);
+// (fire grow-in) Its state sinceStepS (0 to kWreckFuelStepSec) of its clock
+// after its last fixed step: what burns stepped on from that step by the
+// rest (one more step of that length; at a whole step exactly the next
+// step's), so what is drawn moves on every frame instead of in a jump each
+// step. Pure: the same step and the same remainder (both saved) draw the same.
+WreckState WreckFuelStateAt(const WreckFuel& w, float sinceStepS, const WreckTimeline& tl, float diameterM);
 // The load's burn time its breach gives (s: the tank's drain, or a rupture's
 // pool; 0 none), and its pool's area at its start (m2).
 float WreckLoadBurnS(const WreckFuel& w);

@@ -573,7 +573,14 @@ struct WreckState
     float jetM = 0.0f; // a jet's reach now (0: none)
     int jet = -1;      // which
     bool flaming = false, smoking = false, done = false;
+    // (fire grow-in) its load pool's flames grown in since it lit (0..1; 1
+    // full grown, and always 1 on the timeline's clock): their brightness
+    // follows (WreckPoolFire, kPoolGrowHeat0)
+    float poolGrow = 1.0f;
 };
+// (fire grow-in) A new pool's tongues start this bright (of their own) and
+// brighten with their height as they grow in (WreckState poolGrow).
+constexpr float kPoolGrowHeat0 = 0.35f;
 WreckState WreckStateAt(const WreckTimeline& w, float t, float diameterM);
 // Smoke per MW (plume units) by what burns: petrol and diesel, the body's
 // trim and plastics, tyres (the soot yields: grass about 0.01 g/g, petrol 0.06
@@ -902,6 +909,7 @@ inline void WreckPoolFire(const WreckTimeline& w, const WreckState& s, const Wre
     f.shape = ObjectFireShape::Pool;
     f.flameM = s.poolFlameM;
     f.heat = s.poolFlameM > 0.0f ? 0.8f + 0.2f * std::min(s.poolFlameM / std::max(w.poolFlameM, 0.1f), 1.0f) : 0.0f;
+    f.heat *= kPoolGrowHeat0 + (1.0f - kPoolGrowHeat0) * std::clamp(s.poolGrow, 0.0f, 1.0f); // (fire grow-in)
     f.heatMW = s.poolMW;
     f.smoke = s.poolMW * kWreckSmokePool;
     f.black = 1.0f;

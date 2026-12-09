@@ -2581,7 +2581,7 @@ TEST_CASE("Fire spread: a widened tongue is drawn as tongues side by side, a big
     CHECK(book.find("const float kVolBreakLoops[5] = float[5](30.0, 35.0, 40.0, 45.0, 50.0);") != std::string::npos);
     CHECK(book.find("const float kVolBreakTall = 2.5;") != std::string::npos);
     CHECK(book.find("float climb = vPhase * riseF / cellV;") != std::string::npos);
-    CHECK(book.find("float shape = mask * ends * erode;") != std::string::npos);
+    CHECK(book.find("float shape = mask * ends * erode * side;") != std::string::npos);
     CHECK(book.find("nearFrom = mix(nearFrom, max(nearFrom, kVolNearFromM)") != std::string::npos);
     // (the breakup's climb a frame is the backend's kFlipRise)
     CHECK(book.find("const float kFlipRiseStyle[4] = float[4](0.02189, 0.02305, 0.01936, 0.02288);") !=
@@ -3291,6 +3291,26 @@ TEST_CASE(
     // each tongue's flipbook plays on its own clock (FlameTempoClock), its fastest within kFlipFpsMax
     CHECK(draw.find("Poseidon::firespread::FlameTempoClock(s.seed, time, &peak);") != std::string::npos);
     CHECK(draw.find("kFlipFpsMax / static_cast<float>(peak)") != std::string::npos);
+}
+
+TEST_CASE("Fire spread: a big volume tongue's sides fade out, no hard-edged slab of soot (fire grow-in)",
+          "[Graphics][Shaders][firespread]")
+{
+    // fuel-m1 X01 (BUGS 19:22): over a tanker's pool a dark slab with straight sides. The breakup warp reads the
+    // frame's soot right up to the body's side, where the march stopped dead; the body now fades out there.
+    const std::string book = gl::FireFlameFragmentSource(true);
+    CHECK(book.find("const float kVolSideFade = 0.25;") != std::string::npos);
+    const size_t cut = book.find("if (abs(x) >= halfW * girth) continue;");
+    const size_t fade =
+        book.find("float side = 1.0 - smoothstep((1.0 - kVolSideFade) * halfW * girth, halfW * girth, abs(x));");
+    const size_t shape = book.find("float shape = mask * ends * erode * side;");
+    REQUIRE(cut != std::string::npos);
+    REQUIRE(fade != std::string::npos);
+    REQUIRE(shape != std::string::npos);
+    CHECK(fade > cut);
+    CHECK(shape > fade);
+    // the soot follows the shape (keep *= shape after it)
+    CHECK(book.find("keep *= shape;", shape) != std::string::npos);
 }
 
 TEST_CASE("Fire spread: leaves the plant table does not know never burn away from the ground's burn (fire round 5)",
