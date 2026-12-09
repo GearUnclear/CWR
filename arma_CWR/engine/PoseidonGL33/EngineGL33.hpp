@@ -840,10 +840,14 @@ class EngineGL33 : public Engine
     {
         if (_worldPassOpen || NightVisionFogOpen())
         {
+            // The overlay is no world draw: no translucent fog on it.
+            SetTransFogDraws(false);
             // The world as it was before the first overlay of the frame: the
             // fog applies to it, and the overlay's darkening is laid back
-            // over the fogged world (EngineGL33_PostFog.cpp).
-            if (!_worldOverlayDrawn)
+            // over the fogged world (EngineGL33_PostFog.cpp). With the fog
+            // laid before the translucent stage the world under the overlay
+            // is fogged already.
+            if (!_worldOverlayDrawn && !PreFogFrame())
                 SnapshotWorldBeforeOverlay();
             _worldOverlayDrawn = true;
         }
@@ -1456,6 +1460,31 @@ class EngineGL33 : public Engine
         unsigned int prog = 0;  // psPostFarDepth, linked with the post programs
         bool failed = false;    // the targets came back incomplete at w x h
     } _farSlice;
+    // The fog before the translucent stage (EngineGL33_PreFog.cpp): the
+    // volumetric fog or the air pass laid on the opaque world at
+    // BeginTranslucentObjects, by the opaque depth, and written back into the
+    // frame target; every draw after it takes its own fog at its own depth
+    // from the translucent fog volume (transTex, kTransFogUnit, TransFogGLSL).
+    // The post pass's Air stage then has nothing left to do.
+    struct PreFogState
+    {
+        std::uint32_t frame = 0xffffffffu; // the frame whose opaque world was fogged before its translucents
+        bool fog = false;                  // by the volumetric fog (else the air pass)
+        bool draws = false;                // litTransFog.w is 1 now (the world's draws take the volume)
+        bool building = false;             // PostFog / PostAir run for it now (they add the volume's pass)
+        bool volume = false;               // the volume below is this frame's
+        // The translucent fog volume (RGBA16F 3D, the fog grid's cells and
+        // slices: rgb the light toward the eye, a the transmittance, at each
+        // slice's far face) and its slice FBOs, bound on kTransFogUnit.
+        unsigned int transTex = 0;
+        std::vector<unsigned int> transFbos;
+        int cellsX = 0, cellsY = 0, slices = 0;
+        float zFar = 0.0f, k = 0.0f;
+        // psFogTrans and psFogCopyBack, linked with the post programs (the
+        // air pass's volume comes from its apply program).
+        unsigned int progFogTrans = 0, progCopyBack = 0;
+        bool failed = false; // the volume came back incomplete (no fog before the translucents then)
+    } _preFog;
     // TAA frame state (EngineGL33_PostTemporal.cpp, Graphics/Remaster/TemporalAA.hpp).
     struct TaaState
     {
@@ -1470,7 +1499,8 @@ class EngineGL33 : public Engine
         // The offset the vertex shaders hold now (vpScale.zw, NDC).
         Poseidon::remaster::TaaOffset ndcApplied;
         float mipBiasApplied = 0.0f;
-        // The opaque world was copied this frame (BeginTranslucentObjects).
+        // The opaque world was copied this frame (BeginTranslucentObjects;
+        // after the fog before the translucent stage, the fogged world).
         bool opaqueCopied = false;
         // The last resolve: its history, target and camera.
         Poseidon::remaster::TaaHistory history;
@@ -1489,8 +1519,33 @@ class EngineGL33 : public Engine
     void SetTaaJitterState(Poseidon::remaster::TaaOffset ndc, float bias);
     void BeginTranslucentObjects() override;
     // The TAA's copy of the opaque world for its particle mask (the first
-    // half of BeginTranslucentObjects).
-    void CopyOpaqueForTaa();
+    // half of BeginTranslucentObjects); with `force` on any post frame (the
+    // fog before the translucent stage reads it), not only a TAA frame.
+    void CopyOpaqueForTaa(bool force = false);
+    // ---- The fog before the translucent stage (EngineGL33_PreFog.cpp) ----
+    // At BeginTranslucentObjects, on a frame whose post pass will run the Air
+    // stage (or night vision's fog): the opaque world resolved, fogged by its
+    // depth (the stages' build and apply halves) and written back into the
+    // frame target; the translucent fog volume filled; litTransFog turned on.
+    void FogBeforeTranslucents();
+    // This frame's opaque world was fogged before its translucents: the Air
+    // stage and night vision's fog are done.
+    bool PreFogFrame() const { return _preFog.frame == GetFrameCounter(); }
+    // litTransFog.w on or off (the world's draws after the fog before the
+    // translucent stage take the volume; a vehicle interior, a screen
+    // overlay, the HUD not). Uploads the slot when it changes.
+    void SetTransFogDraws(bool on);
+    // The translucent fog volume for a program that binds it itself (the
+    // flame merge, the rain): its texture and its
+    // layout, x far (m), y k, z slices; false when the volume is not this
+    // frame's.
+    bool TransFogVolume(unsigned int& tex, float layout[3]) const;
+    bool EnsureTransFog(int cellsX, int cellsY, int slices);
+    void DestroyTransFog();
+    // The fogged opaque frame (a single-sample texture) into every sample of
+    // the frame target's colour attachment 0 (its alpha too), the other draw
+    // buffers left alone.
+    void PreFogCopyBack(unsigned int tex, int w, int h);
     // The photoreal camera (feature switch photoLight;
     // EngineGL33_Camera.cpp, Graphics/Remaster/PhotoCamera.hpp): the physical
     // rig's inputs, the metered and adapted exposure, the white balance, and

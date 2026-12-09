@@ -172,6 +172,9 @@ extern const char kPostFogApplyGLSL[];
 extern const char kPostFogApplyMainGLSL[];
 extern const char kPostFogGlowGLSL[];
 extern const char kPostFogGlowMainGLSL[];
+extern const char kPostFogLampGLSL[];
+extern const char kPostFogTransHeadGLSL[];
+extern const char kPostFogTransMainGLSL[];
 
 // The LitConstants block (binding 3): the one GLSL declaration of the LitConst
 // layout below. Every shader that reads the rig pastes this string instead of
@@ -292,6 +295,14 @@ enum class PostShader : int
     // [garagon haze] The kaiju glow's haze, its first level (EngineGL33_KaijuHaze.cpp): run inside the
     // Composite stage, only in a frame a glowing kaiju with a haze drew.
     HazeMask,
+    // The fog before the translucent stage (EngineGL33_PreFog.cpp): the
+    // translucent fog volume (rgb the light scattered toward the eye, a the
+    // transmittance, at each slice's far face, the fog grid's layout) from the
+    // volumetric fog (the air pass's comes from its apply program,
+    // transGrid on); and the fogged opaque scene copied back into every
+    // sample of the frame target.
+    FogTrans,
+    FogCopyBack,
     Count,
 };
 // The override file stem (vsPost, psPostAo, ...) and the assembled source.
@@ -380,6 +391,26 @@ constexpr int kBurnMapUnit = 21;
 // have 32; an experiment, not a shipped path); with it off (the default) the
 // sampler is not declared and the program stays within 16.
 constexpr int kXpSceneDepthUnit = 22;
+// The translucent fog volume (EngineGL33_PreFog.cpp, TransFogGLSL): a 3D
+// texture the fog before the translucent stage fills and every remastered
+// program, the fire spread's flames and sparks and the rain read while
+// litTransFog.w is 1. On 26, past the impostor's 23 to 25 and every other
+// unit in use (within GL 3.3's 48 combined units); a 1x1x1 stand-in (no fog)
+// from init on. It is the one sampler past the 16 a fragment stage is
+// guaranteed in the object program (17; the target cards have 32): a context
+// with fewer units builds the programs without it (TransFogSamplerAvailable),
+// and then translucent draws take no fog of their own.
+constexpr int kTransFogUnit = 26;
+// Whether the remastered programs declare the translucent fog volume's
+// sampler (set from GL_MAX_TEXTURE_IMAGE_UNITS before they are built;
+// default on, as on every target card). RemasterFragmentCommon() follows it.
+void SetTransFogSamplerAvailable(bool available);
+bool TransFogSamplerAvailable();
+// The shared fog of a translucent fragment (transFogAt, transFogLight): pasted
+// after the LitConstants block by the remastered prelude, the flames, the
+// sparks and the rain. Declares the sampler transFog unless
+// TransFogSamplerAvailable() is off (then transFogAt returns no fog).
+std::string TransFogGLSL();
 // The volumetric fog's floor map (the lowest ground nearby) shares
 // the ground field's unit: only the fog's injection pass samples it, binds it
 // itself (no world program declares it) and unbinds it at its end; the world
@@ -482,7 +513,8 @@ constexpr LitSampler kLitSamplers[] = {
     // The volumetric clouds (POSEIDON_XP_CLOUDS): the march's resolve during
     // the sky pass's dome and sun draws, the clouds' shadow map after them.
     {"xpClouds", kXpCloudsUnit},
-    {"burnMap", kBurnMapUnit}, // the fire spread's scorched ground (land, grass and objects)
+    {"burnMap", kBurnMapUnit},   // the fire spread's scorched ground (land, grass and objects)
+    {"transFog", kTransFogUnit}, // the translucent fog volume (every draw after the fog before the translucent stage)
 };
 
 // LitConstants vec4 slots; must match LitConstantsBlock() (the layout test
@@ -646,7 +678,22 @@ enum : int
     // CombatTuning::wildfire, the night's gain; the ember grid's scale), for
     // a glow drawn without the grids (a burning leaf's, plantEmberGlow), yzw 0.
     BurnLight = 114,
-    Count = 115,
+    // The fog in front of a translucent fragment (EngineGL33_PreFog.cpp,
+    // TransFogGLSL): the opaque world is fogged before the translucent stage,
+    // and every draw after it takes its own fog at its own depth from the
+    // translucent fog volume on kTransFogUnit. x the volume's far end (m), y
+    // its slice spacing k, z its slices, w 1 while the world's draws take it
+    // (between the fog before the translucent stage and a vehicle interior, a
+    // screen overlay or the end of the world; 0 leaves every fragment as
+    // before).
+    TransFog = 115,
+    // x 1 / the frame target's width, y 1 / its height (gl_FragCoord to uv),
+    // zw 0.
+    TransFogScreen = 116,
+    // The 3D viewport in the frame target's uv (x left, y bottom, z width, w
+    // height): the volume's columns span it.
+    TransFogRect = 117,
+    Count = 118,
 };
 constexpr int PlumeShadowSlots = 16;
 constexpr int MaxLights = 8;
@@ -682,7 +729,9 @@ static_assert(BurnHeat == BurnGround + 1, "the firelight's heat grids follow the
 static_assert(PlumeInfo == BurnHeat + 1, "the plume shadow's slot follows the firelight's");
 static_assert(PlumeShadow == PlumeInfo + 1, "the plume shadow's blobs follow its info slot");
 static_assert(BurnLight == PlumeShadow + PlumeShadowSlots, "the fire's glow scale follows the plume shadow's blobs");
-static_assert(Count == BurnLight + 1, "LitConst size out of sync");
+static_assert(TransFog == BurnLight + 1 && TransFogScreen == TransFog + 1 && TransFogRect == TransFogScreen + 1,
+              "the translucent fog's slots follow the fire's glow scale");
+static_assert(Count == TransFogRect + 1, "LitConst size out of sync");
 } // namespace LitConst
 
 // The slots allocated to features not yet in the block, so no two features

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <Poseidon/Graphics/Remaster/RainXp.hpp>
+#include <PoseidonGL33/EngineGL33_Lighting.hpp>
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
@@ -244,7 +245,10 @@ TEST_CASE("RainXp: a smoke puff covers the cells under it at its depth", "[Graph
 }
 
 // The world-space rain's shaders (EngineGL33_XpRain.cpp) compile under glslang
-// as GLSL 330, as I-28 checks the shipped shaders (test_shader_named_outputs.cpp).
+// as GLSL 330, as I-28 checks the shipped shaders (test_shader_named_outputs.cpp),
+// joined as CompileXpRain joins them: the camera's curve in front of both, and
+// the fragment shader after the LitConstants block and the translucent fog
+// (TransFogGLSL) it reads.
 namespace
 {
 std::string RainXpShaderBlock(const std::string& src, const std::string& symbol)
@@ -280,10 +284,15 @@ TEST_CASE("RainXp: the world-space rain's shaders compile under glslang", "[Grap
     std::stringstream ss;
     ss << f.rdbuf();
     const std::string body = ss.str();
-    const std::string vs = RainXpShaderBlock(body, "kXpRainVS");
-    const std::string fs = RainXpShaderBlock(body, "kXpRainFS");
-    REQUIRE_FALSE(vs.empty());
-    REQUIRE_FALSE(fs.empty());
+    const std::string camera = RainXpShaderBlock(body, "kXpRainCameraGLSL");
+    const std::string vsBody = RainXpShaderBlock(body, "kXpRainVS");
+    const std::string fsBody = RainXpShaderBlock(body, "kXpRainFS");
+    REQUIRE_FALSE(camera.empty());
+    REQUIRE_FALSE(vsBody.empty());
+    REQUIRE_FALSE(fsBody.empty());
+    const std::string vs = std::string("#version 330 core\n") + camera + vsBody;
+    const std::string fs = std::string("#version 330 core\n") + Poseidon::gl33lighting::LitConstantsBlock() +
+                           Poseidon::gl33lighting::TransFogGLSL() + camera + fsBody;
     glslang::InitializeProcess();
     std::string log;
     const bool okV = RainXpCompiles(vs, EShLangVertex, log);

@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 // The air pass (Graphics/Remaster/AirMedium.hpp):
 // the medium's closed forms against numeric integration, the valley floor on a
@@ -500,6 +501,211 @@ TEST_CASE("Air pass: the march and the apply paste the remastered prelude's piec
     CHECK(march.find("layout(location = 1) out vec4 fragMist;") != std::string::npos);
 }
 
+TEST_CASE("Air pass: the fog lies on the opaque world before the translucent stage and reaches the far plane",
+          "[remaster][AirMedium][Shaders][GL33]")
+{
+    const std::string apply = gl::PostShaderSource(gl::PostShader::AirApply);
+    // Only the cleared depth is sky: the last metres before the far plane
+    // (a far hill's top cut by the view distance) take the haze too.
+    CHECK(apply.find("bool sky = d >= 1.0;") != std::string::npos);
+    CHECK(apply.find("bool sky = d >= 0.999999;") == std::string::npos);
+    // The frame under the apply is the opaque world alone, so the apply is
+    // C T + S with no cover share of any kind.
+    CHECK(apply.find("lin = lin * T + scat;") != std::string::npos);
+    for (const char* gone : {"airCover", "airOpaqueTex", "airWorldTex", "float cover", "(1.0 - cover)", "cb4.a"})
+    {
+        CAPTURE(gone);
+        CHECK(apply.find(gone) == std::string::npos);
+    }
+    // One haze for the land and for the translucent fog volume: the apply and
+    // the volume branch (transGrid on) both call airHaze, so a smoke puff at
+    // 50 m takes the same air the land at 50 m takes.
+    CHECK(CountOf(apply, "void airHaze(vec3 rel, float dist, float vis, vec2 mist, out vec3 T, out vec3 scat) {") == 1);
+    CHECK(CountOf(apply, "airHaze(") == 3); // the definition and its two calls
+    CHECK(CountOf(apply, "airHaze(relT, length(relT), visT, mistT, TT, ST);") == 1);
+    CHECK(CountOf(apply, "airHaze(rel, dist, air.b, mist, T, scat);") == 1);
+    // The volume branch comes first in main and writes the light and the
+    // transmittance (in brightness) only.
+    const size_t mainAt = apply.find("void main() {");
+    const size_t branch = apply.find("if (transGrid.x > 0.5) {", mainAt);
+    const size_t frame = apply.find("vec4 c = texelFetch(colorTex, ip, 0);", mainAt);
+    REQUIRE(mainAt != std::string::npos);
+    REQUIRE(branch != std::string::npos);
+    REQUIRE(frame != std::string::npos);
+    CHECK(branch < frame);
+    CHECK(apply.find("fragColor = vec4(ST, dot(TT, kLuma));") != std::string::npos);
+    // The driver fills the volume only while the fog before the translucent
+    // stage builds it, and turns the branch off again.
+    const std::string air = ReadTextFile(Gl33Dir() / "EngineGL33_PostAir.cpp");
+    REQUIRE_FALSE(air.empty());
+    CHECK(air.find("if (_preFog.building)") != std::string::npos);
+    CHECK(CountOf(air, "Set4(prog, \"transGrid\", 0.0f, 0.0f, 0.0f, 0.0f);") == 2);
+    CHECK(air.find("Set4(prog, \"transDepth\", zFar, k, invEk, 0.0f);") != std::string::npos);
+
+    // The volumetric fog's apply (volFog, the default) follows the same rules.
+    const std::string fogApply = gl::PostShaderSource(gl::PostShader::FogApply);
+    CHECK(fogApply.find("return d >= 1.0 ? 1e6 :") != std::string::npos);
+    CHECK(fogApply.find("return d >= 0.999999 ? 1e6 :") == std::string::npos);
+    // Land near the far end takes the volume whole: only the dome fades it above the horizon.
+    CHECK(fogApply.find("float w = sky ? mix(exp(-max(s, 0.0) / fogApply.z), 1.0, wet) : 1.0;") != std::string::npos);
+    for (const char* gone : {"fogCover", "fogOpaqueTex", "fogWorldTex", "cb4.a"})
+    {
+        CAPTURE(gone);
+        CHECK(fogApply.find(gone) == std::string::npos);
+    }
+    // The ring's sky is the cleared depth only (a far hill is not the air's
+    // colour), read from the opaque world (the frame holds no smoke yet).
+    const std::string ringSrc = gl::PostShaderSource(gl::PostShader::FogRing);
+    CHECK(ringSrc.find("if (textureLod(depthTex, p.xy, 0.0).r >= 1.0) {") != std::string::npos);
+    CHECK(ringSrc.find("textureLod(depthTex, p.xy, 0.0).r < 1.0) continue;") != std::string::npos);
+    CHECK(ringSrc.find("r >= 0.999999) {") == std::string::npos);
+    const std::string fog = ReadTextFile(Gl33Dir() / "EngineGL33_PostFog.cpp");
+    REQUIRE_FALSE(fog.empty());
+    CHECK(fog.find("BindTex(0, sceneIn);") != std::string::npos);
+
+    // The fog's translucent volume (psFogTrans): the integrated volume at
+    // each slice's far face, thickened to the classic weather floor as the
+    // apply thickens the land, with the lamps' light in the air (the near
+    // field's closed form) and the night glow.
+    const std::string fogTrans = gl::PostShaderSource(gl::PostShader::FogTrans);
+    CHECK(gl::PostShaderName(gl::PostShader::FogTrans) == std::string("psFogTrans"));
+    CHECK(CountOf(fogTrans, gl::LitConstantsBlock()) == 1);
+    CHECK(CountOf(fogTrans, gl::kPostFogLampGLSL) == 1);
+    CHECK(fogTrans.find("lamps += fogLampAir(i, d, dist);") != std::string::npos);
+    CHECK(fogTrans.find("float transClassicFloor(float d) {") != std::string::npos);
+    CHECK(fogTrans.find("float floorT = transClassicFloor(dist);") != std::string::npos);
+    CHECK(fogTrans.find("S += (T - floorT) * airAt;") != std::string::npos);
+    CHECK(fogTrans.find("fragColor = vec4(S, T);") != std::string::npos);
+    // The classic weather floor is the apply's.
+    CHECK(fogApply.find("fogClassicW") != std::string::npos);
+    CHECK(fog.find("_preFog.building && !nvg && _preFog.progFogTrans && EnsureTransFog(") != std::string::npos);
+    CHECK(fog.find(
+              "Set4(tp, \"fogClassicW\", m.classicWeather.start, m.classicWeather.end, m.classicWeather.tactical,") !=
+          std::string::npos);
+    CHECK(gl::PostShaderName(gl::PostShader::FogCopyBack) == std::string("psFogCopyBack"));
+
+    // The translucent cover patching is gone everywhere: no cover split pass,
+    // no cover tracking blend, no cover uniforms, units or flags.
+    for (int i = 0; i < static_cast<int>(gl::PostShader::Count); ++i)
+    {
+        const std::string name = gl::PostShaderName(static_cast<gl::PostShader>(i));
+        CAPTURE(name);
+        CHECK(name.find("Cover") == std::string::npos);
+    }
+    std::vector<std::filesystem::path> sources;
+    for (const auto& entry : std::filesystem::directory_iterator(Gl33Dir()))
+    {
+        const auto ext = entry.path().extension().string();
+        if (entry.is_regular_file() && (ext == ".cpp" || ext == ".hpp"))
+            sources.push_back(entry.path());
+    }
+    sources.push_back(Gl33Dir().parent_path() / "Poseidon" / "Graphics" / "Core" / "GLBlendState.hpp");
+    REQUIRE(sources.size() > 10);
+    for (const auto& path : sources)
+    {
+        const std::string text = ReadTextFile(path);
+        REQUIRE_FALSE(text.empty());
+        for (const char* gone : {"airCover", "fogCover", "CoverSplit", "AlphaBlendTrackCover", "coverTrack",
+                                 "coverSplit", "ringOpaque", "kFogCover", "kAirCover", "kAirOpaqueUnit",
+                                 "kAirWorldUnit", "airOpaqueTex", "airWorldTex", "fogOpaqueTex", "fogWorldTex"})
+        {
+            CAPTURE(path.filename().string(), gone);
+            CHECK(text.find(gone) == std::string::npos);
+        }
+    }
+
+    // BeginTranslucentObjects fogs the opaque world first: before the TAA's
+    // opaque copy (which then holds the fogged world) and before the fire
+    // spread's flames, the first translucent draw.
+    const std::string temporal = ReadTextFile(Gl33Dir() / "EngineGL33_PostTemporal.cpp");
+    const std::string begin = FunctionBody(temporal, "void EngineGL33::BeginTranslucentObjects()");
+    REQUIRE_FALSE(begin.empty());
+    const size_t preFog = begin.find("FogBeforeTranslucents();");
+    const size_t copy = begin.find("CopyOpaqueForTaa();");
+    const size_t flames = begin.find("DrawFireFlames();");
+    REQUIRE(preFog != std::string::npos);
+    REQUIRE(copy != std::string::npos);
+    REQUIRE(flames != std::string::npos);
+    CHECK(preFog < copy);
+    CHECK(preFog < flames);
+    CHECK(copy < flames);
+
+    // The fog before the translucent stage: the build and apply stages under
+    // the building flag, the copy back into the frame target, then the draws
+    // after it take the volume.
+    const std::string pre = ReadTextFile(Gl33Dir() / "EngineGL33_PreFog.cpp");
+    const std::string fogBefore = FunctionBody(pre, "void EngineGL33::FogBeforeTranslucents()");
+    REQUIRE_FALSE(fogBefore.empty());
+    const size_t buildOn = fogBefore.find("_preFog.building = true;");
+    const size_t runFog = fogBefore.find("PostFog(f);");
+    const size_t runAir = fogBefore.find("PostAir(f);");
+    const size_t buildOff = fogBefore.find("_preFog.building = false;");
+    const size_t copyBack = fogBefore.find("PreFogCopyBack(");
+    const size_t drawsOn = fogBefore.find("SetTransFogDraws(true);");
+    REQUIRE(buildOn != std::string::npos);
+    REQUIRE(runFog != std::string::npos);
+    REQUIRE(runAir != std::string::npos);
+    REQUIRE(buildOff != std::string::npos);
+    REQUIRE(copyBack != std::string::npos);
+    REQUIRE(drawsOn != std::string::npos);
+    CHECK(buildOn < runFog);
+    CHECK(buildOn < runAir);
+    CHECK(runFog < buildOff);
+    CHECK(runAir < buildOff);
+    CHECK(buildOff < copyBack);
+    CHECK(copyBack < drawsOn);
+    // Off writes litTransFog.w 0, and either way the three slots are uploaded.
+    const std::string draws = FunctionBody(pre, "void EngineGL33::SetTransFogDraws(bool on)");
+    REQUIRE_FALSE(draws.empty());
+    CHECK(draws.find("!_worldSceneEnded") != std::string::npos);
+    CHECK(draws.find("SetLitSlot(LitConst::TransFog, 0.0f, 0.0f, 0.0f, 0.0f);") != std::string::npos);
+    CHECK(draws.find("UploadLitSlots(LitConst::TransFog, 3);") != std::string::npos);
+
+    // The Air stage at the end of the frame is skipped when the fog ran
+    // before the translucent stage: the frame holds it already.
+    const std::string postFx = ReadTextFile(Gl33Dir() / "EngineGL33_PostFX.cpp");
+    const std::string run = FunctionBody(postFx, "void EngineGL33::RunPostStage(rm::PostStage stage, PostFrame& f)");
+    REQUIRE_FALSE(run.empty());
+    const size_t airCase = run.find("case rm::PostStage::Air:");
+    REQUIRE(airCase != std::string::npos);
+    const size_t nextCase = run.find("case rm::PostStage::", airCase + 1);
+    const std::string airStage =
+        run.substr(airCase, nextCase == std::string::npos ? std::string::npos : nextCase - airCase);
+    const size_t skip = airStage.find("if (PreFogFrame())");
+    const size_t skipBreak = airStage.find("break;", skip == std::string::npos ? 0 : skip);
+    const size_t runsFog = airStage.find("PostFog(");
+    REQUIRE(skip != std::string::npos);
+    REQUIRE(runsFog != std::string::npos);
+    CHECK(skipBreak < runsFog);
+    CHECK(skip < airStage.find("PostAir(f);"));
+
+    // Nothing that is not the world's translucent stage takes the volume:
+    // the end of the world, a vehicle interior's depth clear, a screen overlay
+    // and the start of every frame turn it off.
+    const std::string endWorld = FunctionBody(postFx, "void EngineGL33::EndWorldScene()");
+    REQUIRE_FALSE(endWorld.empty());
+    CHECK(endWorld.find("SetTransFogDraws(false);") != std::string::npos);
+    const std::string vb = ReadTextFile(Gl33Dir() / "EngineGL33_VertexBuffer.cpp");
+    const std::string clear = FunctionBody(vb, "void EngineGL33::Clear(bool clearZ, bool clear, PackedColor color)");
+    REQUIRE_FALSE(clear.empty());
+    const size_t clearZ = clear.find("if (clearZ)");
+    const size_t interiorOff = clear.find("SetTransFogDraws(false);");
+    REQUIRE(clearZ != std::string::npos);
+    REQUIRE(interiorOff != std::string::npos);
+    CHECK(clearZ < interiorOff);
+    CHECK(interiorOff < clear.find("SaveWorldBeforeInterior();"));
+    const std::string hpp = ReadTextFile(Gl33Dir() / "EngineGL33.hpp");
+    const size_t overlayAt = hpp.find("void MarkWorldOverlay() override");
+    REQUIRE(overlayAt != std::string::npos);
+    const size_t overlayEnd = hpp.find("std::string ShaderOverrideDirectory()", overlayAt);
+    REQUIRE(overlayEnd != std::string::npos);
+    CHECK(hpp.substr(overlayAt, overlayEnd - overlayAt).find("SetTransFogDraws(false);") != std::string::npos);
+    const std::string lifecycle = ReadTextFile(Gl33Dir() / "EngineGL33_Lifecycle.cpp");
+    const std::string initDraw = FunctionBody(lifecycle, "void EngineGL33::InitDraw(");
+    REQUIRE_FALSE(initDraw.empty());
+    CHECK(initDraw.find("SetTransFogDraws(false);") != std::string::npos);
+}
+
 TEST_CASE("Air pass: off leaves every draw and the post pass as they were", "[remaster][AirMedium][Shaders][GL33]")
 {
     // The classic fog's factor is scaled by 1 + litHaze.x, which the engine
@@ -537,7 +743,9 @@ TEST_CASE("Air pass: off leaves every draw and the post pass as they were", "[re
     const std::string scene =
         FunctionBody(ReadTextFile(Gl33Dir() / "EngineGL33_PostFog.cpp"), "unsigned int EngineGL33::PostSceneTex");
     REQUIRE_FALSE(scene.empty());
-    CHECK(scene.find("if (!f.plan.Runs(rm::PostStage::Air))\n        return f.frameColor;") != std::string::npos);
+    // The fog or the air laid before the translucent stage: the frame holds it.
+    CHECK(scene.find("if (!f.plan.Runs(rm::PostStage::Air) || PreFogFrame())\n        return f.frameColor;") !=
+          std::string::npos);
     CHECK(scene.find("if (!f.plan.fog)\n        return _post.airOutTex;") != std::string::npos);
     CHECK(CountOf(post, "in.air = airFrame && (_airParts.haze || _airParts.valleyMist || _airParts.beams);") == 1);
     // With every air switch off the plan is the plan of before.

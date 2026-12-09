@@ -624,6 +624,9 @@ void EngineGL33::EndWorldScene()
     // timestamp, so the world section holds all of them).
     if (_remasterPrograms || (_gpuTiming && worldDrawn))
         FlushAndFreeAllQueues(_queueNo);
+    // The world's draws are in: nothing after them takes the translucent fog
+    // volume (EngineGL33_PreFog.cpp).
+    SetTransFogDraws(false);
     // Surface light: the world's draws are in; the HUD and the post pass
     // draw buffer 0 only.
     HazeEnd(); // [garagon haze] (a glow stream is never left bound past the world; a guard)
@@ -661,7 +664,7 @@ void EngineGL33::EndWorldScene()
         ApplyDepthMode(_currentDepthMode);
     // Night vision draws the world through the classic programs, with no
     // world pass to end: the fog is laid over its frame on its own.
-    if (!worldDrawn && _fog.nvg)
+    if (!worldDrawn && _fog.nvg && !PreFogFrame())
         PostFogNightVision();
     if (!worldDrawn || !_glContext || !_lightingActive || !_lighting.postEffects || !SSAAActive() ||
         _portraitTargetSize)
@@ -820,6 +823,10 @@ void EngineGL33::RunPostStage(rm::PostStage stage, PostFrame& f)
             PostSsr(f);
             break;
         case rm::PostStage::Air:
+            // Already run on the opaque world before the translucent stage
+            // (EngineGL33_PreFog.cpp): the frame holds the fog.
+            if (PreFogFrame())
+                break;
             if (f.plan.fog)
                 PostFog(PostFogFrame(f)); // the volumetric fog in place of the air pass, EngineGL33_PostFog.cpp
             else

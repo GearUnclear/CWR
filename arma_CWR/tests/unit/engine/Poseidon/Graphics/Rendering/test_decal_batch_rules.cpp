@@ -223,12 +223,16 @@ TEST_CASE("Decal batch: the array has its own unit and the object program reads 
     CHECK(normal.find("uniform float decalLayerMode;") != std::string::npos);
     CHECK(normal.find("vec4 t0 = decalLayerMode > 0.5 ? texture(decalLayers, vec3(vUV0, vUV1.x)) : "
                       "texture(tex0, vUV0);") != std::string::npos);
-    // The fragment stage keeps within the 16 samplers GL 3.3 guarantees.
+    // The fragment stage keeps within the 16 samplers GL 3.3 guarantees, the
+    // translucent fog volume's counted out: a context under 17 fragment units
+    // builds the prelude without it (TransFogSamplerAvailable,
+    // UD_NO_TRANS_FOG).
     std::set<std::string> declared;
     static const std::regex sampler(R"(uniform\s+[iu]?sampler\w+\s+(\w+)\s*;)");
     for (auto it = std::sregex_iterator(normal.begin(), normal.end(), sampler); it != std::sregex_iterator(); ++it)
         declared.insert((*it)[1].str());
     CAPTURE(declared.size());
     CHECK(declared.count("decalLayers") == 1);
+    declared.erase("transFog");
     CHECK(declared.size() <= 16);
 }

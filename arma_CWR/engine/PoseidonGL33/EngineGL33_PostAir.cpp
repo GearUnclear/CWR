@@ -45,6 +45,7 @@
 #include <PoseidonGL33/GL33BindCache.hpp>
 #include <Poseidon/Graphics/Remaster/AirMedium.hpp>
 #include <Poseidon/Graphics/Remaster/PhotoCamera.hpp>
+#include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
@@ -364,7 +365,43 @@ void EngineGL33::PostAir(const PostFrame& f)
     // A far-drawn unit's mark (it reads the resolved depth, not a saved one).
     int farSaved[2];
     BindFarMask(prog, farSaved, /*onWorldSave*/ false);
+    Set4(prog, "transGrid", 0.0f, 0.0f, 0.0f, 0.0f);
     DrawTo(p.airOutFbo, f.w, f.h);
+
+    // The translucent fog volume, when the air runs before the translucent
+    // stage (EngineGL33_PreFog.cpp): the same program at each slice's far
+    // face of the fog grid (transGrid on), the haze and the mist in front of
+    // a translucent fragment there, as the apply lays them over the land.
+    _preFog.volume = false;
+    if (_preFog.building)
+    {
+        const int vw = std::max(1, static_cast<int>(f.rect[2] * static_cast<float>(f.w) + 0.5f));
+        const int vh = std::max(1, static_cast<int>(f.rect[3] * static_cast<float>(f.h) + 0.5f));
+        const rm::FogGrid grid = rm::FogGridFor(vw, vh, _lighting.fogQuality);
+        // The far plane's view depth (the depth 1).
+        const float nd = f.depthScale + f.depthBias - f.projInfo[0];
+        float zFar = std::fabs(nd) > 1e-9f ? f.projInfo[1] / nd : 0.0f;
+        if (!(zFar > 0.0f) || !std::isfinite(zFar))
+            zFar = 6e4f;
+        zFar = std::min(zFar, 6e4f);
+        const float k = rm::FogDepthK(zFar, grid.slices);
+        const float invEk = k < 1e-3f ? 0.0f : 1.0f / (std::exp(k) - 1.0f);
+        if (grid.slices > 0 && EnsureTransFog(grid.cellsX, grid.cellsY, grid.slices))
+        {
+            glUseProgram(prog);
+            Set4(prog, "transDepth", zFar, k, invEk, 0.0f);
+            for (int s = 0; s < grid.slices; ++s)
+            {
+                Set4(prog, "transGrid", static_cast<float>(grid.cellsX), static_cast<float>(grid.cellsY),
+                     static_cast<float>(grid.slices), static_cast<float>(s));
+                DrawTo(_preFog.transFbos[static_cast<size_t>(s)], grid.cellsX, grid.cellsY);
+            }
+            Set4(prog, "transGrid", 0.0f, 0.0f, 0.0f, 0.0f);
+            _preFog.zFar = zFar;
+            _preFog.k = k;
+            _preFog.volume = true;
+        }
+    }
     UnbindFarMask(farSaved);
     glActiveTexture(GL_TEXTURE0);
 }
