@@ -56,6 +56,10 @@ uniform vec4 airSun;        // x sun beams strength (0 = none), y beam air (1/m 
 uniform vec4 airSpots;      // x headlight count, y their march steps
 uniform vec4 airSpotPos[4]; // xyz camera-relative, w start distance (m)
 uniform vec4 airSpotDir[4]; // xyz beam direction, w luminance of the linear colour times the strength
+// x the far plane's view depth (m): a sky pixel's haze visibility and valley
+// mist are taken along its ray to there (0: none, as before), for the
+// translucent fog volume's columns (EngineGL33_PreFog.cpp).
+uniform vec4 airColumn;
 layout(location = 0) out vec4 fragColor; // r sun beams, g headlight beams, b haze sun visibility, a sun beams as if all lit
 layout(location = 1) out vec4 fragMist;  // r valley mist top (m), g its density factor, b view depth (m)
 vec4 shadowCtl = vec4(0.0);              // canopySunVisibility's names (unused here)
@@ -191,12 +195,19 @@ void main() {
     vec2 uv;
     bool onMap;
 
+    // The haze visibility's and the valley mist's end of the ray: the surface,
+    // and for the sky the far plane (airColumn.x), where a far ridge's ends.
+    // The translucent fog volume reads them per column for the air in front
+    // of a translucent fragment: with the sky's left empty (no mist, full
+    // sun) a smoke puff took other air over the sky than over the ridge
+    // beside it, the ridge's outline on the puff. The apply hazes no sky.
+    float colLen = sky ? airColumn.x * lenPerZ : rayLen;
     // The valley mist at the surface the ray ends on: its top above the
     // lowest ground nearby, varied by two noise banks (1700 m and 520 m).
     float top = -1e4;
     float mistDensity = 0.0;
-    if (airMedium.y > 0.0 && !sky && rayLen > airSun.w) {
-        vec2 xz = litCamPos.xz + wdir.xz * rayLen;
+    if (airMedium.y > 0.0 && colLen > airSun.w) {
+        vec2 xz = litCamPos.xz + wdir.xz * colLen;
         float n1 = texture(cloudNoise, xz * (1.0 / 1700.0) + vec2(0.37, 0.11)).r;
         float n2 = texture(cloudNoise, xz * (1.0 / 520.0) + vec2(0.71, 0.53)).r;
         float depth;
@@ -284,13 +295,13 @@ void main() {
     // sun past the hills and the clouds.
     float vis = 1.0;
     int nv = int(airMarch.z);
-    if (nv > 0 && !sky && rayLen > airSun.w) {
+    if (nv > 0 && colLen > airSun.w) {
         float mist = airMedium.y * mistDensity;
         float ws = 1e-9;
         float vs = 0.0;
         for (int i = 0; i < 16; ++i) {
             if (i >= nv) break;
-            float t = mix(airSun.w, rayLen, (float(i) + jitter) / float(nv));
+            float t = mix(airSun.w, colLen, (float(i) + jitter) / float(nv));
             vec3 pa = litCamPos.xyz + wdir * t;
             float g = airGround(pa.xz, uv, onMap);
             float dens = airMedium.x * exp(-max(pa.y, kAirSeaFloor) / kAirHazeScaleHeight);

@@ -1194,10 +1194,12 @@ uniform sampler3D transFog; // unit 26 (kTransFogUnit): rgb light toward the eye
 // The fog in front of the point at view depth viewZ (m) under the frame
 // target's pixel fragXY: rgb the light scattered toward the eye, a the
 // transmittance (vec4(0, 0, 0, 1): none). The lookup is the fog apply's: the
-// volume's texel s holds the far face of slice s, half a texel back.
+// volume's texel s holds the far face of slice s, half a texel back; past the
+// volume's far end the last slice (as the apply fogs the land there: a cut-off
+// at 0.999 of it let glass, smoke and sparks out there pop clear of the fog).
 vec4 transFogAt(vec2 fragXY, float viewZ) {
 #ifndef UD_NO_TRANS_FOG
-    if (litTransFog.w > 0.5 && viewZ > 0.0 && viewZ < 0.999 * litTransFog.x) {
+    if (litTransFog.w > 0.5 && viewZ > 0.0) {
         vec2 cuv = (fragXY * litTransFogScreen.xy - litTransFogRect.xy) / litTransFogRect.zw;
         float t = litTransFog.y < 1e-3 ? viewZ / litTransFog.x
                                        : log(1.0 + viewZ * (exp(litTransFog.y) - 1.0) / litTransFog.x) / litTransFog.y;

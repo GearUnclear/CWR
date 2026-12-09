@@ -652,7 +652,7 @@ TEST_CASE("Air pass: the fog lies on the opaque world before the translucent sta
     CHECK(buildOff < copyBack);
     CHECK(copyBack < drawsOn);
     // Off writes litTransFog.w 0, and either way the three slots are uploaded.
-    const std::string draws = FunctionBody(pre, "void EngineGL33::SetTransFogDraws(bool on)");
+    const std::string draws = FunctionBody(pre, "void EngineGL33::SetTransFogDraws(bool on, bool afterWorld)");
     REQUIRE_FALSE(draws.empty());
     CHECK(draws.find("!_worldSceneEnded") != std::string::npos);
     CHECK(draws.find("SetLitSlot(LitConst::TransFog, 0.0f, 0.0f, 0.0f, 0.0f);") != std::string::npos);

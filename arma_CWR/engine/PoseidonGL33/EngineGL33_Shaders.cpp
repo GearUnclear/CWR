@@ -1712,15 +1712,15 @@ void EngineGL33::InitPixelShaders()
     // As InitVertexShaders: a soft reset re-runs this without the deinit.
     if (s_psUBO)
         DeinitPixelShaders();
-    // The remastered programs read up to 18 samplers with the translucent
-    // fog volume's (kTransFogUnit; the sea's 17 plus it); a context with
-    // fewer fragment units builds the prelude without it (the translucent
-    // draws then take no volumetric fog).
+    // The remastered object program reads 17 samplers with the translucent
+    // fog volume's (kTransFogUnit; kTransFogMinUnits, counted by the shader
+    // test); a context with fewer fragment units builds the prelude without
+    // it (the translucent draws then take no volumetric fog).
     {
         GLint units = 0;
         glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
-        Poseidon::gl33lighting::SetTransFogSamplerAvailable(units >= 18);
-        if (units < 18)
+        Poseidon::gl33lighting::SetTransFogSamplerAvailable(units >= Poseidon::gl33lighting::kTransFogMinUnits);
+        if (units < Poseidon::gl33lighting::kTransFogMinUnits)
             LOG_WARN(Graphics, "GL33: {} fragment texture units; translucent draws take no volumetric fog", units);
     }
     struct PSCompileInfo
