@@ -295,6 +295,10 @@ constexpr int kBurnMapUnit = 17;
 // with fewer units builds the programs without it (TransFogSamplerAvailable),
 // and then translucent draws take no fog of their own.
 constexpr int kTransFogUnit = 26;
+// The fragment texture units the busiest remastered program reads with the
+// volume's sampler (InitPixelShaders builds the prelude without it below;
+// the shader test counts them).
+constexpr int kTransFogMinUnits = 16;
 // Whether the remastered programs declare the translucent fog volume's
 // sampler (set from GL_MAX_TEXTURE_IMAGE_UNITS before they are built;
 // default on, as on every target card). RemasterFragmentCommon() follows it.

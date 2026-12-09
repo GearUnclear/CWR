@@ -1196,9 +1196,11 @@ void EngineGL33::PostFog(const PostFrame& f)
     Set4(apply, "fogGrid", static_cast<float>(grid.cellsX), static_cast<float>(grid.cellsY),
          static_cast<float>(grid.slices), 0.0f);
     Set4(apply, "fogDepth", zFar, k, invEk, 0.0f);
-    // x: no dither into the half-float target.
-    Set4(apply, "fogApply", 0.0f, _lighting.debugView == rm::kDebugViewAir ? 1.0f : 0.0f, kFogSkyFade,
-         nearOn ? 1.0f : 0.0f);
+    // x: no dither into the half-float target, but for the fog before the
+    // translucent stage: its copy-back stores it in the 8-bit frame target
+    // (without it the volume's smooth gradients banded there).
+    Set4(apply, "fogApply", _preFog.building ? 1.0f : 0.0f, _lighting.debugView == rm::kDebugViewAir ? 1.0f : 0.0f,
+         kFogSkyFade, nearOn ? 1.0f : 0.0f);
     // z: a gunner's optic overlay was drawn over the world this frame (its
     // black mask and reticle stay as drawn).
     Set4(apply, "fogNearSize", static_cast<float>(_fog.nearW), static_cast<float>(_fog.nearH),

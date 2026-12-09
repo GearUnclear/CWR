@@ -16,6 +16,35 @@ inline void BindTex(int unit, GLuint tex)
     glBindTexture(GL_TEXTURE_2D, tex);
 }
 
+// The colour write masks of the first kColorMaskBuffers draw buffers. They are
+// context state, not framebuffer state: a world pass that turned off the
+// surface target's (draw buffer 1) or the kaiju haze's (3) writes leaves them
+// off for every FBO bound after it, and a post stage writing eight slices per
+// draw (the fog's inject and integration) or a second output (the air march's
+// mist, the fog apply's veil) would leave those outputs unwritten. The post
+// passes turn them all on (EnableAll); the fog before the translucent stage
+// saves the world's and puts them back (Save, Restore).
+constexpr int kColorMaskBuffers = 8;
+struct ColorWriteMasks
+{
+    GLboolean mask[kColorMaskBuffers][4] = {};
+    void Save()
+    {
+        for (int i = 0; i < kColorMaskBuffers; ++i)
+            glGetBooleani_v(GL_COLOR_WRITEMASK, static_cast<GLuint>(i), mask[i]);
+    }
+    void Restore() const
+    {
+        for (int i = 0; i < kColorMaskBuffers; ++i)
+            glColorMaski(static_cast<GLuint>(i), mask[i][0], mask[i][1], mask[i][2], mask[i][3]);
+    }
+    static void EnableAll()
+    {
+        for (int i = 0; i < kColorMaskBuffers; ++i)
+            glColorMaski(static_cast<GLuint>(i), GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+};
+
 // A unit borrowed outside kPostUnits for one draw: its 2D texture and sampler
 // object, put back by Restore (the air and fog applies' translucent cover).
 struct BorrowedUnit
