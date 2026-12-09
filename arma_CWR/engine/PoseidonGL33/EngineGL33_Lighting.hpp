@@ -292,6 +292,10 @@ enum class PostShader : int
     // [garagon haze] The kaiju glow's haze, its first level (EngineGL33_KaijuHaze.cpp): run inside the
     // Composite stage, only in a frame a glowing kaiju with a haze drew.
     HazeMask,
+    // The translucent cover split after the resolve (EngineGL33::CoverSplit):
+    // what the alpha-blended draws hid out of the frame alpha into the opaque
+    // copy's alpha, the ambient share back into the frame alpha.
+    CoverSplit,
     Count,
 };
 // The override file stem (vsPost, psPostAo, ...) and the assembled source.

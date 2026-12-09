@@ -168,6 +168,72 @@ void EngineGL33::DestroyFarSlice()
     s.maskFrame = 0xffffffffu;
 }
 
+bool EngineGL33::CoverSplit(const PostFrame& f)
+{
+    CoverSplitState& s = _coverSplit;
+    const PostTargets& p = _post;
+    if (!s.prog || !p.opaqueTex || !p.opaqueFbo || !p.colorTex || !p.colorFbo || f.w <= 0 || f.h <= 0)
+        return false;
+    if (s.w != f.w || s.h != f.h)
+    {
+        if (s.fbo)
+            glDeleteFramebuffers(1, &s.fbo);
+        if (s.tex)
+            glDeleteTextures(1, &s.tex);
+        s.fbo = s.tex = 0;
+        s.w = f.w;
+        s.h = f.h;
+        GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
+        s.tex = MakeSaveTex(GL_R8, GL_RED, GL_UNSIGNED_BYTE, f.w, f.h, GL_NEAREST);
+        GL33Bind::Invalidate();
+        s.failed = !MakeSaveFbo(GL_COLOR_ATTACHMENT0, s.tex, s.fbo);
+        if (s.failed)
+            LOG_ERROR(Graphics,
+                      "GL33 post: the translucent cover target {}x{} is incomplete; the fog keeps its colour "
+                      "rule over smoke",
+                      f.w, f.h);
+    }
+    if (s.failed)
+        return false;
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    Poseidon::render::pipeline::SetColorMask(true);
+    Poseidon::render::depthstencil::Disabled(/*hasStencil*/ false);
+    glDisable(GL_STENCIL_TEST);
+    glBindVertexArray(p.vao);
+    glUseProgram(s.prog);
+    Poseidon::gl33post::SetInt(s.prog, "srcA", 0);
+    Poseidon::gl33post::SetInt(s.prog, "srcB", 2);
+    auto pass = [&](float mode, GLuint a, GLuint b, GLuint fbo, bool alphaOnly)
+    {
+        GL33Bind::ActiveUnit(0);
+        glBindTexture(GL_TEXTURE_2D, a);
+        glBindSampler(0, 0);
+        GL33Bind::ActiveUnit(2);
+        glBindTexture(GL_TEXTURE_2D, b);
+        glBindSampler(2, 0);
+        Poseidon::gl33post::Set4(s.prog, "coverSplit", mode, 0.0f, 0.0f, 0.0f);
+        // Alpha only: the target's colour kept by the blend.
+        if (alphaOnly)
+            Poseidon::render::blend::ReplaceAlphaKeepColour();
+        else
+            Poseidon::render::blend::Opaque();
+        Poseidon::gl33post::DrawTo(fbo, f.w, f.h);
+    };
+    pass(0.0f, p.colorTex, 0, s.fbo, false);
+    pass(1.0f, p.opaqueTex, s.tex, p.colorFbo, true);
+    pass(2.0f, 0, s.tex, p.opaqueFbo, true);
+    Poseidon::render::blend::Opaque();
+    Poseidon::render::pipeline::SetColorMask(true);
+    GL33Bind::ActiveUnit(2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    GL33Bind::ActiveUnit(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    GL33Bind::Invalidate();
+    InvalidatePipelineCache();
+    return true;
+}
+
 void EngineGL33::FarSliceDepth(const PostFrame& f)
 {
     // Only a frame that reserved the far slice (KaijuFarDraw.cpp, through

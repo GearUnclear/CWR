@@ -540,6 +540,27 @@ TEST_CASE("Air pass: the haze lies behind translucent cover and reaches the far 
     CHECK(fog.find("!nvg && !interior && _taa.opaqueCopied && _taa.frameOn && _taa.frame == GetFrameCounter()") !=
           std::string::npos);
     CHECK(fog.find("coverOpaque.Restore();") != std::string::npos);
+    // The horizon ring reads the sky without the particles over it.
+    CHECK(fog.find("BindTex(0, ringOpaque ? p.opaqueTex : sceneIn);") != std::string::npos);
+    // The ring's sky is the cleared depth only (a far hill is not the air's colour).
+    const std::string ringSrc = gl::PostShaderSource(gl::PostShader::FogRing);
+    CHECK(ringSrc.find("if (textureLod(depthTex, p.xy, 0.0).r >= 1.0) {") != std::string::npos);
+    CHECK(ringSrc.find("textureLod(depthTex, p.xy, 0.0).r < 1.0) continue;") != std::string::npos);
+    CHECK(ringSrc.find("r >= 0.999999) {") == std::string::npos);
+    // The frame alpha records what the alpha-blended draws hide after the copy;
+    // both applies read it (a dark column over a dark far hill).
+    CHECK(fogApply.find("cover = max(cover, clamp(cb4.a, 0.0, 1.0));") != std::string::npos);
+    CHECK(apply.find("cover = max(cover, clamp(cb4.a, 0.0, 1.0));") != std::string::npos);
+    const std::string views = ReadTextFile(Gl33Dir() / "EngineGL33_PostFogViews.cpp");
+    CHECK(views.find("bool EngineGL33::CoverSplit(const PostFrame& f)") != std::string::npos);
+    CHECK(std::string(gl::PostShaderSource(gl::PostShader::CoverSplit))
+              .find("o = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - s) * (1.0 - c));") != std::string::npos);
+    const std::string state = ReadTextFile(Gl33Dir() / "EngineGL33_State.cpp");
+    CHECK(state.find("Poseidon::render::blend::AlphaBlendTrackCover();") != std::string::npos);
+    const std::string temporal = ReadTextFile(Gl33Dir() / "EngineGL33_PostTemporal.cpp");
+    CHECK(temporal.find("_taa.coverTrack = true;") != std::string::npos);
+    const std::string postFx = ReadTextFile(Gl33Dir() / "EngineGL33_PostFX.cpp");
+    CHECK(postFx.find("_taa.coverTrack = false;") != std::string::npos);
 }
 
 TEST_CASE("Air pass: off leaves every draw and the post pass as they were", "[remaster][AirMedium][Shaders][GL33]")

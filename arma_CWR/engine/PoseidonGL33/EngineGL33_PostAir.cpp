@@ -381,7 +381,7 @@ void EngineGL33::PostAir(const PostFrame& f)
                        p.colorTex && f.frameColor == p.colorTex;
     SetInt(prog, "airOpaqueTex", kAirOpaqueUnit);
     SetInt(prog, "airWorldTex", kAirWorldUnit);
-    Set4(prog, "airCover", cover ? 1.0f : 0.0f, kAirCoverLow, kAirCoverHigh, 0.0f);
+    Set4(prog, "airCover", cover ? 1.0f : 0.0f, kAirCoverLow, kAirCoverHigh, cover && _taa.coverSplit ? 1.0f : 0.0f);
     BorrowedUnit opaqueUnit, worldUnit;
     if (cover)
     {

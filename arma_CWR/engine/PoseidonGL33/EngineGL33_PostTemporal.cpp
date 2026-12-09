@@ -61,6 +61,8 @@ void EngineGL33::ApplyTaaJitter()
         _taa.frameOn = true;
         _taa.frame = frame;
         _taa.opaqueCopied = false;
+        _taa.coverTrack = false;
+        _taa.coverTracked = false;
         _taa.jitterPx = rm::TaaJitterPixels(_taa.sequence);
         rm::TaaCamera& cam = _taa.camera;
         const GfxMatrix& v = _frameState.view;
@@ -135,9 +137,32 @@ void EngineGL33::CopyOpaqueForTaa()
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, _post.opaqueFbo);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, _ssaaFbo); // the viewport is not framebuffer state: it stays
+    // The cover record (below) starts from a frame alpha of 0; the copy keeps
+    // the ambient share, which CoverSplit puts back after the resolve.
+    const bool track = _lightingActive && _coverSplit.prog && !_coverSplit.failed;
+    if (track)
+    {
+        GLboolean mask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+        glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+        glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        const GLfloat zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        glClearBufferfv(GL_COLOR, 0, zero);
+        glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
+    }
     if (scissor)
         glEnable(GL_SCISSOR_TEST);
     _taa.opaqueCopied = true;
+    // From here the alpha-blended draws (smoke, dust, glass) record what they
+    // hide in the frame alpha: one minus it is the opaque pixel's one minus
+    // alpha (the copy holds it) times the layers' transmittance, which the
+    // fog's and the haze's cover read (a dark smoke column over a dark far
+    // hill changes its colour too little for the colour rule alone).
+    if (track)
+    {
+        _taa.coverTrack = true;
+        _taa.coverTracked = true;
+        ApplyBlendMode(_currentBlendMode);
+    }
 }
 
 void EngineGL33::PostTemporal(const PostFrame& f)

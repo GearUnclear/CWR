@@ -1185,8 +1185,9 @@ TEST_CASE("Remaster shaders compile under glslang and their varyings match", "[G
     // the far slice's depth put-back (a far-drawn unit's frames),
     // the EX9-WEAK upsampling TAA resolve (POSEIDON_XP_RENDERSCALE)
     // and the xp-post switches' three (CAS, bloom down and up),
-    // and the kaiju glow haze's first level ([garagon haze])
-    CHECK(post == 41);
+    // and the kaiju glow haze's first level ([garagon haze]),
+    // and the translucent cover split after the resolve
+    CHECK(post == 42);
 }
 
 TEST_CASE("xp-foliage: the experimental switches compile and leave the prelude alone while off",

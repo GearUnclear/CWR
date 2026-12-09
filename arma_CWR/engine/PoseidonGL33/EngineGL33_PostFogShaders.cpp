@@ -797,12 +797,16 @@ void main() {
     vec4 prev = texelFetch(ringPrev, ivec2(gl_FragCoord.xy), 0);
     if (ringProj.z > 0.5) prev = vec4(0.0);
     // From 3 degrees under the horizon upward: the first sky in this azimuth.
+    // Sky is the cleared depth (1.0; the dome, clouds and horizon polygon write
+    // none): d >= 0.999999 also took a far hill near the view distance for the
+    // sky, so the ring measured the hill as the air's colour in its azimuth (a
+    // pink cut-out under a fireball, in vertical bands of the ring's bins).
     float found = -100.0;
     for (int i = 0; i < 70; ++i) {
         float el = radians(-3.0 + 0.5 * float(i));
         vec3 p = ringProject(ringDir(az, el));
         if (p.z < 0.5) continue;
-        if (textureLod(depthTex, p.xy, 0.0).r >= 0.999999) {
+        if (textureLod(depthTex, p.xy, 0.0).r >= 1.0) {
             found = el;
             break;
         }
@@ -835,7 +839,7 @@ void main() {
             vec3 dd = ringDir(az, base + radians(0.6 * stepDeg + stepDeg * float(k)));
             if (dot(dd, ringSun.xyz) > 0.9962) continue;
             vec3 p = ringProject(dd);
-            if (p.z < 0.5 || textureLod(depthTex, p.xy, 0.0).r < 0.999999) continue;
+            if (p.z < 0.5 || textureLod(depthTex, p.xy, 0.0).r < 1.0) continue;
             vec3 t = textureLod(colorTex, p.xy, 0.0).rgb;
             vec3 c = fogCam.x > 0.5 ? camDecode(t) : pow(clamp(t, 0.0, 1.0), vec3(2.2));
             vec4 v = vec4(c, dot(c, vec3(0.2126, 0.7152, 0.0722)));
@@ -1014,7 +1018,8 @@ uniform vec4 fogClassicC;
 // the opaque world without depth): the resolved world (fogWorldTex) against
 // the TAA's copy of it from before them (fogOpaqueTex, BeginTranslucentObjects);
 // fogCover x 1 = the copy is this frame's, yz the difference (display levels)
-// from which the cover starts and where it is whole.
+// from which the cover starts and where it is whole, w 1 = the copy's alpha
+// holds what the alpha-blended draws hide (AlphaBlendTrackCover, CoverSplit).
 uniform sampler2D fogWorldTex;  // unit 11 (kFogCoverWorldUnit)
 uniform sampler2D fogOpaqueTex; // unit 10 (kFogCoverOpaqueUnit)
 uniform vec4 fogCover;
@@ -1254,10 +1259,18 @@ void main() {
     vec3 linB = lin0;
     if (fogCover.x > 0.5 && !snap) {
         ivec2 ip = ivec2(gl_FragCoord.xy);
-        vec3 cb = texelFetch(fogOpaqueTex, ip, 0).rgb;
-        vec3 dw = abs(texelFetch(fogWorldTex, ip, 0).rgb - cb);
+        vec4 cb4 = texelFetch(fogOpaqueTex, ip, 0);
+        vec4 cw4 = texelFetch(fogWorldTex, ip, 0);
+        vec3 cb = cb4.rgb;
+        vec3 dw = abs(cw4.rgb - cb);
         cover = smoothstep(fogCover.y, fogCover.z, max(dw.r, max(dw.g, dw.b)));
-        if (max(dw.r, max(dw.g, dw.b)) > 0.0) linB = cam ? camDecode(cb) : pow(clamp(cb, 0.0, 1.0), vec3(2.2));
+        // What the alpha-blended draws hide, as they recorded it (CoverSplit
+        // put it in the copy's alpha): a dark column over a dark far hill
+        // changes the colour too little for the rule above.
+        if (fogCover.w > 0.5)
+            cover = max(cover, clamp(cb4.a, 0.0, 1.0));
+        if (max(dw.r, max(dw.g, dw.b)) > 0.0 || cover > 0.0)
+            linB = cam ? camDecode(cb) : pow(clamp(cb, 0.0, 1.0), vec3(2.2));
     }
     vec3 baseB = linB;
     // The sky (and the far horizon polygon): the dome already holds the clear

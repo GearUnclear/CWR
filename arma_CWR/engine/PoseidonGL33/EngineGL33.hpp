@@ -1456,6 +1456,15 @@ class EngineGL33 : public Engine
         unsigned int prog = 0;  // psPostFarDepth, linked with the post programs
         bool failed = false;    // the targets came back incomplete at w x h
     } _farSlice;
+    // The translucent cover split after the resolve (CoverSplit): coverTex
+    // (R8, the frame's size) holds what the alpha-blended draws hid.
+    struct CoverSplitState
+    {
+        int w = 0, h = 0;
+        unsigned int tex = 0, fbo = 0;
+        unsigned int prog = 0; // psPostCoverSplit, linked with the post programs
+        bool failed = false;
+    } _coverSplit;
     // TAA frame state (EngineGL33_PostTemporal.cpp, Graphics/Remaster/TemporalAA.hpp).
     struct TaaState
     {
@@ -1472,6 +1481,11 @@ class EngineGL33 : public Engine
         float mipBiasApplied = 0.0f;
         // The opaque world was copied this frame (BeginTranslucentObjects).
         bool opaqueCopied = false;
+        // After the copy, until the post pass: alpha-blended draws record what
+        // they hide in the frame alpha (render::blend::AlphaBlendTrackCover).
+        bool coverTrack = false;
+        bool coverTracked = false; // this frame's alpha holds that record (the post pass reads it)
+        bool coverSplit = false;   // CoverSplit ran: the opaque copy's alpha holds the cover
         // The last resolve: its history, target and camera.
         Poseidon::remaster::TaaHistory history;
         int historyIdx = 0;
@@ -1832,6 +1846,10 @@ class EngineGL33 : public Engine
     // the world's projection over [0, 1], and the far unit's mark. A frame
     // without the slice does nothing here.
     void FarSliceDepth(const PostFrame& f);
+    // After PostResolve on a frame whose blended draws recorded their cover:
+    // the opaque copy's alpha takes the cover, the frame's the ambient share
+    // back. False when it could not run (then the frame alpha is left as is).
+    bool CoverSplit(const PostFrame& f);
     void DestroyFarSlice();
     // The mark for an apply program: on a frame with it, bound on kFarMaskUnit
     // (the unit's texture and sampler saved in `saved`) and farKeep = (1, the

@@ -859,7 +859,15 @@ void EngineGL33::PostFog(const PostFrame& f)
         SetInt(ring, "colorTex", 0);
         SetInt(ring, "ringPrev", 3);
         SetInt(ring, "depthTex", 5);
-        BindTex(0, sceneIn);
+        // The sky's colour without the smoke and fireballs over it: the TAA's
+        // copy of the opaque frame when it is this frame's and the frame is
+        // the resolved world (the apply's cover rule). A fireball over the
+        // horizon tinted the air in its azimuth, and far land, which takes
+        // that air, turned pink behind it while the grey sky kept its own.
+        const bool ringOpaque = !interior && sceneIn == f.frameColor && _taa.opaqueCopied && _taa.frameOn &&
+                                _taa.frame == GetFrameCounter() && p.opaqueTex && p.colorTex &&
+                                f.frameColor == p.colorTex;
+        BindTex(0, ringOpaque ? p.opaqueTex : sceneIn);
         BindTex(3, _fog.ringTex[_fog.ringCur]);
         BindTex(5, worldDepth);
         Set4(ring, "ringView0", rot[0], rot[1], rot[2], 0.0f);
@@ -1220,7 +1228,7 @@ void EngineGL33::PostFog(const PostFrame& f)
                        p.opaqueTex && p.colorTex && f.frameColor == p.colorTex;
     SetInt(apply, "fogOpaqueTex", kFogCoverOpaqueUnit);
     SetInt(apply, "fogWorldTex", kFogCoverWorldUnit);
-    Set4(apply, "fogCover", cover ? 1.0f : 0.0f, kFogCoverLow, kFogCoverHigh, 0.0f);
+    Set4(apply, "fogCover", cover ? 1.0f : 0.0f, kFogCoverLow, kFogCoverHigh, cover && _taa.coverSplit ? 1.0f : 0.0f);
     BorrowedUnit coverOpaque, coverWorld;
     if (cover)
     {

@@ -397,7 +397,9 @@ uniform vec4 farKeep;
 // the opaque world without depth): the resolved world (airWorldTex, before the
 // reflections) against the TAA's copy of it from before them (airOpaqueTex,
 // BeginTranslucentObjects); airCover x 1 = the copy is this frame's, yz the
-// difference (display levels) from which the cover starts and where it is whole.
+// difference (display levels) from which the cover starts and where it is whole,
+// w 1 = the copy's alpha holds what the alpha-blended draws hide
+// (AlphaBlendTrackCover, CoverSplit).
 uniform sampler2D airWorldTex;  // unit 12 (kAirWorldUnit)
 uniform sampler2D airOpaqueTex; // unit 6 (kAirOpaqueUnit)
 uniform vec4 airCover;
@@ -463,10 +465,17 @@ void main() {
     bool covered = false;
     vec3 cb = vec3(0.0);
     if (airCover.x > 0.5) {
-        cb = texelFetch(airOpaqueTex, ip, 0).rgb;
-        vec3 dw = abs(texelFetch(airWorldTex, ip, 0).rgb - cb);
-        covered = max(dw.r, max(dw.g, dw.b)) > 0.0;
+        vec4 cb4 = texelFetch(airOpaqueTex, ip, 0);
+        vec4 cw4 = texelFetch(airWorldTex, ip, 0);
+        cb = cb4.rgb;
+        vec3 dw = abs(cw4.rgb - cb);
         cover = smoothstep(airCover.y, airCover.z, max(dw.r, max(dw.g, dw.b)));
+        // What the alpha-blended draws hide, as they recorded it (CoverSplit
+        // put it in the copy's alpha): a dark column over a dark far hill
+        // changes the colour too little for the rule above.
+        if (airCover.w > 0.5)
+            cover = max(cover, clamp(cb4.a, 0.0, 1.0));
+        covered = max(dw.r, max(dw.g, dw.b)) > 0.0 || cover > 0.0;
     }
     float z = sky ? 6e4 : min(projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x), 6e4);
     vec2 ndc = (vUV - worldRect.xy) / worldRect.zw * 2.0 - 1.0;
