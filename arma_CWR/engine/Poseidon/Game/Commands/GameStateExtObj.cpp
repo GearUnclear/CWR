@@ -1610,9 +1610,32 @@ GameValue ObjFireEx(const GameState* state, GameValuePar oper1, GameValuePar ope
     GameStringType muzzle;
     GameStringType mode;
     GameStringType magazine;
+    // (UD) [muzzle, mode, magazine, aim]: the shooter fires AT aim (an object,
+    // or a position [x, y, z above the ground]) as AI fire aims, so a scripted
+    // burst's rounds and tracers fly at the target; without it the stock's
+    // force fire into the air. An empty mode is the muzzle's selected mode
+    // (else its first), an empty magazine the one loaded.
+    bool aimed = false;
+    Vector3 aim = VZero;
 
     switch (array.Size())
     {
+        case 4:
+            if (array[3].GetType() == GameObject)
+            {
+                const Object* tgt = GetObject(array[3]);
+                if (!tgt)
+                {
+                    return NOTHING;
+                }
+                aim = tgt->AimingPosition();
+            }
+            else if (!GetPos(state, aim, array[3]))
+            {
+                return NOTHING;
+            }
+            aimed = true;
+            [[fallthrough]];
         case 3:
             if (array[2].GetType() != GameString)
             {
@@ -1657,20 +1680,40 @@ GameValue ObjFireEx(const GameState* state, GameValuePar oper1, GameValuePar ope
             return NOTHING;
         }
 
-        // check mode
-        const WeaponModeType* modeType = veh->GetWeaponMode(i);
-        PoseidonAssert(modeType);
-        if (stricmp(modeType->GetName(), mode) != 0)
+        // check mode (an empty one: the selected slot of this muzzle, else its first)
+        int fireSlot = i;
+        if (mode.GetLength() > 0)
         {
-            continue;
+            const WeaponModeType* modeType = veh->GetWeaponMode(i);
+            PoseidonAssert(modeType);
+            if (stricmp(modeType->GetName(), mode) != 0)
+            {
+                continue;
+            }
+        }
+        else
+        {
+            const int sel = veh->SelectedWeapon();
+            if (sel >= 0 && sel < veh->NMagazineSlots() && veh->GetMagazineSlot(sel)._muzzle == slot._muzzle)
+            {
+                fireSlot = sel;
+            }
         }
 
-        if (slot._magazine->_type->_maxAmmo > 0 && slot._magazine->_ammo == 0)
+        const Magazine* fireMag = veh->GetMagazineSlot(fireSlot)._magazine;
+        if (!fireMag || fireMag->_type->_maxAmmo > 0 && fireMag->_ammo == 0)
         {
             return NOTHING;
         }
 
-        veh->ForceFire(i);
+        if (aimed)
+        {
+            veh->ForceFireAt(fireSlot, aim);
+        }
+        else
+        {
+            veh->ForceFire(fireSlot);
+        }
         return NOTHING;
     }
     return NOTHING;

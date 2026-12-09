@@ -271,6 +271,11 @@ class EntityAI: public Entity
 
 	int _currentWeapon; //!< Index of selected weapon (in magazine slots)
 	int _forceFireWeapon; //!< Index of weapon to fire ordered by GameStateExt::ObjFire
+	//! (UD) The world point a scripted `fire [muzzle, mode, magazine, aim]` aims
+	//! at (valid while _forceFireAimed); the plain `fire` keeps the stock's
+	//! aim into the air (AimWeaponForceFire)
+	Vector3 _forceFireAim = VZero;
+	bool _forceFireAimed = false;
 
 	RefArray<WeaponType> _weapons;					//!< Weapons
 	MuzzleNameCachedMagazineSlots _magazineSlots;	//!< Modes on magazines on weapons
@@ -1149,7 +1154,13 @@ public:
 	void SelectFireWeapon(FireDecision &fire);
 
 	//! Set request for forced fire (result of scripting)
-	void ForceFire(int weapon) {_forceFireWeapon = weapon;}
+	void ForceFire(int weapon) {_forceFireWeapon = weapon; _forceFireAimed = false;}
+	//! (UD) Forced fire aimed at a world point, as AI fire aims (scripted
+	//! bursts whose rounds and tracers fly at their target)
+	void ForceFireAt(int weapon, Vector3Par aim) {_forceFireWeapon = weapon; _forceFireAim = aim; _forceFireAimed = true;}
+	//! (UD) The world direction from the weapon's muzzle to the aimed forced
+	//! fire's point, lifted for the round's drop; false for the plain `fire`
+	bool ForceFireAimDirection(int weapon, Vector3& dir) const;
 	//! Pending scripted force-fire weapon index (-1 = none). The in-game UI
 	//! checks this so its per-frame cursor aim yields to the forced aim on a
 	//! manual (player) unit until the shot leaves (see InGameUIMenuSim.cpp).

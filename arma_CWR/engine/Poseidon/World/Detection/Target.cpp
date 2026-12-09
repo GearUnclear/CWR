@@ -15,6 +15,7 @@
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/World/Terrain/Visibility.hpp>
 #include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <cmath>
 #include <Poseidon/Foundation/Common/FltOpts.hpp>
 #include <Poseidon/Foundation/Containers/Array.hpp>
@@ -656,6 +657,13 @@ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, boo
         {
             vis = 1 - GLOB_SCENE->TacticalFog8(dist2) * (1.0f / 255);
         }
+        // The fire's smoke on the same line (fire lane, FireSpreadWorld.hpp
+        // SmokeSight): air like the fog, so it dims how readily the target is
+        // seen here and never the cover share Landscape::Visible gives the
+        // fire test. A man the smoke hides is lost (no sighting refreshes his
+        // target) and his last place is fired at only while the target stays
+        // fresh; one seen through thin smoke can be fired at.
+        vis *= firespread::SmokeSight(CameraPosition(), ai->AimingPosition());
     }
     else
     {
