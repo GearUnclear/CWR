@@ -401,6 +401,10 @@ const float kBurnLeafGoneJitter = 0.04;  // the threshold wanders by this much f
 const float kBurnLeafBrownMax = 0.85;    // the tan covers at most this much of the leaf's own colour (the char all) ...
 const float kBurnLeafGrainMean = 0.13;   // ... and keeps its texture's light and dark against this mean luminance (linear)
 const float kBurnLeafScorchJitter = 0.2; // the burn a clump starts to scorch at wanders by this much (burnLeaves)
+// (fire round 5) Leaves the plant table does not know (a forest block, a tree the fire's own plant fire never
+// reached) never burn away from the ground's burn; they char black only up to kBurnLeafCharTop above the ground, and
+// above kBurnLeafBrownTop their burn is held to kBurnLeafHighMax (under the char's 0.6: scorched brown, never black).
+const float kBurnLeafCharTop = 3.0, kBurnLeafBrownTop = 7.0, kBurnLeafHighMax = 0.5;
 
 // The burn an object reads at world xz: the map at the fragment and on a
 // ring kBurnObjectReach round it (kBurnObjectRing of the strongest), so a
@@ -421,14 +425,6 @@ float burnGroundY(sampler2D map, vec2 xz, float fallback) {
     if (n < 0.5) return fallback;
     vec2 g = clamp((xz - litBurnRect.xy) * litBurnRect.z * n, vec2(0.5), vec2(n - 0.5));
     return textureLod(map, vec2(g.x * litBurnGround.z, litBurnGround.x + g.y * litBurnGround.w), 0.0).r;
-}
-
-// A leaf's fate in burn `b` at world position p: true when it has burnt away
-// (whole clumps of about a metre go together, at a threshold that wanders
-// round kBurnLeafGone, so a crown thins out instead of vanishing at once).
-bool burnLeafGone(float b, vec3 p) {
-    float n = puddleNoise(vec2(p.x + 0.6 * p.y, p.z - 0.4 * p.y) * 0.9 + vec2(11.3, 47.9));
-    return b > kBurnLeafGone + (n - 0.5) * 2.0 * kBurnLeafGoneJitter;
 }
 
 // Scorched leaves (display-space albedo): toward a dry tan-grey, clump by

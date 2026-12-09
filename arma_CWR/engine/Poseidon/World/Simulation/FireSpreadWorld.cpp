@@ -3745,6 +3745,21 @@ constexpr float kTorchMainSideLo = 0.2f, kTorchMainSideSpan = 0.6f;
 constexpr float kTorchFillTilt = 0.6f, kTorchShortOut = 0.3f;
 constexpr float kTorchMainWiden = 0.65f, kTorchFillWiden = 1.2f, kTorchShortWiden = 0.8f, kTorchSoot = 1.0f;
 constexpr float kTorchClimb = 0.6f, kTorchTipEaseSec = 2.0f;
+// (fire round 5) The owner's flat card look: a crown run's wall read as stacked
+// flat cards with an even top. Each column is drawn from its own cell's hash
+// (no clock, so saves and replays draw the same): its flame above the tree's
+// top reaches kTorchTipSpread either way of the model's (a broken skyline of
+// spires; the model's own tip ratio and its merge untouched, the drawn
+// measure follows the drawing), its puff runs kTorchPuffSpread either way of its rate, and its tongues' feet
+// take the R2 sequence turned by the cell (Cranley-Patterson: still evenly
+// spread through the crown, but no longer tongue j at the same height and
+// bearing in every tree, which stood the wall's tongues in rows). Each column
+// burns kTorchCellTempK hotter or cooler, and each tongue kTorchTempSpreadK
+// more either way, its tips up to kTorchSootSpread less sooty, so the wall
+// parts into brighter and darker columns and its layers into bodies at their
+// own depths (a tongue's spread alone averages out over the 32 of a column).
+constexpr float kTorchTipSpread = 0.22f, kTorchPuffSpread = 0.25f;
+constexpr float kTorchCellTempK = 40.0f, kTorchTempSpreadK = 45.0f, kTorchSootSpread = 0.35f;
 
 // The flame measurements (StatsLine fl_*): grass (fuel models 1 to 3),
 // shrubs (4 to 7), timber litter (8 to 13), torching crowns.
@@ -4105,7 +4120,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                          float absorb, float trDraw, float lodGain)
     {
         const float x = s.age / std::max(trDraw, 0.1f);
-        const float in = std::clamp(s.age / std::min(kLingerAttachSec, 0.3f * trDraw), 0.0f, 1.0f);
+        // (fire round 5: floored as x's, so a zero drawn residence never divides by 0)
+        const float in = std::clamp(s.age / std::max(std::min(kLingerAttachSec, 0.3f * trDraw), 0.03f), 0.0f, 1.0f);
         const float heat = BedHeat(x) * in * in * (3.0f - 2.0f * in);
         if (heat <= 0.004f || lodGain <= 0.004f)
             return true;
@@ -4291,7 +4307,10 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // caught (BurningView::crownRun) wholly merged: the run's wall
             const float merge = v.crownRun ? 1.0f : (standOn && v.sheltered ? TorchMerge(tipRatio) : 0.0f);
             const float crownW = TorchCrownW(H, merge, cellM);
-            const TorchColumn col = TorchColumnOf(H, crownW, tipRatio, wind10, merge);
+            // (fire round 5) its own reach above the tree's top, drawn only (kTorchTipSpread)
+            const float tipK = 1.0f + kTorchTipSpread * (2.0f * Hash01(cell * 2654435761U + 41U) - 1.0f);
+            const float drawTip = 1.0f + std::max(tipRatio - 1.0f, 0.0f) * tipK;
+            const TorchColumn col = TorchColumnOf(H, crownW, drawTip, wind10, merge);
             const float tilt = col.tilt;
             const float sl = std::sin(tilt), cl = std::cos(tilt);
             const float g0 = GLandscape ? GLandscape->SurfaceY(tx, tz) : v.y;
@@ -4302,7 +4321,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             // tree: they never drift as the torch grows and dies or its
             // neighbours join it, which would race the tongues' flipbooks).
             const float Lnom = std::max(0.5f, (kTorchRatio - kTorchFootShare) * H);
-            const float puffHz = ColumnPuffHz(crown, Lnom);
+            // (fire round 5: each column's own rate, kTorchPuffSpread either way)
+            const float puffHz = ColumnPuffHz(crown, Lnom) *
+                                 (1.0f + kTorchPuffSpread * (2.0f * Hash01(cell * 2166136261U + 29U) - 1.0f));
             const float puffPhase = 6.2831853f * Hash01(cell * 2166136261U + 23U);
             // The bulge's time to climb s metres of the column: 3.4 sqrt(z)
             // through its lower part, then steady.
@@ -4316,6 +4337,9 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
             const float torchGain = static_cast<float>(kTorchTongues + kTorchFill + kTorchShort) / torchN;
             const float torchFade = FlameRangeFade(dist, drawRangeM);
             float topMax = 0.0f, drawnMax = 0.0f;
+            // (fire round 5) the cell's turn of the feet's R2 sequence
+            const float rotA = Hash01(cell * 2246822519U + 43U), rotB = Hash01(cell * 3266489917U + 47U);
+            const float cellTempK = kTorchCellTempK * (2.0f * Hash01(cell * 2654435761U + 53U) - 1.0f);
             for (int j = 0; j < kTorchTongues + kTorchFill + kTorchShort; ++j)
             {
                 const float keep = TorchTongueKeep(j, torchN);
@@ -4324,8 +4348,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 const std::uint32_t key = cell * 15485863U + static_cast<std::uint32_t>(j) * 32452843U + 977U;
                 const bool fill = j >= kTorchTongues && j < kTorchTongues + kTorchFill;
                 const bool shortOne = j >= kTorchTongues + kTorchFill;
-                const float qa = std::fmod(0.5f + kR2X * static_cast<float>(j), 1.0f);
-                const float qb = std::fmod(0.5f + kR2Z * static_cast<float>(j), 1.0f);
+                const float qa = std::fmod(0.5f + kR2X * static_cast<float>(j) + rotA, 1.0f);
+                const float qb = std::fmod(0.5f + kR2Z * static_cast<float>(j) + rotB, 1.0f);
                 // its foot: up the crown (0 its foot, 1 its top), within the
                 // cone's radius there (a short one at the cone's edge)
                 const float up = shortOne ? 0.2f + 0.7f * qa : (fill ? 0.65f * qa : 0.9f * qa);
@@ -4409,7 +4433,8 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                     push(fx, fz, fy, L, tilt, widen * FlameFrameWidth(static_cast<int>(style), L),
                          (0.6f + 0.4f * envJ) * (1.0f - 0.5f * kPuffGlow), emissivity(kAbsorbCrown, 0.3f * L), key,
                          style, 1.0f, std::max(Lown, 0.5f), FeatureRiseMps(std::max(Lown, 0.5f)) * kTorchDraught,
-                         fill ? kTorchCrownK : -60.0f * up, // the column's upper tongues are its cooler tips
+                         (fill ? kTorchCrownK : -60.0f * up) + // the column's upper tongues are its cooler tips
+                             cellTempK + kTorchTempSpreadK * (2.0f * Hash01(key + 5U) - 1.0f), // (fire round 5)
                          kTorchFootFade * L);
                 torchPush = false;
                 if (!pushed)
@@ -4421,7 +4446,7 @@ void FireWorld::Draw(float dt, const std::vector<BurningView>& views)
                 f.leanZ = cz;
                 f.volumeK = kAbsorbCrown;
                 f.volumeR = 1.0f;
-                f.volumeSoot = kTorchSoot;
+                f.volumeSoot = kTorchSoot * (1.0f - kTorchSootSpread * Hash01(key + 6U)); // (fire round 5)
                 f.volumeLen = L / stretch; // its full reach: its place in the drawing order
                 f.volumePuff = puffTurns;
                 f.volumeWaveM = kBulgeTopK * std::sqrt(Lnom) / std::max(puffHz, 0.05f);
@@ -14911,6 +14936,30 @@ TorchColumn TorchColumnOf(float treeH, float crownW, float tipRatio, float wind1
     return c;
 }
 
+double FlameTempoClock(float seed, double time, double* peak)
+{
+    // three hashes of the seed's bits: its rate, its swing's period and phase
+    std::uint32_t h = 0;
+    std::memcpy(&h, &seed, sizeof h);
+    auto next01 = [&h]()
+    {
+        h ^= h >> 16;
+        h *= 0x7feb352dU;
+        h ^= h >> 15;
+        h *= 0x846ca68bU;
+        h ^= h >> 16;
+        return static_cast<double>(h >> 8) * (1.0 / 16777216.0);
+    };
+    const double rate = 1.0 + kFlipRateSpread * (2.0 * next01() - 1.0);
+    const double period = kFlipTempoSecLo + (kFlipTempoSecHi - kFlipTempoSecLo) * next01();
+    const double phase0 = 6.283185307179586 * next01();
+    const double omega = 6.283185307179586 / period;
+    if (peak)
+        *peak = rate * (1.0 + kFlipTempoSwing);
+    // the integral of its rate, rate (1 + swing cos(omega t + phase0)), from 0
+    return rate * (time + kFlipTempoSwing / omega * (std::sin(omega * time + phase0) - std::sin(phase0)));
+}
+
 float TorchColumnOffset(const TorchColumn& c, float zM)
 {
     const float span = std::max(c.tipM - c.axisM, 0.01f);
@@ -15532,46 +15581,17 @@ bool DrawingWreck(float& charK, float& glow)
 
 bool TreeLeavesGone(const Object* obj)
 {
-    // EngineGL33_LightingShadersSurface.cpp burnObjectAt and kBurnLeafGone:
-    // the leaves go past 0.86, give or take 0.04 from clump to clump, so a
-    // crown's shadow goes only once every clump has.
-    constexpr float kReach = 4.5f;
-    constexpr float kRing = 0.85f;
-    constexpr float kGone = 0.90f;
     if (!Enabled() || !IsVegetation(obj))
         return false;
-    // A tree's or a bush's own fire decides (PlantLeavesGone); only what it
-    // does not know (a forest block) reads the burn map.
+    // A tree's or a bush's own fire decides (PlantLeavesGone). (fire round 5,
+    // the owner's "the foliage burned away when no fire is touching it") What
+    // it does not know (a forest block, a tree its plant fire never reached)
+    // keeps its leaves and its shadow: the burn map is the ground's burn, and
+    // a surface fire under a crown never reached it (the lit shader only
+    // scorches such leaves now, EngineGL33_LightingShaders.cpp).
     bool known = false;
     const bool gone = FireWorld::Get().PlantLeavesGone(obj, known);
-    if (known)
-        return gone;
-    BurnMapView v;
-    if (!GetBurnMap(v) || !v.texels || v.size <= 0 || v.texelM <= 0.0f)
-        return false;
-    const float span = static_cast<float>(v.size) * v.texelM;
-    // The map at world x, z as the shader samples it: bilinear between texel
-    // centres, clamped at the edge, 0 outside the window.
-    auto at = [&](float x, float z) -> float
-    {
-        if (x < v.x0 || z < v.z0 || x > v.x0 + span || z > v.z0 + span)
-            return 0.0f;
-        const float fx = (x - v.x0) / v.texelM - 0.5f, fz = (z - v.z0) / v.texelM - 0.5f;
-        const int ix = static_cast<int>(std::floor(fx)), iz = static_cast<int>(std::floor(fz));
-        const float tx = fx - static_cast<float>(ix), tz = fz - static_cast<float>(iz);
-        auto t = [&](int c, int r)
-        {
-            c = std::clamp(c, 0, v.size - 1);
-            r = std::clamp(r, 0, v.size - 1);
-            return static_cast<float>(v.texels[static_cast<size_t>(r) * static_cast<size_t>(v.size) + c]) / 255.0f;
-        };
-        return (t(ix, iz) * (1.0f - tx) + t(ix + 1, iz) * tx) * (1.0f - tz) +
-               (t(ix, iz + 1) * (1.0f - tx) + t(ix + 1, iz + 1) * tx) * tz;
-    };
-    const Vector3 p = obj->Position();
-    const float ring = std::max(std::max(at(p.X() + kReach, p.Z()), at(p.X() - kReach, p.Z())),
-                                std::max(at(p.X(), p.Z() + kReach), at(p.X(), p.Z() - kReach)));
-    return std::max(at(p.X(), p.Z()), kRing * ring) > kGone;
+    return known && gone;
 }
 
 // ---- (physics step 15) the fire's saved state (FireSave.hpp) ----

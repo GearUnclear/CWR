@@ -1948,7 +1948,7 @@ TEST_CASE("Fire spread: the scorched ground and the char stay off while litBurnR
     // (followups) the char classes 1 and 2; a burning wreck's (3 and up) its own gate after it
     const size_t gate = object.find("if (litBurnRect.w > 0.5 && surfClass.w > 0.5 && surfClass.w < 2.5)");
     REQUIRE(gate != std::string::npos);
-    for (const char* call : {"burnObjectAt(", "burnObject(", "burnLeaves(", "burnLeafGone(", "burnTexel("})
+    for (const char* call : {"burnObjectAt(", "burnObject(", "burnLeaves(", "burnGroundY(", "burnTexel("})
     {
         CAPTURE(call);
         const size_t at = object.find(call);
@@ -2577,7 +2577,7 @@ TEST_CASE("Fire spread: a widened tongue is drawn as tongues side by side, a big
     CHECK(proc.find("ax = min(ax, abs(abs(vSheet.x) - (vSpread - 1.0) / vSpread) * vSpread);") != std::string::npos);
     // A big volume tongue is broken up by a noise that climbs with the gas and loops with the flipbook (an
     // integer count of cells a loop, the erosion's taller cells too), and fades out farther from the eye.
-    CHECK(book.find("const float kVolBreakLoop = 40.0;") != std::string::npos);
+    CHECK(book.find("const float kVolBreakLoops[5] = float[5](30.0, 35.0, 40.0, 45.0, 50.0);") != std::string::npos);
     CHECK(book.find("const float kVolBreakTall = 2.5;") != std::string::npos);
     CHECK(book.find("float climb = vPhase * riseF / cellV;") != std::string::npos);
     CHECK(book.find("float shape = mask * ends * erode;") != std::string::npos);
@@ -3268,4 +3268,43 @@ TEST_CASE("Kaiju glow haze: fed by the glow alone, off by a zero gain", "[Graphi
     const std::string mask = gl::PostShaderSource(gl::PostShader::HazeMask);
     CHECK(mask.find("float zGlow = h.a / peak;") != std::string::npos);
     CHECK(gl::PostShaderName(gl::PostShader::HazeMask) == std::string("psPostHazeMask"));
+}
+
+TEST_CASE(
+    "Fire spread: a crown wall's big tongues break up at their own scale and fray above their tips (fire round 5)",
+    "[Graphics][Shaders][firespread]")
+{
+    const std::string book = gl::FireFlameFragmentSource(true);
+    const std::string draw = ReadTextFile(Gl33Dir() / "EngineGL33_FireFlames.cpp");
+    // each big tongue its own count of breakup cells a loop (each a whole number over kVolBreakTall too)
+    CHECK(book.find("float loopB = kVolBreakLoops[int(clamp(floor(fract(seed * 29.37) * 5.0), 0.0, 4.0))];") !=
+          std::string::npos);
+    CHECK(book.find("float cellV = kFlipFrames * riseF / loopB;") != std::string::npos);
+    CHECK(book.find("float per = loopB / kVolBreakTall;") != std::string::npos);
+    for (float loops : {30.0f, 35.0f, 40.0f, 45.0f, 50.0f})
+        CHECK(std::fmod(loops / 2.5f, 1.0f) == Catch::Approx(0.0f).margin(1e-5f));
+    // above its tip a big tongue reads its shed pockets less far and frays them
+    CHECK(book.find("float topS = min(frameH, mix(kVolTopShare, kVolTopShareBig, smoothstep(kVolBreakFromM, "
+                    "kVolBreakToM, len)) * len);") != std::string::npos);
+    CHECK(book.find("kVolBreakAbove * max(yr - 1.0, 0.0);") != std::string::npos);
+    // each tongue's flipbook plays on its own clock (FlameTempoClock), its fastest within kFlipFpsMax
+    CHECK(draw.find("Poseidon::firespread::FlameTempoClock(s.seed, time, &peak);") != std::string::npos);
+    CHECK(draw.find("kFlipFpsMax / static_cast<float>(peak)") != std::string::npos);
+}
+
+TEST_CASE("Fire spread: leaves the plant table does not know never burn away from the ground's burn (fire round 5)",
+          "[Graphics][Shaders][remaster][firespread]")
+{
+    // The owner: "the foliage burned away when no fire is touching it". The burn map is the ground's burn, so a
+    // crown only a surface fire passed under (a forest block, a tree its own plant fire never reached) scorches,
+    // chars black only in its lower crown, and never discards; only plantLeaves (its own fire) takes leaves.
+    const std::string object = gl::RemasterFragmentMain(0);
+    CHECK(object.find("burnLeafGone(") == std::string::npos);
+    CHECK(object.find("burn = min(burn, mix(1.0, kBurnLeafHighMax, smoothstep(kBurnLeafCharTop, kBurnLeafBrownTop, "
+                      "above)));") != std::string::npos);
+    CHECK(object.find("if (!plantLeaves(burnMap, plant, burnPos, origin, pixM, albedo)) discard;") !=
+          std::string::npos);
+    const std::string world =
+        ReadTextFile(Gl33Dir() / ".." / "Poseidon" / "World" / "Simulation" / "FireSpreadWorld.cpp");
+    CHECK(world.find("    return known && gone;") != std::string::npos);
 }

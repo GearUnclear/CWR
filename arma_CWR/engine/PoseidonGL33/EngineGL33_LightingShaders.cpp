@@ -1709,18 +1709,28 @@ void main() {
                     albedo = plantBark(burnMap, plant, albedo, burnPos, origin);
                 }
             } else if (leaves) {
-                // A tree's or a bush's crown goes as one, by the burn at its
+                // A tree's or a bush's crown scorches by the burn at its
                 // foot as its trunk reads it (burnObjectAt), never split
-                // along a texel edge of the map; the burn under each leaf
-                // still scorches it. Other objects' leaves, and draws
-                // without an origin, read the burn under the fragment.
+                // along a texel edge of the map, and by the burn under each
+                // leaf. Other objects' leaves, and draws without an origin,
+                // read the burn under the fragment.
+                // (fire round 5, the owner's "the foliage burned away when no
+                // fire is touching it") The map is the ground's burn: a
+                // surface fire under a crown (a stand's burning litter, or
+                // burnt ground within kBurnObjectReach) never reached its
+                // leaves, so here they never burn away (only a plant's own
+                // fire, which knows whether it flared or torched, takes
+                // them: plantLeaves above). They brown, and char black only
+                // in the lower crown a surface fire's flames can reach
+                // (kBurnLeafCharTop, browning only above kBurnLeafBrownTop).
                 float bFrag = burnTexel(burnMap, (burnPos.xz - litBurnRect.xy) * litBurnRect.z);
                 float bGone = surfClass.w > 1.5 && vObjOrigin.w > 0.5
                                   ? burnObjectAt(burnMap, vObjOrigin.xz + litCamPos.xz)
                                   : bFrag;
                 float burn = max(bGone, bFrag);
                 if (burn > 0.0) {
-                    if (burnLeafGone(bGone, burnPos)) discard;
+                    float above = burnPos.y - burnGroundY(burnMap, burnPos.xz, burnPos.y);
+                    burn = min(burn, mix(1.0, kBurnLeafHighMax, smoothstep(kBurnLeafCharTop, kBurnLeafBrownTop, above)));
                     albedo = burnLeaves(albedo, burn, burnPos);
                 }
             } else {

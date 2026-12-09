@@ -1089,9 +1089,9 @@ const float kVolBulgeStep = 0.02; // the bulge's size comes in steps of this (kV
 // crown tongue its eddies and tatters grow with it into a few smooth lumps (the owner's smeared slab). A real big
 // flame is built of many smaller turbulent parts, so from kVolBreakFromM (none) to kVolBreakToM (full) of its length
 // the frame's read is warped (kVolBreakWarp of a cell either way) and the body eroded into fingers and holes by a
-// noise in cells a fixed share of the frame (kVolBreakLoop of them along the tongue a flipbook loop's climb, an
+// noise in cells a fixed share of the frame (kVolBreakLoops' count of them, one a tongue, along it a flipbook loop's climb, an
 // integer, so the noise climbs with the gas and the loop stays seamless; a second octave twice as fine). The
-// erosion's cells are kVolBreakTall times as tall as wide (kVolBreakLoop / kVolBreakTall an integer too): streaks
+// erosion's cells are kVolBreakTall times as tall as wide (each loop count / kVolBreakTall an integer too): streaks
 // and fingers climbing with the gas, not round holes (the first try's leopard spots). It leaves the foot solid and
 // opens toward the tips (kVolBreakLo..Hi on the noise plus kVolBreakFoot at the foot falling to kVolBreakTip at the
 // tip), and patches of the body burn kVolBreakK hotter or cooler (a noise apart from the erosion's, so a hole has
@@ -1101,11 +1101,20 @@ const float kVolBulgeStep = 0.02; // the bulge's size comes in steps of this (kV
 const float kVolBreakTall = 2.5;
 const float kVolNearFromM = 6.0, kVolNearToM = 18.0;
 const float kVolBreakFromM = 4.0, kVolBreakToM = 14.0;
-const float kVolBreakLoop = 40.0;
 const float kVolBreakWarp = 0.6;
 const float kVolBreakLo = 0.24, kVolBreakHi = 0.56;
 const float kVolBreakFoot = 0.6, kVolBreakTip = -0.05;
 const float kVolBreakK = 110.0;
+// (fire round 5) The owner's flat card look. Every big tongue's breakup had its cells the same share of its frame, so a
+// crown wall of like-sized tongues showed one even pattern of scales: each now takes its own count of cells a loop
+// from kVolBreakLoops (by its seed; each a whole number, and over kVolBreakTall too, so its loop stays seamless): its
+// cells 0.8 to 1.33 times the old size. Above its tip a big tongue's shed pockets (each a few metres of gas at a 30 m
+// tongue's scale) read as blobs floating detached over the wall: from kVolBreakFromM to kVolBreakToM of length it reads
+// the frame only up to kVolTopShareBig of its length (kVolTopShare for the small ones), and above its tip the
+// erosion gains kVolBreakAbove per length, so what is left of a pocket frays into wisps.
+const float kVolBreakLoops[5] = float[5](30.0, 35.0, 40.0, 45.0, 50.0);
+const float kVolTopShareBig = 1.22;
+const float kVolBreakAbove = 1.6;
 const float kFlipRiseStyle[4] = float[4](0.02189, 0.02305, 0.01936, 0.02288);
 // a value noise whose lattice repeats every per cells along y (the breakup's climb)
 float breakNoise(vec2 p, float per) {
@@ -1185,7 +1194,7 @@ void flameVolume(float footM) {
     if (rho2 >= reach * reach) discard;
     float halfT = sqrt(reach * reach - rho2) / max(sqrt(s2), 1e-3);
     float t0 = tc - halfT, t1 = tc + halfT;
-    float topS = min(frameH, kVolTopShare * len);
+    float topS = min(frameH, mix(kVolTopShare, kVolTopShareBig, smoothstep(kVolBreakFromM, kVolBreakToM, len)) * len);
     if (abs(b) > 1e-4) {
         float ta = tc + (-0.02 * frameH - sc) / b, tb = tc + (topS - sc) / b;
         t0 = max(t0, min(ta, tb));
@@ -1258,7 +1267,8 @@ void flameVolume(float footM) {
     // (crown round 3) the breakup: its share, its cells (frame heights along, metres), its climb now (cells)
     float breakK = smoothstep(kVolBreakFromM, kVolBreakToM, len);
     float riseF = kFlipRiseStyle[style];
-    float cellV = kFlipFrames * riseF / kVolBreakLoop;
+    float loopB = kVolBreakLoops[int(clamp(floor(fract(seed * 29.37) * 5.0), 0.0, 4.0))];
+    float cellV = kFlipFrames * riseF / loopB;
     float cellB = cellV * frameH;
     float climb = vPhase * riseF / cellV;
     float seedB = floor(seed * 131.0);
@@ -1282,14 +1292,15 @@ void flameVolume(float footM) {
         float erode = 1.0, breakDK = 0.0;
         if (breakK > 0.0) {
             vec2 qb = vec2((x + 0.7 * y) / cellB + seedB, s / cellB - climb);
-            float n1 = breakNoise(qb, kVolBreakLoop);
-            float n2 = breakNoise(qb + vec2(37.0, 0.0), kVolBreakLoop);
+            float n1 = breakNoise(qb, loopB);
+            float n2 = breakNoise(qb + vec2(37.0, 0.0), loopB);
             uv += breakK * kVolBreakWarp * vec2(0.5 * (n1 - 0.5) * cellB / (halfW * girth), (n2 - 0.5) * cellV);
             vec2 qe = vec2(qb.x, qb.y / kVolBreakTall);
-            float per = kVolBreakLoop / kVolBreakTall;
+            float per = loopB / kVolBreakTall;
             float n3 = breakNoise(qe + vec2(71.0, 0.0), per);
             float n4 = breakNoise(2.0 * qe + vec2(11.0, 0.0), 2.0 * per);
-            float e = 0.6 * n3 + 0.4 * n4 + mix(kVolBreakFoot, kVolBreakTip, clamp(yr, 0.0, 1.0));
+            float e = 0.6 * n3 + 0.4 * n4 + mix(kVolBreakFoot, kVolBreakTip, clamp(yr, 0.0, 1.0)) -
+                      kVolBreakAbove * max(yr - 1.0, 0.0);
             erode = mix(1.0, smoothstep(kVolBreakLo, kVolBreakHi, e), breakK);
             breakDK = breakK * kVolBreakK * 2.0 * (n1 - 0.5);
             if (erode <= 0.0) continue;
