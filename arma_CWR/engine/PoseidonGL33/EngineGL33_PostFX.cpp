@@ -891,6 +891,9 @@ void EngineGL33::BeginPostFullscreen()
     glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
     Poseidon::render::pipeline::DisableDepthClamp();
+    // Every draw buffer's writes on: the world's masks are context state
+    // (ColorWriteMasks; the fog before the translucent stage puts them back).
+    Poseidon::gl33post::ColorWriteMasks::EnableAll();
     glBindVertexArray(_post.vao);
     for (int unit : Poseidon::gl33lighting::kPostUnits)
         glBindSampler(static_cast<GLuint>(unit), 0);
@@ -1188,8 +1191,10 @@ void EngineGL33::PostComposite(const PostFrame& f)
     // XP (POSEIDON_XP_CONTACT): the longer contact march (0 = the shipped one).
     Set4(p.progComposite, "xpContact", XpAo().contact ? 1.0f : 0.0f, XpAo().contactMaxZ, XpAo().contactFadeStart,
          XpAo().contactLenCap);
-    // The combat lights' scattering in the air (none without them).
-    SetCombatScatterUniforms(p.progComposite, f.combatScatter ? _combat.exposure : 0.0f);
+    // The combat lights' scattering in the air (none without them; none when
+    // the fog before the translucent stage put it in already, PreFogCopyBack).
+    const bool scatterBaked = _preFog.combatFrame == GetFrameCounter();
+    SetCombatScatterUniforms(p.progComposite, f.combatScatter && !scatterBaked ? _combat.exposure : 0.0f);
     // Surface light: the resolved surface target on unit 6's 2D target
     // (the world programs read unit 6's array target, which stays bound; the
     // unit's sampler object is nearest, clamped, which is what this read

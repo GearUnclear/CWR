@@ -288,6 +288,38 @@ uniform vec4 hazeParams;   // x gain (0 = none: the frame as before), y red and 
 out vec4 fragColor;
 )";
 
+// Single scattering of the combat lights, integrated in closed form along a
+// view ray (dir: unit, view space) up to far metres, through a ball of lit air
+// around each light (its smoke and dust; a fire's spreads thinner and taller).
+// Shared by the composite (to the pixel's depth) and the fog's copy-back
+// before the translucent stage (to the opaque depth, and to each slice of the
+// translucent fog volume). Reads the scatter uniforms its program declares.
+static const char s_glslCombatScatterAlong[] = R"(
+vec3 combatScatterAlong(vec3 dir, float far) {
+    int count = int(scatterParams.x);
+    if (count <= 0) return vec3(0.0);
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 8; ++i) {
+        if (i >= count) break;
+        vec3 L = scatterPos[i].xyz;
+        float r0 = scatterPos[i].w;
+        float b = dot(L, dir);
+        float h2 = max(dot(L, L) - b * b, 0.0);
+        float medium = min(scatterMed[i].x, scatterRgb[i].w);
+        float medium2 = medium * medium;
+        if (h2 >= medium2) continue;
+        float chord = sqrt(medium2 - h2);
+        float H = sqrt(h2 + r0 * r0);
+        float t0 = max(b - chord, 0.0);
+        float t1 = min(far, b + chord);
+        if (t1 <= t0) continue;
+        float rim = 1.0 - h2 / medium2;
+        sum += scatterRgb[i].rgb * (r0 * r0 * (atan((t1 - b) / H) - atan((t0 - b) / H)) / H * rim * rim * rim);
+    }
+    return sum * scatterParams.y;
+}
+)";
+
 static const char s_psPostCompositeMain[] = R"(
 // [garagon haze] The kaiju glow's haze on the display colour: added like light on a screen,
 // 1 - (1 - base)(1 - haze), never above 1; its red and green held back so it stays blue on any ground, and
@@ -429,11 +461,12 @@ float occlusionMultiBounce(float v, float albedo) {
     return max(v, ((v * a + b) * v + c) * v);
 }
 
-// Single scattering of the combat lights, integrated in closed form along the
-// pixel's view ray through a ball of lit air around each light (its smoke and
-// dust; a fire's spreads thinner and taller), up to the depth buffer: the glow
-// around a flash stops at whatever stands in front of it. Nothing without a
-// combat light.
+// The combat lights' scattering up to the depth buffer (combatScatterAlong):
+// the glow around a flash stops at whatever stands in front of it. Nothing
+// without a combat light. On a frame fogged before the translucent stage the
+// copy-back put it into the opaque world and the translucent fog volume
+// carries it in front of each translucent fragment (smoke in front of a flash
+// covers its glow): scatterParams.x is 0 here then.
 vec3 combatScatter() {
     int count = int(scatterParams.x);
     if (count <= 0) return vec3(0.0);
@@ -444,25 +477,7 @@ vec3 combatScatter() {
     dir *= invLen;
     float far = scatterParams.z;
     if (d < 0.999999) far = (projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x)) / invLen;
-    vec3 sum = vec3(0.0);
-    for (int i = 0; i < 8; ++i) {
-        if (i >= count) break;
-        vec3 L = scatterPos[i].xyz;
-        float r0 = scatterPos[i].w;
-        float b = dot(L, dir);
-        float h2 = max(dot(L, L) - b * b, 0.0);
-        float medium = min(scatterMed[i].x, scatterRgb[i].w);
-        float medium2 = medium * medium;
-        if (h2 >= medium2) continue;
-        float chord = sqrt(medium2 - h2);
-        float H = sqrt(h2 + r0 * r0);
-        float t0 = max(b - chord, 0.0);
-        float t1 = min(far, b + chord);
-        if (t1 <= t0) continue;
-        float rim = 1.0 - h2 / medium2;
-        sum += scatterRgb[i].rgb * (r0 * r0 * (atan((t1 - b) / H) - atan((t0 - b) / H)) / H * rim * rim * rim);
-    }
-    return sum * scatterParams.y;
+    return combatScatterAlong(dir, far);
 }
 
 // The shaft pass gathers the sky toward the sun, which is the light the air
@@ -827,12 +842,62 @@ void main() {
 
 // The fogged opaque frame back into the frame target before the translucent
 // stage (EngineGL33::PreFogCopyBack): every sample of colour attachment 0 takes
-// the texel, alpha (the ambient share after the fog) included.
-static const char s_psFogCopyBackGLSL[] = R"(#version 330 core
-uniform sampler2D srcTex;
+// the texel, alpha (the ambient share after the fog) included. The combat
+// lights' scattering goes in here too (copyMode.x 1), up to the opaque depth,
+// in the frame's coding, as the composite would have added it; and the same
+// program adds it into each slice of the translucent fog volume (copyMode.x
+// 2: the light scattered in front of the slice's far face, in the frame's
+// light), so smoke in front of a flash covers its glow and keeps the glow in
+// front of it. (Added in the composite after the translucents, a flash behind
+// dense smoke glowed through it, outlined where the land clipped its ball.)
+static const char s_psFogCopyBackHead[] = R"(#version 330 core
+uniform sampler2D srcTex;   // unit 0: the fogged opaque frame
+uniform sampler2D depthTex; // unit 5: the resolved depth (the far slice put back)
+uniform vec4 copyMode;      // x 0 copy, 1 copy plus the combat scatter, 2 the scatter into a volume slice;
+                            // y 1 = the camera's coding; z the scatter's scale into the frame's light
+uniform vec4 copyGrid;      // copyMode.x 2: xy the fog grid's cells, z this slice's far face (m of view depth)
+uniform vec4 projInfo;      // x = _33, y = _43, z = 1/_11, w = 1/_22
+uniform vec4 depthMap;      // ndcZ = depth * x + y
+uniform vec4 worldRect;     // the 3D viewport in uv
+uniform vec4 scatterParams; // x light count (0 = none), y scattering per metre times the exposure, z sky distance (m)
+uniform vec4 scatterPos[8]; // xyz view space (m), w core radius r0
+uniform vec4 scatterRgb[8]; // rgb linear radiance at the core, w window end (m)
+uniform vec4 scatterMed[8]; // x radius of the lit smoke and dust around the light (m)
 layout(location = 0) out vec4 o;
+)";
+
+static const char s_psFogCopyBackMain[] = R"(
 void main() {
-    o = texelFetch(srcTex, ivec2(gl_FragCoord.xy), 0);
+    if (copyMode.x > 1.5) {
+        // The volume's slice: the scattering in front of its far face along
+        // the column's centre ray (alpha 1: added, the transmittance kept).
+        vec2 ndcV = gl_FragCoord.xy / copyGrid.xy * 2.0 - 1.0;
+        vec3 dirV = vec3(ndcV.x * projInfo.z, ndcV.y * projInfo.w, 1.0);
+        float lenV = length(dirV);
+        o = vec4(combatScatterAlong(dirV / lenV, copyGrid.z * lenV) * copyMode.z, 1.0);
+        return;
+    }
+    ivec2 ip = ivec2(gl_FragCoord.xy);
+    o = texelFetch(srcTex, ip, 0);
+    if (copyMode.x < 0.5 || scatterParams.x < 0.5) return;
+    vec2 uv = (vec2(ip) + 0.5) / vec2(textureSize(srcTex, 0));
+    float d = texelFetch(depthTex, ip, 0).r;
+    vec2 ndc = (uv - worldRect.xy) / worldRect.zw * 2.0 - 1.0;
+    vec3 dir = vec3(ndc.x * projInfo.z, ndc.y * projInfo.w, 1.0);
+    float invLen = inversesqrt(dot(dir, dir));
+    dir *= invLen;
+    float far = scatterParams.z;
+    if (d < 0.999999) far = (projInfo.y / ((d * depthMap.x + depthMap.y) - projInfo.x)) / invLen;
+    vec3 s = combatScatterAlong(dir, far) * copyMode.z;
+    if (max(s.r, max(s.g, s.b)) <= 0.0) return;
+    if (copyMode.y > 0.5) {
+        o.rgb = camFold(camDecode(o.rgb) + s);
+    } else {
+        // The composite's glow: added like light on a screen.
+        vec3 lin = pow(clamp(o.rgb, 0.0, 1.0), vec3(2.2));
+        lin += (1.0 - lin) * (1.0 - exp(-s));
+        o.rgb = pow(lin, vec3(1.0 / 2.2));
+    }
 }
 )";
 
@@ -1421,7 +1486,9 @@ const PostShaderDef kPostShaders[] = {
     {"psPostBloomDown", {s_psPostBloomDownHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_psPostBloomDownMain}},
     {"psPostBloomUp", {s_psPostBloomUpGLSL}},
     {"psPostShafts", {s_psPostShaftsHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_psPostShaftsMain}},
-    {"psPostComposite", {s_psPostCompositeHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_psPostCompositeMain}},
+    {"psPostComposite",
+     {s_psPostCompositeHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_glslCombatScatterAlong,
+      s_psPostCompositeMain}},
     {"psPostLinearDepth", {s_psPostLinearDepthInputs, s_glslPostCommon, s_psPostLinearDepthMain}},
     {"psPostDebugDepth", {s_psPostDebugDepthGLSL}},
     {"psPostTaa", {s_psPostTaaInputs, s_psPostTaaMain}},
@@ -1494,7 +1561,8 @@ const PostShaderDef kPostShaders[] = {
     {"psFogTrans",
      {Poseidon::gl33lighting::kPostFogTransHeadGLSL, Poseidon::gl33lighting::kLitConstantsBlockGLSL,
       Poseidon::gl33lighting::kPostFogLampGLSL, Poseidon::gl33lighting::kPostFogTransMainGLSL}},
-    {"psFogCopyBack", {s_psFogCopyBackGLSL}},
+    {"psFogCopyBack",
+     {s_psFogCopyBackHead, Poseidon::gl33lighting::kCameraCodecGLSL, s_glslCombatScatterAlong, s_psFogCopyBackMain}},
 };
 constexpr int kPostShaderCount = static_cast<int>(Poseidon::gl33lighting::PostShader::Count);
 static_assert(std::size(kPostShaders) == static_cast<size_t>(kPostShaderCount), "one entry per PostShader");

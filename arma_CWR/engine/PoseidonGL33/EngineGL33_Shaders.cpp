@@ -1825,8 +1825,8 @@ void EngineGL33::InitPixelShaders()
     {
         GLint units = 0;
         glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
-        Poseidon::gl33lighting::SetTransFogSamplerAvailable(units >= 17);
-        if (units < 17)
+        Poseidon::gl33lighting::SetTransFogSamplerAvailable(units >= Poseidon::gl33lighting::kTransFogMinUnits);
+        if (units < Poseidon::gl33lighting::kTransFogMinUnits)
             LOG_WARN(Graphics, "GL33: {} fragment texture units; translucent draws take no volumetric fog", units);
     }
     struct PSCompileInfo

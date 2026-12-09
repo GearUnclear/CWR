@@ -210,7 +210,7 @@ TEST_CASE("Translucent fog: the world-space rain takes it in place of the analyt
     CHECK(body.find("SetInt(prog, \"transFog\", Poseidon::gl33lighting::kTransFogUnit);") != std::string::npos);
     CHECK(draw.find("PreFogFrame()") != std::string::npos);
     CHECK(draw.find("TransFogVolume(") != std::string::npos);
-    const size_t on = draw.find("SetTransFogDraws(true);");
+    const size_t on = draw.find("SetTransFogDraws(true, /*afterWorld*/ true);");
     const size_t drawCall = draw.find("glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, drops);");
     const size_t off = draw.find("SetTransFogDraws(false);");
     REQUIRE(on != std::string::npos);

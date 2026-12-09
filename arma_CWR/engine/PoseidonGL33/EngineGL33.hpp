@@ -1484,6 +1484,9 @@ class EngineGL33 : public Engine
         // air pass's volume comes from its apply program).
         unsigned int progFogTrans = 0, progCopyBack = 0;
         bool failed = false; // the volume came back incomplete (no fog before the translucents then)
+        // The frame whose combat lights' scattering the copy-back added to the
+        // opaque world and the volume (the composite then adds none).
+        std::uint32_t combatFrame = 0xffffffffu;
     } _preFog;
     // TAA frame state (EngineGL33_PostTemporal.cpp, Graphics/Remaster/TemporalAA.hpp).
     struct TaaState
@@ -1533,8 +1536,13 @@ class EngineGL33 : public Engine
     bool PreFogFrame() const { return _preFog.frame == GetFrameCounter(); }
     // litTransFog.w on or off (the world's draws after the fog before the
     // translucent stage take the volume; a vehicle interior, a screen
-    // overlay, the HUD not). Uploads the slot when it changes.
-    void SetTransFogDraws(bool on);
+    // overlay, the HUD not). Uploads the slot when it changes. afterWorld: a
+    // draw of the post pass that takes the volume itself (the world-space rain).
+    void SetTransFogDraws(bool on, bool afterWorld = false);
+    // The pixel scale of the target the world's draws go into now, over the
+    // frame target's (litTransFogScreen): FlameScale while a draw is drawn
+    // again into the fire spread's half-resolution flame cover, else 1.
+    void SetTransFogScreenScale(float scale);
     // The translucent fog volume for a program that binds it itself (the
     // flame merge, the rain): its texture and its
     // layout, x far (m), y k, z slices; false when the volume is not this
@@ -1544,8 +1552,10 @@ class EngineGL33 : public Engine
     void DestroyTransFog();
     // The fogged opaque frame (a single-sample texture) into every sample of
     // the frame target's colour attachment 0 (its alpha too), the other draw
-    // buffers left alone.
-    void PreFogCopyBack(unsigned int tex, int w, int h);
+    // buffers left alone; the combat lights' scattering added up to the opaque
+    // depth, and into each slice of the translucent fog volume (true when it was).
+    struct PostFrame;
+    bool PreFogCopyBack(unsigned int tex, const PostFrame& f);
     // The photoreal camera (feature switch photoLight;
     // EngineGL33_Camera.cpp, Graphics/Remaster/PhotoCamera.hpp): the physical
     // rig's inputs, the metered and adapted exposure, the white balance, and

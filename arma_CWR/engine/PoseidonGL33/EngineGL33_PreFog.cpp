@@ -35,6 +35,7 @@
 #include <Poseidon/Graphics/Core/GLPipelineState.hpp>
 #include <Poseidon/Foundation/Framework/Log.hpp>
 #include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -102,9 +103,19 @@ struct WorldGlState
     GLint viewport[4] = {}, scissorBox[4] = {};
     GLfloat depthRange[2] = {0.0f, 1.0f};
     GLboolean scissor = GL_FALSE, cull = GL_FALSE, stencil = GL_FALSE, a2c = GL_FALSE, depthClamp = GL_FALSE;
+    // Multisample state a cutout draw (SetAlphaTest) or a sample-masked draw
+    // left on: off for the passes and the copy-back (with alpha-to-coverage
+    // or a sample mask on, the copy-back's alpha, the ambient share, would
+    // leave samples of the frame target unwritten; alpha-to-one would force
+    // that alpha to 1), back as found after.
+    GLboolean a2one = GL_FALSE, sampleMask = GL_FALSE;
+    // The draw buffers' colour write masks (context state: the surface
+    // target's, buffer 1, may be off at the boundary).
+    Poseidon::gl33post::ColorWriteMasks masks;
 
     void Save()
     {
+        masks.Save();
         glGetIntegerv(GL_CURRENT_PROGRAM, &program);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &arrayBuffer);
@@ -118,6 +129,12 @@ struct WorldGlState
         stencil = glIsEnabled(GL_STENCIL_TEST);
         a2c = glIsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
         depthClamp = glIsEnabled(GL_DEPTH_CLAMP);
+        a2one = glIsEnabled(GL_SAMPLE_ALPHA_TO_ONE);
+        sampleMask = glIsEnabled(GL_SAMPLE_MASK);
+        glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        glDisable(GL_SAMPLE_ALPHA_TO_ONE);
+        glDisable(GL_SAMPLE_MASK);
+        Poseidon::gl33post::ColorWriteMasks::EnableAll();
     }
 
     static void Enable(GLenum cap, GLboolean on)
@@ -143,6 +160,9 @@ struct WorldGlState
         Enable(GL_STENCIL_TEST, stencil);
         Enable(GL_SAMPLE_ALPHA_TO_COVERAGE, a2c);
         Enable(GL_DEPTH_CLAMP, depthClamp);
+        Enable(GL_SAMPLE_ALPHA_TO_ONE, a2one);
+        Enable(GL_SAMPLE_MASK, sampleMask);
+        masks.Restore();
     }
 };
 
@@ -159,11 +179,30 @@ void EngineGL33::FogBeforeTranslucents()
         return;
     int w = 0, h = 0;
     RenderTargetSize(w, h);
-    // Only into post targets that already exist at this size (creating them
-    // here would reset a cropped world pass's viewport; the post pass creates
-    // them at the end of the frame). The frame before is fogged at its end.
-    if (w <= 0 || h <= 0 || _post.w != w || _post.h != h || !_post.colorFbo || !_post.depthFbo || !_post.vao)
+    if (w <= 0 || h <= 0)
         return;
+    // The post targets at this size, made here on the first frame and after a
+    // resize (the world's state, its framebuffer and viewport included, put
+    // back after the making). Left to the end of the frame, those frames took
+    // the old order: the fog over the finished frame by the opaque depth, the
+    // far land's outline through the smoke.
+    if (_post.w != w || _post.h != h || !_post.colorFbo || !_post.depthFbo || !_post.vao)
+    {
+        FlushAndFreeAllQueues(_queueNo);
+        WorldGlState saved;
+        saved.Save();
+        const bool made = EnsurePostResources(w, h);
+        saved.Restore();
+        BindLightingTextures();
+        ApplyDepthMode(_currentDepthMode);
+        ApplyBlendMode(_currentBlendMode);
+        UpdateSurfaceMask(true);
+        _pixelShaderSel = PSNone;
+        InvalidatePipelineCache();
+        GL33Bind::Invalidate();
+        if (!made || _post.w != w || _post.h != h || !_post.colorFbo || !_post.depthFbo || !_post.vao)
+            return;
+    }
 
     // Night vision: the classic programs' world, with no world pass. Its fog
     // (the volume's transmittance only, toward the forward fog's colour)
@@ -258,9 +297,10 @@ void EngineGL33::FogBeforeTranslucents()
     _preFog.building = false;
     const bool applied = fog ? _fog.appliedFrame == frame && _fog.outTex != 0 : _post.airOutTex != 0;
 
-    // 3. Back into the frame target.
+    // 3. Back into the frame target, with the combat lights' scattering (and
+    // into the volume, for the translucent draws in front of it).
     if (applied)
-        PreFogCopyBack(fog ? _fog.outTex : _post.airOutTex, w, h);
+        PreFogCopyBack(fog ? _fog.outTex : _post.airOutTex, f);
     EndPostFullscreen();
 
     // The world pass's state back.
@@ -293,10 +333,13 @@ void EngineGL33::FogBeforeTranslucents()
     SetTransFogDraws(true);
 }
 
-void EngineGL33::SetTransFogDraws(bool on)
+void EngineGL33::SetTransFogDraws(bool on, bool afterWorld)
 {
-    const bool want =
-        on && _preFog.volume && PreFogFrame() && TransFogSamplerAvailable() && _preFog.slices > 0 && !_worldSceneEnded;
+    // After EndWorldScene only for a post-pass draw that binds the volume
+    // itself (the world-space rain: before, its guard here kept it on the
+    // analytic fog).
+    const bool want = on && _preFog.volume && PreFogFrame() && TransFogSamplerAvailable() && _preFog.slices > 0 &&
+                      (!_worldSceneEnded || afterWorld);
     if (want == _preFog.draws)
         return;
     // Draws already queued were drawn under the old setting.
@@ -322,6 +365,16 @@ void EngineGL33::SetTransFogDraws(bool on)
         UploadLitSlots(LitConst::TransFog, 3);
 }
 
+void EngineGL33::SetTransFogScreenScale(float scale)
+{
+    if (!_preFog.draws || !_glContext)
+        return;
+    int w = 0, h = 0;
+    RenderTargetSize(w, h);
+    SetLitSlot(LitConst::TransFogScreen, w > 0 ? scale / static_cast<float>(w) : 0.0f,
+               h > 0 ? scale / static_cast<float>(h) : 0.0f, 0.0f, 0.0f);
+    UploadLitSlots(LitConst::TransFogScreen, 1);
+}
 bool EngineGL33::TransFogVolume(unsigned int& tex, float layout[3]) const
 {
     tex = 0;
@@ -397,9 +450,17 @@ void EngineGL33::DestroyTransFog()
     s.volume = false;
 }
 
-void EngineGL33::PreFogCopyBack(unsigned int tex, int w, int h)
+bool EngineGL33::PreFogCopyBack(unsigned int tex, const PostFrame& f)
 {
     const GLuint prog = _preFog.progCopyBack;
+    // The combat lights' scattering, as the composite adds it (it adds none
+    // on this frame then). Under the camera the composite adds it at the
+    // metered exposure over the frame's light times that exposure: into the
+    // stored light divided by it (the eye's last adaptation; it moves slowly).
+    const bool combat = _combat.active && _combat.scatterCount > 0 && _combat.exposure > 0.0f;
+    float scale = 1.0f;
+    if (f.camera)
+        scale = 1.0f / std::max(std::exp2(_camera.exposureLog2 - _camera.preExposureLog2), 1e-6f);
     glBindFramebuffer(GL_FRAMEBUFFER, _ssaaFbo);
     // Colour attachment 0 only: the surface target (1) and the kaiju haze (3)
     // keep what the world wrote.
@@ -414,12 +475,42 @@ void EngineGL33::PreFogCopyBack(unsigned int tex, int w, int h)
     glDisable(GL_STENCIL_TEST);
     glUseProgram(prog);
     SetInt(prog, "srcTex", 0);
+    SetInt(prog, "depthTex", 5);
     BindTex(0, tex);
     glBindSampler(0, 0);
-    DrawTo(_ssaaFbo, w, h);
+    BindTex(5, _post.depthTex);
+    Set4(prog, "copyMode", combat ? 1.0f : 0.0f, f.camera ? 1.0f : 0.0f, scale, 0.0f);
+    Set4(prog, "projInfo", f.projInfo[0], f.projInfo[1], f.projInfo[2], f.projInfo[3]);
+    Set4(prog, "depthMap", f.depthScale, f.depthBias, 0.0f, 0.0f);
+    Set4(prog, "worldRect", f.rect[0], f.rect[1], f.rect[2], f.rect[3]);
+    SetCombatScatterUniforms(prog, combat ? _combat.exposure : 0.0f);
+    DrawTo(_ssaaFbo, f.w, f.h);
     GLenum restore[4];
     for (int i = 0; i < 4; ++i)
         restore[i] = static_cast<GLenum>(bufs[i]);
     glDrawBuffers(4, restore);
+    // The volume: each slice adds the scattering in front of its far face
+    // (rgb only), so a translucent fragment takes the glow in front of it and
+    // covers the glow behind it by its own alpha.
+    if (combat && _preFog.volume && _preFog.slices > 0 &&
+        _preFog.transFbos.size() == static_cast<size_t>(_preFog.slices))
+    {
+        Set4(prog, "copyMode", 2.0f, f.camera ? 1.0f : 0.0f, scale, 0.0f);
+        Poseidon::render::blend::AdditiveKeepAlpha();
+        const float k = _preFog.k;
+        const float invEk = k < 1e-3f ? 0.0f : 1.0f / (std::exp(k) - 1.0f);
+        for (int s = 0; s < _preFog.slices; ++s)
+        {
+            const float t = static_cast<float>(s + 1) / static_cast<float>(_preFog.slices);
+            const float z = k < 1e-3f ? _preFog.zFar * t : _preFog.zFar * (std::exp(k * t) - 1.0f) * invEk;
+            Set4(prog, "copyGrid", static_cast<float>(_preFog.cellsX), static_cast<float>(_preFog.cellsY), z, 0.0f);
+            DrawTo(_preFog.transFbos[static_cast<size_t>(s)], _preFog.cellsX, _preFog.cellsY);
+        }
+        Poseidon::render::blend::Opaque();
+    }
+    BindTex(5, 0);
     BindTex(0, 0);
+    if (combat)
+        _preFog.combatFrame = GetFrameCounter();
+    return combat;
 }
