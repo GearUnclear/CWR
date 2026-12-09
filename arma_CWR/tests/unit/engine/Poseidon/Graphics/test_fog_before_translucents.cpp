@@ -985,7 +985,13 @@ TEST_CASE("Fog before translucents: masks, multisample state, first frame, flame
     // translucents (the copy-back quantises it).
     const std::string fog = ReadTextFile(Gl33Dir() / "EngineGL33_PostFog.cpp");
     CHECK(fog.find("Set4(apply, \"fogApply\", _preFog.building ? 1.0f : 0.0f,") != std::string::npos);
-    // The volume's screen mapping for a reduced-viewport redraw.
+    // The smoke drawn again into the half-resolution flame cover maps its
+    // fragments to the frame by the cover's pixels.
+    const std::string flames = ReadTextFile(Gl33Dir() / "EngineGL33_FireFlames.cpp");
+    const std::string coverOn = FunctionBody(flames, "bool EngineGL33::BeginFireFlameCover()");
+    const std::string coverOff = FunctionBody(flames, "void EngineGL33::EndFireFlameCover()");
+    CHECK(coverOn.find("SetTransFogScreenScale(static_cast<float>(FlameScale()));") != std::string::npos);
+    CHECK(coverOff.find("SetTransFogScreenScale(1.0f);") != std::string::npos);
     const std::string scale = FunctionBody(pre, "void EngineGL33::SetTransFogScreenScale(float scale)");
     CHECK(scale.find("scale / static_cast<float>(w)") != std::string::npos);
     CHECK(scale.find("UploadLitSlots(LitConst::TransFogScreen, 1);") != std::string::npos);

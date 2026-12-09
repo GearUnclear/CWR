@@ -1514,6 +1514,11 @@ bool EngineGL33::BeginFireFlameCover()
     glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     Poseidon::render::depthstencil::DepthWrite(false);
     Poseidon::render::blend::SmokeOverKeepTransmittance(); // smoke over the flames (fix 02)
+    // The draw's translucent fog (transFogAt) maps gl_FragCoord to the frame
+    // by the frame's size: in the cover target, FlameScale times smaller, by
+    // its pixels (else the smoke over the flames took the fog of another part
+    // of the screen).
+    SetTransFogScreenScale(static_cast<float>(FlameScale()));
     return true;
 }
 
@@ -1525,6 +1530,7 @@ void EngineGL33::EndFireFlameCover()
     if (f.savedScissor)
         glEnable(GL_SCISSOR_TEST);
     glColorMaski(0, f.savedMask[0], f.savedMask[1], f.savedMask[2], f.savedMask[3]);
+    SetTransFogScreenScale(1.0f);
     Poseidon::render::depthstencil::DepthWrite(f.savedDepthMask == GL_TRUE);
     if (_lightingActive)
         Poseidon::render::blend::AlphaBlendKeepAlpha();
