@@ -2229,3 +2229,22 @@ items:
       extras in the hero's white shirt made the resistance unreadable.
     log:
       - "2026-12-08: planned at the owner's request during the Bonfire trailer shoot."
+  - id: ud-custom-animations
+    title: "Infantry: UD's own animations (guard smoke loop, leader move-up signal)"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    commits: []
+    gh_issues: []
+    summary: >
+      First animations keyed from scratch for UD (no stock RTM bytes), packed as
+      the udanim addon and merged into CfgMovesMC: UDSmokeIn/UDSmoke/UDSmokeOut
+      (a looping guard smoke idle) and UDSignalUp (a leader's over-the-shoulder
+      move-up wave), with guard.sqs and moveup.sqs helpers. Made for checkpoint
+      and garrison guards and for the Bonfire trailer. Not yet installed into
+      Guerrilla Mode; AI leaders do not signal by themselves until a small hook in
+      AIGroup::SendCommand is built; no cigarette prop yet; the leader can only
+      signal with his rifle slung.
+    log:
+      - "2026-12-15: both animations made and tested in game on the video-production engine; the rig reads the stock soldier's joint centres from a local file that is not in the repo."

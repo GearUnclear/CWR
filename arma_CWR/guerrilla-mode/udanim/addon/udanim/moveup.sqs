@@ -1,0 +1,10 @@
+; udanim: a leader waves his group forward, then they go. [leader, position] exec "\udanim\moveup.sqs".
+; Needs udanim.sqf loaded first. If he cannot signal (not standing with his rifle slung) the group just moves.
+_l = _this select 0
+_p = _this select 1
+? !(_l call udSignalUp) : { _x doMove _p } forEach (units (group _l)); exit
+; the first sweep comes forward 1.05 s into the clip: the men step off on it, the leader follows when his arm is down
+~1.1
+{ if (_x != _l) then { _x doMove _p } } forEach (units (group _l))
+~2.0
+_l doMove _p

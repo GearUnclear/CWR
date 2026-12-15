@@ -246,3 +246,9 @@ arma_CWR/thirdparty/classic-ui/optionsScrollListSlots.hpp
 arma_CWR/thirdparty/classic-ui/optionsShell.hpp
 arma_CWR/thirdparty/classic-ui/optionsTemplates.hpp
 arma_CWR/thirdparty/classic-ui/optionsUI.hpp
+
+# ---------------------------------------------------------------------------
+# UD animation add-on (udanim): config written by hand in this repo, merging our
+# own moves into CfgMovesMC; it opens with class CfgPatches so the config-dump
+# rule trips. No Bohemia or LoBo bytes. Owner OK 2026-12-15 ("Yes, commit them").
+arma_CWR/guerrilla-mode/udanim/addon/udanim/config.cpp   # our udanim add-on config
