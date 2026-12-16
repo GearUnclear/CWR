@@ -9,6 +9,7 @@
 #include <Poseidon/World/Scene/Fireplace.hpp>
 
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
+#include <Poseidon/Game/Commands/NearestObjectsTypeFilter.hpp>
 #include <Poseidon/UI/Settings/GameSettingsConfig.hpp>
 #include <Poseidon/UI/OptionsUI.hpp>
 
@@ -574,6 +575,7 @@ int CompareNearObjEntry(const void* v0, const void* v1)
 } // namespace
 
 // nearestObjects [center, [typeNames], radius] -> objects sorted by distance
+// [] matches any object; a non-empty list whose classes are all missing matches nothing
 GameValue GetNearestObjects(const GameState* state, GameValuePar oper1)
 {
     GameValue value = state->CreateGameValue(GameArray);
@@ -596,21 +598,7 @@ GameValue GetNearestObjects(const GameState* state, GameValuePar oper1)
     const GameArrayType& typeNames = array[1];
     float radius = array[2];
 
-    // resolve requested class names once; empty list matches any object
-    AutoArray<const EntityType*> types;
-    for (int i = 0; i < typeNames.Size(); i++)
-    {
-        if (typeNames[i].GetType() != GameString)
-        {
-            continue;
-        }
-        RString name = typeNames[i];
-        const EntityType* type = VehicleTypes.New(name);
-        if (type)
-        {
-            types.Add(type);
-        }
-    }
+    const NearestObjectsTypeFilter filter(typeNames);
 
     AutoArray<NearObjEntry> found;
     int xMin, xMax, zMin, zMax;
@@ -630,23 +618,10 @@ GameValue GetNearestObjects(const GameState* state, GameValuePar oper1)
                 {
                     continue;
                 }
-                if (types.Size() > 0)
+                if (!filter.MatchesAny())
                 {
                     EntityAI* ai = dyn_cast<EntityAI>(obj);
-                    if (!ai)
-                    {
-                        continue;
-                    }
-                    bool match = false;
-                    for (int t = 0; t < types.Size(); t++)
-                    {
-                        if (ai->GetType()->IsKindOf(types[t]))
-                        {
-                            match = true;
-                            break;
-                        }
-                    }
-                    if (!match)
+                    if (!filter.Matches(ai ? ai->GetType() : nullptr))
                     {
                         continue;
                     }
