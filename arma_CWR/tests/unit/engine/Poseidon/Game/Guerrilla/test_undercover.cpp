@@ -1,9 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <Poseidon/AI/AI.hpp>
+#include <Poseidon/AI/EntityAIType.hpp>
+#include <Poseidon/AI/VehicleAI.hpp>
+#include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/World/Scene/Scene.hpp>
 
 #include <string.h>
 
@@ -342,6 +347,176 @@ TEST_CASE("Undercover - person rule boundaries", "[game][guerrilla]")
     {
         REQUIRE(EvaluateUndercoverRule(MakeObs(UCWSlung, 100.0f, 0.8f, 0.02f, 0.4f), tuning, out) == UCExposed);
     }
+}
+
+// ---------------------------------------------------------------------------
+// the group's record over repeated looks (issue #20): it fades under a poorer
+// view, and a weapon boost never feeds on its own earlier result
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+class RecordTestType : public EntityAIType
+{
+  public:
+    RecordTestType() : EntityAIType(nullptr)
+    {
+        _scopeLevel = 2;
+        _typicalSide = TWest;
+    }
+};
+
+class RecordTestEntity : public EntityAI
+{
+  public:
+    explicit RecordTestEntity(EntityAIType* type) : EntityAI(type, false) {}
+    bool QIsManual() const override { return false; }
+};
+
+// restores the globals even when a REQUIRE unwinds
+struct RecordGlobals
+{
+    Scene* savedScene = GScene;
+    Foundation::Time savedTime = Glob.time;
+    Scene scene;
+
+    RecordGlobals()
+    {
+        GScene = &scene;
+        Glob.time = Foundation::Time(1000000);
+    }
+    ~RecordGlobals()
+    {
+        Glob.time = savedTime;
+        GScene = savedScene;
+    }
+};
+
+// one look at an armed subject 60 m away, five seconds after the last one,
+// chained the way ResolvePerceivedSide and ApplyVerdict chain it
+UCVerdict LookAgain(Target& record, UCWeaponShow weapon, float sensorAccuracy)
+{
+    Glob.time = Glob.time + 5.0f;
+    UCObservation obs = MakeObs(weapon, 3600.0f, -0.8f, 0.5f, sensorAccuracy);
+    obs.knownAccuracy = record.FadingSideAccuracy();
+    float observed = -1.0f;
+    UCVerdict verdict = EvaluateUndercoverRule(obs, UndercoverTuning(), observed);
+    RecordUndercoverAccuracy(verdict, observed, record);
+    return verdict;
+}
+
+} // namespace
+
+TEST_CASE("Undercover - the record fades while the subject is in poor view", "[game][guerrilla]")
+{
+    RecordGlobals globals;
+    UndercoverSystem system;
+    Ref<EntityAIType> type = new RecordTestType();
+    Ref<EntityAI> observer = new RecordTestEntity(type);
+    Ref<EntityAI> subject = new RecordTestEntity(type); // shows no weapon
+
+    Target record(nullptr);
+    auto look = [&](float sensorAccuracy)
+    {
+        Glob.time = Glob.time + 5.0f;
+        system.ResolvePerceivedSide(observer, nullptr, subject, &record, sensorAccuracy, 640000.0f, 0.02f);
+    };
+
+    look(2.0f); // one good reading
+    REQUIRE(record.FadingSideAccuracy() == Approx(2.0f));
+    CHECK(record.sideChecked);
+
+    SECTION("two minutes of distant glimpses do not hold it up")
+    {
+        for (int i = 0; i < 24; i++)
+        {
+            look(0.05f);
+        }
+        CHECK(record.FadingSideAccuracy() == Approx(2.0f * (1.0f - 114.0f / 240.0f))); // 6 s hold, then linear
+        CHECK(record.side == TCivilian);
+        CHECK_FALSE(record.sideChecked); // faded below the ID threshold
+    }
+
+    SECTION("it settles at what the glimpses are worth")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            look(0.05f);
+        }
+        CHECK(record.FadingSideAccuracy() == Approx(0.05f));
+    }
+
+    SECTION("an equally good look keeps it fresh")
+    {
+        for (int i = 0; i < 24; i++)
+        {
+            look(2.0f);
+        }
+        CHECK(record.FadingSideAccuracy() == Approx(2.0f));
+    }
+
+    SECTION("a compromised record stays pinned")
+    {
+        record.ucCompromised = true;
+        for (int i = 0; i < 60; i++)
+        {
+            look(0.05f);
+        }
+        CHECK(record.FadingSideAccuracy() == Approx(2.0f));
+        CHECK(record.ucCompromised);
+    }
+}
+
+TEST_CASE("Undercover - a steady weak look never builds itself into an ID", "[game][guerrilla]")
+{
+    RecordGlobals globals;
+    Target record(nullptr);
+
+    SECTION("weapon in hands")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            REQUIRE(LookAgain(record, UCWInHands, 0.1f) == UCSuspect);
+            REQUIRE(record.FadingSideAccuracy() == Approx(0.2f)); // one boost, not one per look
+        }
+    }
+
+    SECTION("slung rifle seen from behind")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            REQUIRE(LookAgain(record, UCWSlung, 0.5f) == UCSuspect);
+            REQUIRE(record.FadingSideAccuracy() == Approx(0.7f));
+        }
+    }
+
+    SECTION("a better look still identifies at once")
+    {
+        REQUIRE(LookAgain(record, UCWInHands, 0.1f) == UCSuspect);
+        CHECK(LookAgain(record, UCWInHands, 0.8f) == UCExposed);
+        CHECK(record.FadingSideAccuracy() == Approx(1.6f));
+    }
+}
+
+TEST_CASE("Undercover - remembered accuracy counts toward an ID unboosted", "[game][guerrilla]")
+{
+    UndercoverTuning tuning;
+    float out = -1.0f;
+
+    UCObservation obs = MakeObs(UCWInHands, 3600.0f, 0.8f, 0.5f, 0.1f);
+    obs.knownAccuracy = 1.4f;
+    CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCSuspect);
+    CHECK(out == Approx(0.2f));
+    obs.knownAccuracy = 1.5f; // a subject already identified who now shows a weapon
+    CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCExposed);
+    CHECK(out == Approx(0.2f));
+
+    UCVehicleObservation veh = MakeVehObs(UCVOccupierMilitary, false, false, false, 3600.0f, 0.5f, 0.1f);
+    CHECK(EvaluateUndercoverVehicleRule(veh, tuning, out) == UCCivil);
+    veh.knownAccuracy = 1.4f;
+    CHECK(EvaluateUndercoverVehicleRule(veh, tuning, out) == UCSuspect);
+    CHECK(out == Approx(0.1f));
 }
 
 TEST_CASE("Undercover - vehicle rule verdict matrix", "[game][guerrilla]")

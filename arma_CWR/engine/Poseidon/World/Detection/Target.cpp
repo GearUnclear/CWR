@@ -951,10 +951,8 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
             // improvement gate below: vanilla only re-resolves a side when the
             // observation improves (a side never changes), but the undercover
             // verdict tracks the subject's CURRENT weapon state, so it must
-            // re-run every processed tick.  The effective accuracy folds the
-            // record's faded knowledge in (never judged worse than what the
-            // group already knows); an unseen tick leaves the record untouched
-            // inside ResolvePerceivedSide so fade semantics survive.
+            // re-run every processed tick.  The record's accuracy still obeys
+            // the gate (RecordUndercoverAccuracy), so it fades as in vanilla.
             float sensorSideAccuracy = floatMax(audibleSideAccuracy, visibleSideAccuracy);
             Guerrilla::UndercoverSystem::Instance().ResolvePerceivedSide(this, unit, ai, target, sensorSideAccuracy,
                                                                          dist2, visibility);
