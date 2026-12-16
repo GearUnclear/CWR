@@ -25,6 +25,7 @@ using Poseidon::GuerrillaDefaultSelections;
 using Poseidon::GuerrillaFactionSide;
 using Poseidon::GuerrillaIndexOfName;
 using Poseidon::GuerrillaIndexOfSelection;
+using Poseidon::GuerrillaKeepFactionPicks;
 using Poseidon::GuerrillaListFactions;
 using Poseidon::GuerrillaListIslands;
 using Poseidon::GuerrillaSelectionIsResolvable;
@@ -1066,6 +1067,122 @@ TEST_CASE("GuerrillaIndexOfName: exact class name only, no side rung", "[UI][Gue
         // a genuine same-named pick still survives
         REQUIRE(GuerrillaIndexOfName(picks, "Hizballah") == 1);
         REQUIRE(GuerrillaIndexOfName(picks, "idf") == 0);
+    }
+}
+
+// The two faction rows as GuerrillaNewGame::RefreshFactionsForIsland drives
+// them: remember the shown names, seed the new island's default pair, then let
+// GuerrillaKeepFactionPicks decide which picks survive.
+namespace
+{
+struct FactionRows
+{
+    std::vector<RString> list;
+    int occ = -1;
+    int res = -1;
+    bool occPicked = false;
+    bool resPicked = false;
+
+    std::string Occupier() const { return occ >= 0 ? std::string((const char*)list[occ]) : std::string(); }
+    std::string Resistance() const { return res >= 0 ? std::string((const char*)list[res]) : std::string(); }
+    void Hop(const std::vector<RString>& roster, const char* defOccupier, const char* defResistance)
+    {
+        RString keepOccupier = Occupier().c_str();
+        RString keepResistance = Resistance().c_str();
+        list = roster;
+        occ = GuerrillaIndexOfName(list, defOccupier);
+        res = GuerrillaIndexOfName(list, defResistance);
+        GuerrillaKeepFactionPicks(list, "test", keepOccupier, keepResistance, occPicked, resPicked, occ, res);
+    }
+    void PickOccupier(const char* name)
+    {
+        occ = GuerrillaIndexOfName(list, name);
+        occPicked = true;
+    }
+    void PickResistance(const char* name)
+    {
+        res = GuerrillaIndexOfName(list, name);
+        resPicked = true;
+    }
+};
+} // namespace
+
+TEST_CASE("GuerrillaKeepFactionPicks: a dropped pick stops counting as the player's choice", "[UI][Guerrilla]")
+{
+    const std::vector<RString> all = {"EAST", "WEST", "GUER", "IDF", "Hizballah"};
+    FactionRows rows;
+    rows.Hop(all, "EAST", "GUER");
+    REQUIRE(rows.Occupier() == "EAST");
+    REQUIRE(rows.Resistance() == "GUER");
+
+    SECTION("a pick the new islands carry survives every hop")
+    {
+        rows.PickOccupier("WEST");
+        rows.Hop(all, "IDF", "Hizballah");
+        REQUIRE(rows.Occupier() == "WEST");
+        REQUIRE(rows.Resistance() == "Hizballah"); // untouched row re-seeds
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Occupier() == "WEST");
+        REQUIRE(rows.Resistance() == "GUER");
+        REQUIRE(rows.occPicked);
+        REQUIRE_FALSE(rows.resPicked);
+    }
+
+    SECTION("occupier pick collides with the island's default resistance")
+    {
+        rows.PickOccupier("Hizballah");
+        rows.Hop(all, "IDF", "Hizballah");
+        REQUIRE(rows.Occupier() == "IDF");
+        REQUIRE(rows.Resistance() == "Hizballah");
+        // IDF was that island's seed, so the next island seeds its own
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Occupier() == "EAST");
+        REQUIRE_FALSE(rows.occPicked);
+    }
+
+    SECTION("resistance pick collides with the island's default occupier")
+    {
+        rows.PickResistance("IDF");
+        rows.Hop(all, "IDF", "Hizballah");
+        REQUIRE(rows.Occupier() == "IDF");
+        REQUIRE(rows.Resistance() == "Hizballah");
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Resistance() == "GUER");
+        REQUIRE_FALSE(rows.resPicked);
+    }
+
+    SECTION("picks the island does not offer at all")
+    {
+        const std::vector<RString> small = {"IDF", "Hizballah"};
+        rows.PickOccupier("WEST");
+        rows.PickResistance("EAST");
+        rows.Hop(small, "IDF", "Hizballah");
+        REQUIRE(rows.Occupier() == "IDF");
+        REQUIRE(rows.Resistance() == "Hizballah");
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Occupier() == "EAST");
+        REQUIRE(rows.Resistance() == "GUER");
+    }
+
+    SECTION("dropping one row leaves the other row's pick alone")
+    {
+        rows.PickOccupier("WEST");
+        rows.PickResistance("WEST"); // collides with the occupier pick
+        rows.Hop(all, "IDF", "Hizballah");
+        REQUIRE(rows.Occupier() == "WEST");
+        REQUIRE(rows.Resistance() == "Hizballah");
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Occupier() == "WEST");
+        REQUIRE(rows.Resistance() == "GUER");
+    }
+
+    SECTION("picking again after a drop is a choice again")
+    {
+        rows.PickOccupier("Hizballah");
+        rows.Hop(all, "IDF", "Hizballah");
+        rows.PickOccupier("WEST");
+        rows.Hop(all, "EAST", "GUER");
+        REQUIRE(rows.Occupier() == "WEST");
     }
 }
 

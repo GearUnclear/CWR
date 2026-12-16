@@ -176,6 +176,16 @@ int GuerrillaIndexOfName(const std::vector<RString>& list, RString name);
 void GuerrillaDefaultSelections(const ParamEntry* factionsCfg, const ParamEntry* zonesCfg,
                                 const std::vector<RString>& list, int& outOccupier, int& outResistance);
 
+// Carry the player's faction picks onto a freshly rebuilt roster. On entry
+// occupierSel/resistanceSel hold the new island's GuerrillaDefaultSelections
+// pair and the two names are what the rows showed before the rebuild. Only a
+// row whose picked flag is set is kept, by NAME. A pick the island does not
+// offer, or one that collides with the other row, yields to the default and
+// CLEARS its flag, so the replacement counts as a seed on the next refresh.
+void GuerrillaKeepFactionPicks(const std::vector<RString>& list, RString island, RString keepOccupier,
+                               RString keepResistance, bool& occupierPicked, bool& resistancePicked, int& occupierSel,
+                               int& resistanceSel);
+
 // The IDC_OK pair check, factored out of the display so it is testable without
 // the UI stack. It mirrors ZoneRegistry::ResolveSideCollisions step for step:
 // the registry performs the substitution, this decides whether to let the
@@ -441,7 +451,8 @@ class GuerrillaNewGame : public Display
     std::vector<RString> _factionIssues;
     int _occupierSel = 0;
     int _resistanceSel = 0;
-    // Set when the player CYCLED a faction row. Only a picked name is kept
+    // Set when the player CYCLED a faction row, cleared when a refresh drops
+    // that pick (GuerrillaKeepFactionPicks). Only a picked name is kept
     // across an island change (RefreshFactionsForIsland); an untouched row
     // re-seeds from the new island's own default* pair. With the faction
     // library global (issue #54 A4) every name survives on every island, so
