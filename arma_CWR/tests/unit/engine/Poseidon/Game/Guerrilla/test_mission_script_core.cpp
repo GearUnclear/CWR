@@ -342,3 +342,32 @@ TEST_CASE("Every core-script reference resolves to a file in the core", "[guerri
     // execs 13 managers)
     REQUIRE(seen >= 13);
 }
+
+// Issue #106: companions.sqs polls deaths every few seconds, so a save can hold
+// a dead body whose roster row still says alive. That dead handle is then the
+// only record of the death. The post-load pass in campaign.sqs used to null it,
+// and the next companion tick spawned a living replacement. Only companions.sqs
+// may write the companion handles and the alive flags.
+// Runtime proof: tests/integration/scripting/guerrilla_companion_death_reload.seq
+TEST_CASE("The post-load pass leaves companion handles to companions.sqs", "[guerrilla][missions]")
+{
+    const fs::path scripts = CoreDir(RepoRoot()) / "scripts";
+    static const std::regex kWrite(R"(GM_COMP_(OBJ|ALIVE)\s*(=|set\b))", std::regex::icase);
+
+    size_t ownerWrites = 0;
+    for (const std::string& script : kCoreScripts)
+    {
+        for (const std::string& line : CodeLines(ReadText(scripts / script)))
+        {
+            if (!std::regex_search(line, kWrite))
+            {
+                continue;
+            }
+            INFO(script << ": " << line);
+            REQUIRE(script == "companions.sqs");
+            ++ownerWrites;
+        }
+    }
+    // the pattern still matches the real writes, so the sweep is not empty
+    REQUIRE(ownerWrites >= 2);
+}
