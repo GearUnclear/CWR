@@ -1,4 +1,4 @@
-"""Literal pins for the 2026-10-11.3 and 2026-10-11.4 rule tables.
+"""Literal pins for the 2026-10-11.3, 2026-10-11.4 and 2026-10-11.5 rule tables.
 
 The per-module tests build their fixtures and their expected output from each
 module's own table, so they prove the rule engine (exactness, idempotency, fail
@@ -16,7 +16,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "lobo"))
-from repair import (clusters, content, effects, identifiers, loops, mines, numbers, references,  # noqa: E402
+from repair import (clusters, content, effects, identifiers, latitude, loops, mines, numbers, references,  # noqa: E402
                     repoints, restore, scripts, tailgun, textures, weapons, wounds)
 import repair_lobo as runner  # noqa: E402
 
@@ -484,6 +484,17 @@ REPOINT_REQUIRED = ("lobo_fab/sn/snunit.paa", "loboradios/icons/bas_satcom.paa",
                     "baracken/b4.jpg", "lobo_m1/tex1/kolo.paa", "lobo_m1/tex1/main_side.pac",
                     "lobo_f4/idf/1/mer.pac", "lobo_f4/com/dark_grey.pac", "lobo_kfir/kfir1/white.paa")
 
+# 2026-10-11.5 (LoBo #16, CWR #220): north is a negative latitude.
+LATITUDES = {
+    "lobo_leb/config.cpp": {("line", "\t\tlatitude=33.55;", "\t\tlatitude=-33.55;", 1)},
+    "lost/config.cpp": {("line", "\t\tlatitude=29.39;", "\t\tlatitude=-29.39;", 1)},
+    "lobo_gaza/config.cpp": {("line", "\t\tlatitude=31.20;", "\t\tlatitude=-31.20;", 1)},
+    "lobo_iran/config.cpp": {("line", "\t\tlatitude=30.40;", "\t\tlatitude=-30.40;", 1)},
+}
+LATITUDES_OPTIONAL = {
+    "73eastings/config.cpp": {("line", "\t\tlatitude=30.40;", "\t\tlatitude=-30.40;", 1)},
+}
+
 
 class RuleLiteralTests(unittest.TestCase):
     def assert_table(self, expected, rules):
@@ -593,14 +604,20 @@ class RuleLiteralTests(unittest.TestCase):
         self.assertEqual(("baracken", "lobo_f4", "lobo_fab", "lobo_kfir", "lobo_m1", "lobo_ob", "lobof5", "loboradios"),
                          repoints.ADDONS)
 
+    def test_latitude(self):
+        self.assert_table(LATITUDES, latitude.RULES)
+        self.assert_table(LATITUDES_OPTIONAL, latitude.OPTIONAL_RULES)
+        self.assertEqual(("lobo_gaza", "lobo_iran", "lobo_leb", "lost"), latitude.ADDONS)
+        self.assertEqual(("73eastings",), latitude.OPTIONAL_ADDONS)
+
     def test_version_and_module_order(self):
-        self.assertEqual("2026-10-11.4", runner.REPAIR_VERSION)
+        self.assertEqual("2026-10-11.5", runner.REPAIR_VERSION)
         # wounds runs after references: it rewrites pairs whose healthy name
         # references has already made match the model. repoints (the fourth
         # part) touches no member of references or wounds. restore only adds
-        # members and runs last.
-        self.assertEqual(("textures", "tailgun", "references", "repoints", "wounds", "restore"),
-                         runner.REPAIR_MODULES[-6:])
+        # members. latitude touches the world addons, which no other rule does.
+        self.assertEqual(("textures", "tailgun", "references", "repoints", "wounds", "restore", "latitude"),
+                         runner.REPAIR_MODULES[-7:])
 
 
 if __name__ == "__main__":

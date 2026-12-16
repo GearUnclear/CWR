@@ -370,6 +370,11 @@ scripts lived outside the repo; these are the lessons they paid for.
 | Lebanon80 | 13:30 to 15:40 | Pink from 16:00, night by about 17:00. The sun stands in the north at midday, so the world's latitude puts it in the southern hemisphere. |
 | Malden | Dawn and dusk both shoot well | Night frames need a fire in shot. |
 
+The Sinai and Lebanon80 windows were measured before LoBo repair 2026-10-11.5,
+which moves both worlds to the northern hemisphere (`tools/lobo/CONTENT-REPAIRS.md`).
+Once `@LoBo` has that repair the sun stands in the south at midday and summer
+days are long, so measure the windows again.
+
 Night needs a light source in frame. A vehicle's ammunition cook-off lights a
 whole street, but flat grey; one frame at 20:45 on Lebanon80 also needed in-game
 brightness 1.4.

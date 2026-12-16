@@ -355,6 +355,25 @@ $script:ExpectedClassicSwitch = @(
     'LoBoMerkava2.pbo', 'LoBoMerkava4.pbo', 'LoBoSA6.pbo', 'LoBoTer.pbo'
 )
 
+# Archives that join @LoBo only in the staged copy (73 Easting, from the cache)
+# and that the content repair rewrites there for the first time. Their repair is
+# the same in both profiles, so they need no @LoBo_UD copy; the composite UD
+# check proves it.
+$script:MergedRepairs = @('73eastings.pbo')
+
+# Splits the pbos the staged repair run rewrote: Profile (the wreck-fire
+# archives @LoBo_UD must carry), Merged (first repair of a merged archive that
+# the source @LoBo does not hold) and Unexpected (fatal).
+function Split-SwitchChanges([string[]]$Changed, [string[]]$SourceNames) {
+    $switched = @(); $merged = @(); $unexpected = @()
+    foreach ($n in $Changed) {
+        if ($script:ExpectedClassicSwitch -icontains $n) { $switched += $n }
+        elseif (($script:MergedRepairs -icontains $n) -and -not ($SourceNames -icontains $n)) { $merged += $n }
+        else { $unexpected += $n }
+    }
+    return [pscustomobject]@{ Profile = $switched; Merged = $merged; Unexpected = $unexpected }
+}
+
 # Top-level items of @LoBo. Anything not listed here or in SkipReasons is an
 # error unless -AllowUnknown.
 $script:AllowedDirs  = @('addons', 'Bin', 'dta', 'Missions', 'user missions', 'docs')
@@ -2071,6 +2090,9 @@ function Get-ChangesLines {
         '   - the Mk82 family (GBU-12 shares the Mk82 warhead values)',
         '   - missile launch helpers (deleted after their last read)',
         '   - display text (Assault, Missile, Gauge, 122 mm strings)',
+        '   - the latitude of the Lebanon, Sinai, Gaza, Iran/Iraq and 73',
+        '     Easting islands (they were south of the equator, so June was',
+        '     midwinter; day length and sun path now match the real season)',
         'Class names, magazine capacities, velocities and unrelated values are',
         'unchanged. Values are a documented gameplay baseline, not measured',
         'ballistics.',
@@ -2320,7 +2342,8 @@ function Get-BuildReportLines {
         "   rule sha256 $($script:RuleSha256)",
         "   UD check on the source, classic apply + check on the staged copy and",
         "   UD check on the composite all ran with this identity.",
-        "classic switch: $($script:ClassicChangedMembers) members in $($script:Overlay.Count) archives rewritten",
+        "classic switch: $($script:ClassicChangedMembers) members in $($script:Overlay.Count + $script:MergedRepaired.Count) archives rewritten",
+        "   merged archives repaired in the staged copy: $(if ($script:MergedRepaired.Count -gt 0) { $script:MergedRepaired -join ', ' } else { 'none' })",
         'applied content repair batches on the source (oldest first):'
     ))
     foreach ($b in $script:RepairBatches) {
@@ -3171,7 +3194,8 @@ foreach ($s in $changedStems) { if (-not ($reported -icontains $s)) { throw "Sta
 
 $expectedSet = $script:ExpectedClassicSwitch
 $missingExp = @($expectedSet | Where-Object { -not ($changedNames -icontains $_) })
-$extraExp   = @($changedNames | Where-Object { -not ($expectedSet -icontains $_) })
+$switchSplit = Split-SwitchChanges $changedNames.ToArray() @($script:SourceAddonPbos.Keys)
+$extraExp   = @($switchSplit.Unexpected)
 if ($extraExp.Count -gt 0) {
     throw "The profile switch rewrote archive(s) this script was not written for: $($extraExp -join ', '). Expected only: $($expectedSet -join ', '). Review the repair tool's changes and update ExpectedClassicSwitch before packaging."
 }
@@ -3183,9 +3207,11 @@ if ($missingExp.Count -gt 0) {
 # and must still be the bytes the preflight UD check passed.
 $udAddonsDir = Join-Path $stageUd 'addons'
 $script:Overlay = New-Object System.Collections.Generic.List[object]
-if ($changedNames.Count -gt 0) {
+$script:MergedRepaired = @($switchSplit.Merged)
+foreach ($n in $script:MergedRepaired) { Write-Info "repaired in the staged copy, same bytes for both profiles: $n" }
+if ($switchSplit.Profile.Count -gt 0) {
     [void][IO.Directory]::CreateDirectory($udAddonsDir)
-    foreach ($n in $changedNames) {
+    foreach ($n in $switchSplit.Profile) {
         if (-not $script:SourceAddonPbos.ContainsKey($n)) {
             throw "Staged pbo $n was rewritten by the Classic switch but has no counterpart in the source addons folder, so no UD-profile copy exists for @LoBo_UD"
         }
