@@ -126,6 +126,72 @@ TEST_CASE("MapLabelLayout: the blocking label and its text are recoverable", "[u
     CHECK(layout.LabelText(3).GetLength() == 0);
 }
 
+TEST_CASE("MapLabelLayout: a name slid past one icon is checked against the next", "[ui][map][labels]")
+{
+    // binary-exact numbers so edges compare equal
+    const float y = 0.5f;
+    const float h = 0.03125f;
+    const float iconW = 0.0625f;
+    Rect2DFloat name(0.25f, y, 0.125f, h); // 0.25 .. 0.375
+
+    MapLabelLayout layout;
+    layout.AddIcon(Rect2DFloat(0.21875f, y, iconW, h)); // ends at 0.28125
+    // clear of the name at first, under it after the slide (0.28125 .. 0.40625)
+    Rect2DFloat second(0.390625f, y, iconW, h); // ends at 0.453125
+    REQUIRE_FALSE(MapLabelLayout::Intersects(name, second));
+
+    SECTION("second icon has no text: the name slides on past it")
+    {
+        layout.AddIcon(second);
+        REQUIRE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(name.x == 0.453125f);
+        CHECK(name.y == y);
+        CHECK(layout.LabelCount() == 1);
+        CHECK(layout.LabelRect(0).x == 0.453125f);
+    }
+
+    SECTION("second icon has a label: the name goes below it")
+    {
+        layout.AddIcon(second);
+        REQUIRE(layout.ClaimLabel(Rect2DFloat(0.453125f, y, 0.25f, h), RString("Camp")));
+        REQUIRE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(name.x == 0.453125f);
+        CHECK(name.y == y + h);
+    }
+
+    SECTION("the first icon's label carries the name: hidden, not slid out from under it")
+    {
+        layout.AddIcon(second);
+        REQUIRE(layout.ClaimLabel(Rect2DFloat(0.28125f, y, 0.0625f, h), RString("Houdan - held")));
+        CHECK_FALSE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(layout.LabelCount() == 1);
+    }
+
+    SECTION("an icon in the row below a label is avoided too")
+    {
+        REQUIRE(layout.ClaimLabel(Rect2DFloat(0.28125f, y, 0.25f, h), RString("Camp")));
+        layout.AddIcon(Rect2DFloat(0.265625f, y + h, iconW, h)); // ends at 0.328125
+        REQUIRE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(name.x == 0.328125f);
+        CHECK(name.y == y + h);
+    }
+
+    SECTION("no second icon: one slide, as before")
+    {
+        REQUIRE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(name.x == 0.28125f);
+        CHECK(name.y == y);
+    }
+
+    SECTION("nothing in the way: the name stays on its anchor")
+    {
+        layout.Clear();
+        REQUIRE(layout.PlaceName(name, RString("Houdan")));
+        CHECK(name.x == 0.25f);
+        CHECK(name.y == y);
+    }
+}
+
 TEST_CASE("MapLabelLayout: Clear resets both lists for the next frame", "[ui][map][labels]")
 {
     MapLabelLayout layout;

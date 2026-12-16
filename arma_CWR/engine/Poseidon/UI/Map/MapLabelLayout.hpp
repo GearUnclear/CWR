@@ -15,10 +15,13 @@
 //   4. an island Name that then lands under a claimed label yields: it is not
 //      drawn when that label begins with the name (a Guerrilla zone seeded
 //      from this town carries the name itself), and moves to the row below
-//      the label otherwise (a zone with its own name on a town's anchor).
+//      the label otherwise (a zone with its own name on a town's anchor);
+//   5. 3 and 4 repeat until the name is clear of every icon, because either
+//      move can put it under another one (PlaceName).
 
 #include <Poseidon/Foundation/Containers/Array.hpp>
 #include <Poseidon/Foundation/Strings/RString.hpp>
+#include <Poseidon/Foundation/platform.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
 
 namespace Poseidon
@@ -92,6 +95,34 @@ class MapLabelLayout
             found = true;
         }
         return found;
+    }
+
+    // rules 3 to 5 for an island Name: move r to where the name is drawn and
+    // claim it there; false (and nothing claimed) when the name is hidden.
+    // Ends because r only ever moves right, apart from the one move below.
+    bool PlaceName(Rect2DFloat& r, RString text)
+    {
+        bool movedBelow = false;
+        float right;
+        do
+        {
+            if (IconRightEdge(r, right))
+            {
+                r.x = right;
+            }
+            int blocker = Blocker(r);
+            if (blocker >= 0)
+            {
+                if (movedBelow || strnicmp(_labelTexts[blocker], text, text.GetLength()) == 0)
+                {
+                    return false;
+                }
+                r.x = _labels[blocker].x;
+                r.y = _labels[blocker].y + _labels[blocker].h;
+                movedBelow = true;
+            }
+        } while (IconRightEdge(r, right));
+        return ClaimLabel(r, text);
     }
 
     int LabelCount() const { return _labels.Size(); }

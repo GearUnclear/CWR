@@ -1190,30 +1190,12 @@ void CStaticMap::DrawName(const ParamEntry& cls)
     // label begins with it (the zone carries the town name), else moved to
     // the row below (MapLabelLayout.hpp)
     Rect2DFloat rect(pt.x, pt.y - 0.5 * h, w, h);
-    float iconRight;
-    if (_labelLayout.IconRightEdge(rect, iconRight))
-    {
-        pt.x = iconRight;
-        rect.x = iconRight;
-    }
-    int blocker = _labelLayout.Blocker(rect);
-    if (blocker >= 0)
-    {
-        RString other = _labelLayout.LabelText(blocker);
-        if (strnicmp(other, text, text.GetLength()) == 0)
-        {
-            return;
-        }
-        const Rect2DFloat& b = _labelLayout.LabelRect(blocker);
-        rect.x = b.x;
-        rect.y = b.y + b.h;
-        pt.x = rect.x;
-        pt.y = rect.y + 0.5 * h;
-    }
-    if (!_labelLayout.ClaimLabel(rect, text))
+    if (!_labelLayout.PlaceName(rect, text))
     {
         return;
     }
+    pt.x = rect.x;
+    pt.y = rect.y + 0.5 * h;
 
     if (pt.x + w < _x)
     {
