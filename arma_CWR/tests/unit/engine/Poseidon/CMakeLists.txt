@@ -273,6 +273,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     World/Simulation/test_animation.cpp
     World/Simulation/test_fire_blast.cpp
     World/Simulation/test_fire_blast_hurt.cpp
+    World/Simulation/test_fire_ground_fuel.cpp
     World/Simulation/test_fire_ignite.cpp
     World/Simulation/test_fire_burn.cpp
     World/Simulation/test_fire_flee.cpp
