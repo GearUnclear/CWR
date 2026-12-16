@@ -102,9 +102,21 @@ the action menu uses. It returns
 `[outcome, paid, zoneName, opinion, fear, verb, supportDelta, retryIn]`,
 also published as `GM_CI_LAST`. The original five-field prefix is unchanged.
 Outcomes: `DONATED`, `EXTORTED`, `REFUSED`, `RESISTED`, `COOLDOWN`, `INVALID`,
-`CAPACITY`, `ALREADY_PAID`, `ASSAILANT_UNAVAILABLE`. The latter five do not change support or money
-and do not roll outcomes or emit callbacks. `supportDelta` is the actual
-clamped ledger change; `retryIn` is seconds until cooldown expiry.
+`CAPACITY`, `ALREADY_PAID`, `ASSAILANT_UNAVAILABLE`. The latter five never change
+support, money, opinion, cooldown or the payment allowance, and never call
+`GM_CI_ON_RESULT`. `COOLDOWN`, `INVALID`, `CAPACITY` and `ALREADY_PAID` also
+stop before the outcome roll and `GM_CI_ON_RESIST`. `supportDelta` is the
+actual clamped ledger change; `retryIn` is seconds until cooldown expiry.
+
+`ASSAILANT_UNAVAILABLE` applies only to `EXTORT` and covers two rejections:
+
+- **Preflight:** `gmAssailantDiagnostic "RESISTER"` reports a reason (no valid
+  handgun equipment, or the assailant cap is full). Nothing is rolled and
+  `GM_CI_ON_RESIST` is not called.
+- **After the resistance hook:** preflight passed, `GM_CI_ROLL` ran, the
+  outcome was resistance, and `GM_CI_ON_RESIST` returned false. The roll and
+  the hook have already happened, but the attempt is not committed. No cooldown
+  starts, so a retry can roll and call the hook again.
 
 `[body, caller] call GM_CI_fnInspect` returns the same shape with verb `INSPECT`
 and state `READY`, `COOLDOWN`, `ALREADY_PAID`, `INVALID` or `CAPACITY`.
@@ -119,16 +131,21 @@ the action-menu router adds the preview/cancel step before calling it.
 
 After `GM_CI_READY`, systems can install synchronous callbacks:
 
-- `GM_CI_ON_RESIST`: `[body, caller, zoneName, verb]`, once for every accepted
-  low-fear extortion. #42 may reserve/transfer the body through its own bounded
-  assailant service. This layer never changes global civilian diplomacy.
+- `GM_CI_ON_RESIST`: `[body, caller, zoneName, verb]`, once for every low-fear
+  extortion that passes preflight, before the attempt commits. It must return
+  true to admit the resister (`RESISTED`) or false to reject it
+  (`ASSAILANT_UNAVAILABLE`, nothing committed). A hook that returns false should
+  leave no side effects behind, because a retry calls it again. #42 may
+  reserve/transfer the body through its own bounded assailant service. This
+  layer never changes global civilian diplomacy.
 - `GM_CI_ON_RESULT`: `[body, caller, verb, result]`, once after each accepted
   attempt commits. Useful for mission objectives or other campaign policies.
 
 Callbacks must not wait or recursively call the interaction service; enqueue
-into the consumer's bounded queue for asynchronous work. Defaults are no-ops,
-so an absent consumer cannot accumulate handles or grow saves. Callback
-arguments are transient; persistent consumers should keep names/scalars.
+into the consumer's bounded queue for asynchronous work. The defaults have no
+side effects, so an absent consumer cannot accumulate handles or grow saves; the
+default `GM_CI_ON_RESIST` returns false, so without #42 resistance is rejected.
+Callback arguments are transient; persistent consumers should keep names/scalars.
 `GM_CI_fnOutcome` is the pure decision seam; `GM_CI_ROLL` defaults to
 `{random 1}` and allows deterministic tests without a second effects path.
 
