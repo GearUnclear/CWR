@@ -1072,26 +1072,34 @@ void Man::Simulate(float deltaT, SimulationImportance prec)
         }
 
         float impulse2 = _impulseForce.SquareSize();
-        if (!_landContact && !_objectContact || impulse2 > Square(GetMass() * 5))
+        bool shoved = impulse2 > Square(GetMass() * 5);
+        if (shoved)
+        {
+            // LOG_DEBUG(Physics, "impulse {:.2f}",sqrt(impulse2));
+            float contact = sqrt(impulse2) * GetInvMass() * (1.0f / 5) - 1;
+            float armorCoef = GetInvArmor() * 3;
+            contact *= armorCoef;
+            if (contact > 0.1f)
+            {
+                // LOG_DEBUG(Physics, "Contact {:.2f}",contact);
+                saturateMin(contact, 5);
+                LocalDammage(nullptr, this, VZero, contact, 1.0f);
+            }
+            if (impulse2 > Square(GetMass() * 60))
+            {
+                _impulseForce = _impulseForce.Normalized() * (GetMass() * 60);
+            }
+        }
+        // Asked after the damage above, so a blast that kills him still throws the body.
+        if (_holdsGround && !IsDammageDestroyed())
+        {
+            _impulseForce = VZero;
+            _impulseTorque = VZero;
+            shoved = false;
+        }
+        if (!_landContact && !_objectContact || shoved)
         {
             _lastMovementTime = Glob.time;
-            if (impulse2 > Square(GetMass() * 5))
-            {
-                // LOG_DEBUG(Physics, "impulse {:.2f}",sqrt(impulse2));
-                float contact = sqrt(impulse2) * GetInvMass() * (1.0f / 5) - 1;
-                float armorCoef = GetInvArmor() * 3;
-                contact *= armorCoef;
-                if (contact > 0.1f)
-                {
-                    // LOG_DEBUG(Physics, "Contact {:.2f}",contact);
-                    saturateMin(contact, 5);
-                    LocalDammage(nullptr, this, VZero, contact, 1.0f);
-                }
-                if (impulse2 > Square(GetMass() * 60))
-                {
-                    _impulseForce = _impulseForce.Normalized() * (GetMass() * 60);
-                }
-            }
             _freeFallUntil = Glob.time + 1.0f;
             freeFall = true;
         }
