@@ -143,11 +143,17 @@ goto "spawnUnit"
 ;  group under the cap; if all full, createGroup (side aP) and append (the
 ;  overflow contract). createUnit returns NOTHING, so the new handle is
 ;  captured by diffing `units` before/after (same idiom as companions.sqs).
+;  A group the engine refused to create (per-side group limit) is never added
+;  to GM_PLAYER_GROUPS: a null entry counts 0 units and would be picked as
+;  "has room" by every later recruit.
 #spawnUnit
-gmRecList = [group aP] + GM_PLAYER_GROUPS; gmRecI = 0; gmRecPick = -1; while {gmRecI < (count gmRecList)} do {if ((gmRecPick < 0) and ((count units (gmRecList select gmRecI)) < GM_GROUP_CAP)) then {gmRecPick = gmRecI}; gmRecI = gmRecI + 1}; if (gmRecPick < 0) then {gmRecGrp = createGroup (side aP); GM_PLAYER_GROUPS = GM_PLAYER_GROUPS + [gmRecGrp]} else {gmRecGrp = gmRecList select gmRecPick}; gmRecPre = units gmRecGrp; gmRecClass createUnit [getPos aP, gmRecGrp, "", gmRecSkill, "PRIVATE"]; gmRecNew = (units gmRecGrp) - gmRecPre; gmNewUnit = objNull; if ((count gmRecNew) > 0) then {gmNewUnit = gmRecNew select 0}
+gmRecList = [group aP] + GM_PLAYER_GROUPS; gmRecI = 0; gmRecPick = -1; while {gmRecI < (count gmRecList)} do {if ((gmRecPick < 0) and ((count units (gmRecList select gmRecI)) < GM_GROUP_CAP)) then {gmRecPick = gmRecI}; gmRecI = gmRecI + 1}; if (gmRecPick < 0) then {gmRecGrp = createGroup (side aP); if (not (isNull gmRecGrp)) then {GM_PLAYER_GROUPS = GM_PLAYER_GROUPS + [gmRecGrp]}} else {gmRecGrp = gmRecList select gmRecPick}; gmRecPre = units gmRecGrp; gmRecClass createUnit [getPos aP, gmRecGrp, "", gmRecSkill, "PRIVATE"]; gmRecNew = (units gmRecGrp) - gmRecPre; gmNewUnit = objNull; if ((count gmRecNew) > 0) then {gmNewUnit = gmRecNew select 0}
+; no body, no charge: the engine can refuse the group or the unit
+? isNull gmNewUnit : hint "No recruit could join right now. Nothing was spent."
+? isNull gmNewUnit : goto "loop"
 ; kit the new fighter from role-appropriate unlocked gear (loot.sqs PUBLIC
 ; helper); falls back to the base kit until the role weapon is unlocked.
-? not (isNull gmNewUnit) : [gmNewUnit, gmRecRole] call GM_fnEquipFromUnlocked
+[gmNewUnit, gmRecRole] call GM_fnEquipFromUnlocked
 gmManpower = gmManpower - gmRecCostHR
 gmResources = gmResources - gmRecCostR
 hint format ["Recruited %1.\nManpower %2 HR | Treasury %3 R", gmRecClass, gmManpower, gmResources]
@@ -156,10 +162,18 @@ gmJournalObjective ["firstRecruit", "", "DONE"]
 goto "loop"
 
 ; ---- train the player's squad (skill bump, War-Level capped) -------------------
+;  The cap limits what training can REACH, it never lowers anybody: a fighter
+;  already above it (a specialist at War Level 1) keeps his skill. A session
+;  that would raise nobody is refused and costs nothing. Every raise goes
+;  through GM_fnCompTrained too, so a named companion's roster row keeps it.
+;  (The 0.001 is float slack: 0.4 + 0.05 is not exactly the 0.45 a roster row
+;  or a createUnit skill holds, and a rounding step is not a raise to sell.)
 #doTrain
 ? gmResources < GM_TRAIN_COST_R : hint "Not enough Resources (need 30 R)."
 ? gmResources < GM_TRAIN_COST_R : goto "loop"
-gmTrUnits = units (group aP); gmTrCap = 0.4 + (gmWarLevel * 0.05); if (gmTrCap > 1) then {gmTrCap = 1}; gmTrI = 0; while {gmTrI < (count gmTrUnits)} do {gmTrU = gmTrUnits select gmTrI; gmTrNew = (skill gmTrU) + GM_TRAIN_STEP; if (gmTrNew > gmTrCap) then {gmTrNew = gmTrCap}; gmTrU setSkill gmTrNew; gmTrI = gmTrI + 1}
+gmTrUnits = units (group aP); gmTrCap = 0.4 + (gmWarLevel * 0.05); if (gmTrCap > 1) then {gmTrCap = 1}; gmTrRaised = 0; gmTrI = 0; while {gmTrI < (count gmTrUnits)} do {gmTrU = gmTrUnits select gmTrI; gmTrNew = (skill gmTrU) + GM_TRAIN_STEP; if (gmTrNew > gmTrCap) then {gmTrNew = gmTrCap}; if ((alive gmTrU) and ((gmTrNew - (skill gmTrU)) > 0.001)) then {gmTrU setSkill gmTrNew; [gmTrU, gmTrNew] call GM_fnCompTrained; gmTrRaised = gmTrRaised + 1}; gmTrI = gmTrI + 1}
+? gmTrRaised < 1 : hint format ["Nobody here can learn more at this War Level (skill cap %1). Nothing was spent.", gmTrCap]
+? gmTrRaised < 1 : goto "loop"
 gmResources = gmResources - GM_TRAIN_COST_R
 hint format ["Squad trained (skill cap %1).\nTreasury %2 R", gmTrCap, gmResources]
 gmJournalNote [format ["Squad trained. Skill to %1; %2 R left.", gmTrCap, gmResources], "Camp", "plain"]

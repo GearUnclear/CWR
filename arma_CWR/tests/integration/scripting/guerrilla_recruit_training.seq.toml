@@ -1,0 +1,5 @@
+# Issue #40: the Camp menu in the real engine, then a reload (shared user dir
+# across the ordered phases 01_train_save, 02_reload). Full Remaster lane:
+# data_dir "packages/RemasterUD" is a gitignored junction to a setup-prepared
+# shadow of the Steam Remastered folder (see guerrilla-mode/FRESH-INSTALL.md).
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]

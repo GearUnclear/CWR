@@ -432,7 +432,7 @@ bool Script::SimulateBody()
     }
 #endif
 
-    GameState* gstate = GWorld->GetGameState();
+    GameState* gstate = &GGameState;
     gstate->VarSetLocal("_this", _argument, true);
 // if simulate body takes too long, interrupt it
 #if DIAG_DEBUG >= 10
@@ -497,7 +497,7 @@ bool Script::Simulate(float deltaT)
     if (_time >= _suspendedUntil)
     {
         CurrentScript = this;
-        GameState* gstate = GWorld->GetGameState();
+        GameState* gstate = &GGameState;
         gstate->BeginContext(&_vars);
         gstate->VarSet("_time", _time); // make sure there is such variable
         ret = SimulateBody();
@@ -520,7 +520,7 @@ bool Script::OnSimulate()
     if (_time >= _suspendedUntil)
     {
         CurrentScript = this;
-        GameState* gstate = GWorld->GetGameState();
+        GameState* gstate = &GGameState;
         gstate->BeginContext(&_vars);
         gstate->VarSet("_time", _time);
         ret = SimulateBody();
@@ -534,7 +534,7 @@ bool Script::OnSimulate()
 
 GameValue Script::VarGet(const char* name) const
 {
-    GameState* gstate = GWorld->GetGameState();
+    GameState* gstate = &GGameState;
     gstate->BeginContext(const_cast<GameVarSpace*>(&_vars));
     GameValuePar retval = gstate->VarGet(name);
     gstate->EndContext();
@@ -543,7 +543,7 @@ GameValue Script::VarGet(const char* name) const
 
 void Script::VarSet(const char* name, GameValuePar value, bool readOnly)
 {
-    GameState* gstate = GWorld->GetGameState();
+    GameState* gstate = &GGameState;
     gstate->BeginContext(&_vars);
     gstate->VarSet(name, value, readOnly);
     gstate->EndContext();
