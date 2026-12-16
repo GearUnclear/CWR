@@ -1,0 +1,65 @@
+; ============================================================================
+;  kj\brain\framewatch.sqs  -  tests: watches the LIVING creature frame by
+;  frame while he walks (kj\combat\bodywatch.sqs does it for the dead body;
+;  the brain never needs this one).
+;
+;      KJFW_on = true; [kaiju] exec "kj\brain\framewatch.sqs"
+;
+;  Ends when KJFW_on is set false. Read by the test (GitHub #218: would the
+;  final models' per-bone collision boxes throw him among houses while he is
+;  alive, as they threw the dead body?):
+;    KJFW_jumps   [[time, metres, seconds, from, to], ...]: every frame in
+;                 which he moved over 1 m more than 6 m/s gives (they walk at
+;                 2 to 4 m/s)
+;    KJFW_up      the most his feet ever stood over the terrain (m)
+;    KJFW_down    the least (m, below 0 when set into it; both need the kaiju
+;                 binary's kjGround, else they stay 0)
+;    KJFW_in      standing buildings seen in his legs (each once), looked for
+;                 every half second
+;    KJFW_frames  frames watched        KJFW_gap   the longest frame (s)
+;    KJFW_secs    seconds watched       KJFW_path  metres covered
+;    KJFW_done    true when the watch has ended
+; ============================================================================
+_k = _this select 0
+KJFW_jumps = []
+KJFW_up = 0
+KJFW_down = 0
+KJFW_in = []
+KJFW_frames = 0
+KJFW_gap = 0
+KJFW_secs = 0
+KJFW_path = 0
+KJFW_done = false
+_q0 = getPosASL _k
+_q = _q0
+_t0 = time
+_ts = time
+_dt = 0
+_j = 0
+_z = 0
+_tn = 0
+#tick
+~0.001
+? isNull _k : goto "end"
+_q = getPosASL _k
+_dt = time - _t0
+_j = sqrt (((_q select 0) - (_q0 select 0)) ^ 2 + ((_q select 1) - (_q0 select 1)) ^ 2 + ((_q select 2) - (_q0 select 2)) ^ 2)
+? (_j > (1 + 6 * _dt)) and ((count KJFW_jumps) < 40) : KJFW_jumps = KJFW_jumps + [[time, _j, _dt, _q0, _q]]
+KJFW_path = KJFW_path + _j
+? KJ_native : _z = (_q select 2) - ((kjGround [_q select 0, _q select 1]) select 0)
+? _z > KJFW_up : KJFW_up = _z
+? _z < KJFW_down : KJFW_down = _z
+? _dt > KJFW_gap : KJFW_gap = _dt
+KJFW_frames = KJFW_frames + 1
+_q0 = _q
+_t0 = time
+? time < _tn : goto "next"
+_tn = time + 0.5
+{ if (((getDammage _x) < 1) and ((_x call KJC_fnKind) == "big") and (not (_x in KJFW_in))) then { KJFW_in = KJFW_in + [_x] } } forEach (nearestObjects [getPos _k, [], 0.2 * KJ_heightM])
+#next
+? KJFW_on : goto "tick"
+#end
+KJFW_secs = time - _ts
+KJFW_done = true
+logInfo format ["KJFRAME watch: %1 frames in %2 s (longest %3 s), %4 m covered, jumps %5, feet over the terrain %6 to %7 m, standing houses in his legs %8", KJFW_frames, KJFW_secs, KJFW_gap, KJFW_path, KJFW_jumps, KJFW_down, KJFW_up, KJFW_in]
+exit
