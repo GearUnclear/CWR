@@ -19,7 +19,7 @@ and this file disagree, check the code, then fix whichever is wrong.
 | R | Liberated MILITARY zones are permanent in v1: nothing flips a resistance-held post back to the occupier, on or off screen. Towns are the exception since issue #79: a held town with occupier presence in it (live units, or an abstract counter-attack force, decision C) and no resistance presence drains `supportRate` per tick and reverts to occupier administration below `townRevertSupport` (default 30, under the flip line `supportFlip` 60, so a town just taken does not fall on the first occupier tick after the fighters walk out; section 3, row 2b). | Acknowledged; military recapture is a #38 follow-up |
 | T | Towns have standing defenders (issue #79 B2, #72 first slice): every CITY the resistance does not hold is occupier-administered and keeps a `cityGarrison` reserve that the GarrisonCache materializes like a post's. Support cannot rise while any of it lives. | Landed (`ZoneRegistry::IsAdministeredTown`, keys `cityGarrison`, `townRetake`) |
 | C | The occupier answers a town's rising (issue #79, the #77 counter-attack scoped to towns): a retake force drawn from the nearest occupier base's garrison comes whether or not the player is there. Inside the bubble it is a live squad born unseen on its road and walking it to the town; outside, an abstract force that travels, then holds the empty town (the retake drain does the rest) or rolls the odds against the fighters left in it. The first town the resistance ever takes is answered 4 times in 10; from the second town on every town is answered, with no decay, by a force that grows with the war level, so two towns can be under attack at once (section 9). Holding towns gives the resistance no bonus. Shakedown pairs no longer spawn in held towns (issue #79 D8). An occupier forces pool, a standing retake director and reinforcement waves are being designed separately. | Landed (`CounterAttack`, keys `counterAttack*`, `townRevertSupport`) |
-| X | Deferred to #38: the Sinai dealer cap (Sinai seeds 37 towns and draws 26 dealers) and the Sinai town-seeding fix (`seedCities = 1` seeds labels, airbases and borders as towns). | Deferred |
+| X | The Sinai dealer cap and town-seeding fix (issue #75). Sinai used to seed 37 towns from every label and draw 26 dealers; the template now lists its 11 south Sinai towns (`seedCities = 0`) and `dealerMax` (12) caps the dealers of every campaign. | Landed |
 
 ## 2. Definitions
 
@@ -153,7 +153,7 @@ final positions):
 |---|---|
 | Abel (Malden) | None: the Airfield, Le Port Harbour and the Southeast Compound are authored (issue #76, Abel part). C1, C3, C4 and C6 pass. C5 fails: Goisse, La Pessagne, Vigny, La Riviere and Cancon are 3.1 to 4.6 km from any hub, Sainte Marie, Chapoi and Larche 2.4 to 2.9 km straight-line; #76 names no western hub. |
 | Eden (Everon) | Airfield (near [4772, 10923]), a pier near [7392, 6835] to confirm as a harbour, and a real ladder in place of three generated garrison-6 outposts. |
-| Sinai | Wadi airstrip next to WadiCheckpoint, the Egyptian Airbase (currently seeded as a CITY, a C7 defect), Sharm and El Tor harbours, the El Tor garrison. |
+| Sinai | Wadi airstrip next to WadiCheckpoint, the Egyptian Airbase, Sharm and El Tor harbours, the El Tor garrison. |
 | Lebanon80 | No airfield or harbour inside the theatre by design (airpower is off-map, #35). Missing: the Tyre HQ compound, two border posts, the Mt Dov post. |
 
 Authoring these is #38 work (see section 8).
@@ -199,8 +199,8 @@ QRF 6, counter-attacks 12 (two squads of 6 at war level 1, up to 24 from war
 level 5; a squad marched out of a base in the bubble moves bodies, it adds
 none), traffic crews about 10, civilians 24, shakedown 2, assailants 8 (about
 86 bubble-bound, 98 at war level 5), plus always-live Legends (up to 18), the player group (up to
-12), 3 per captured military zone in hold squads, and dealers. Sinai's 26
-dealers are the known outlier (decision X).
+12), 3 per captured military zone in hold squads, and at most
+`dealerMax` (12) drawn dealers (decision X; Sinai draws 8).
 
 ## 7. Observable scenarios
 
@@ -236,9 +236,8 @@ templates: `ui/remaster/remaster_ud_offscreen_budget_abel` and
 
 Owned elsewhere; this contract only fixes the rules they must follow.
 
-- **#38 full mode:** author the section 5 hubs per template; fix Sinai
-  seeding (C7) and cap dealers; scaffold detection of airfields, harbours and
-  compounds plus a `playRegion[]` key; expansion under passivity on the
+- **#38 full mode:** author the section 5 hubs per template; scaffold
+  detection of airfields, harbours and compounds plus a `playRegion[]` key; expansion under passivity on the
   abstract tick; occupier recapture of liberated MILITARY zones (towns have
   the counter-attack, decision C); caching friendly hold
   squads as a resistance reserve that still counts for D1; remote combat

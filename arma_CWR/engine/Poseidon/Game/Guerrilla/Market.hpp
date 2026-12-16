@@ -4,8 +4,9 @@
 // WEAPON dealers and VEHICLE dealers seeded across the island's CITY zones.
 // At the first tick of a fresh campaign each kind is assigned to roughly a
 // third of the cities (dealerShare), drawn independently so one town may
-// host both; the draw is seeded once and serialized, so a reload keeps the
-// same towns.  Each dealer is a CIV-side NPC standing on a deterministic
+// host both, and capped by dealerMax per campaign; the draw is seeded once
+// and serialized, so a reload keeps the same towns.  Each dealer is a
+// CIV-side NPC standing on a deterministic
 // off-road spot inside the town (weapon dealers on the cardinal bearings,
 // vehicle dealers on the diagonals, so a town hosting both keeps them
 // apart); a vehicle dealer also owns a LOT spot nearby where a bought hull
@@ -40,6 +41,7 @@ namespace Poseidon
 {
 class ParamEntry;
 class EntityAI;
+struct ArcadeMarkerInfo;
 
 namespace Guerrilla
 {
@@ -49,6 +51,7 @@ struct ClassProbe;
 struct MarketTuning
 {
     float dealerShare = 0.34f;           // dealerShare: fraction of cities per kind
+    int dealerMax = 12;                  // dealerMax: dealers per campaign over both kinds, 0 = no cap
     float dealerRespawnSeconds = 600.0f; // dealerRespawnSeconds
     float hqMoveCost = 500.0f;           // hqMoveCost: R debited by the script when moving the HQ
     RString dealerClass;                 // dealerClass, else the CIV descriptor's civClass1, else "Civilian"
@@ -126,7 +129,7 @@ class Market : public SerializeClass
     bool IsActive() const; // configured AND ZoneRegistry active
     bool IsAssigned() const { return _assigned; }
     const MarketTuning& Tuning() const { return _tuning; }
-    float Value(const char* key) const; // dealerShare|dealerRespawnSeconds|hqMoveCost, 0 unknown
+    float Value(const char* key) const; // dealerShare|dealerMax|dealerRespawnSeconds|hqMoveCost, 0 unknown
     int NWeapons() const { return _weapons.Size(); }
     const MarketWeaponRow& Weapon(int i) const { return _weapons[i]; }
     int NVehicles() const { return _vehicles.Size(); }
@@ -140,6 +143,11 @@ class Market : public SerializeClass
     // pure logic (unit-tested; no world access) ------------------------------
     // 0 cities -> 0; otherwise at least one, else round(n * share)
     static int DealerQuota(int nCities, float share);
+    // rows dealerMax leaves for one kind (INT_MAX = no cap).  Authored towns
+    // are the mission's own choice: never capped, but they use up the budget
+    // of the drawn kind.  Two drawn kinds split it, the weapon dealers taking
+    // the odd one; a drawn kind always keeps at least one dealer
+    static int DealerCap(int dealerMax, int kind, int nAuthoredWeapon, int nAuthoredVehicle);
     // deterministic order: cities sorted by a per-city hash of seed ^ salt ^
     // pos, stable by index; different salts give independent orders
     static void ShuffleOrder(int seed, int salt, const AutoArray<Vector3>& cityPos, AutoArray<int>& order);
@@ -148,7 +156,11 @@ class Market : public SerializeClass
     // city position as pos (the world layer refines it)
     static void PlanDealers(const AutoArray<DealerCity>& cities, int seed, float share,
                             const AutoArray<RString>& authoredWeapon, const AutoArray<RString>& authoredVehicle,
-                            AutoArray<DealerRecord>& out);
+                            AutoArray<DealerRecord>& out, int dealerMax = 0);
+    // script markers "gmDealer_<row>" (scripts/market.sqs) after a load that
+    // dropped rows: newRow[old row] is the row's new number, -1 = dropped.  A
+    // dropped row's marker is deleted, the others are renumbered
+    static void RemapDealerMarkers(AutoArray<ArcadeMarkerInfo>& markers, const AutoArray<int>& newRow);
     static const char* KindName(int kind);     // "WEAPON" / "VEHICLE"
     static int KindFromName(const char* name); // -1 unknown
     static constexpr int SaltWeapon = 0x5741;
@@ -180,6 +192,7 @@ class Market : public SerializeClass
     void SpawnDealer(DealerRecord& row);
     AIGroup* DealerGroup(int kind);
     void ApplyPendingLoad();
+    void RetireDroppedDealers();
 
     MarketTuning _tuning;
     bool _configured = false;
@@ -196,6 +209,10 @@ class Market : public SerializeClass
     float _accum = 0;
     // deserialized rows waiting for the rebuilt zone table (second load pass)
     AutoArray<DealerRecord> _pending;
+    // rows the load dropped (their NPCs came back with the world) and the old
+    // row -> new row table for the map markers; consumed by the first tick
+    AutoArray<DealerRecord> _retired;
+    AutoArray<int> _loadedRowMap;
 };
 
 } // namespace Guerrilla

@@ -161,7 +161,8 @@ Budget numbers from the soaks (worst value over all stops):
 Readings:
 
 - Every stop on both islands is far inside the live-entity budget; civilians
-  are the largest group consumer (Sinai's 26 dealers plus town civilians).
+  are the largest group consumer (Sinai's 26 dealers plus town civilians;
+  since issue #75 Sinai draws 8 dealers, and this table predates that).
 - The `gm` phase is negligible on average. Its worst frames are spawn bursts
   (a garrison, patrol or convoy materializing in one frame): 75.8 ms once on
   Sinai, at the stop where the player arrived at an occupier post and its

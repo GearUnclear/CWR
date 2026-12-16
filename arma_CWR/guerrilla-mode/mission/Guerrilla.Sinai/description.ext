@@ -43,10 +43,15 @@ class CfgGuerrillaZones
 
     // Engine tuning left at stock defaults (tickInterval=3; zoneArea=150;
     // revealRadius=1500; cacheRadius=800; supportRate=5; supportFlip=60; ...).
-    // Town auto-seed on: southern Sinai's Names block carries ~34 named
-    // locations (type-less OFP-era entries -> all seed as CITY zones, deduped
-    // within 300 m of the explicit zones below).
-    seedCities = 1;
+    // Town auto-seed OFF, explicit town list below (issue #75). The world's
+    // Names block has 37 type-less entries, and = 1 made a CITY of every one:
+    // the airbases, the fire bases, the border labels and six points in the
+    // sea (Tiran Is, Eilat, Taba, ...). Leaving the key out (Auto) refuses the water and the
+    // labels without houses, but it still takes the border posts and "Ruins",
+    // and it cannot know that Aqaba, Eilot and Ismalia are outside this
+    // campaign. The theatre is south Sinai (OFFSCREEN-CONTRACT.md section 2):
+    // the peninsula south of Taba.
+    seedCities = 0;
     seedCitySupport = 20;
 
     class Zones
@@ -108,9 +113,7 @@ class CfgGuerrillaZones
             marker = "gmZoneMarker_2";
             position[] = {9100, 4600, 12};
         };
-        // Explicit CITY on top of the world's named town (the auto-seed skips
-        // any Names entry within 300 m of an explicit zone, so this REPLACES
-        // the seeded "El Tor" with a hand-tuned one).
+        // El Tor starts friendlier than the other towns (support 35).
         class ElTor
         {
             name = "El Tor";
@@ -119,6 +122,102 @@ class CfgGuerrillaZones
             support = 35;
             marker = "gmZoneMarker_3";
             position[] = {6827, 2808, 32};
+        };
+        // The other towns of the theatre (issue #75). Each one is dry land with
+        // at least 3 houses within 300 m in sinai.wrp. name and position are
+        // the world's own Names entry, except Dahab and Sharm el Sheikh: their
+        // labels sit in the Gulf of Aqaba, so those two are on the houses.
+        // The marker numbers are the ones seedCities = 1 used to hand out, so
+        // a campaign saved on the old town list keeps its flags.
+        class EinFortaga
+        {
+            name = "Ein Fortaga";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_13";
+            position[] = {9129, 8759, 60};
+        };
+        class Nuweiba
+        {
+            name = "Nuweiba";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_15";
+            position[] = {9138, 7746, 5};
+        };
+        class RasGharib
+        {
+            name = "Ras Gharib";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_16";
+            position[] = {2692, 4735, 12};
+        };
+        class RasAbouGalloum
+        {
+            name = "Ras Abou Galloum";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_17";
+            position[] = {9467, 6609, 4};
+        };
+        class Dahab
+        {
+            name = "Dahab";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_18";
+            position[] = {9058, 5525, 5};    // Names entry: {9358, 5250}, in the sea
+        };
+        class EinHudra
+        {
+            name = "Ein Hudra";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_19";
+            position[] = {7804, 8018, 135};
+        };
+        class StKatherine
+        {
+            name = "St. Katherine";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_20";
+            position[] = {6574, 6784, 220};
+        };
+        class WadiMandar
+        {
+            name = "Wadi Mandar";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_23";
+            position[] = {8720, 2352, 5};
+        };
+        class RasMohamed
+        {
+            name = "Ras Mohamed";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_24";
+            position[] = {8427, 1405, 5};
+        };
+        class SharmElSheikh
+        {
+            name = "Sharm el Sheikh";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneCity_27";
+            position[] = {9034, 3613, 6};    // Names entry: {9284, 3763}, in the sea
         };
     };
 };
@@ -198,6 +297,7 @@ class CfgGuerrillaFactions
 class CfgGuerrillaMarket
 {
     dealerShare = 0.34;
+    dealerMax = 12;              // at most 12 dealers on the map, both kinds together
     dealerRespawnSeconds = 600;
     hqMoveCost = 500;
     dealerClass = "LoBo_Civ_01";

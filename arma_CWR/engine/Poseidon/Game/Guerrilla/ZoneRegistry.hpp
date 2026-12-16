@@ -28,6 +28,7 @@ class Person;
 namespace Poseidon
 {
 class ParamEntry;
+struct ArcadeMarkerInfo;
 
 namespace Guerrilla
 {
@@ -566,6 +567,11 @@ class ZoneRegistry : public SerializeClass
     // the GM_SAVED sentinel + 5 s poll of the script era.
     void MarkCampaignLoaded(int loadedVersion);
     bool ConsumeCampaignLoaded(int& loadedVersion);
+    // The markers of a save made on an older town list: a "gmZoneCity_<n>"
+    // marker (the names SeedCityZones hands out) no zone owns any more is
+    // deleted, one whose zone moved follows it.  Run on the first tick after
+    // a load; every other marker is left alone.
+    void ReconcileTownMarkers(AutoArray<ArcadeMarkerInfo>& markers) const;
 
     // simulation ------------------------------------------------------------
     // per-frame engine hook; internally throttled to tickInterval

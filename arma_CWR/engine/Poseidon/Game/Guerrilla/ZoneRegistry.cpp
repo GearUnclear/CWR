@@ -1421,6 +1421,9 @@ bool LandscapeSettlementProbe::IsSettlement(const char* name, const Vector3& pos
     return true;
 }
 
+// markers of the seeded towns: prefix + the seed order number
+static const char* const TownMarkerPrefix = "gmZoneCity_";
+
 void ZoneRegistry::SeedCityZones(const ParamEntry& namesCfg, const SettlementProbe* settlement)
 {
     int seeded = 0;
@@ -1461,7 +1464,7 @@ void ZoneRegistry::SeedCityZones(const ParamEntry& namesCfg, const SettlementPro
         z.garrison = (float)_tuning.cityGarrison;
         z.garrisonMax = z.garrison;
         char marker[32];
-        snprintf(marker, sizeof(marker), "gmZoneCity_%d", seeded);
+        snprintf(marker, sizeof(marker), "%s%d", TownMarkerPrefix, seeded);
         z.marker = marker;
         z.pos = pos;
         _zones.Add(z);
@@ -2113,6 +2116,34 @@ bool ZoneRegistry::ConsumeCampaignLoaded(int& loadedVersion)
     return true;
 }
 
+void ZoneRegistry::ReconcileTownMarkers(AutoArray<ArcadeMarkerInfo>& markers) const
+{
+    for (int m = markers.Size() - 1; m >= 0; m--)
+    {
+        if (strnicmp(markers[m].name, TownMarkerPrefix, strlen(TownMarkerPrefix)) != 0)
+        {
+            continue;
+        }
+        const ZoneRecord* owner = nullptr;
+        for (int i = 0; i < _zones.Size() && !owner; i++)
+        {
+            if (stricmp(_zones[i].marker, markers[m].name) == 0)
+            {
+                owner = &_zones[i];
+            }
+        }
+        if (owner)
+        {
+            markers[m].position = owner->pos;
+        }
+        else
+        {
+            LOG_INFO(Core, "ZoneRegistry: marker '{}' has no zone any more - deleted", (const char*)markers[m].name);
+            markers.Delete(m);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // simulation
 // ---------------------------------------------------------------------------
@@ -2135,7 +2166,12 @@ void ZoneRegistry::Simulate(float deltaT)
     // fire the queued campaignLoaded notification on the first tick after a
     // load - by now every guerrilla subsystem has finished deserializing
     int loadedVersion = 0;
-    if (ConsumeCampaignLoaded(loadedVersion) && GWorld)
+    const bool loaded = ConsumeCampaignLoaded(loadedVersion);
+    if (loaded)
+    {
+        ReconcileTownMarkers(markersMap);
+    }
+    if (loaded && GWorld)
     {
         RString handler = GetEventHandler(ZECampaignLoaded);
         GameState* gstate = GWorld->GetGameState();

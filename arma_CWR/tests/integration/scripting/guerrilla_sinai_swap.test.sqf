@@ -11,9 +11,9 @@
 //  the engine resolves sides from the mission's defaultOccupier="IDF" /
 //  defaultResistance="EgyptFrontier" keys (ZoneRegistry::LoadFromParams).
 //
-//  Zone seed: 4 explicit zones (Camp, Wadi Checkpoint, Ras Nasrani Outpost,
-//  El Tor) + seedCities over southern Sinai's ~34 type-less Names entries
-//  (El Tor's seed deduped by the explicit zone within 300 m).
+//  Zone seed: 14 explicit zones (Camp, Wadi Checkpoint, Ras Nasrani Outpost
+//  and the 11 towns of south Sinai). seedCities = 0: none of the world's
+//  border, airbase and sea labels may become a town (issue #75).
 //
 //  The player spawns at the Camp, 552 m from the Wadi Checkpoint - inside
 //  the native garrison cache radius (800 m) - so the WEST garrison
@@ -28,8 +28,16 @@ triSimUntil { GM_LIB_READY }
 triAssertEq [(gmOccupierSide), "WEST"]
 triAssertEq [(gmResistanceSide), "EAST"]
 
-// -- zone seed: 4 explicit + the seeded towns (>= 10 proves seedCities ran) --
-triSimUntil { gmZoneCount >= 10 }
+// -- zone seed: exactly the 14 explicit zones, no world label among them ------
+triSimUntil { gmZoneCount > 0 }
+triAssertEq [gmZoneCount, 14]
+triAssertEq [(gmZoneIndex "Israeli Airbase"), -1]
+triAssertEq [(gmZoneIndex "Tiran Is"), -1]
+
+// -- dealers: round(11 * 0.34) = 4 per kind, under the cap ---------------------
+triSimUntil { gmDealerCount > 0 }
+triAssertEq [(gmMarketValue "dealerMax"), 12]
+triAssertEq [gmDealerCount, 8]
 
 // -- the near outpost: occupier-owned, reserve garrison from config ----------
 gcIdx = gmZoneIndex "Wadi Checkpoint"

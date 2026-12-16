@@ -272,6 +272,8 @@ The generated `description.ext` says this in its own header:
    3 km of the Camp. The scaffold does not detect airfields or harbours yet
    (a #38 follow-up), so add them by hand.
 4. **Add a `CfgGuerrillaMarket` block** if this island should have dealers.
+   `dealerShare` (0.34) sets the share of the CITY zones per kind and
+   `dealerMax` (12, 0 = no cap) the most dealers on the whole map.
 
 ## 6. `seedCities` is tri-state
 
