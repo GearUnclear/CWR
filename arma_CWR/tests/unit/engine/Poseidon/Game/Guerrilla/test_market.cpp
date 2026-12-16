@@ -5,10 +5,12 @@
 #include <Poseidon/Core/SaveVersion.hpp> // WorldSerializeVersion
 #include <Poseidon/Game/Guerrilla/Market.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
+#include <Poseidon/IO/ParamFile/InitLibraryElement.hpp> // InitParamFileStringtable
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp> // ExtParsMission (load-pass config rebuild)
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/UI/Locale/Stringtable/Stringtable.hpp>
 
 #include <filesystem>
 #include <string.h>
@@ -367,6 +369,66 @@ TEST_CASE("Market - dealerClass key and a CfgMagazines bank are honoured", "[gam
     CHECK(Str(f.market.Tuning().dealerClass) == "LoBo_Civ_01");
     REQUIRE(f.market.NWeapons() == 1);
     CHECK(Str(f.market.Weapon(0).magazine) == "JAM_E762_30mag");
+}
+
+TEST_CASE("Market - a magazine-only row is named from the bank that holds the class",
+          "[game][guerrilla][market][localized]")
+{
+    Poseidon::InitParamFileStringtable(); // wire $STR_ -> stringtable for config reads
+    Poseidon::ClearStringtable();
+    GLanguage = "English";
+    const std::string csv =
+        (std::filesystem::path(TESTS_ROOT_DIR) / "fixtures" / "stringtable" / "weapon_modes_lang.csv").string();
+    Poseidon::LoadStringtable("global", csv.c_str(), 0, true);
+
+    // the loaded package: display names resolve against Pars, not the mission
+    const char* package = "class CfgWeapons\n"
+                          "{\n"
+                          "    class AK47 { displayName=\"Rifle\"; };\n"
+                          "    class HandGrenade { displayName=\"Grenade\"; };\n"
+                          "    class Both { displayName=\"Weapon bank\"; };\n"
+                          "};\n"
+                          "class CfgMagazines\n"
+                          "{\n"
+                          "    class OnlyMag { displayName=\"$STR_DN_BURST\"; };\n"
+                          "    class NamelessMag { count=30; };\n"
+                          "    class Both { displayName=\"Magazine bank\"; };\n"
+                          "};\n";
+    const char* mission = "class CfgGuerrillaMarket\n"
+                          "{\n"
+                          "    class Weapons\n"
+                          "    {\n"
+                          "        class A { weapon=\"\"; magazine=\"OnlyMag\"; mags=3; price=60; };\n"
+                          "        class B { weapon=\"\"; magazine=\"HandGrenade\"; mags=3; price=60; };\n"
+                          "        class C { weapon=\"\"; magazine=\"Both\"; mags=3; price=60; };\n"
+                          "        class D { weapon=\"\"; magazine=\"NamelessMag\"; mags=3; price=60; };\n"
+                          "        class E { weapon=\"AK47\"; magazine=\"OnlyMag\"; mags=3; price=300; };\n"
+                          "    };\n"
+                          "};\n";
+    {
+        QIStream in(package, strlen(package));
+        Pars.Parse(in);
+    }
+    {
+        QIStream in(mission, strlen(mission));
+        ExtParsMission.Parse(in);
+    }
+
+    Market market;
+    market.LoadFromConfig();
+
+    // scrub the process-wide state other tests expect to be empty (the rows
+    // hold their own copies of the names)
+    ExtParsMission.Clear();
+    Pars.Clear();
+    Poseidon::ClearStringtable();
+
+    REQUIRE(market.NWeapons() == 5);
+    CHECK(Str(market.Weapon(0).displayName) == "Burst");       // CfgMagazines only, localized
+    CHECK(Str(market.Weapon(1).displayName) == "Grenade");     // CfgWeapons magazine, as before
+    CHECK(Str(market.Weapon(2).displayName) == "Weapon bank"); // in both: CfgWeapons wins, as in admission
+    CHECK(Str(market.Weapon(3).displayName) == "NamelessMag"); // no displayName: the class name
+    CHECK(Str(market.Weapon(4).displayName) == "Rifle");       // a weapon row is named after the weapon
 }
 
 TEST_CASE("Market - nearest dealer of a kind", "[game][guerrilla][market]")
