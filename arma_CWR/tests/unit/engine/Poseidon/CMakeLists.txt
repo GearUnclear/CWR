@@ -496,6 +496,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     UI/Map/test_map_legend_localized.cpp
     UI/Map/test_equipment_localization.cpp
     UI/Controls/test_uiControls.cpp
+    UI/Controls/test_tri_listbox_cursel.cpp
     UI/Controls/test_progress_bar_widget.cpp
     UI/Controls/test_control_object_rotate_devmode.cpp
     UI/test_button_modal_page.cpp

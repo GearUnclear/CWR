@@ -1343,9 +1343,39 @@ GameValue TriLBTopRow(const GameState* /*state*/, GameValuePar arg)
     return GameValue(box->GetTopRow());
 }
 
+/// Selection half of triLBSetCurSel, split out so unit tests can drive it with
+/// real widgets and no display stack. Returns true only when the list now sits
+/// on the requested row.
+bool TriSetListBoxCurSel(CListBoxContainer& box, int idc, int row)
+{
+    if (row < 0 || row >= box.GetSize())
+    {
+        LOG_ERROR(Core, "[tri] triLBSetCurSel: IDC {} row {} out of range (size={})", idc, row, box.GetSize());
+        return false;
+    }
+    // SetCurSel lives on the concrete widgets, not on CListBoxContainer, so
+    // dispatch to whichever concrete type this control is.
+    if (auto* lb = dynamic_cast<CListBox*>(&box))
+    {
+        LOG_INFO(Core, "[tri] triLBSetCurSel IDC={} row={} (CListBox, size={})", idc, row, box.GetSize());
+        lb->SetCurSel(row, true);
+        return true;
+    }
+    if (auto* lb3d = dynamic_cast<C3DListBox*>(&box))
+    {
+        LOG_INFO(Core, "[tri] triLBSetCurSel IDC={} row={} (C3DListBox, size={})", idc, row, box.GetSize());
+        lb3d->SetCurSel(row, true);
+        return true;
+    }
+    LOG_ERROR(Core, "[tri] triLBSetCurSel: IDC {} listbox type has no SetCurSel", idc);
+    return false;
+}
+
 /// triLBSetCurSel [idc, row]: set the current row with sendUpdate=true so the
-/// display's OnLBSelChanged fires, exactly like a user click. row -1 clears the
-/// selection. Returns true on success, false on missing IDC / not a listbox /
+/// display's OnLBSelChanged fires, exactly like a user click. There is no
+/// clear-selection: the widgets clamp a negative row to row 0, and a user
+/// cannot deselect a list either, so row -1 is refused like any other row out
+/// of range. Returns true on success, false on missing IDC / not a listbox /
 /// row out of range.
 GameValue TriLBSetCurSel(const GameState* /*state*/, GameValuePar arg)
 {
@@ -1362,27 +1392,7 @@ GameValue TriLBSetCurSel(const GameState* /*state*/, GameValuePar arg)
     auto* box = FindListBoxForTri(idc, "triLBSetCurSel");
     if (!box)
         return GameValue(false);
-    if (row < -1 || row >= box->GetSize())
-    {
-        LOG_ERROR(Core, "[tri] triLBSetCurSel: IDC {} row {} out of range (size={})", idc, row, box->GetSize());
-        return GameValue(false);
-    }
-    // SetCurSel lives on the concrete widgets, not on CListBoxContainer, so
-    // dispatch to whichever concrete type this control is.
-    if (auto* lb = dynamic_cast<CListBox*>(box))
-    {
-        LOG_INFO(Core, "[tri] triLBSetCurSel IDC={} row={} (CListBox, size={})", idc, row, box->GetSize());
-        lb->SetCurSel(row, true);
-        return GameValue(true);
-    }
-    if (auto* lb3d = dynamic_cast<C3DListBox*>(box))
-    {
-        LOG_INFO(Core, "[tri] triLBSetCurSel IDC={} row={} (C3DListBox, size={})", idc, row, box->GetSize());
-        lb3d->SetCurSel(row, true);
-        return GameValue(true);
-    }
-    LOG_ERROR(Core, "[tri] triLBSetCurSel: IDC {} listbox type has no SetCurSel", idc);
-    return GameValue(false);
+    return GameValue(TriSetListBoxCurSel(*box, idc, row));
 }
 
 /// triRemoveNestedControl <idc>: drop a control owned by one of the active
