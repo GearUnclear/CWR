@@ -91,6 +91,60 @@ TEST_CASE("Lean migration reserves bare Q/E once and preserves later remaps and 
     std::filesystem::remove(path);
 }
 
+namespace
+{
+// Loads an old-version file whose only row is the infantry stand-up binding and
+// returns that row as it stands after the lean migration.
+std::vector<InputBinding> MigratedStandUpRow(int version, const char* row)
+{
+    const std::string path = TmpPath("lean_stand_up_fallback.cfg");
+    {
+        std::ofstream out(path);
+        out << "contextControlsVersion=" << version << ";\nctxInfantryMoveUp[]=" << row << ";\n";
+    }
+    ContextControlsConfig cfg;
+    const bool loaded = cfg.Load(path);
+    std::filesystem::remove(path);
+    REQUIRE(loaded);
+    REQUIRE(cfg.migratedOnLoad);
+    const InputProfile& foot = cfg.profiles[static_cast<int>(InputContext::Infantry)];
+    CHECK(foot.HasBinding(UALeanLeft, InputCode::Key(SDL_SCANCODE_Q)));
+    CHECK(foot.HasBinding(UALeanRight, InputCode::Key(SDL_SCANCODE_E)));
+    return foot.GetBindingEntries(UAMoveUp);
+}
+} // namespace
+
+TEST_CASE("Lean migration stand-up fallback counts usable keys, not slots", "[Settings][ContextControlsConfig][lean]")
+{
+    const int version = GENERATE(1, 2, 3, 4);
+    CAPTURE(version);
+    const InputBinding pageUp(InputCode::Key(SDL_SCANCODE_PAGEUP));
+
+    SECTION("an empty slot beside the removed Q is not a usable key")
+    {
+        const auto row = MigratedStandUpRow(version, "{0,20}");
+        REQUIRE(row.size() == 2);
+        CHECK_FALSE(row[0].code.valid());
+        CHECK(row[1] == pageUp);
+    }
+    SECTION("an intentionally cleared row stays cleared")
+    {
+        CHECK(MigratedStandUpRow(version, "{}").empty());
+    }
+    SECTION("a row of empty slots stays cleared")
+    {
+        const auto row = MigratedStandUpRow(version, "{0,0}");
+        REQUIRE(row.size() == 2);
+        CHECK_FALSE(row[0].code.valid());
+        CHECK_FALSE(row[1].code.valid());
+    }
+    SECTION("a remaining key needs no fallback")
+    {
+        CHECK(MigratedStandUpRow(version, "{20,11}") ==
+              std::vector<InputBinding>{InputBinding(InputCode::Key(SDL_SCANCODE_H))});
+    }
+}
+
 TEST_CASE("ContextControlsConfig: Arma 3 preset replaces customized rows and persists without losing other controls",
           "[Settings][ContextControlsConfig][Arma3Preset]")
 {

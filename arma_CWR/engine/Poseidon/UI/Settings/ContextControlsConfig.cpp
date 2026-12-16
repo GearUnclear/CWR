@@ -10,6 +10,7 @@
 #include <Poseidon/Foundation/Framework/Log.hpp>
 #include <Poseidon/Foundation/Strings/RString.hpp>
 
+#include <algorithm>
 #include <iterator>
 #include <utility>
 
@@ -332,6 +333,7 @@ void ContextControlsConfig::ApplyInfantryLeanDefaults(InputProfile& profile)
 {
     // Bare Q/E previously also moved the player out of cover. Preserve every
     // other binding, including modified chords and controller inputs.
+    bool removedMoveUpKey = false;
     for (int a = 0; a < UAN; ++a)
     {
         UserAction action = static_cast<UserAction>(a);
@@ -341,7 +343,10 @@ void ContextControlsConfig::ApplyInfantryLeanDefaults(InputProfile& profile)
             const bool leanKey = binding.code == InputCode::Key(SDL_SCANCODE_Q) ||
                                  binding.code == InputCode::Key(SDL_SCANCODE_E);
             if (leanKey && !binding.modifier.valid())
+            {
+                removedMoveUpKey |= action == UAMoveUp;
                 continue;
+            }
             if ((action == UALeanLeft || action == UALeanRight) && IsKbmCode(binding.code))
                 continue;
             kept.push_back(binding);
@@ -351,8 +356,12 @@ void ContextControlsConfig::ApplyInfantryLeanDefaults(InputProfile& profile)
     profile.Bind(UALeanLeft, InputCode::Key(SDL_SCANCODE_Q));
     profile.Bind(UALeanRight, InputCode::Key(SDL_SCANCODE_E));
     // The old default also had Page Up. Retain a reachable stand-up action
-    // when migrating a profile which only had Q.
-    if (profile.BindingCount(UAMoveUp) == 0)
+    // when Q was the only usable key. Empty positional slots are not keys, and
+    // a row that never held Q or E (an intentional clear) stays as it was.
+    const std::vector<InputBinding>& moveUp = profile.GetBindingEntries(UAMoveUp);
+    const bool hasUsableKey =
+        std::any_of(moveUp.begin(), moveUp.end(), [](const InputBinding& binding) { return binding.code.valid(); });
+    if (removedMoveUpKey && !hasUsableKey)
         profile.Bind(UAMoveUp, InputCode::Key(SDL_SCANCODE_PAGEUP));
 }
 
