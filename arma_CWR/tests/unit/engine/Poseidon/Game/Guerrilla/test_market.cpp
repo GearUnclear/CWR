@@ -390,6 +390,52 @@ TEST_CASE("Market - nearest dealer of a kind", "[game][guerrilla][market]")
     CHECK(f.market.NearestDealer(5, VZero) == -1);
 }
 
+TEST_CASE("Market - the dealer record follows its body", "[game][guerrilla][market]")
+{
+    MarketFixture f;
+    f.Load("class CfgGuerrillaMarket { dealerShare = 1.0; };");
+    AutoArray<DealerCity> cities;
+    cities.Add(City("West", 1000, 1000));
+    cities.Add(City("East", 1100, 1000));
+    f.market.AssignForTest(cities, 42);
+
+    const Vector3 query(1060, 0, 1000); // 40 m from the East spot, 60 m from the West one
+    int east = f.market.NearestDealer(DKWeapon, query);
+    REQUIRE(east >= 0);
+    REQUIRE(Str(f.market.Dealer(east)->zoneName) == "East");
+    int west = f.market.NearestDealer(DKWeapon, Vector3(1000, 0, 1000));
+    REQUIRE(west >= 0);
+    REQUIRE(west != east);
+
+    // the rows live in the market; the engine side moves them through the NPC
+    // link, which a unit test has no world to fill
+    DealerRecord& row = const_cast<DealerRecord&>(*f.market.Dealer(west));
+
+    SECTION("a displaced body moves the spot, the coinciding lot and the query result")
+    {
+        CHECK(Market::FollowBody(row, Vector3(1050, 3, 1000)));
+        CHECK(row.pos.X() == Approx(1050.0f));
+        CHECK(row.pos.Z() == Approx(1000.0f));
+        CHECK(row.lotPos.X() == Approx(1050.0f));
+        CHECK(row.lotPos.Z() == Approx(1000.0f));
+        CHECK(f.market.NearestDealer(DKWeapon, query) == west);
+        CHECK_FALSE(Market::FollowBody(row, Vector3(1050, 3, 1000))); // settled
+    }
+    SECTION("a separately sited vehicle lot stays put")
+    {
+        row.lotPos = Vector3(1020, 0, 1000);
+        CHECK(Market::FollowBody(row, Vector3(1007, 0, 1000)));
+        CHECK(row.pos.X() == Approx(1007.0f));
+        CHECK(row.lotPos.X() == Approx(1020.0f));
+    }
+    SECTION("sway inside the slack leaves the record alone")
+    {
+        CHECK_FALSE(Market::FollowBody(row, Vector3(1000.2f, 0, 1000.2f)));
+        CHECK(row.pos.X() == Approx(1000.0f));
+        CHECK(row.pos.Z() == Approx(1000.0f));
+    }
+}
+
 TEST_CASE("Market - assignment and rows survive save/load by zone name", "[game][guerrilla][market][save][load]")
 {
     const std::filesystem::path dir = std::filesystem::current_path() / "tmp";
