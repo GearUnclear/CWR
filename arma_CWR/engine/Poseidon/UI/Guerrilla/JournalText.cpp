@@ -244,9 +244,14 @@ bool Nearer(const JournalZoneRow* a, const JournalZoneRow* b)
 Derived Derive(const JournalPageInputs& in)
 {
     Derived d;
+    int held = 0;
     for (int i = 0; i < in.zones.Size(); i++)
     {
         const JournalZoneRow& z = in.zones[i];
+        if (z.holder == 0)
+        {
+            held++;
+        }
         if (z.revealed)
         {
             d.scouted++;
@@ -330,10 +335,12 @@ Derived Derive(const JournalPageInputs& in)
             }
         }
     }
-    const int total = in.militaryTotal + in.townsTotal;
-    if (total > 0)
+    // the war-level ladder's own share (escalation.sqs): every registry zone
+    // counts, the Camp included.  The bases and towns objectives leave the
+    // Camp out, so their totals must not feed this.
+    if (in.zones.Size() > 0)
     {
-        d.heldPct = ((in.militaryHeld + in.townsRisen) * 100) / total;
+        d.heldPct = (held * 100) / in.zones.Size();
     }
     return d;
 }
