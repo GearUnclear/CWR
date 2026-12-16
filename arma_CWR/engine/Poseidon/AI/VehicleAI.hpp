@@ -317,6 +317,13 @@ struct Target: public RemoveLLinks
 
 	bool IsKnown() const;
 
+	// posReported only means something once a report was made: until then (and
+	// after a report reset) it is VZero and timeReported is TIME_MIN
+	bool HasReport() const;
+	// where the group believes the target is: the last reported position, or the
+	// remembered one while nothing has been reported. Never the live position.
+	Vector3 LastKnownPosition() const;
+
 	void LimitError( float error );
 
 	LSError Serialize(ParamArchive &ar);
