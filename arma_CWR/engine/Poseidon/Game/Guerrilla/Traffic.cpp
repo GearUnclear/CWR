@@ -1150,6 +1150,13 @@ TrafficBlockedAction Traffic::DecideBlocked(float stalledSeconds, int retries, b
 // danger response (civ danger response) - pure core
 // ---------------------------------------------------------------------------
 
+bool Traffic::DangerInBand(float playerDistSq, const TrafficTuning& tuning, const TrafficEffectiveBand& band)
+{
+    // EffectiveBand never pulls the edge inside the config one, so the config
+    // leg only matters before the first pass has taken a perception snapshot
+    return !ShouldDespawn(playerDistSq, band) || !ShouldDespawn(playerDistSq, tuning);
+}
+
 void Traffic::AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused)
 {
     // coalesce first: automatic fire must collapse into one refreshed
@@ -3826,12 +3833,12 @@ void Traffic::NotifyDanger(Vector3Par pos, float severity, bool playerCaused)
         return;
     }
     // spatial filter: a battle across the island must not evict the local
-    // ring episodes - only events inside the traffic band (where entries
-    // live) can affect anybody
+    // ring episodes - only events inside the live traffic band (where entries
+    // live, pushed out by a long view distance or night lights) count
     if (GWorld)
     {
         Person* player = GWorld->GetRealPlayer();
-        if (player && Dist2DSq(pos, player->Position()) > Square(_tuning.radius + _tuning.despawnHysteresis))
+        if (player && !DangerInBand(Dist2DSq(pos, player->Position()), _tuning, _percept.band))
         {
             return;
         }

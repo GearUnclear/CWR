@@ -1350,6 +1350,53 @@ TEST_CASE("Traffic - crew disposal when a bailed vehicle is cleaned up", "[game]
     REQUIRE(Traffic::CrewDisposal(false, false) == TCDFlee);
 }
 
+TEST_CASE("Traffic - danger filter follows the live band (issue #168)", "[game][guerrilla]")
+{
+    TrafficTuning t; // defaults: band 300..1500, hysteresis 300, danger radius 200
+
+    SECTION("a view-distance-widened band hears the fight next to its cars")
+    {
+        // objectsZ 2000: band 2150..2850, despawn edge 3150
+        TrafficEffectiveBand b = Traffic::EffectiveBand(t, 2000.0f, false, 900.0f);
+        REQUIRE(b.despawnEdge == Approx(3150.0f));
+        Vector3 player(0, 0, 0);
+        Vector3 car(2300, 0, 0);
+        Vector3 shot(2400, 0, 0);
+        REQUIRE_FALSE(Traffic::ShouldDespawn(Sq(car.X()), b)); // a live entry
+        REQUIRE(Traffic::DangerInBand(Sq(shot.X() - player.X()), t, b));
+
+        // and once in the ring the shot reaches the driver
+        AutoArray<TrafficDangerEvent> buf;
+        Traffic::AddDangerEvent(buf, shot, 1.0f, false);
+        float dist = -1;
+        REQUIRE(Traffic::LoudestDanger(buf, car, dist) == 0);
+        REQUIRE(dist == Approx(100.0f));
+        REQUIRE(Traffic::DecideDangerReaction(dist, 1.0f, TKCiv, TSDriving, 0, 0.0f, t) != TDRNone);
+
+        // still a filter: a battle past the live edge stays out of the ring
+        REQUIRE(Traffic::DangerInBand(Sq(3150.0f), t, b));
+        REQUIRE_FALSE(Traffic::DangerInBand(Sq(3151.0f), t, b));
+    }
+    SECTION("the night light bound widens it the same way")
+    {
+        // lights draw to 1500 + 500: the same 2150 floor as above
+        TrafficEffectiveBand b = Traffic::EffectiveBand(t, 600.0f, true, 1500.0f);
+        REQUIRE(Traffic::DangerInBand(Sq(2400.0f), t, b));
+    }
+    SECTION("an unwidened band keeps the config edge")
+    {
+        TrafficEffectiveBand b = Traffic::EffectiveBand(t, 600.0f, false, 900.0f);
+        REQUIRE(Traffic::DangerInBand(Sq(1800.0f), t, b));
+        REQUIRE_FALSE(Traffic::DangerInBand(Sq(1801.0f), t, b));
+    }
+    SECTION("before the first perception pass the config edge still counts")
+    {
+        TrafficTuning wide;
+        wide.radius = 4000.0f;
+        REQUIRE(Traffic::DangerInBand(Sq(4200.0f), wide, TrafficEffectiveBand()));
+    }
+}
+
 TEST_CASE("Traffic - danger ring buffer insert/coalesce/expiry", "[game][guerrilla]")
 {
     AutoArray<TrafficDangerEvent> buf;
