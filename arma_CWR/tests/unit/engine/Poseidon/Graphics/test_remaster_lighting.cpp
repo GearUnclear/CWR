@@ -2381,3 +2381,62 @@ TEST_CASE("Remaster lighting: a keyless night reads the terrain's sky half as th
           std::string::npos);
     CHECK(shade.find("terrainSkyVisibility(posAbs, skyVisibility);") != std::string::npos);
 }
+
+TEST_CASE("Remaster leaves: a magnified leaf texture is cut from a spline, not from bilinear texels (#239)",
+          "[remaster][lighting][Shaders]")
+{
+    const std::string normal = gl::RemasterFragmentMain(0); // PSNormal, which draws the trees
+    // The lookup stands right after the plain one, before anything uses it.
+    CHECK(normal.find(": texture(tex0, vUV0);\n    t0 = leafMagTexel(t0);\n") != std::string::npos);
+    // Cut-out leaves only: not fences, signs, the decal batch or a blended
+    // draw, whose test reference is 1/255.
+    const size_t fn = normal.find("vec4 leafMagTexel(vec4 t0) {");
+    REQUIRE(fn != std::string::npos);
+    const size_t gate = normal.find("if (alphaRef.x * alphaRef.y < 0.5 || decalLayerMode > 0.5 || "
+                                    "dot(litMatForced.rgb, kLuma) <= 1e-4) return t0;",
+                                    fn);
+    REQUIRE(gate != std::string::npos);
+    // The derivatives come before the first branch, the noise and taps after
+    // the magnification gate, so far leaves pay for none of them.
+    const size_t deriv = normal.find("vec2 qy = dFdy(q);", fn);
+    REQUIRE(deriv != std::string::npos);
+    CHECK(deriv < gate);
+    const size_t magGate = normal.find("if (k <= 0.0) return t0;", gate);
+    REQUIRE(magGate != std::string::npos);
+    CHECK(normal.find("textureLod(", fn) > magGate);
+    CHECK(normal.find("leafMagNoise(mat2(", fn) > magGate);
+
+    const auto constant = [&](const std::string& name)
+    {
+        const std::string head = "const float " + name + " = ";
+        const size_t at = normal.find(head);
+        REQUIRE(at != std::string::npos);
+        return std::stof(normal.substr(at + head.size()));
+    };
+    const float from = constant("kLeafMagFrom");
+    const float full = constant("kLeafMagFull");
+    const float cut = constant("kLeafMagCut");
+    CHECK(full > 0.0f);
+    CHECK(from > full);
+    CHECK(from <= 1.0f); // never on a minified texture
+
+    // What the cut does to a gap of one texel in full leaves, and to a
+    // straight edge, with the draw's reference of 0xc0.
+    const float drawRef = 0xc0 / 255.0f;
+    const auto bspline = [](float x)
+    {
+        x = std::fabs(x);
+        if (x < 1.0f)
+            return 2.0f / 3.0f - x * x + 0.5f * x * x * x;
+        return x < 2.0f ? (2.0f - x) * (2.0f - x) * (2.0f - x) / 6.0f : 0.0f;
+    };
+    const auto tent = [](float x) { return std::max(0.0f, 1.0f - std::fabs(x)); };
+    // Bilinear: the gap opens three quarters of a texel to each side.
+    CHECK(1.0f - tent(0.74f) < drawRef);
+    // The spline under the draw's reference would still open it; its own closes it.
+    CHECK(1.0f - bspline(0.0f) * bspline(0.0f) < drawRef);
+    CHECK(1.0f - bspline(0.0f) * bspline(0.0f) > cut);
+    // Halfway between a covered and an open row the spline is at the cut: a
+    // crown neither grows nor shrinks.
+    CHECK(bspline(0.5f) + bspline(1.5f) == Catch::Approx(cut));
+}

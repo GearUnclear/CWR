@@ -1376,8 +1376,94 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
 )";
 
 static const char s_psNormalRemasterMain[] = R"(
+// A leaf texture seen from so near that one texel covers several pixels. Its
+// alpha is a cut-out of a few texels per leaf, and the bilinear filter's cut
+// drew each texel as a round hole or a hard blob. From two pixels per texel
+// on (fully from four) the cut is taken from a cubic B-spline of the alpha,
+// which joins neighbouring texels, and noise finer than the texels, fixed to
+// the texture, breaks the outline into leaf edges. The same noise bends the
+// colour lookup, so the colour texels lose their square edges too.
+const float kLeafMagFrom = 0.5;  // texels per pixel: no change from here up
+const float kLeafMagFull = 0.25; // the full effect from here down
+// The spline's cut: half covered, where a texel's edge lies. The draw's own
+// cut (0.75) grows every gap: a one-texel gap keeps 0.56 at its centre.
+const float kLeafMagCut = 0.5;
+
+// Value noise, two channels, each -1 to 1.
+vec2 leafMagHash(ivec2 c) {
+    uint h = uint(c.x) * 1973u + uint(c.y) * 9277u + 26699u;
+    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12)) * 0x297a2d39u;
+    h ^= h >> 15;
+    return vec2(float(h & 0xffffu), float(h >> 16)) / 32767.5 - 1.0;
+}
+vec2 leafMagNoise(vec2 p) {
+    vec2 b = floor(p);
+    vec2 f = p - b;
+    f = f * f * (3.0 - 2.0 * f);
+    ivec2 i = ivec2(b);
+    return mix(mix(leafMagHash(i), leafMagHash(i + ivec2(1, 0)), f.x),
+               mix(leafMagHash(i + ivec2(0, 1)), leafMagHash(i + ivec2(1, 1)), f.x), f.y);
+}
+
+vec4 leafMagTexel(vec4 t0) {
+    vec2 size = vec2(textureSize(tex0, 0));
+    vec2 q = vUV0 * size;
+    vec2 qx = dFdx(q); // before any branch
+    vec2 qy = dFdy(q);
+    // Cut-out leaves only (half-lit, as shadeRemastered's `foliage`): fences,
+    // wires and signs keep the plain cut, and a blended draw (tested at 1/255
+    // only to skip empty pixels) its smooth alpha.
+    if (alphaRef.x * alphaRef.y < 0.5 || decalLayerMode > 0.5 || dot(litMatForced.rgb, kLuma) <= 1e-4) return t0;
+    float perPixel = sqrt(max(dot(qx, qx), dot(qy, qy)));
+    float k = 1.0 - smoothstep(kLeafMagFull, kLeafMagFrom, perPixel);
+    if (k <= 0.0) return t0;
+    // Two octaves, turned off the texel grid, the finer one gone before its
+    // grain reaches a pixel.
+    vec2 grain = 0.5 * leafMagNoise(mat2(0.8, 0.6, -0.6, 0.8) * q * 2.1);
+    grain += 0.3 * leafMagNoise(mat2(0.6, -0.8, 0.8, 0.6) * q * 4.7) * (1.0 - smoothstep(0.06, 0.15, perPixel));
+    // The cubic B-spline (four bilinear taps, as camCloudTexel). The colour
+    // sum is weighted by coverage: the gaps' texels are black.
+    vec2 p = q - 0.5;
+    vec2 f = fract(p);
+    vec2 base = p - f;
+    vec2 f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    vec2 g0 = w0 + w1, g1 = 1.0 - g0;
+    vec2 h0 = (base - 0.5 + w1 / g0) / size;
+    vec2 h1 = (base + 1.5 + w3 / g1) / size;
+    float alpha = 0.0;
+    vec4 sum = vec4(0.0); // coverage-weighted colour and its weight
+    for (int i = 0; i < 4; ++i) {
+        bool r = (i & 1) == 1, u = i > 1;
+        vec4 t = textureLod(tex0, vec2(r ? h1.x : h0.x, u ? h1.y : h0.y), 0.0);
+        float w = (r ? g1.x : g0.x) * (u ? g1.y : g0.y);
+        alpha += w * t.a;
+        sum += vec4(t.rgb, 1.0) * (0.05 * w * t.a);
+    }
+    // The colour: the four texels round the bent lookup, weighted by coverage;
+    // the spline's taps above hardly count unless all four are gaps.
+    vec2 c = q + 0.9 * grain - 0.5;
+    vec2 cf = fract(c);
+    vec2 cb = c - cf + 0.5;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2(i & 1, i >> 1);
+        vec4 t = textureLod(tex0, (cb + o) / size, 0.0);
+        vec2 w = mix(1.0 - cf, cf, o);
+        sum += vec4(t.rgb, 1.0) * (w.x * w.y * t.a);
+    }
+    // The cut moves onto the draw's own reference, so the tail's test and
+    // coverage work on it unchanged.
+    vec4 leaf = vec4(sum.a > 1e-5 ? sum.rgb / sum.a : t0.rgb,
+                     clamp(alpha + 0.6 * grain.x + alphaRef.x - kLeafMagCut, 0.0, 1.0));
+    return mix(t0, leaf, k);
+}
+
 void main() {
     vec4 t0 = decalLayerMode > 0.5 ? texture(decalLayers, vec3(vUV0, vUV1.x)) : texture(tex0, vUV0);
+    t0 = leafMagTexel(t0);
     vec4 r0;
     float ambientShare = 0.0;
     if (vLitMode > 1.5) {
