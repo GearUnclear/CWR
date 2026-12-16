@@ -17,6 +17,7 @@
 #include <string.h>
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 namespace TestFixtures
 {
@@ -144,6 +145,33 @@ inline void CleanupTempFile(const char* filepath)
     remove(filepath);
 #endif
 }
+
+// A file for a test to write, under "tmp" next to the test executable. Unlike a literal "/tmp/..."
+// path this works on a Windows checkout that has no \tmp on the current drive. The file is deleted
+// on construction (a leftover cannot satisfy the test) and again on scope exit, failed REQUIREs
+// included. Give each test its own name: ctest runs the cases as parallel processes. Windows will
+// not delete an open file, so close readers before Remove() or the end of the scope.
+struct ScopedTempFile
+{
+    const std::string path;
+
+    explicit ScopedTempFile(const std::string& name) : path(std::string(GetExecutableDirectory()) + "/tmp/" + name)
+    {
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+        Remove();
+    }
+    ~ScopedTempFile() { Remove(); }
+
+    ScopedTempFile(const ScopedTempFile&) = delete;
+    ScopedTempFile& operator=(const ScopedTempFile&) = delete;
+
+    // True if the file existed and is now gone.
+    bool Remove() const
+    {
+        std::error_code ec;
+        return std::filesystem::remove(path, ec);
+    }
+};
 
 } // namespace TestFixtures
 
