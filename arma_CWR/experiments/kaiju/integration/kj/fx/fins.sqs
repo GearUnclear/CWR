@@ -161,7 +161,11 @@ _k = _this select 0
 ; KJG_SPINE_LIGHT: with glow 7 a blue kjLight in his hump follows the strongest fin, so the lit fins put blue
 ; light on the ground and the trees round him at dusk and by night (the engine uses no point lights by day):
 ; [model offset [right, forward, up], colour, brightness at strength 1 (1 = full out to 50 m)]; [] for none.
+; KJG_SPINE_REACH: the most it lights at full strength, as a share of its height. An engine point light does not
+; fall off inside that reach, so at strength 1.15 and up (20 to 26 m, from 20 m up) the grass under him was one
+; flat mint disc from above (GearUnclear/CWR#247); held short of the ground it falls off from the middle.
 ? isNil "KJG_SPINE_LIGHT" : KJG_SPINE_LIGHT = [[0, -16, 20], [0.12, 0.45, 1.1], 0.35]
+? isNil "KJG_SPINE_REACH" : KJG_SPINE_REACH = 0.75
 ? isNil "KJG_GLOW7" : KJG_GLOW7 = 1
 ? isNil "KJG_GLOW7_SET" : KJG_GLOW7_SET = [["glowLight", 4], ["glowColR", 0.12], ["glowColG", 0.42], ["glowColB", 1], ["glowHotR", 0.18], ["glowHotG", 0.5], ["glowHotB", 1], ["glowHotCore", 0.3], ["glowFacet", 0], ["glowEdge", 0.75], ["glowStone", 0.1], ["finLight", 3], ["finReach", 8]]
 ; The throat sprite: metres across at brightness 1, seconds between two, and how far off the viewer may be.
@@ -345,8 +349,9 @@ _s = []
 _m = [_k, _s, 1.5 * _tick, _scale] call KJG_fnSend
 ? _logBurn : _logBurn = false; KJ_finsLog = KJ_finsLog + [[time, "burn", [] + _s]]
 KJ_finsNow = _s
-; [garagon glow 7] the spine light follows the strongest fin
-? _g7 and KJ_native and ((count KJG_SPINE_LIGHT) > 2) : _m = _s call KJG_fnMax; if (_m > 1.5) then { _m = 1.5 }; if (_m > 0.02) then { kjLight [_k, "spine", KJG_SPINE_LIGHT select 0, KJG_SPINE_LIGHT select 1, (KJG_SPINE_LIGHT select 2) * _m] } else { kjLight [_k, "spine", [0, 0, 0], [0, 0, 0], 0] }
+; [garagon glow 7] the spine light follows the strongest fin, its reach held above the ground (KJG_SPINE_REACH);
+; KJ_finsSpine: the brightness sent
+? _g7 and KJ_native and ((count KJG_SPINE_LIGHT) > 2) : _m = _s call KJG_fnMax; if (_m > 1.5) then { _m = 1.5 }; _l = (KJG_SPINE_LIGHT select 2) * _m; _cap = KJG_SPINE_REACH * ((KJG_SPINE_LIGHT select 0) select 2) / 50; if (_l > _cap) then { _l = _cap }; KJ_finsSpine = _l; if (_m > 0.02) then { kjLight [_k, "spine", KJG_SPINE_LIGHT select 0, KJG_SPINE_LIGHT select 1, _l] } else { kjLight [_k, "spine", [0, 0, 0], [0, 0, 0], 0] }
 ; [fix round 2] a trace for the tests (KJG_TRACE true): [time, word, tail band, neck and crown band, strongest]
 ? not (isNil "KJG_TRACE") : if (KJG_TRACE and ((count _s) > 0)) then { if (isNil "KJ_finsTrace") then { KJ_finsTrace = [] }; KJ_finsTrace = KJ_finsTrace + [[time, _word, _s select 0, _s select ((count _s) - 1), _s call KJG_fnMax]] }
 ; ---- [fix round] the soft halo over the lit crest (kaiju binary: it needs the bones' points), when seen
