@@ -530,6 +530,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     UI/test_gameModule.cpp
     UI/Guerrilla/test_guerrilla_module.cpp
     UI/Guerrilla/test_guerrilla_gating.cpp
+    UI/Guerrilla/test_guerrilla_character_select.cpp
     UI/Guerrilla/test_journal_compose.cpp
     UI/Guerrilla/test_journal_render.cpp
     UI/Guerrilla/test_journal_people.cpp
