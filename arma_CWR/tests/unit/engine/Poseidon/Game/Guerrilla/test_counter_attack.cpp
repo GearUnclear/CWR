@@ -23,6 +23,7 @@
 #include <math.h>
 #include <string.h>
 #include <string>
+#include <vector>
 
 using namespace Poseidon;
 using namespace Poseidon::Guerrilla;
@@ -766,7 +767,7 @@ struct FakeGate final : CounterAttackGate
 // a world with no groups: it records where a squad was asked to be born and
 // refuses to create it (no AIGroup exists in the unit-test process), so the
 // record stays where the rules left it
-struct FakeOps final : CounterAttackOps
+struct FakeOps : CounterAttackOps
 {
     ExposureFn exposure = AllHidden();
     int spawns = 0;
@@ -1168,4 +1169,126 @@ TEST_CASE("CounterAttack - a squad that leaves the player's world returns to the
     const CounterAttackSpawnPick pick =
         CounterAttack::PickSpawnPoint(road, CounterAttack::Progress(r), r.wholeRoad, 250.0f, gate);
     CHECK(pick.pos.X() == Approx(700.0f));
+}
+
+namespace
+{
+
+// every accepted birth gets its own group, as in the engine
+struct BirthOps final : FakeOps
+{
+    std::vector<Ref<AIGroup>> groups;
+    int detaches = 0;
+    AIGroup* NewGroup()
+    {
+        groups.emplace_back(new AIGroup());
+        return groups.back();
+    }
+    AIGroup* SpawnSquad(int n, Vector3Par from, Vector3Par firstLeg) override
+    {
+        FakeOps::SpawnSquad(n, from, firstLeg);
+        return NewGroup();
+    }
+    AIGroup* DetachFromGarrison(int, int n, Vector3Par, int& taken) override
+    {
+        detaches++;
+        taken = n;
+        return NewGroup();
+    }
+    int Alive(AIGroup*, Vector3&) override { return 2; }
+};
+
+// two taken towns side by side, the player standing in the first
+struct TwoTowns : Fixture
+{
+    void LoadTwo(const char* keys)
+    {
+        Load(ConfigWith((std::string("counterAttackFirstTownChance = 1; ") + keys).c_str()));
+        RaiseTown(town);
+        Z(other).garrison = 0;
+        Z(other).owner = registry.ResistanceSide();
+        Z(other).pos = Z(town).pos + Vector3(100, 0, 0);
+    }
+    CounterAttackView InTown() { return View(Z(town).pos.X(), Z(town).pos.Z()); }
+};
+
+} // namespace
+
+TEST_CASE("CounterAttack - two births in one step share the body and group budgets",
+          "[game][guerrilla][counterattack][birthbudget]")
+{
+    const char* budget = "";
+    int expectLive = 1;
+    SECTION("bodies: room for one two-man force only")
+    {
+        budget = "budgetLiveBodies = 130; budgetSideGroups = 0;";
+    }
+    SECTION("groups: room for one group only")
+    {
+        budget = "budgetLiveBodies = 0; budgetSideGroups = 40;";
+    }
+    SECTION("room for both")
+    {
+        budget = "budgetLiveBodies = 132; budgetSideGroups = 41;";
+        expectLive = 2;
+    }
+    TwoTowns f;
+    f.LoadTwo(budget);
+    REQUIRE(f.ca.Tuning().maxLive == 2); // the live-squad cap admits both
+    CounterAttackView view = f.InTown();
+    view.liveBodies = 128;
+    view.occGroups = 39;
+    BirthOps ops;
+    AutoArray<ZoneEventRecord> fired;
+    REQUIRE(f.ca.LaunchFrom(f.registry, view, f.town, f.post, 2, &ops, fired));
+    REQUIRE(f.ca.LaunchFrom(f.registry, view, f.other, f.farBase, 2, &ops, fired));
+    f.ca.Step(f.registry, view, 1.0f, &ops, fired);
+    REQUIRE(f.ca.Count() == 2);
+    CHECK(f.ca.Get(0)->phase == CALive);
+    CHECK(f.ca.Get(1)->phase == (expectLive == 2 ? CALive : CATravel));
+    CHECK(ops.spawns == expectLive);
+    // the caller's census is untouched
+    CHECK(view.liveBodies == 128);
+    CHECK(view.occGroups == 39);
+}
+
+TEST_CASE("CounterAttack - a garrison marching out charges its group, not its bodies",
+          "[game][guerrilla][counterattack][birthbudget]")
+{
+    const char* budget = "";
+    bool secondLive = true;
+    SECTION("bodies: already in the census")
+    {
+        budget = "budgetLiveBodies = 130; budgetSideGroups = 0;";
+    }
+    SECTION("groups: the detachment takes the last one")
+    {
+        budget = "budgetLiveBodies = 0; budgetSideGroups = 40;";
+        secondLive = false;
+    }
+    TwoTowns f;
+    f.LoadTwo(budget);
+    CounterAttackView view = f.InTown();
+    view.liveBodies = 128;
+    view.occGroups = 39;
+    view.garrisonLive.Resize(f.registry.NZones());
+    for (int i = 0; i < view.garrisonLive.Size(); i++)
+    {
+        view.garrisonLive[i] = 0;
+    }
+    view.garrisonLive[f.post] = 6; // the Post's garrison stands in the world
+    f.Z(f.post).garrison = 0;
+    BirthOps ops;
+    AutoArray<ZoneEventRecord> fired;
+    // the first record is scheduled (it marches the live garrison out in the
+    // step), the second already waits on the road
+    REQUIRE(f.ca.OnTownFlipped(f.registry, f.town, Fixture::GroupSize));
+    REQUIRE(f.ca.LaunchFrom(f.registry, view, f.other, f.farBase, 2, &ops, fired));
+    f.ca.Step(f.registry, view, 300.0f, &ops, fired);
+    REQUIRE(f.ca.Count() == 2);
+    REQUIRE(ops.detaches == 1);
+    CHECK(f.ca.Get(0)->phase == CALive);
+    CHECK(f.ca.Get(0)->spawnReason == CASpawnGarrison);
+    CHECK(f.ca.Get(1)->phase == (secondLive ? CALive : CATravel));
+    CHECK(ops.spawns == (secondLive ? 1 : 0));
 }
