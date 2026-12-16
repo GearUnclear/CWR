@@ -22,6 +22,7 @@
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/FontSystem.hpp>
 #include <Poseidon/World/Scene/ScenePreloader.hpp>
+#include <Poseidon/Graphics/Shared/LoadingSwapInterval.hpp>
 #include <Poseidon/Graphics/Shared/RenderDocCapture.hpp>
 #include <Poseidon/World/World.hpp>
 #include <Evaluator/express.hpp>
@@ -728,7 +729,11 @@ int GameApplication::RunAfterArgumentParsing()
         LOG_INFO(Core, "Mission smoke check: initialization complete, continuing into mission startup");
     }
 
-    StartGameMode();
+    {
+        // Must come after LoadAndApplyGraphicsConfig, which turns vsync back on.
+        const Poseidon::LoadingSwapInterval noVsync(GEngine, "startup load");
+        StartGameMode();
+    }
     LOG_INFO(Core, "Startup: game mode started");
     FinalizeInitialization();
     LOG_INFO(Core, "Startup: initialization finalized");
