@@ -30,7 +30,7 @@ void MouseState::DiscardBuffered()
 {
     btnCount_ = 0;
     bufDeltaX_ = bufDeltaY_ = bufWheel_ = 0;
-    smoothX_ = smoothY_ = 0;
+    smoothRateX_ = smoothRateY_ = 0;
 }
 
 bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundEnabled, UITime currentTime,
@@ -107,6 +107,9 @@ bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundE
     float inX = bufDeltaX_;
     float inY = bufDeltaY_;
 
+    // An out-of-band dt (first-frame/hitch sentinel) counts as one reference frame, which
+    // also preserves the legacy per-frame contract for callers passing no dt.
+    const float frameSec = (dtSec > 0.0f && dtSec <= kSmoothDtMax) ? dtSec : 1.0f / kSmoothingRefFps;
     if (tuning.smoothing > 0.0f)
     {
         // FPS-independent one-pole low-pass: the deadzone-0 jitter absorber.
@@ -114,21 +117,21 @@ bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundE
         // frame (kSmoothingRefFps).  Re-basing that retention onto the real frame dt keeps
         // the filter's time constant identical at any frame rate, so integer mouse-count
         // quantization (0/1/0/2 counts at high FPS) is smoothed the same at 60 or 240 FPS.
-        // An out-of-band dt (first-frame/hitch sentinel) uses the raw per-frame retention,
-        // which also preserves the legacy per-frame contract for callers passing no dt.
-        float retain = tuning.smoothing;
-        if (dtSec > 0.0f && dtSec <= kSmoothDtMax)
-            retain = std::pow(tuning.smoothing, dtSec * kSmoothingRefFps);
-        const float alpha = 1.0f - retain;
-        smoothX_ += (inX - smoothX_) * alpha;
-        smoothY_ += (inY - smoothY_) * alpha;
-        inX = smoothX_;
-        inY = smoothY_;
+        //
+        // It filters the RATE (counts per second), not the per-frame count sum.  The sum
+        // grows with the frame time, so filtering it carries one frame's length into the
+        // next: a steady pan wobbles when frame times vary, and the frames after a hitch
+        // replay its large sum as a lurch.  At a constant frame time both forms are equal.
+        const float alpha = 1.0f - std::pow(tuning.smoothing, frameSec * kSmoothingRefFps);
+        smoothRateX_ += (inX / frameSec - smoothRateX_) * alpha;
+        smoothRateY_ += (inY / frameSec - smoothRateY_) * alpha;
+        inX = smoothRateX_ * frameSec;
+        inY = smoothRateY_ * frameSec;
     }
     else
     {
-        smoothX_ = inX; // keep state coherent if smoothing is enabled later
-        smoothY_ = inY;
+        smoothRateX_ = inX / frameSec; // keep state coherent if smoothing is enabled later
+        smoothRateY_ = inY / frameSec;
     }
 
     const float dpi = tuning.DpiFactor();
