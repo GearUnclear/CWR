@@ -14,8 +14,8 @@
 //
 //  Zone seed: 6 explicit zones ONLY (Camp, Litani Checkpoint, Marjayoun
 //  Barracks, Tyre, Saida, Ghajar) - the template keeps the seedCities = 0
-//  override because Lebanon80's theatre-map Names block also names nine
-//  REAL rear settlements (Beirut, Haifa, Damascus, ...) outside this
+//  override because Lebanon80's theatre-map Names block also names eight
+//  REAL rear settlements (Beirut, Sabra, Damascus, ...) outside this
 //  campaign's play area; the Auto classifier (issue #54 C3) is pinned
 //  separately by guerrilla_names_classify on a copy of this template with
 //  the key removed. So this test asserts the EXACT count, unlike

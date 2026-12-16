@@ -286,13 +286,15 @@ third state, not a synonym for either value:
 
 Auto is what lets a theatre map work unattended. On Lebanon80's `Names` block
 it refuses all thirteen labels (the two seas, the four country names, the
-ranges, the two bridges, UNDOF) and accepts the nine places that really have
-houses modelled (Beirut, Haifa, Damascus, the airports, Sabra, Shatila, ...).
+ranges, the two bridges, UNDOF) and Haifa, whose label sits in the water, and
+accepts the eight places that really have houses modelled (Beirut, Sabra,
+Damascus, Aley, Ramat David Airbase, Beirut's airport, Mt. Hermon, Shaaba
+Farms). Shatila is within 300 m of Sabra and is deduped into it.
 Those are towns; whether they belong to YOUR campaign is a play-area decision
 no classifier can make, which is exactly what the `= 0` override is for: the
 shipped `Guerrilla.Lebanon80` keeps it and hand-places its three towns in play,
 while `tests/integration/missions/guerrilla_names.Lebanon80` (the same file
-without the key) pins the classifier's verdict with an exact zone count
+without the key) pins the classifier's verdict with the complete zone list
 (`guerrilla_names_classify`). Read the INFO lines on first boot and decide.
 
 Seeded zones are deduped by name and at 300 m against every authored zone, get
