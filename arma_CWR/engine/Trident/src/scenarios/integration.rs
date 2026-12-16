@@ -102,10 +102,42 @@ pub enum TestKind {
     Seq(PathBuf),
 }
 
-fn scheduled_tests(tests: &[IntegrationTest], max_slots: u32) -> Vec<&IntegrationTest> {
+/// Start order for the parallel runner: tests that need the whole pool go last.
+///
+/// Each test comes with its index in `tests`. That index is the test's identity
+/// for the rest of the run; display names are not unique, because two explicit
+/// paths can share a basename (`a/same.test.sqf`, `b/same.test.sqf`).
+fn scheduled_tests(tests: &[IntegrationTest], max_slots: u32) -> Vec<(usize, &IntegrationTest)> {
     let mut ordered: Vec<_> = tests.iter().enumerate().collect();
     ordered.sort_by_key(|(index, test)| (test.reserves_full_pool(max_slots), *index));
-    ordered.into_iter().map(|(_, test)| test).collect()
+    ordered
+}
+
+/// Put parallel results, which arrive in completion order, back into test order,
+/// so that `results[i]` always belongs to `tests[i]`.
+fn results_in_test_order(
+    tests: &[IntegrationTest],
+    mut completed: Vec<(usize, ScenarioResult)>,
+) -> Vec<(String, ScenarioResult)> {
+    debug_assert_eq!(tests.len(), completed.len());
+    completed.sort_by_key(|(index, _)| *index);
+    completed
+        .into_iter()
+        .map(|(index, result)| (tests[index].name.clone(), result))
+        .collect()
+}
+
+/// The failed tests to run again, in start order, with their index in `tests`.
+/// `results` must be in test order.
+fn scheduled_retries<'a>(
+    tests: &'a [IntegrationTest],
+    results: &[(String, ScenarioResult)],
+    max_slots: u32,
+) -> Vec<(usize, &'a IntegrationTest)> {
+    scheduled_tests(tests, max_slots)
+        .into_iter()
+        .filter(|(index, _)| !results[*index].1.passed)
+        .collect()
 }
 
 /// Discover tests recursively under `root`.
@@ -1953,7 +1985,7 @@ pub async fn run_all(
     let mut handles = tokio::task::JoinSet::new();
     let max_slots = u32::try_from(concurrency).unwrap_or(u32::MAX);
     let initial_schedule = scheduled_tests(tests, max_slots);
-    for test in initial_schedule {
+    for (index, test) in initial_schedule {
         let name = test.name.clone();
         let kind = test.kind.clone();
         let tags = test.tags.clone();
@@ -1997,18 +2029,19 @@ pub async fn run_all(
                 names.retain(|n| n != &name);
                 rpb.set_message(format_running(&names));
             }
-            (name, result)
+            (index, result)
         });
     }
 
-    let mut results = Vec::with_capacity(total);
+    let mut completed = Vec::with_capacity(total);
     while let Some(handle) = handles.join_next().await {
-        let (name, result) = handle?;
+        let (index, result) = handle?;
         let result = result?;
         pb.inc(1);
         bar_tick_eta(&pb);
-        results.push((name, result));
+        completed.push((index, result));
     }
+    let mut results = results_in_test_order(tests, completed);
     mp.clear().ok();
 
     // Semi-summary after initial run
@@ -2030,12 +2063,7 @@ pub async fn run_all(
 
     // --- Retry failed tests (failures printed only after final attempt) ---
     for attempt in 1..=retries {
-        let failed: Vec<_> = results
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, r))| !r.passed)
-            .map(|(i, (name, _))| (i, name.clone()))
-            .collect();
+        let failed = scheduled_retries(tests, &results, max_slots);
         if failed.is_empty() {
             break;
         }
@@ -2050,16 +2078,9 @@ pub async fn run_all(
         let retry_running: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
-        let test_map: std::collections::HashMap<_, _> =
-            tests.iter().map(|t| (t.name.clone(), t)).collect();
-
         let mut retry_handles = tokio::task::JoinSet::new();
-        let mut retry_schedule = failed;
-        retry_schedule
-            .sort_by_key(|(_, name)| test_map[name.as_str()].reserves_full_pool(max_slots));
-        for (result_idx, name) in &retry_schedule {
-            let test = test_map[name];
-            let tname = name.clone();
+        for (index, test) in failed {
+            let tname = test.name.clone();
             let tkind = test.kind.clone();
             let ttags = test.tags.clone();
             let slots = test.parallel_slots(max_slots);
@@ -2069,7 +2090,6 @@ pub async fn run_all(
             let game_args = cli_game_args.to_vec();
             let sem = semaphore.clone();
             let out = out_dir.clone();
-            let ridx = *result_idx;
             let rn = retry_running.clone();
             let rpb = running_pb.clone();
 
@@ -2101,19 +2121,20 @@ pub async fn run_all(
                     names.retain(|n| n != &tname);
                     rpb.set_message(format_running(&names));
                 }
-                (ridx, tname, result)
+                (index, result)
             });
         }
 
         while let Some(handle) = retry_handles.join_next().await {
-            let (idx, name, result) = handle?;
+            let (index, result) = handle?;
             let result = result?;
+            let name = &tests[index].name;
             pb.suspend(|| {
-                print_retry_outcome(&pb, attempt, retries, &name, &result, is_last_attempt);
+                print_retry_outcome(&pb, attempt, retries, name, &result, is_last_attempt);
             });
             pb.inc(1);
             bar_tick_eta(&pb);
-            results[idx] = (name, result);
+            results[index].1 = result;
         }
     }
     mp.clear().ok();
@@ -2639,13 +2660,114 @@ mod tests {
 
         let names: Vec<_> = scheduled_tests(&tests, 5)
             .into_iter()
-            .map(|test| test.name.as_str())
+            .map(|(index, test)| (index, test.name.as_str()))
             .collect();
 
         assert_eq!(
             names,
-            ["mp/jip", "ui/menu", "scripting/basic", "ui/display"]
+            [
+                (0, "mp/jip"),
+                (1, "ui/menu"),
+                (3, "scripting/basic"),
+                (2, "ui/display")
+            ]
         );
+    }
+
+    fn scenario_result(passed: bool, message: &str) -> ScenarioResult {
+        ScenarioResult {
+            passed,
+            message: message.to_string(),
+            ..ScenarioResult::default()
+        }
+    }
+
+    /// Resolve `rels` as explicit command-line paths under `dir`.
+    fn resolve_explicit(dir: &Path, rels: &[&str]) -> Vec<IntegrationTest> {
+        for rel in rels {
+            sqf(dir, rel);
+        }
+        let args: Vec<_> = rels
+            .iter()
+            .map(|rel| dir.join(rel).to_string_lossy().to_string())
+            .collect();
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        resolve_tests(&args).unwrap()
+    }
+
+    /// Results as the runner sees them when the last-started test finishes first.
+    /// Every message is the path that ran.
+    fn finish_in_reverse(
+        tests: &[IntegrationTest],
+        passes: impl Fn(&Path) -> bool,
+    ) -> Vec<(String, ScenarioResult)> {
+        let completed = scheduled_tests(tests, 4)
+            .into_iter()
+            .rev()
+            .map(|(index, test)| {
+                let path = test.path();
+                let result = scenario_result(passes(path), &path.to_string_lossy());
+                (index, result)
+            })
+            .collect();
+        results_in_test_order(tests, completed)
+    }
+
+    #[test]
+    fn retry_reruns_the_failed_path_when_basenames_collide() {
+        for rels in [
+            ["a/same.test.sqf", "b/same.test.sqf"],
+            ["b/same.test.sqf", "a/same.test.sqf"],
+            ["a/first.test.sqf", "b/second.test.sqf"],
+            ["b/second.test.sqf", "a/first.test.sqf"],
+        ] {
+            for failing in ["a", "b"] {
+                let dir = TempDir::new().unwrap();
+                let tests = resolve_explicit(dir.path(), &rels);
+                assert_eq!(tests.len(), 2);
+                let fails = |path: &Path| path.parent().unwrap().ends_with(failing);
+
+                let mut results = finish_in_reverse(&tests, |path| !fails(path));
+                for (test, (name, result)) in tests.iter().zip(&results) {
+                    assert_eq!(&test.name, name);
+                    assert_eq!(test.path().to_string_lossy(), result.message);
+                }
+
+                // The failure persists through the first retry, then recovers.
+                for recovers in [false, true] {
+                    let retries = scheduled_retries(&tests, &results, 4);
+                    assert_eq!(retries.len(), 1, "{rels:?}, {failing} failing");
+                    let (index, test) = retries[0];
+                    assert!(fails(test.path()), "{rels:?}, {failing} failing");
+                    results[index].1 = scenario_result(recovers, "retried");
+                    assert!(results[1 - index].1.passed);
+                    assert_ne!(results[1 - index].1.message, "retried");
+                }
+                assert!(scheduled_retries(&tests, &results, 4).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn retry_covers_both_failures_when_basenames_collide() {
+        let dir = TempDir::new().unwrap();
+        let tests = resolve_explicit(dir.path(), &["a/same.test.sqf", "b/same.test.sqf"]);
+        let mut results = finish_in_reverse(&tests, |_| false);
+
+        let retries = scheduled_retries(&tests, &results, 4);
+        assert_eq!(retries.len(), 2);
+        assert_ne!(retries[0].1.path(), retries[1].1.path());
+
+        // Retries finish in reverse too; only the second path recovers.
+        for (index, test) in retries.into_iter().rev() {
+            let recovers = test.path().parent().unwrap().ends_with("b");
+            results[index].1 = scenario_result(recovers, "retried");
+        }
+        let second: Vec<_> = scheduled_retries(&tests, &results, 4)
+            .into_iter()
+            .map(|(_, test)| test.path())
+            .collect();
+        assert_eq!(second, [tests[0].path()]);
     }
 
     #[test]
