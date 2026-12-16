@@ -546,6 +546,60 @@ void GuerrillaDefaultSelections(const ParamEntry* factionsCfg, const ParamEntry*
     }
 }
 
+void GuerrillaKeepFactionPicks(const std::vector<RString>& list, RString island, RString keepOccupier,
+                               RString keepResistance, bool& occupierPicked, bool& resistancePicked, int& occupierSel,
+                               int& resistanceSel)
+{
+    int keptOccupier = occupierPicked ? GuerrillaIndexOfName(list, keepOccupier) : -1;
+    int keptResistance = resistancePicked ? GuerrillaIndexOfName(list, keepResistance) : -1;
+    // Every drop below clears the row's picked flag: what the row shows next
+    // is this island's seed, and a flag left set would make the NEXT refresh
+    // keep that seed as if the player had chosen it (issue #174).
+    if (occupierPicked && keptOccupier < 0)
+    {
+        LOG_WARN(Core, "Guerrilla menu: dropping the occupier pick '{}' - island '{}' does not offer it",
+                 (const char*)keepOccupier, (const char*)island);
+        occupierPicked = false;
+    }
+    if (resistancePicked && keptResistance < 0)
+    {
+        LOG_WARN(Core, "Guerrilla menu: dropping the resistance pick '{}' - island '{}' does not offer it",
+                 (const char*)keepResistance, (const char*)island);
+        resistancePicked = false;
+    }
+    // A kept pick that lands on the SAME faction the other cycler was just
+    // re-seeded to (Sinai RESISTANCE: IDF, then Lebanon80 where IDF is the
+    // authored occupier) would open the screen on occupier == resistance,
+    // which is the issue-#50 failure by another route. The keep that
+    // collides yields to the template's own default* pair.
+    if (keptOccupier >= 0 && keptOccupier == resistanceSel && keptResistance < 0)
+    {
+        LOG_WARN(Core,
+                 "Guerrilla menu: dropping the kept occupier '{}' on island '{}' - it is that template's default "
+                 "resistance",
+                 (const char*)keepOccupier, (const char*)island);
+        keptOccupier = -1;
+        occupierPicked = false;
+    }
+    if (keptResistance >= 0 && keptResistance == (keptOccupier >= 0 ? keptOccupier : occupierSel))
+    {
+        LOG_WARN(Core,
+                 "Guerrilla menu: dropping the kept resistance '{}' on island '{}' - it collides with the occupier "
+                 "pick",
+                 (const char*)keepResistance, (const char*)island);
+        keptResistance = -1;
+        resistancePicked = false;
+    }
+    if (keptOccupier >= 0)
+    {
+        occupierSel = keptOccupier;
+    }
+    if (keptResistance >= 0)
+    {
+        resistanceSel = keptResistance;
+    }
+}
+
 bool GuerrillaSelectionIsResolvable(const ParamEntry* factionsCfg, const ParamEntry* zonesCfg, RString occupier,
                                     RString resistance, RString& outMessage)
 {
@@ -1259,57 +1313,8 @@ void GuerrillaNewGame::RefreshFactionsForIsland(RString island)
     // untouched row was the previous island's seed and must re-seed here
     // (see _occupierPicked in the header for why the union made this
     // necessary). An unpicked name is neither kept nor reported as dropped.
-    int keptOccupier = _occupierPicked ? GuerrillaIndexOfName(_occupiers, keepOccupier) : -1;
-    int keptResistance = _resistancePicked ? GuerrillaIndexOfName(_resistances, keepResistance) : -1;
-    if (!_occupierPicked)
-    {
-        keepOccupier = RString();
-    }
-    if (!_resistancePicked)
-    {
-        keepResistance = RString();
-    }
-    // A kept pick that lands on the SAME faction the other cycler was just
-    // re-seeded to (Sinai RESISTANCE: IDF, then Lebanon80 where IDF is the
-    // authored occupier) would open the screen on occupier == resistance,
-    // which is the issue-#50 failure by another route. The keep that
-    // collides yields to the template's own default* pair.
-    if (keptOccupier >= 0 && keptOccupier == _resistanceSel && keptResistance < 0)
-    {
-        LOG_WARN(Core,
-                 "Guerrilla menu: dropping the kept occupier '{}' on island '{}' - it is that template's default "
-                 "resistance",
-                 (const char*)keepOccupier, (const char*)island);
-        keptOccupier = -1;
-    }
-    if (keptResistance >= 0 && keptResistance == (keptOccupier >= 0 ? keptOccupier : _occupierSel))
-    {
-        LOG_WARN(Core,
-                 "Guerrilla menu: dropping the kept resistance '{}' on island '{}' - it collides with the occupier "
-                 "pick",
-                 (const char*)keepResistance, (const char*)island);
-        keptResistance = -1;
-    }
-    if (keptOccupier >= 0)
-    {
-        _occupierSel = keptOccupier;
-    }
-    else if (keepOccupier.GetLength() > 0)
-    {
-        // the two siblings (RefreshOutfitChoices, RevalidateBodySelection)
-        // already say when they drop a pick; this one was the silent exception
-        LOG_WARN(Core, "Guerrilla menu: dropping the occupier pick '{}' - island '{}' does not offer it",
-                 (const char*)keepOccupier, (const char*)island);
-    }
-    if (keptResistance >= 0)
-    {
-        _resistanceSel = keptResistance;
-    }
-    else if (keepResistance.GetLength() > 0)
-    {
-        LOG_WARN(Core, "Guerrilla menu: dropping the resistance pick '{}' - island '{}' does not offer it",
-                 (const char*)keepResistance, (const char*)island);
-    }
+    GuerrillaKeepFactionPicks(_occupiers, island, keepOccupier, keepResistance, _occupierPicked, _resistancePicked,
+                              _occupierSel, _resistanceSel);
     // Cyclers don't exist yet on the first call (constructor, before
     // InjectFactionCyclers) — UpdateFactionLabel no-ops safely via its own
     // GetCtrl null check.
