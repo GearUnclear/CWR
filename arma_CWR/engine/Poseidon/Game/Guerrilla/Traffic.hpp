@@ -825,6 +825,11 @@ class Traffic : public SerializeClass
         int originIndex = -1; // transient
         int destIndex = -1;   // transient
         Vector3 dest = VZero; // destination road point (engine axes)
+        // the arrived event and the park roll already ran for dest.  Kept
+        // apart from TSArrived: a cower or a hold-up can stop the car inside
+        // the arrival radius first, and the resume must not lose the arrival
+        // (nor repeat it for a car held up after its trip ended)
+        bool arrivalCounted = false;
         int legs = 0;
         float stallTime = 0;      // s of no movement
         int blockedRetries = 0;   // recovery attempts this stall episode (reset with stallTime)

@@ -189,7 +189,8 @@ Accepted degradation, engine-side safe.
   hooks in the frozen core (`EntityAI::FireWeaponEffects`,
   `Landscape::ExplosionDammage`, `GTrafficDangerArmed` in the
   `GUndercoverActive` mold) feed a coalescing 8-slot ring; a pure
-  per-entry reaction roll picks cower (`TSPanicked`, resumes when quiet),
+  per-entry reaction roll picks cower (`TSPanicked`, resumes when quiet;
+  an arrival it interrupted still runs, once),
   U-turn home at full speed, rush past, or bail-and-run from the danger
   point. One reaction per `trafficDangerCooldown` (45 s); since issue #66
   fresh in-band ring gunfire outranks an armed encounter (it takes over
@@ -284,6 +285,7 @@ Trident integration suite is **fully migrated to the `gm*` surface** (verified
 | `scripting/guerrilla_traffic_park.test` | `full_cwa` (car teleported onto its destination: `parked`, driver dwells on foot 10-20 s, stock GetIn re-board, `departed`) - **red 2026-10-11, pre-existing**: strict-mode abort at the dismount (`TransportCrew.cpp:951` ValidateOutVehicle), also red 3/3 on the pre-#66 `dist/x64-win-rwdi` build |
 | `scripting/guerrilla_traffic_viewdist.test` | `full_cwa` (issue #53 fence: `gmTrafficPercept` band follows the 3000 m objectsZ cap at VD 5000; a watched in-frustum car never despawns) |
 | `scripting/guerrilla_traffic_convoy.test` | `full_cwa` (convoy from the Outpost: truck + escort in one group, riflemen aboard, both drive, escort tails within 120 m after 30 s; quiet `setDammage` escort loss releases the hull, no `bailed`) - green 2026-10-11 |
+| `scripting/guerrilla_traffic_cower_arrival.test`, `scripting/guerrilla_traffic_holdup_arrival.test` | `remaster_ud` (issue #167: a civ car that cowers, or has a hold-up called off, inside its arrival radius before it arrived still gets `arrived` and the park roll, exactly once) - green 2026-12-16, red on the pre-fix build |
 | `scripting/guerrilla_traffic_danger.test` | `full_cwa` (civ car on the move, armed player 30 m off the flank force-fires one round: `panicked` for THIS car with one of cower/uturn/rush/bail, registry consistent with the reaction) - green 2026-10-11 (its `? cond : stmt` branch asserts were a harness script error and are now one expected-string assert) |
 | `ui/main_menu/reference_mission_{showcase,undercover,qrf,market}.test` | `full_cwa` (+ installed templates; the main-menu direct-launch buttons idc 123/124/125/126) |
 | `scripting/market_reference_mission.test` | `full_cwa` (boots `guerrilla-mode/mission/Market.Abel` directly: dealers drawn per kind = round(cities x dealerShare), NPCs alive -> buy here (WeaponHolder at the feet, debit) -> Establish HQ in the nearest town (CITY, building, stash registered, objective DONE) -> Stash the rifle / retrieve / holder survives empty -> delivery to HQ: weapon into the cache cargo, vehicle into the garage locked -> gmGarageLock unlock/relock -> Move HQ to the Camp: outdoor fallback, hqMoveCost debited, cache travels with cargo, the far hull released) |
