@@ -190,6 +190,11 @@ bool RecordingClassProbe::Spawnable(const char* className) const
     return ok;
 }
 
+bool RecordingClassProbe::WeaponMagazines(const char* weaponClass, AutoArray<RString>& magazines) const
+{
+    return _inner.WeaponMagazines(weaponClass, magazines);
+}
+
 std::vector<RString> RecordingClassProbe::Misses() const
 {
     std::vector<RString> out;

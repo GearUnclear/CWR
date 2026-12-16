@@ -274,7 +274,19 @@ struct ClassProbe
     // class is substituted through the same ladder as an absent one. The
     // default keeps existence-only fakes and probes on their old answer.
     virtual bool Spawnable(const char* className) const { return Exists("CfgVehicles", className); }
+    // The shipped magazine classes a CfgWeapons class can load, in muzzle
+    // order (issue #127). False means the probe cannot tell; the resolution
+    // pass then keeps the old self-magazine guess (magazine == weapon name).
+    // True with an empty list means the weapon has nothing to load.
+    virtual bool WeaponMagazines(const char* /*weaponClass*/, AutoArray<RString>& /*magazines*/) const { return false; }
 };
+
+// The magazine classes a weapon's muzzles accept, read off the config the way
+// WeaponType / MuzzleType do: muzzles[] in order, "this" = the class itself,
+// then each muzzle's magazines[]. Only classes that exist in the bank and
+// declare a nonzero scopeMagazine are listed (a weapon-only class such as
+// AK74SU has scopeMagazine=0 and cannot be loaded).
+void CollectWeaponMagazines(const ParamEntry* weaponsCfg, const char* weaponClass, AutoArray<RString>& magazines);
 
 // The engine's ClassProbe: a classname exists when the merged game config
 // (Pars, i.e. the loaded data package + addons) carries it under the bank.
@@ -286,6 +298,7 @@ struct ParsClassProbe final : ClassProbe
     // Exists plus the shape-file gate the player-body seam and the menu run
     // (PlayerBodyModelIssue over GetShapeName + QIFStreamB::FileExist).
     bool Spawnable(const char* className) const override;
+    bool WeaponMagazines(const char* weaponClass, AutoArray<RString>& magazines) const override;
 };
 
 // Settlement classifier for the CITY auto-seed (issue #54 C3): is this Names

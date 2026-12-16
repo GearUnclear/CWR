@@ -372,7 +372,9 @@ the nearest resolved tier then the per-side fallback list (`WEST SoldierWB`,
 `EAST SoldierEB`, `GUER SoldierGB → SoldierGFakeE → SoldierEB → SoldierWB`,
 `CIV Civilian → SoldierWCaptive`); roles blank to the tier rifleman;
 vehicle rungs drop and the ladder compacts onto its authored war-level
-gates; weapon/mag keys fall back to `baseWeapon` / their weapon sibling; a
+gates; weapon keys fall back to `baseWeapon`, mag keys to a shipped magazine
+their weapon loads, and a role that cannot be equipped takes the base
+weapon + magazine pair as a whole; a
 fully-unresolvable CIV roster forces `civClassCount=0` (the managers'
 no-CIV-layer path). Every substitution is RptF-logged. This is the
 "missing SoldierG* posture" for the Demo [Remaster] package (#13): a

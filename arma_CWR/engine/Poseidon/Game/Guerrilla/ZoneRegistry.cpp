@@ -206,6 +206,44 @@ bool ParsClassProbe::Spawnable(const char* className) const
     return true;
 }
 
+void CollectWeaponMagazines(const ParamEntry* weaponsCfg, const char* weaponClass, AutoArray<RString>& magazines)
+{
+    const ParamEntry* weapon = weaponsCfg && weaponClass && *weaponClass ? weaponsCfg->FindEntry(weaponClass) : nullptr;
+    const ParamEntry* muzzles = weapon && weapon->IsClass() ? weapon->FindEntry("muzzles") : nullptr;
+    if (!muzzles || !muzzles->IsArray())
+    {
+        return;
+    }
+    for (int i = 0; i < muzzles->GetSize(); i++)
+    {
+        RStringB muzzleName = (*muzzles)[i];
+        const ParamEntry* muzzle = stricmp(muzzleName, "this") == 0 ? weapon : weapon->FindEntry(muzzleName);
+        const ParamEntry* list = muzzle && muzzle->IsClass() ? muzzle->FindEntry("magazines") : nullptr;
+        if (!list || !list->IsArray())
+        {
+            continue;
+        }
+        for (int j = 0; j < list->GetSize(); j++)
+        {
+            RStringB listed = (*list)[j];
+            RString name = stricmp(listed, "this") == 0 ? RString(muzzle->GetName()) : RString(listed);
+            const ParamEntry* magazine = name.GetLength() > 0 ? weaponsCfg->FindEntry(name) : nullptr;
+            const ParamEntry* scope = magazine && magazine->IsClass() ? magazine->FindEntry("scopeMagazine") : nullptr;
+            if (!scope || !(scope->IsIntValue() || scope->IsFloatValue()) || (int)*scope <= 0)
+            {
+                continue;
+            }
+            magazines.Add(name);
+        }
+    }
+}
+
+bool ParsClassProbe::WeaponMagazines(const char* weaponClass, AutoArray<RString>& magazines) const
+{
+    CollectWeaponMagazines(Pars.FindEntry("CfgWeapons"), weaponClass, magazines);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // lifecycle / config
 // ---------------------------------------------------------------------------
@@ -1203,9 +1241,9 @@ void ZoneRegistry::ResolveFactionClasses(const ClassProbe& probe)
         }
 
         // ---- plain keys: units fall back to tier 0 / the side fallback;
-        // weapon keys fall back to the (resolved) baseWeapon; mag keys to
-        // their weapon sibling (the OFP self-magazine convention).  Resolve
-        // baseWeapon first - it anchors the rest.
+        // weapon keys fall back to the (resolved) baseWeapon; mag keys to a
+        // magazine their weapon sibling loads.  Resolve baseWeapon first - it
+        // anchors the rest.
         RString baseWeapon;
         for (int k = 0; k < f.values.Size(); k++)
         {
@@ -1262,43 +1300,129 @@ void ZoneRegistry::ResolveFactionClasses(const ClassProbe& probe)
                     civResolved++;
                 }
             }
-            else if (IsWeaponKey(v.key) && stricmp(v.key, "baseWeapon") != 0)
+        }
+        // ---- weapon and magazine keys, resolved as pairs (issue #127)
+        auto findValue = [&f](const char* key) -> FactionRecord::NamedValue*
+        {
+            for (int k = 0; k < f.values.Size(); k++)
             {
-                if (probe.Exists(kWpn, v.value))
+                if (stricmp(f.values[k].key, key) == 0)
                 {
-                    continue;
+                    return &f.values[k];
                 }
-                // a mag key first tries its weapon sibling (lootXMag ->
-                // lootXWeapon, baseMagazine -> baseWeapon), then baseWeapon
-                RString sub;
-                size_t len = strlen(v.key);
-                bool isMag = stricmp(v.key, "baseMagazine") == 0 || (len > 3 && stricmp(v.key + len - 3, "Mag") == 0);
-                if (isMag)
+            }
+            return nullptr;
+        };
+        // a magazine the weapon really loads: its own name when the weapon is
+        // its own magazine, else the first one its muzzles list; "" = none
+        auto pickMagazine = [&probe](const RString& weapon) -> RString
+        {
+            AutoArray<RString> mags;
+            if (weapon.GetLength() == 0 || !probe.WeaponMagazines(weapon, mags))
+            {
+                return weapon;
+            }
+            for (int m = 0; m < mags.Size(); m++)
+            {
+                if (stricmp(mags[m], weapon) == 0)
                 {
-                    char weaponKey[64];
-                    if (stricmp(v.key, "baseMagazine") == 0)
-                    {
-                        snprintf(weaponKey, sizeof(weaponKey), "baseWeapon");
-                    }
-                    else
-                    {
-                        snprintf(weaponKey, sizeof(weaponKey), "%.*sWeapon", (int)(len - 3), (const char*)v.key);
-                    }
-                    for (int m = 0; m < f.values.Size() && sub.GetLength() == 0; m++)
-                    {
-                        if (stricmp(f.values[m].key, weaponKey) == 0 && f.values[m].value.GetLength() > 0 &&
-                            probe.Exists(kWpn, f.values[m].value))
-                        {
-                            sub = f.values[m].value;
-                        }
-                    }
+                    return weapon;
                 }
-                if (sub.GetLength() == 0)
+            }
+            return mags.Size() > 0 ? mags[0] : RString();
+        };
+        // the base pair first: every role that cannot be equipped lands on it
+        FactionRecord::NamedValue* baseMagValue = findValue("baseMagazine");
+        RString baseMag;
+        if (baseMagValue && baseMagValue->value.GetLength() > 0 && probe.Exists(kWpn, baseMagValue->value))
+        {
+            baseMag = baseMagValue->value;
+        }
+        else
+        {
+            baseMag = pickMagazine(baseWeapon);
+            if (baseMagValue && baseMagValue->value.GetLength() > 0)
+            {
+                logSub(baseMagValue->key, baseMagValue->value, baseMag);
+                baseMagValue->value = baseMag;
+            }
+        }
+        if (baseWeapon.GetLength() == 0)
+        {
+            baseMag = RString(); // no weapon to feed, so no pair to fall back to
+        }
+        for (int k = 0; k < f.values.Size(); k++)
+        {
+            FactionRecord::NamedValue& v = f.values[k];
+            if (v.value.GetLength() == 0 || !IsWeaponKey(v.key) || strnicmp(v.key, "loot", 4) != 0)
+            {
+                continue;
+            }
+            char siblingKey[64];
+            int len = (int)strlen(v.key);
+            if (stricmp(v.key + len - 3, "Mag") == 0)
+            {
+                snprintf(siblingKey, sizeof(siblingKey), "%.*sWeapon", len - 3, (const char*)v.key);
+                const FactionRecord::NamedValue* weapon = findValue(siblingKey);
+                if (weapon && weapon->value.GetLength() > 0)
                 {
-                    sub = baseWeapon;
+                    continue; // resolved together with its weapon key
                 }
-                logSub(v.key, v.value, sub);
-                v.value = sub;
+                if (!probe.Exists(kWpn, v.value))
+                {
+                    logSub(v.key, v.value, baseMag);
+                    v.value = baseMag;
+                }
+                continue;
+            }
+            snprintf(siblingKey, sizeof(siblingKey), "%.*sMag", len - 6, (const char*)v.key);
+            FactionRecord::NamedValue* mag = findValue(siblingKey);
+            if (mag && mag->value.GetLength() == 0)
+            {
+                mag = nullptr;
+            }
+            const bool weaponShipped = probe.Exists(kWpn, v.value);
+            const bool magShipped = mag && probe.Exists(kWpn, mag->value);
+            RString weaponSub = v.value;
+            RString magSub = mag ? mag->value : RString();
+            if (!weaponShipped)
+            {
+                // the role's own magazine does not fit the base weapon
+                weaponSub = baseWeapon;
+                magSub = baseMag;
+            }
+            else if (mag && !magShipped)
+            {
+                magSub = pickMagazine(v.value);
+                if (magSub.GetLength() == 0 && baseMag.GetLength() > 0)
+                {
+                    weaponSub = baseWeapon;
+                    magSub = baseMag;
+                }
+            }
+            if (!weaponShipped)
+            {
+                logSub(v.key, v.value, weaponSub);
+            }
+            else if (stricmp(weaponSub, v.value) != 0)
+            {
+                LOG_WARN(Core, "ZoneRegistry: faction '{}' key '{}': no shipped magazine fits '{}' - using '{}'",
+                         (const char*)f.className, (const char*)v.key, (const char*)v.value, (const char*)weaponSub);
+            }
+            v.value = weaponSub;
+            if (mag && !magShipped)
+            {
+                logSub(mag->key, mag->value, magSub);
+            }
+            else if (mag && stricmp(magSub, mag->value) != 0)
+            {
+                LOG_WARN(Core, "ZoneRegistry: faction '{}' key '{}': '{}' replaced along with its weapon - using '{}'",
+                         (const char*)f.className, (const char*)mag->key, (const char*)mag->value,
+                         magSub.GetLength() > 0 ? (const char*)magSub : "<none>");
+            }
+            if (mag)
+            {
+                mag->value = magSub;
             }
         }
         // a CIV roster that resolved to nothing soft-disables the ambience
