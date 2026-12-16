@@ -37,6 +37,7 @@ struct FlagSpotSample
     float distFromCenter = 0; // m from the zone center (outskirt bias)
     bool onRoad = false;      // hard reject - never plant a flag in the road
     bool underwater = false;  // hard reject - coastal towns reach the sea
+    bool obstructed = false;  // hard reject - no free ground around it (ChooseFreeSpot)
 };
 
 class TownFlags : public SerializeClass
@@ -62,9 +63,18 @@ class TownFlags : public SerializeClass
     // pure logic (unit-tested; no world access) ------------------------------
     // score = height + OutskirtWeight * distFromCenter, so ~25 m of outskirt
     // distance trades against 1 m of elevation; road/underwater samples are
-    // never picked.  Returns the winning index, -1 when nothing qualifies.
+    // never picked, nor are obstructed ones.  Returns the winning index, -1
+    // when nothing qualifies.
     static constexpr float OutskirtWeight = 0.04f;
     static int PickFlagSpot(const AutoArray<FlagSpotSample>& samples);
+    // Moves a candidate to free ground nearby, or returns false when there is
+    // none.  The engine path wraps the AI's free-position search.
+    typedef bool FreeSpotResolver(Vector3& pos, void* context);
+    // Walks the candidates best first and takes the first one the resolver
+    // accepts; a refused candidate is marked obstructed and never used.
+    // False when every candidate is refused.
+    static bool ChooseFreeSpot(AutoArray<FlagSpotSample>& samples, FreeSpotResolver* resolve, void* context,
+                               Vector3& out);
     // faction `flag` key > per-side default (WEST/EAST/GUER, textures shipped
     // by the Classic 1.99 data) > the generic white flag.  Never empty.
     static RString ResolveFlagTexture(const char* owner, const char* factionFlag);
@@ -85,7 +95,7 @@ class TownFlags : public SerializeClass
     struct FlagState
     {
         bool placed = false; // pos computed and valid (serialized)
-        Vector3 pos = VZero; // chosen spot; kept stable across saves
+        Vector3 pos = VZero; // where the pole stands; kept stable across saves
         // OLink semantics: a deleted pole reads back as null -> recreated
         LLink<EntityAI> pole;
         // transient: last texture pushed to the pole; cleared on load so the
@@ -93,6 +103,9 @@ class TownFlags : public SerializeClass
         // of whether FlagCarrier serialized its texture)
         RString appliedTexture;
         bool warned = false; // one-shot placement/spawn failure log
+        // transient: every candidate was refused; the search is too heavy to
+        // repeat each tick, so it waits for the next load or mission start
+        bool noSpot = false;
     };
 
     // one savegame row per placed zone
@@ -106,10 +119,11 @@ class TownFlags : public SerializeClass
     };
 
     void SyncStates(); // keep _states index-aligned with the ZoneRegistry
-    // deterministic sampling (center + outskirt rings) -> PickFlagSpot;
-    // false when no off-road dry candidate exists near the town
-    bool ComputeSpot(Vector3Par center, float zoneArea, Vector3& out) const;
-    EntityAI* CreatePole(Vector3Par pos) const; // null when the class is absent
+    // deterministic sampling (center + outskirt rings) -> ChooseFreeSpot;
+    // false when no free, off-road, dry candidate exists near the town
+    bool ComputeSpot(Vector3Par center, float zoneArea, EntityAI* pole, Vector3& out) const;
+    Ref<Entity> NewPole() const; // not in the world yet; null when the class is absent
+    void PlacePole(Entity* pole, Vector3Par pos) const;
     void ApplyPendingLoad();
 
     AutoArray<FlagState> _states; // index-aligned with ZoneRegistry zones
