@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Prepare the official Remaster (or legacy Classic 1.99) data and a LoBo mod
-    for the built UD engine.
+    Prepare the official Remaster (or legacy Classic 1.99) data, and optionally
+    a LoBo mod, for the built UD engine.
 .DESCRIPTION
     Requires PowerShell 7 on Windows or Linux. The install mode follows the
     GameDir layout:
@@ -23,7 +23,15 @@
     Classic   (legacy) No marker: copies the versioned Classic shims,
               licensed Options resources and OFL fonts.
 
-    Both modes install missions and factions and run the built mod doctor.
+    LoBo is optional. Without -LoBoDir setup prepares the stock game only: the
+    runtime files, the stock factions, the script core and the missions for the
+    islands in GameDir. No LoBo folder is then used or changed, even one
+    beside or inside GameDir, and missions for LoBo islands left by an earlier
+    run are removed, because they cannot load without the mod. With -LoBoDir
+    setup also installs LoBo's island missions and factions and repairs LoBo
+    with the built mod doctor, which is the only step that needs -Tools. Rerun
+    with -LoBoDir at any time to add LoBo to a stock-only install.
+
     Files setup replaces or appends to are backed up beneath each data
     folder's .ud-backups directory first. Original PBO backups are managed by
     mod doctor under LoBo/_ud-orig. No base game PBO is copied. -CheckOnly
@@ -33,8 +41,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$GameDir,
-    [Parameter(Mandatory)][string]$LoBoDir,
-    [Parameter(Mandatory)][string]$Tools,
+    [string]$LoBoDir,
+    [string]$Tools,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -96,13 +104,21 @@ function Test-AppendOnlyTail {
 }
 
 $GameDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($GameDir)
-$LoBoDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LoBoDir)
-$Tools = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Tools)
-foreach ($dir in @($GameDir, $LoBoDir)) {
+# Only leaving the parameter out declines LoBo. A blank value is an unset variable
+# in the caller, and treating it as "no LoBo" would remove the LoBo missions.
+foreach ($name in @('LoBoDir', 'Tools')) {
+    if ($PSBoundParameters.ContainsKey($name) -and -not $PSBoundParameters[$name].Trim()) {
+        throw "-$name is blank. Leave it out to prepare the stock game without LoBo."
+    }
+}
+$useLoBo = [bool]$LoBoDir
+if ($useLoBo) { $LoBoDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LoBoDir) }
+if ($Tools) { $Tools = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Tools) }
+foreach ($dir in @($GameDir; if ($useLoBo) { $LoBoDir })) {
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "Directory missing: $dir" }
     Assert-PlainPath $dir
 }
-if ($GameDir -eq $LoBoDir) { throw 'GameDir and LoBoDir must be separate folders.' }
+if ($useLoBo -and $GameDir -eq $LoBoDir) { throw 'GameDir and LoBoDir must be separate folders.' }
 # Pick the install mode before any other check or write. These markers ship only
 # with official Remaster/Demo packages; nothing this repo installs creates a root
 # dtaExt or these BIN names (the UD menu is bin/ud-mainmenu.hpp for that reason),
@@ -124,17 +140,20 @@ if ($mode -eq 'Remaster') {
         throw "GameDir has official Remaster markers (found $($found -join ', ') in $GameDir) but no bin/resource-extra.cpp of its own. Setup will not create one over an incomplete package; verify or reinstall it first."
     }
 }
-Require-File $Tools
+if ($useLoBo -and -not $Tools) { throw '-LoBoDir also needs -Tools: LoBo is repaired with PoseidonTools mod doctor.' }
+if ($Tools) { Require-File $Tools }
 Require-File (Resolve-Child $bin 'config.bin')
 Require-File (Resolve-Child $bin 'resource.bin')
 Require-File (Resolve-Relative $GameDir 'dta/data3d.pbo')
 Require-File (Resolve-Relative $GameDir 'worlds/abel.wrp')
-$addons = Resolve-Child $LoBoDir 'addons'
-foreach ($name in @('LoBoammo.pbo','LoBo_airammo.pbo','LoBoWreck.pbo','LoBoPalObj.pbo')) {
-    Require-File (Resolve-Child $addons $name)
-}
-foreach ($item in Get-ChildItem -LiteralPath $LoBoDir -Recurse -Force) {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked LoBo content: $($item.FullName)" }
+# The four LoBo addons setup repairs; see the mod doctor step below.
+$repairPbos = @('LoBoammo.pbo','LoBo_airammo.pbo','LoBoWreck.pbo','LoBoPalObj.pbo')
+if ($useLoBo) {
+    $addons = Resolve-Child $LoBoDir 'addons'
+    foreach ($name in $repairPbos) { Require-File (Resolve-Child $addons $name) }
+    foreach ($item in Get-ChildItem -LiteralPath $LoBoDir -Recurse -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked LoBo content: $($item.FullName)" }
+    }
 }
 
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'guerrilla-mode/runtime/manifest.json') -Raw | ConvertFrom-Json
@@ -201,23 +220,27 @@ if ($mode -eq 'Remaster') {
     }
 }
 
-$loboConfig = Resolve-Relative $LoBoDir 'bin/config.cpp'
-Assert-PlainPath $loboConfig
-if (Test-Path -LiteralPath $loboConfig) {
-    $text = [IO.File]::ReadAllText($loboConfig)
-    if ($text -notmatch '^// GENERATED by arma_CWR/tools/lobo/install-lobo-factions.ps1') {
-        throw "Custom LoBo config needs merging before setup: $loboConfig"
+$modDirs = @()
+if ($useLoBo) {
+    $loboConfig = Resolve-Relative $LoBoDir 'bin/config.cpp'
+    Assert-PlainPath $loboConfig
+    if (Test-Path -LiteralPath $loboConfig) {
+        $text = [IO.File]::ReadAllText($loboConfig)
+        if ($text -notmatch '^// GENERATED by arma_CWR/tools/lobo/install-lobo-factions.ps1') {
+            throw "Custom LoBo config needs merging before setup: $loboConfig"
+        }
     }
+    if (Test-Path -LiteralPath (Resolve-Relative $LoBoDir 'bin/config.bin')) {
+        throw 'LoBo has a bin/config.bin that the generated config would shadow; merge it first.'
+    }
+    $deps = Join-Path $LoBoDir 'deps/@LoBo_Deps'
+    $modDirs += $LoBoDir
+    if (Test-Path -LiteralPath $deps -PathType Container) { $modDirs += $deps }
+    else { Write-Warning 'LoBo has no deps/@LoBo_Deps. For the recovered dependency set, use the complete server LoBo folder.' }
 }
-if (Test-Path -LiteralPath (Resolve-Relative $LoBoDir 'bin/config.bin')) {
-    throw 'LoBo has a bin/config.bin that the generated config would shadow; merge it first.'
-}
-$deps = Join-Path $LoBoDir 'deps/@LoBo_Deps'
-$modDirs = @($LoBoDir)
-if (Test-Path -LiteralPath $deps -PathType Container) { $modDirs += $deps }
-else { Write-Warning 'LoBo has no deps/@LoBo_Deps. For the recovered dependency set, use the complete server LoBo folder.' }
 $dataName = if ($mode -eq 'Remaster') { 'official Remaster data (Bohemia files kept)' } else { 'Classic data (legacy)' }
-Write-Output "Validated: $dataName, LoBo, tools, and $($plan.Count) runtime files."
+$loboName = if ($useLoBo) { 'LoBo, tools,' } else { 'no LoBo (stock islands only),' }
+Write-Output "Validated: $dataName, $loboName and $($plan.Count) runtime files."
 if ($CheckOnly) { return }
 
 $runId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
@@ -232,8 +255,8 @@ if ($mode -eq 'Remaster') {
     # UD-owned paths (earlier runs' output, which a rerun may legitimately update)
     # are not package files: LoBo, backups, gmcore, the mission templates, and the
     # bin/ and fonts/ files only UD writes.
-    $skipRoots = @([IO.Path]::GetFullPath($LoBoDir).TrimEnd('\','/'), (Join-Path $GameDir '.ud-backups'),
-        (Resolve-Child $GameDir 'gmcore'))
+    $skipRoots = @((Join-Path $GameDir '.ud-backups'), (Resolve-Child $GameDir 'gmcore'))
+    if ($useLoBo) { $skipRoots += [IO.Path]::GetFullPath($LoBoDir).TrimEnd('\','/') }
     $missionsDir = Resolve-Child $GameDir 'Missions'
     foreach ($template in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'guerrilla-mode/mission') -Directory) {
         $skipRoots += Resolve-Child $missionsDir $template.Name
@@ -322,18 +345,23 @@ if ($mode -eq 'Remaster') {
 } else {
     Save-Existing (Resolve-Relative $GameDir 'bin/config-extra.cpp') $GameDir
 }
-Save-Existing $loboConfig $LoBoDir
 # Invoke in-process child script scopes; their explicit exit 0 returns to the caller.
-& (Join-Path $PSScriptRoot 'guerrilla-mode/install-missions.ps1') -GameDir $GameDir -ModDir $modDirs
+# -NoMods matters: without any -ModDir the installer looks for @* folders itself and
+# would install missions for a LoBo island the player chose not to set up.
+$missionMods = if ($useLoBo) { @{ ModDir = $modDirs } } else { @{ NoMods = $true } }
+if ($useLoBo) { Save-Existing $loboConfig $LoBoDir }
+& (Join-Path $PSScriptRoot 'guerrilla-mode/install-missions.ps1') -GameDir $GameDir @missionMods
 if ($LASTEXITCODE -ne 0) { throw 'Mission installation failed.' }
-& (Join-Path $PSScriptRoot 'tools/lobo/install-lobo-factions.ps1') -LoBoDir $LoBoDir
-if ($LASTEXITCODE -ne 0) { throw 'LoBo faction installation failed.' }
-# A full scan reports unrelated compressed configs as NOT_PATCHABLE (exit 1).
-# Gate setup on the four known LoBo repair targets instead of treating those
-# unrelated limitations as broken installation data.
-foreach ($name in @('LoBoammo.pbo','LoBo_airammo.pbo','LoBoWreck.pbo','LoBoPalObj.pbo')) {
-    & $Tools mod doctor $LoBoDir --fix --pbo $name
-    if ($LASTEXITCODE -ne 0) { throw "LoBo repair failed for $name (exit $LASTEXITCODE). See doctor output." }
+if ($useLoBo) {
+    & (Join-Path $PSScriptRoot 'tools/lobo/install-lobo-factions.ps1') -LoBoDir $LoBoDir
+    if ($LASTEXITCODE -ne 0) { throw 'LoBo faction installation failed.' }
+    # A full scan reports unrelated compressed configs as NOT_PATCHABLE (exit 1).
+    # Gate setup on the four known LoBo repair targets instead of treating those
+    # unrelated limitations as broken installation data.
+    foreach ($name in $repairPbos) {
+        & $Tools mod doctor $LoBoDir --fix --pbo $name
+        if ($LASTEXITCODE -ne 0) { throw "LoBo repair failed for $name (exit $LASTEXITCODE). See doctor output." }
+    }
 }
 foreach ($entry in $plan) {
     if ($entry.Policy -eq 'keep-existing') {
@@ -359,5 +387,10 @@ if ($mode -eq 'Remaster') {
     }
     Write-Output "Verified: $($snapshot.Count) package files unchanged apart from appended #include lines."
 }
-Write-Output "Setup complete ($mode mode). Launch the rebuilt PoseidonGame with these game/mod folders."
-Write-Output ('Mods: ' + ($modDirs -join ';'))
+if ($useLoBo) {
+    Write-Output "Setup complete ($mode mode). Launch the rebuilt PoseidonGame with these game/mod folders."
+    Write-Output ('Mods: ' + ($modDirs -join ';'))
+} else {
+    Write-Output "Setup complete ($mode mode, stock islands only). Launch with play-guerrilla.ps1 and no -LoBoDir."
+    Write-Output 'Mods: none. Rerun setup with -LoBoDir and -Tools to add LoBo.'
+}

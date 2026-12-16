@@ -25,6 +25,10 @@ function Get-TreeState([string]$Root) {
         [IO.Path]::GetRelativePath($Root, $_.FullName) + '=' + $hash
     }) -join "`n"
 }
+# The same without setup's own backups, which Classic mode adds to on every run.
+function Get-InstalledState([string]$Root) {
+    ((Get-TreeState $Root) -split "`n" | Where-Object { $_ -notmatch '^\.ud-backups' }) -join "`n"
+}
 function Expect-Failure([scriptblock]$Action, [string]$Match) {
     try { & $Action } catch {
         Assert ($_.ToString() -like "*$Match*") "Unexpected failure: $_"
@@ -226,6 +230,62 @@ try {
     Put $tamper ("[IO.File]::AppendAllText('" + (Join-Path $steam 'BIN/modsTable.hpp') + "', '// edited')`nexit 0`n")
     Expect-Failure { & $setup -GameDir $steam -LoBoDir $lobo -Tools $tamper } 'Package file changed'
     Write-Output 'PASS: Remaster mode keeps every Bohemia file byte-identical apart from appended includes; gap shard, rerun idempotency, Steam-restore re-append and tamper detection.'
+    # ---- Stock game only: LoBo is optional (issue #29) ----
+    # $lobo sits beside these folders with a Sinai world in it. A setup that was not
+    # given -LoBoDir must not touch it or install missions for its islands.
+    $stockOutputs = @('BIN/ud-mainmenu.hpp','BIN/guerrilla-factions.hpp','BIN/guerrilla-hq.hpp','gmcore/init.sqs',
+        'fonts/cwr_body.ttf','Missions/Guerrilla.Abel/mission.sqm')
+    foreach ($kind in @('Remaster', 'Classic')) {
+        $stock = Join-Path $scratch "Stock [$kind]"
+        New-GameData $stock
+        if ($kind -eq 'Remaster') {
+            [void][IO.Directory]::CreateDirectory((Join-Path $stock 'dtaExt'))
+            foreach ($name in @('remaster.cpp','resource-extra.cpp','mainMenu.hpp','splashLogo.hpp')) {
+                Put (Join-Path $stock "BIN/$name") "// Bohemia $name`n"
+            }
+        }
+        $inner = Join-Path $stock '@LoBo'
+        Copy-Item -LiteralPath $lobo -Destination $inner -Recurse
+        $stockState = Get-TreeState $stock
+        $loboState = Get-TreeState $lobo
+        $innerState = Get-TreeState $inner
+        # A blank value is an unset caller variable, not a choice; -LoBoDir needs the doctor.
+        Expect-Failure { & $setup -GameDir $stock -LoBoDir '' -Tools $doctor } '-LoBoDir is blank'
+        Expect-Failure { & $setup -GameDir $stock -LoBoDir $lobo } '-LoBoDir also needs -Tools'
+        & $setup -GameDir $stock -CheckOnly
+        Assert ((Get-TreeState $stock) -eq $stockState) "Stock CheckOnly or refusal wrote files ($kind)"
+        # Fresh install.
+        & $setup -GameDir $stock
+        foreach ($rel in $stockOutputs) { Assert (Test-Path -LiteralPath (Join-Path $stock $rel)) "Missing stock output ($kind): $rel" }
+        Assert (-not (Test-Path -LiteralPath (Join-Path $stock 'Missions/Guerrilla.Sinai'))) "LoBo island installed without LoBo ($kind)"
+        $fresh = Get-InstalledState $stock
+        & $setup -GameDir $stock
+        Assert ((Get-InstalledState $stock) -eq $fresh) "Stock rerun was not idempotent ($kind)"
+        # Release update: files of an older release are replaced, stale ones go.
+        Put (Join-Path $stock 'BIN/ud-mainmenu.hpp') '// menu of an older release'
+        Put (Join-Path $stock 'BIN/guerrilla-factions.hpp') '// factions of an older release'
+        Put (Join-Path $stock 'gmcore/init.sqs') '; core of an older release'
+        Put (Join-Path $stock 'gmcore/scripts/retired.sqs') '; script dropped since'
+        Put (Join-Path $stock 'Missions/Guerrilla.Abel/mission.sqm') 'mission of an older release'
+        & $setup -GameDir $stock
+        Assert ((Get-InstalledState $stock) -eq $fresh) "Stock release update differs from a fresh install ($kind)"
+        Assert ((Get-TreeState $lobo) -eq $loboState) "Stock setup changed LoBo beside the game ($kind)"
+        Assert ((Get-TreeState $inner) -eq $innerState) "Stock setup changed LoBo inside the game ($kind)"
+        # LoBo can be added later, kept through an update, and left out again.
+        foreach ($run in 1..2) {
+            & $setup -GameDir $stock -LoBoDir $inner -Tools $doctor
+            foreach ($rel in $stockOutputs + 'Missions/Guerrilla.Sinai/mission.sqm') {
+                Assert (Test-Path -LiteralPath (Join-Path $stock $rel)) "Missing output after adding LoBo ($kind, run $run): $rel"
+            }
+        }
+        $innerState = Get-TreeState $inner
+        & $setup -GameDir $stock
+        Assert (-not (Test-Path -LiteralPath (Join-Path $stock 'Missions/Guerrilla.Sinai'))) "Unloadable LoBo mission survived ($kind)"
+        Assert (Test-Path -LiteralPath (Join-Path $stock 'Missions/Guerrilla.Abel/mission.sqm')) "Stock mission lost with LoBo ($kind)"
+        Assert ((Get-TreeState $inner) -eq $innerState) "Leaving LoBo out changed its folder ($kind)"
+    }
+    Expect-Failure { & (Join-Path $repo 'guerrilla-mode/install-missions.ps1') -GameDir $stock -ModDir $lobo -NoMods } 'not both'
+    Write-Output 'PASS: stock-only setup without LoBo or tools: fresh install, rerun, release update, LoBo added later and left out again.'
     Import-Module (Join-Path $repo 'tools/runtime/InstallTree.psm1') -Force
     Expect-Failure { Sync-InstallTree -Source (Join-Path $repo 'guerrilla-mode/core') -Destination $scratch -OwnerRoot $game } 'outside the owned'
     # Populated developer sources are ignored even when Git does not track their images.

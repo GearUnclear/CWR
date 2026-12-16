@@ -90,6 +90,11 @@
     "@*" directory sitting NEXT TO GameDir plus any "@*" inside it - the two
     places a mod is normally unpacked.
 
+.PARAMETER NoMods
+    Scan no mod folder at all, not even the "@*" ones the ModDir default would
+    find. setup-guerrilla.ps1 passes it when the player declines LoBo: only
+    islands in GameDir itself get missions. Cannot be combined with -ModDir.
+
 .PARAMETER IncludeWorld
     World name(s) to install even though detection found no <World>.wrp,
     loose or inside a pbo. The game must then be launched with whatever
@@ -104,10 +109,12 @@
 param(
     [string]$GameDir,
     [string[]]$ModDir = @(),
-    [string[]]$IncludeWorld = @()
+    [string[]]$IncludeWorld = @(),
+    [switch]$NoMods
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NoMods -and $ModDir.Count -gt 0) { throw 'Pass either -ModDir or -NoMods, not both.' }
 Import-Module (Join-Path $PSScriptRoot '../tools/runtime/InstallTree.psm1') -Force
 if (-not $GameDir) {
     Import-Module (Join-Path $PSScriptRoot '../tools/runtime/UDDataDir.psm1') -Force
@@ -312,10 +319,11 @@ if ($worldsDir) {
 # Mod folders: the ones named on the command line, else every "@*" beside
 # GameDir plus every "@*" inside it. GetDirectories' pattern is a .NET one,
 # not a PowerShell glob, so the bracketed data-dir name is safe here.
+# -NoMods leaves the list empty.
 $modDirs = @()
 if ($ModDir.Count -gt 0) {
     $modDirs = $ModDir
-} else {
+} elseif (-not $NoMods) {
     $parent = [System.IO.Path]::GetDirectoryName($GameDir.TrimEnd('/','\'))
     if ($parent -and [System.IO.Directory]::Exists($parent)) {
         $modDirs += [System.IO.Directory]::GetDirectories($parent, '@*')
