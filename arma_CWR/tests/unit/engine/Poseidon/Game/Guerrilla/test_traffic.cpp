@@ -41,7 +41,7 @@ std::string Str(const RString& s)
     return std::string((const char*)s);
 }
 
-TrafficZoneCandidate Zone(int index, float x, float z, bool city, bool occ)
+TrafficZoneCandidate Zone(int index, float x, float z, bool city, bool occ, int landmass = -1)
 {
     TrafficZoneCandidate c;
     c.index = index;
@@ -49,6 +49,7 @@ TrafficZoneCandidate Zone(int index, float x, float z, bool city, bool occ)
     c.z = z;
     c.isCity = city;
     c.occupierOwned = occ;
+    c.landmass = landmass;
     return c;
 }
 
@@ -1129,6 +1130,65 @@ TEST_CASE("Traffic - route picking", "[game][guerrilla]")
         REQUIRE(Traffic::PickRoute(TKCiv, zones, 1500, 1000, t, 0.999f, o, d));
         REQUIRE(Traffic::PickRoute(TKCiv, zones, 1500, 1000, t, 1.0f, o, d));
         REQUIRE(Traffic::PickRoute(TKCiv, zones, 1500, 1000, t, -1.0f, o, d));
+    }
+}
+
+// Issue #157: no leg across the sea.  The landmass of a zone is
+// RoadRoute::Landmass of its centre; -1 (unknown) never rules a leg out.
+TEST_CASE("Traffic - a route stays on its origin's landmass", "[game][guerrilla]")
+{
+    TrafficTuning t;
+    int o = -1, d = -1;
+
+    SECTION("civ: a nearer CITY over the water is passed over, even for the fallback pool")
+    {
+        AutoArray<TrafficZoneCandidate> zones;
+        zones.Add(Zone(0, 1000, 1000, true, false, 0));
+        zones.Add(Zone(1, 2500, 1000, true, false, 1)); // in the preferred band, other landmass
+        zones.Add(Zone(2, 9000, 9000, true, false, 0)); // out of the band, same landmass
+        for (float roll : {0.0f, 0.5f, 0.999f})
+        {
+            REQUIRE(Traffic::PickRoute(TKCiv, zones, 1000, 1000, t, roll, o, d, 0));
+            REQUIRE(d == 2);
+        }
+    }
+
+    SECTION("patrol and convoy: every roll lands on the origin's landmass")
+    {
+        AutoArray<TrafficZoneCandidate> zones;
+        zones.Add(Zone(0, 1000, 1000, false, true, 0));
+        zones.Add(Zone(1, 2000, 1000, false, true, 1));
+        zones.Add(Zone(2, 3000, 1000, false, true, 0));
+        for (int kind : {(int)TKPatrol, (int)TKConvoy})
+        {
+            for (float roll : {0.0f, 0.5f, 0.999f})
+            {
+                REQUIRE(Traffic::PickRoute(kind, zones, 1000, 1000, t, roll, o, d, 0));
+                REQUIRE(d == 2);
+            }
+        }
+    }
+
+    SECTION("a lone base on its own island starts no route and receives none")
+    {
+        AutoArray<TrafficZoneCandidate> zones;
+        zones.Add(Zone(0, 1000, 1000, false, true, 0));
+        zones.Add(Zone(1, 1800, 1000, false, true, 1));
+        REQUIRE_FALSE(Traffic::PickRoute(TKPatrol, zones, 1000, 1000, t, 0.0f, o, d));
+        REQUIRE(o == -1);
+        REQUIRE(d == -1);
+        REQUIRE_FALSE(Traffic::PickRoute(TKConvoy, zones, 1000, 1000, t, 0.0f, o, d, 1));
+    }
+
+    SECTION("an unknown landmass on either end allows the leg")
+    {
+        AutoArray<TrafficZoneCandidate> zones;
+        zones.Add(Zone(0, 1000, 1000, false, true, -1));
+        zones.Add(Zone(1, 1800, 1000, false, true, 1));
+        REQUIRE(Traffic::PickRoute(TKPatrol, zones, 1000, 1000, t, 0.0f, o, d, 0));
+        REQUIRE(d == 1);
+        REQUIRE(Traffic::PickRoute(TKPatrol, zones, 1000, 1000, t, 0.0f, o, d, 1));
+        REQUIRE(d == 0);
     }
 }
 
