@@ -7,6 +7,7 @@
 #include <Poseidon/World/Scene/ObjectClasses.hpp>
 #include <Poseidon/World/Scene/Fireplace.hpp>
 
+#include <Poseidon/Game/Commands/CreationCaps.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 
 #include <Poseidon/World/World.hpp>
@@ -154,7 +155,9 @@ GameValue VehCreate(const GameState* state, GameValuePar oper1, GameValuePar ope
 
 void CreateUnit(AIGroup* group, RString type, Vector3Par position, RString init, float skill, Rank rank)
 {
-    if (group->NUnits() >= MAX_UNITS_PER_GROUP)
+    AICenter* center = group->GetCenter();
+    const RString side = center ? RString(Foundation::FindEnumName(center->GetSide())) : RString("no side");
+    if (!HasRoomForUnit(group->NUnits(), MAX_UNITS_PER_GROUP, type, side, group->GetName()))
     {
         return;
     }
@@ -185,7 +188,6 @@ void CreateUnit(AIGroup* group, RString type, Vector3Par position, RString init,
     veh->SetTransform(transform);
     veh->Init(transform);
 
-    AICenter* center = group->GetCenter();
     PoseidonAssert(center);
 
     veh->SetTargetSide(center->GetSide());
