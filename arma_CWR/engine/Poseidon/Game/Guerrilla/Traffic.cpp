@@ -1466,6 +1466,16 @@ bool Traffic::ConvoyBailTriggered(bool escortExisted, bool escortDead, float sin
     return tuning.bailCombatWindow > 0 && sinceDisclosed >= 0 && sinceDisclosed <= tuning.bailCombatWindow;
 }
 
+bool Traffic::ViolentEnd(const char* reason)
+{
+    return strcmp(reason, "destroyed") == 0 || strcmp(reason, "crewDead") == 0 || strcmp(reason, "bailed") == 0;
+}
+
+bool Traffic::EndLeavesAmbush(TrafficKind kind, const char* reason)
+{
+    return kind != TKCiv && ViolentEnd(reason);
+}
+
 TrafficCrewDisposal Traffic::CrewDisposal(bool personDead, bool seated)
 {
     if (personDead)
@@ -2182,6 +2192,20 @@ void Traffic::DeleteCrew(AIGroup* grp) const
 
 static void IssueSoloMove(AIGroup* grp, AIUnit* unit, Vector3 tgt); // defined with the park logic below
 
+// a wiped patrol or convoy is an alert stimulus: queue for the AlertMachine
+// tick (ConsumeAmbushes), which floors the attributed zone's knowledge and
+// points its lastKnown at the wreck ("bailed" qualifies too - a convoy only
+// bails after losing its escort to recent combat)
+void Traffic::QueueAmbush(const TrafficEntry& e)
+{
+    Transport* veh = e.vehicle;
+    TrafficAmbush am;
+    am.pos = veh ? veh->Position() : e.lastPos;
+    am.kind = e.kind;
+    am.originZone = e.originZone;
+    _ambushes.Add(am);
+}
+
 void Traffic::DespawnEntry(int index, const char* reason, bool keepHull, AutoArray<TrafficEventRecord>& fired)
 {
     if (index < 0 || index >= _entries.Size())
@@ -2198,19 +2222,10 @@ void Traffic::DespawnEntry(int index, const char* reason, bool keepHull, AutoArr
     // player-caused in practice - ambient traffic has no other enemies - and
     // its remains get the longer memory (issue #53 T4); the quiet releases
     // (abandon, script release) stay ambient set dressing
-    bool violent = strcmp(reason, "destroyed") == 0 || strcmp(reason, "crewDead") == 0 || strcmp(reason, "bailed") == 0;
-    if (violent && e.kind != TKCiv)
+    bool violent = ViolentEnd(reason);
+    if (EndLeavesAmbush(e.kind, reason))
     {
-        // a wiped patrol or convoy is an alert stimulus: queue for the
-        // AlertMachine tick (ConsumeAmbushes), which floors the attributed
-        // zone's knowledge and points its lastKnown at the wreck ("bailed"
-        // qualifies too - a convoy only bails after losing its escort to
-        // recent combat)
-        TrafficAmbush am;
-        am.pos = veh ? veh->Position() : e.lastPos;
-        am.kind = e.kind;
-        am.originZone = e.originZone;
-        _ambushes.Add(am);
+        QueueAmbush(e);
     }
     if (keepHull)
     {
@@ -3072,6 +3087,13 @@ void Traffic::AbandonEntry(int index, const char* reason, AutoArray<TrafficEvent
     ev.destIndex = e.destIndex;
     ev.reason = reason;
     fired.Add(ev);
+    // the crew got out alive, but a convoy routed under fire raises the same
+    // alarm as a wiped one.  The fallback above returns through DespawnEntry,
+    // which queues its own, so each end queues exactly once (issue #170)
+    if (EndLeavesAmbush(e.kind, reason))
+    {
+        QueueAmbush(e);
+    }
     _entries.Delete(index);
     if (panic)
     {
