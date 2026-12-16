@@ -9,7 +9,7 @@
 
 // SDL input buffer functions (InputProcessing_sdl.cpp)
 extern void SDLInput_BufferKeyEvent(SDL_Scancode sc, bool down, DWORD timestamp);
-extern void SDLInput_BufferMouseButton(int btn, bool down);
+extern void SDLInput_BufferMouseButton(int btn, bool down, Uint64 eventTimeNs);
 extern void SDLInput_BufferMouseMotion(float dx, float dy);
 extern void SDLInput_BufferMouseWheel(float dy);
 extern void SDLInput_GamepadAdded(SDL_JoystickID which);
@@ -234,7 +234,7 @@ class SDLEventWindow
                     btn = 2;
                 else if (btn == 2)
                     btn = 1;
-                SDLInput_BufferMouseButton(btn, true);
+                SDLInput_BufferMouseButton(btn, true, event.button.timestamp);
             }
             else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
             {
@@ -243,7 +243,7 @@ class SDLEventWindow
                     btn = 2;
                 else if (btn == 2)
                     btn = 1;
-                SDLInput_BufferMouseButton(btn, false);
+                SDLInput_BufferMouseButton(btn, false, event.button.timestamp);
             }
             else if (event.type == SDL_EVENT_MOUSE_MOTION)
                 SDLInput_BufferMouseMotion(event.motion.xrel, event.motion.yrel);

@@ -60,7 +60,7 @@ static UIControllerIntentEvent sUIIntentBuffer[64];
 static int sUIIntentCount = 0;
 static bool sControllerPrimaryReleasePending = false;
 
-void SDLInput_BufferMouseButton(int btn, bool down);
+void SDLInput_BufferMouseButton(int btn, bool down, Uint64 eventTimeNs);
 
 void SDLInput_BufferUIKeyEvent(SDL_Keycode key, bool down)
 {
@@ -92,15 +92,15 @@ static void DispatchControllerUiDispatch(const ControllerUiDispatch& dispatch)
             }
             break;
         case ControllerUiDispatchKind::PointerPrimaryDown:
-            SDLInput_BufferMouseButton(0, true);
+            SDLInput_BufferMouseButton(0, true, SDL_GetTicksNS());
             sControllerPrimaryReleasePending = false;
             break;
         case ControllerUiDispatchKind::PointerPrimaryUp:
-            SDLInput_BufferMouseButton(0, false);
+            SDLInput_BufferMouseButton(0, false, SDL_GetTicksNS());
             sControllerPrimaryReleasePending = false;
             break;
         case ControllerUiDispatchKind::PointerPrimaryClick:
-            SDLInput_BufferMouseButton(0, true);
+            SDLInput_BufferMouseButton(0, true, SDL_GetTicksNS());
             sControllerPrimaryReleasePending = true;
             break;
         default:
@@ -131,7 +131,7 @@ void SDLInput_DispatchUIKeys()
 {
     if (sControllerPrimaryReleasePending)
     {
-        SDLInput_BufferMouseButton(0, false);
+        SDLInput_BufferMouseButton(0, false, SDL_GetTicksNS());
         sControllerPrimaryReleasePending = false;
     }
 
@@ -201,12 +201,13 @@ void ProcessKeyboard_SDL(DWORD /*sysTime*/, DWORD timeDelta)
     }
 }
 
-void SDLInput_BufferMouseButton(int btn, bool down)
+void SDLInput_BufferMouseButton(int btn, bool down, Uint64 eventTimeNs)
 {
     // Single funnel for every mouse-button source (SDL window, dummy engine,
-    // controller-as-pointer).  Stamp with GlobalTickCount() so the tap window
-    // shares the keyboard's monotonic epoch.
-    GInput.mouse.BufferButton(btn, down, GlobalTickCount());
+    // controller-as-pointer).  eventTimeNs is when the button moved, on SDL's
+    // clock (SDL_GetTicksNS epoch), not when the frame polled it: a slow frame
+    // must not stretch a click into a hold or squash a hold into a tap.
+    GInput.mouse.BufferButton(btn, down, static_cast<DWORD>(SDL_NS_TO_MS(eventTimeNs)));
     if (GUIRecorder)
         GUIRecorder->RecordMouseButton(btn, down, GInput.cursor.cursorX, GInput.cursor.cursorY);
 }
