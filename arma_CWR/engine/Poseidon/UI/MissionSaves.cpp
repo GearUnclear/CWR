@@ -1,9 +1,11 @@
 #include <Poseidon/UI/MissionSaves.hpp>
 #include <Poseidon/UI/OptionsUICommon.hpp>                // GetMissionSaveDirectory
 #include <Poseidon/UI/Locale/Stringtable/Stringtable.hpp> // LocalizeStringOr
+#include <Poseidon/IO/Filesystem/Utf8Paths.hpp>           // CopyFileUtf8
 #include <Poseidon/IO/Streams/QStream.hpp>                // QIFStream::FileExists
 #include <Poseidon/Foundation/Common/Win.h>               // ::DeleteFile (the call every deletion site used)
 #include <Poseidon/Foundation/platform.hpp>               // getFileModTime, getFileLocalTime
+#include <Poseidon/Foundation/Logging/Logging.hpp>
 
 #include <stdio.h>
 #include <string>
@@ -21,6 +23,13 @@ RString& ReplacementConsent()
 {
     static RString island;
     return island;
+}
+
+// Whether the last Retry mirror landed (RetryMirrorCurrent).
+bool& RetryMirrorState()
+{
+    static bool current = true;
+    return current;
 }
 
 // "%1"/"%2" token replacement, so a translated string never becomes a printf
@@ -86,6 +95,30 @@ RString NewestMissionSave(RString dir, const MissionSaveProbe& probe)
         }
     }
     return newest;
+}
+
+bool CopySaveFile(RString from, RString to)
+{
+    return CopyFileUtf8(from, to, false);
+}
+
+bool MirrorUserSaveToRetry(RString dir, const SaveCopyFn& copy)
+{
+    const RString user = dir + RString(kSaveSlotUser);
+    const RString retry = dir + RString(kSaveSlotRetry);
+    const bool copied = copy && copy(user, retry);
+    if (!copied)
+    {
+        LOG_WARN(Core, "Guerrilla save: '{}' was written, but copying it to '{}' failed; Retry is out of date",
+                 (const char*)user, (const char*)retry);
+    }
+    RetryMirrorState() = copied;
+    return copied;
+}
+
+bool RetryMirrorCurrent()
+{
+    return RetryMirrorState();
 }
 
 SaveReplacement DecideSaveReplacement(bool guerrillaCampaign, bool savesExist, bool playerConfirmed)
@@ -178,6 +211,13 @@ RString GuerrillaContinueLabel(RString when)
 RString GuerrillaContinueFailedMessage()
 {
     return LocalizeStringOr("STR_UD_GM_CONTINUE_FAILED", "The saved campaign could not be loaded.");
+}
+
+RString GuerrillaRetryNotSavedMessage()
+{
+    // no comma: the stringtable shard is an unquoted CSV
+    return LocalizeStringOr("STR_UD_GM_RETRY_NOT_SAVED", "Campaign saved. Retry could not be updated and may go back "
+                                                         "to an older save. Use Load instead.");
 }
 
 RString FormatMissionSaveTime(RString path)

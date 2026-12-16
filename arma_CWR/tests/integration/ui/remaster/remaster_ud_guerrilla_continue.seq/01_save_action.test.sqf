@@ -31,6 +31,8 @@ triAssertIncludes [(triActionMenuText), "Save Game"]
 player action ["USER", player, GM_pSaveAct]
 triSimUntil { ((gmJournalEntry (gmJournalCount - 1)) select 1) == "Record kept." }
 triSimFrames 5
+// the save also reached Retry's slot, reported apart from gmSaveGame's result
+triAssertEq [gmRetrySaved, true]
 
 // the pause menu offers Save AND Load for a Guerrilla campaign, and Load
 //    restores the action's save, not some other slot

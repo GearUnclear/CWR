@@ -1157,8 +1157,12 @@ void DisplayMission::OnChildDestroyed(int idd, int exit)
                 if (GWorld->SaveBin(name, IDS_SAVE_GAME) && IsGuerrillaCampaignMission(Glob.header.filenameReal))
                 {
                     // a Guerrilla campaign's Retry returns to its last save of
-                    // either kind, the gmSaveGame mirror
-                    CopyFileUtf8(name, GetSaveDirectory() + RString(kSaveSlotRetry), false);
+                    // either kind, the gmSaveGame mirror. A failed mirror does
+                    // not undo the save, but the player has to know.
+                    if (!MirrorUserSaveToRetry(GetSaveDirectory()) && GWorld->UI())
+                    {
+                        GWorld->UI()->ShowHint(GuerrillaRetryNotSavedMessage());
+                    }
                 }
             }
             else if (exit == IDC_INT_LOAD)

@@ -57,7 +57,7 @@
     {
       "destination": "bin/STRINGTABLE_OPTIONS.utf8.csv",
       "source": "thirdparty/classic-ui/STRINGTABLE_OPTIONS.utf8.csv",
-      "sha256": "671560ee5874a744ef2109ba154bc679ba84f613f0c32081b513d96bb00c6818",
+      "sha256": "328d090738bd375ade1a57e967085e7f96a3fb51a2a510c6a67c55f20007a7d0",
       "remaster": "string-gap"
     },
     {

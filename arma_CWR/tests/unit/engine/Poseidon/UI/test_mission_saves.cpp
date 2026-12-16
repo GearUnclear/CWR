@@ -96,6 +96,69 @@ TEST_CASE("ExistingMissionSaves lists only present slots in the fixed order", "[
     CHECK(ExistingMissionSaves(kDir, MissionSaveProbe{}).empty());
 }
 
+TEST_CASE("A failed Retry mirror is reported apart from the user save", "[ui][mission-saves]")
+{
+    GGameState.Reset();
+    Poseidon::Foundation::InitModules();
+    std::map<std::string, std::string> slots;
+    slots[At(kSaveSlotUser)] = "new";
+    slots[At(kSaveSlotRetry)] = "old";
+    bool diskFull = false;
+    auto copy = [&](RString from, RString to)
+    {
+        if (diskFull)
+        {
+            return false;
+        }
+        slots[(const char*)to] = slots[(const char*)from];
+        return true;
+    };
+
+    CHECK(MirrorUserSaveToRetry(kDir, copy));
+    CHECK(RetryMirrorCurrent());
+    CHECK(GGameState.EvaluateBool("gmRetrySaved"));
+    CHECK(slots[At(kSaveSlotRetry)] == "new");
+
+    // the next save reaches save.fps, its Retry copy does not
+    slots[At(kSaveSlotUser)] = "newer";
+    diskFull = true;
+    CHECK_FALSE(MirrorUserSaveToRetry(kDir, copy));
+    CHECK_FALSE(RetryMirrorCurrent());
+    CHECK_FALSE(GGameState.EvaluateBool("gmRetrySaved"));
+    CHECK(slots[At(kSaveSlotUser)] == "newer");
+    CHECK(slots[At(kSaveSlotRetry)] == "new");
+
+    // a later good save clears the warning state
+    diskFull = false;
+    CHECK(MirrorUserSaveToRetry(kDir, copy));
+    CHECK(GGameState.EvaluateBool("gmRetrySaved"));
+    CHECK(slots[At(kSaveSlotRetry)] == "newer");
+}
+
+TEST_CASE("The Retry mirror copies on disk and reports a blocked Retry slot", "[ui][mission-saves]")
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path() / "ud_retry_mirror_test";
+    fs::remove_all(root, ec);
+    fs::create_directories(root);
+    std::ofstream(root / kSaveSlotUser) << "campaign";
+    RString dir((root.generic_string() + "/").c_str());
+
+    CHECK(MirrorUserSaveToRetry(dir));
+    CHECK(fs::file_size(root / kSaveSlotRetry) == fs::file_size(root / kSaveSlotUser));
+
+    // a directory sits where autosave.fps belongs: the copy cannot land
+    fs::remove(root / kSaveSlotRetry);
+    fs::create_directories(root / kSaveSlotRetry);
+    CHECK_FALSE(MirrorUserSaveToRetry(dir));
+    CHECK(fs::is_regular_file(root / kSaveSlotUser));
+
+    fs::remove(root / kSaveSlotRetry);
+    CHECK(MirrorUserSaveToRetry(dir)); // and leave the shared state good
+    fs::remove_all(root, ec);
+}
+
 TEST_CASE("DecideSaveReplacement asks only before losing a Guerrilla campaign save", "[ui][mission-saves]")
 {
     // stock missions and campaigns keep stock behaviour, saves or not
@@ -206,6 +269,9 @@ TEST_CASE("Guerrilla save messages carry the island and the save time", "[ui][mi
     CHECK(label == "Continue (10/12/2026 14:05)");
     CHECK(GuerrillaRestartSaveMessage().GetLength() > 0);
     CHECK(GuerrillaContinueFailedMessage().GetLength() > 0);
+    const std::string retry((const char*)GuerrillaRetryNotSavedMessage());
+    CHECK(retry.find("Retry") != std::string::npos);
+    CHECK(retry.find(',') == std::string::npos); // the stringtable shard is an unquoted CSV
     // a save that cannot be read has no time
     CHECK(FormatMissionSaveTime("no/such/save.fps").GetLength() == 0);
 }

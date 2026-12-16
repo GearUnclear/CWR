@@ -14,7 +14,9 @@
 //   autosave.fps  THE RETRY SLOT. Written by the stock saveGame command
 //                 (mission checkpoints). In a Guerrilla campaign every save
 //                 (gmSaveGame and the pause menu's Save) is mirrored here, so
-//                 Retry after a death goes back to the last save. Read by
+//                 Retry after a death goes back to the last save. A mirror
+//                 that fails leaves the user save valid and Retry older or
+//                 absent: the player is told (MirrorUserSaveToRetry). Read by
 //                 Retry.
 //   continue.fps  THE QUIT SNAPSHOT. Written when the player aborts a mission
 //                 from the pause menu (SaveContinue, DisplayUIMenus.cpp). Read
@@ -63,6 +65,24 @@ std::vector<RString> ExistingMissionSaves(RString dir, const MissionSaveProbe& p
 // A tie on the write time keeps the fixed order above: continue, then save,
 // then autosave.
 RString NewestMissionSave(RString dir, const MissionSaveProbe& probe);
+
+// Copies `from` over `to`, true on success. Injectable for unit tests.
+using SaveCopyFn = std::function<bool(RString from, RString to)>;
+
+// The copy the game uses (CopyFileUtf8, overwriting).
+bool CopySaveFile(RString from, RString to);
+
+// The Guerrilla mirror: copy the user slot just written in `dir` over the Retry
+// slot. Call it only after save.fps was written. Returns false (and logs) when
+// the copy failed: the user save stands, but Retry would go back to an older
+// save or find none, so the caller must tell the player
+// (GuerrillaRetryNotSavedMessage). The outcome is kept for RetryMirrorCurrent.
+bool MirrorUserSaveToRetry(RString dir, const SaveCopyFn& copy = CopySaveFile);
+
+// False when the last MirrorUserSaveToRetry failed, true otherwise (also before
+// the first one). Scripts read it as gmRetrySaved, because gmSaveGame's own
+// result only answers for save.fps.
+bool RetryMirrorCurrent();
 
 // What a NEW START must do with the saves in its directory.
 enum class SaveReplacement
@@ -123,6 +143,9 @@ RString GuerrillaRestartSaveMessage();
 // (STR_UD_GM_CONTINUE_FAILED).
 RString GuerrillaContinueLabel(RString when);
 RString GuerrillaContinueFailedMessage();
+
+// The warning after a save whose Retry mirror failed (STR_UD_GM_RETRY_NOT_SAVED).
+RString GuerrillaRetryNotSavedMessage();
 
 // "month/day/year hour:minute" of a save file's local write time, EMPTY when
 // the file cannot be read. The stock Resume button's date order.
