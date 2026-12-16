@@ -314,8 +314,10 @@ JournalPageInputs GatherGuerrillaJournalInputs()
     {
         for (int id = 1; id <= MAX_UNITS_PER_GROUP; id++)
         {
+            // every person counts, mounted or not: AIUnit::IsUnit() is true for
+            // only one person per vehicle and would drop the passengers
             AIUnit* unit = playerGroup->UnitWithID(id);
-            if (!unit || !unit->IsUnit())
+            if (!unit)
             {
                 continue;
             }
@@ -362,8 +364,8 @@ JournalPageInputs GatherGuerrillaJournalInputs()
             Vector3 where = VZero;
             for (int id = 1; id <= MAX_UNITS_PER_GROUP; id++)
             {
-                AIUnit* unit = grp->UnitWithID(id);
-                if (!unit || !unit->IsUnit())
+                AIUnit* unit = grp->UnitWithID(id); // mounted or not, as above
+                if (!unit)
                 {
                     continue;
                 }
@@ -376,7 +378,7 @@ JournalPageInputs GatherGuerrillaJournalInputs()
                 {
                     row.role = person->GetType()->GetDisplayName();
                     ArmsOf(person, row.primary, row.launcher);
-                    where = person->Position();
+                    where = unit->Position(); // the vehicle's while mounted
                 }
                 row.count++;
             }
