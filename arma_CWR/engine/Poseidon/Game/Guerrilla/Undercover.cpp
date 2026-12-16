@@ -57,11 +57,18 @@ UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTunin
     {
         return UCCivil; // effectively unseen: nothing to evaluate
     }
+    // what the group already knows counts toward the ID, but only this tick's
+    // observation is boosted and returned
+    auto identify = [&]()
+    {
+        return floatMax(outBoostedAccuracy, obs.knownAccuracy) >= tuning.undercoverIdentifyAccuracy ? UCExposed
+                                                                                                    : UCSuspect;
+    };
     float warBoost = 1.0f + tuning.undercoverWarDetectScale * obs.warDetect;
     if (obs.weapon == UCWInHands)
     {
         outBoostedAccuracy = obs.sideAccuracy * tuning.undercoverInHandsBoost * warBoost;
-        return outBoostedAccuracy >= tuning.undercoverIdentifyAccuracy ? UCExposed : UCSuspect;
+        return identify();
     }
     if (obs.weapon == UCWSlung)
     {
@@ -74,7 +81,7 @@ UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTunin
         if (obs.cosFacing < tuning.undercoverBackArcCos)
         {
             outBoostedAccuracy = obs.sideAccuracy * tuning.undercoverSlungBoost * warBoost;
-            return outBoostedAccuracy >= tuning.undercoverIdentifyAccuracy ? UCExposed : UCSuspect;
+            return identify();
         }
         return UCCivil; // front-on: the rifle hides behind the torso
     }
@@ -115,13 +122,30 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
     }
     // ...the vanilla stolen-vehicle idiom stays active (Target.cpp:942 -
     //    friendly markings, hostile crew reads TSideUnknown at >= 1.35)...
-    if (obs.sideAccuracy >= 1.35f)
+    if (floatMax(obs.sideAccuracy, obs.knownAccuracy) >= 1.35f)
     {
         return UCSuspect;
     }
     // ...and at range the disguise holds (a captive crew reads TCivilian in
     //    vanilla too - either way, not a contact)
     return UCCivil;
+}
+
+void RecordUndercoverAccuracy(UCVerdict verdict, float observedAccuracy, Target& target)
+{
+    // stay inside the vanilla side-accuracy range (sensor path caps at 4)
+    saturate(observedAccuracy, 0, 4);
+    float known = target.FadingSideAccuracy();
+    if (verdict == UCExposed)
+    {
+        saturateMax(observedAccuracy, known);
+    }
+    else if (observedAccuracy < known)
+    {
+        return;
+    }
+    target.sideAccuracy = observedAccuracy;
+    target.sideAccuracyTime = Glob.time;
 }
 
 // ---------------------------------------------------------------------------
@@ -307,21 +331,15 @@ void UndercoverSystem::ResolvePerceivedSide(EntityAI* observer, AIUnit* observer
         target->ucCompromised = false;
         target->ucCompromisedTime = TIME_MIN;
     }
-    // unseen tick: leave the record untouched so fade semantics survive (this
-    // resolver runs every tick, unlike vanilla's improvement-gated write; a
-    // steady stream of zero-information writes would freeze the fade).  A
+    // unseen tick: nothing to judge, leave the record untouched.  A
     // compromised record still resolves - memory needs no line of sight.
     if (visibility < _tuning.undercoverMinVisibility && !target->ucCompromised)
     {
         return;
     }
-    // effective accuracy: this group is never judged worse than what it
-    // already knows (the faded record) just because this tick's observation
-    // is momentarily poor
-    float effAccuracy = floatMax(sensorSideAccuracy, target->FadingSideAccuracy());
     if (_subjectVehicle.GetLink() && ai == _subjectVehicle.GetLink())
     {
-        ResolvePerceivedSideVehicle(observer, observerUnit, ai, target, effAccuracy, dist2, visibility);
+        ResolvePerceivedSideVehicle(observer, observerUnit, ai, target, sensorSideAccuracy, dist2, visibility);
         return;
     }
 
@@ -331,7 +349,10 @@ void UndercoverSystem::ResolvePerceivedSide(EntityAI* observer, AIUnit* observer
     obs.dist2 = dist2;
     obs.cosFacing = ai->Direction().CosAngle(observer->Position() - ai->Position());
     obs.visibility = visibility;
-    obs.sideAccuracy = effAccuracy;
+    obs.sideAccuracy = sensorSideAccuracy;
+    // this group is never judged worse than what it already knows (the faded
+    // record) just because this tick's observation is momentarily poor
+    obs.knownAccuracy = target->FadingSideAccuracy();
     obs.alreadyCompromised = target->ucCompromised;
     obs.warDetect = _warDetect;
 
@@ -375,6 +396,7 @@ void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* o
     obs.dist2 = dist2;
     obs.visibility = visibility;
     obs.sideAccuracy = sensorSideAccuracy;
+    obs.knownAccuracy = target->FadingSideAccuracy();
 
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverVehicleRule(obs, _tuning, boosted);
@@ -384,8 +406,7 @@ void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* o
 void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai,
                                     Target* target, const char* reason)
 {
-    // stay inside the vanilla side-accuracy range (sensor path caps at 4)
-    saturate(boostedAccuracy, 0, 4);
+    RecordUndercoverAccuracy(verdict, boostedAccuracy, *target);
     switch (verdict)
     {
         case UCExposed:
@@ -413,11 +434,9 @@ void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, En
         case UCCivil:
         default:
             target->side = TCivilian;
-            target->sideChecked = boostedAccuracy >= _tuning.undercoverIdentifyAccuracy;
+            target->sideChecked = target->FadingSideAccuracy() >= _tuning.undercoverIdentifyAccuracy;
             break;
     }
-    target->sideAccuracy = boostedAccuracy;
-    target->sideAccuracyTime = Glob.time;
 }
 
 // ---------------------------------------------------------------------------

@@ -93,12 +93,16 @@ struct UCObservation
     float cosFacing = 1; // subject facing vs (observer - subject); negative = seen from behind
     float visibility = 0;
     float sideAccuracy = 0; // this tick's sensor side accuracy (pre-boost)
+    // the group's faded record: counts toward an ID as it stands, never boosted
+    float knownAccuracy = 0;
     bool alreadyCompromised = false; // this group's record is compromised
     float warDetect = 0;             // gmWarLevel / 10
 };
 
 // The person rule.  Returns the verdict and writes the (possibly boosted)
-// side accuracy the caller should record.  Pure and world-free.
+// side accuracy of this tick's observation alone: knownAccuracy can tip the
+// verdict but never reaches the output, or a weapon boost would feed on its own
+// earlier result.  Pure and world-free.
 UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTuning& tuning, float& outBoostedAccuracy);
 
 // The weapon-show classifier behind UCWeaponShow: a ManPos partition - every
@@ -126,13 +130,20 @@ struct UCVehicleObservation
     bool personLastSeenRecent = false;     // ... seen within undercoverBoardWitnessSeconds
     float dist2 = 0;
     float visibility = 0;
-    float sideAccuracy = 0;
+    float sideAccuracy = 0;  // this tick's sensor side accuracy
+    float knownAccuracy = 0; // the group's faded record of the vehicle
 };
 
 // The vehicle rule ("Vehicle policy" priority list).  UCExposed tells the
 // caller to mark the vehicle record compromised.  Pure and world-free.
 UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const UndercoverTuning& tuning,
                                         float& outBoostedAccuracy);
+
+// Writes a verdict's accuracy to the group's record.  A civilian or suspect
+// look refreshes the record only when it is at least as good as what is left of
+// the old one (vanilla's gate), so the record fades while the subject is in
+// poor view.  An exposed verdict always refreshes it and never lowers it.
+void RecordUndercoverAccuracy(UCVerdict verdict, float observedAccuracy, Target& target);
 
 // One queued witness notification: a group's record of the subject (or his
 // vehicle) flipped false->true compromised.  Drained by the AlertMachine
@@ -171,9 +182,9 @@ class UndercoverSystem
     // slow half of the fast gate: subject/vehicle pointer compare + the
     // observer center's side against the occupier side
     bool AppliesTo(const AICenter* center, const EntityAI* ai) const;
-    // per-observer verdict; writes target->side/sideChecked/sideAccuracy/
-    // sideAccuracyTime and, on a false->true compromise edge, queues a
-    // witness notification.  Routes to the vehicle rule when ai is the
+    // per-observer verdict; writes target->side/sideChecked, the side accuracy
+    // through RecordUndercoverAccuracy and, on a false->true compromise edge,
+    // queues a witness notification.  Routes to the vehicle rule when ai is the
     // subject's vehicle.
     void ResolvePerceivedSide(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai, Target* target,
                               float sensorSideAccuracy, float dist2, float visibility);

@@ -111,13 +111,17 @@ marker exactly once per campaign.
 multiplies the observer's side accuracy by `undercoverInHandsBoost` (2.0,
 war-level scaled: `1 + undercoverWarDetectScale * warDetect`, reading the
 script global `gmWarLevel` directly) toward the existing 1.5 identification
-threshold, so the player reads suspect until identified, exposed after (a
-beat at range, instant up close). A **slung rifle** is exposed within
+threshold, so the player reads suspect until an observer gets a good enough
+look, exposed after. The boost applies to each look on its own, never to what
+the group already remembers, so a steady weak look stays suspect.
+A **slung rifle** is exposed within
 `undercoverNoticeRadius` (20 m) and suspect/exposed only when the observer
 sees the target's back (`cosFacing < undercoverBackArcCos`, boost x1.4);
 front-on beyond 20 m the rifle stays hidden behind the torso. **Unarmed**
 reads civilian unless THIS group is already compromised. Suspicion
-(`TSideUnknown`) fades with side accuracy (~4 min); compromise does not.
+(`TSideUnknown`) fades with side accuracy (~4 min), also while the player is
+still in poor view: only a look at least as good as the faded record refreshes
+it; compromise does not fade.
 In vehicles: a **civilian vehicle** is anonymous, the vehicular equivalent
 of walking unarmed; a **stolen occupier military vehicle** reads friendly at
 range (the theft IS the disguise), suspect at observation accuracy >= 1.35
