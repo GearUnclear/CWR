@@ -1083,3 +1083,24 @@ TEST_CASE("Kaiju aiEngage: a whole credited burst never outweighs one real hit",
     }
 }
 // [ai engage] end
+
+TEST_CASE("kjSteer honours a short arrive radius the script asks for", "[kaiju][steer]")
+{
+    // issue #251: an asked radius was floored at 1 m, so a point within 1 m
+    // counted as reached at once and a slightly longer walk stopped well short
+    CHECK(SteerArriveRadius(0.3f, 1.5f) == Catch::Approx(0.3f));
+    CHECK(SteerArriveRadius(0.45f, 1.5f) == Catch::Approx(0.45f));
+    CHECK(SteerArriveRadius(0.3f, 1.5f) < 1.0f);
+    // never under the floor a walking man cannot step past
+    CHECK(SteerArriveRadius(0.01f, 1.5f) == Catch::Approx(kSteerMinArrive));
+    // larger asked radii are kept as they are
+    CHECK(SteerArriveRadius(8.0f, 40.0f) == Catch::Approx(8.0f));
+}
+
+TEST_CASE("kjSteer without an arrive radius keeps the kaiju default", "[kaiju][steer]")
+{
+    CHECK(SteerArriveRadius(0.0f, 1.5f) == Catch::Approx(kSteerDefaultArrive));
+    CHECK(SteerArriveRadius(-1.0f, 1.5f) == Catch::Approx(kSteerDefaultArrive));
+    CHECK(SteerArriveRadius(std::nanf(""), 1.5f) == Catch::Approx(kSteerDefaultArrive));
+    CHECK(SteerArriveRadius(0.0f, 40.0f) == Catch::Approx(10.0f));
+}

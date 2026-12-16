@@ -1,0 +1,13 @@
+# Issue #251: kjSteer after switchMove "" and kjSteer to a short target.
+# A civilian held in the stock talk move and released with switchMove "" must
+# walk to a kjSteer point 2.5 m off; a second civilian must walk to a point
+# 1.5 m off with the radius the script asked for (0.4 m). Before the fix the
+# first one stayed in the talk move and the second stopped 0.67 m short (the
+# asked radius was floored at 1 m). kjSteer is a kaiju-lane command, so this runs
+# only on branches that carry Game/Kaiju. Stock Malden, stock Civilian.
+tags = ["kaiju", "steer", "headless"]
+binary = "PoseidonGame"
+mission = "tests/integration/missions/cam_set_dir.Abel"
+timeout = 180
+assert_timeout = 60
+extra_args = ["--nosound"]

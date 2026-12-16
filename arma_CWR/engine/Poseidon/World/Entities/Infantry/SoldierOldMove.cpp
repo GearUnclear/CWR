@@ -496,15 +496,21 @@ void Man::PlayMove(RStringB move, ActionContextBase* context)
     _externalQueue.Add(MotionPathItem(id, context));
 }
 
+void SwitchExternalMove(MotionPath& queue, MotionPathItem& current, const MotionPathItem& next)
+{
+    if (current.id != MoveIdNone && next.id != MoveIdNone)
+    {
+        // return the running external move to the queue; a release (next is
+        // MoveIdNone) drops it instead, see the header
+        queue.Insert(0, current);
+    }
+    current = next;
+}
+
 void Man::SwitchMove(MoveId id, ActionContextBase* context)
 {
     _leanStanceMove = MoveIdNone;
-    if (_externalMove.id != MoveIdNone)
-    {
-        // return _externMove (if any) to queue
-        _externalQueue.Insert(0, _externalMove);
-    }
-    _externalMove = MotionPathItem(id, context);
+    SwitchExternalMove(_externalQueue, _externalMove, MotionPathItem(id, context));
     _externalMoveFinished = false;
     if (id == MoveIdNone)
     {

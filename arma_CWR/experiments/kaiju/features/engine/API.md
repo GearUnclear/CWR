@@ -185,7 +185,13 @@ it with `kjGet` after creating the unit.
 
 - `kjSteer [unit, target, "walk" | "slow" | "fast" | "stop", arriveRadius, rate]`. `target` is a position or
   an object (walk there in a straight line) or a number (a heading in degrees, walk that way until
-  told otherwise). `arriveRadius` is optional (default a quarter of his radius; 0 means the default).
+  told otherwise). `arriveRadius` is optional (default a quarter of his radius but at least 3 m, so a
+  man given no radius counts any point within 3 m as reached; 0 means the default). A radius you give
+  is honoured down to 0.25 m (it was floored at 1 m before issue #251), so a short walk of 1 to 3 m
+  needs one, for example 0.3.
+  A unit held in a scripted move (`switchMove "EffectStandTalk"` and the like) is not piloted, so
+  `kjSteer` waits until the move is released: `switchMove ""` releases it at once (before issue #251
+  it put the unit straight back into the move it was released from).
   `rate` is optional (version 2, default 1): the rate the gait's clip plays at, 1 being the clip's own
   speed, held inside the move's `relSpeedMin` and `relSpeedMax`.
 - It overrides the AI pilot: no path planning, no formation, no collision avoidance, no speed mode.

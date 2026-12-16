@@ -246,12 +246,8 @@ GameValue Steer(const GameState* state, GameValuePar oper)
     {
         return false;
     }
-    float arrive = a.Size() >= 4 && IsNum(a[3]) ? (float)a[3] : 0.0f;
-    if (arrive <= 0)
-    {
-        arrive = floatMax(obj->GetRadius() * 0.25f, 3.0f);
-    }
-    return SetSteerPos(obj, pos, gait, arrive, rate);
+    float asked = a.Size() >= 4 && IsNum(a[3]) ? (float)a[3] : 0.0f;
+    return SetSteerPos(obj, pos, gait, SteerArriveRadius(asked, obj->GetRadius()), rate);
 }
 
 // kjSteerStop unit

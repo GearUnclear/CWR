@@ -955,4 +955,27 @@ inline float EngageCreditedChange(float hit, float invArmor, float aiEngage)
     return Clamp01(aiEngage) * kEngageChangeGate * share / (float)kEngageMaxHits;
 }
 
+// ---------------------------------------------------------------- steer (kjSteer)
+
+// Smallest arrive radius kjSteer honours. Below it a walking man could step
+// past the point between two pilot ticks. It used to be 1 m, whatever the script
+// asked for: a point within 1 m counted as reached before he took a step, and
+// a man sent 1.5 m stopped 0.67 m short (issue #251).
+constexpr float kSteerMinArrive = 0.25f;
+// Arrive radius when the script gives none (or 0): a quarter of the unit's
+// radius, never under this (sized for the kaiju).
+constexpr float kSteerDefaultArrive = 3.0f;
+
+// The arrive radius of a kjSteer to a point: the script's radius, at least
+// kSteerMinArrive; or, when it gave none (asked <= 0), the default.
+inline float SteerArriveRadius(float asked, float unitRadius)
+{
+    if (asked > 0.0f)
+    {
+        return asked < kSteerMinArrive ? kSteerMinArrive : asked;
+    }
+    const float r = unitRadius * 0.25f;
+    return r > kSteerDefaultArrive ? r : kSteerDefaultArrive;
+}
+
 } // namespace Poseidon::Kaiju
