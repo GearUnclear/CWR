@@ -1030,15 +1030,16 @@ static GameValue ArrayThen(const GameState* state, GameValuePar oper1, GameValue
         state->SetError(EvalDim, array.Size(), 2);
         return NOTHING;
     }
-    if (array[0].GetType() != GameString)
+    // both branches are checked, not just the selected one; each may be a
+    // STRING or compiled CODE independently of the other
+    for (int i = 0; i < 2; i++)
     {
-        state->TypeError(GameScalar, array[0].GetType());
-        return NOTHING;
-    }
-    if (array[1].GetType() != GameString)
-    {
-        state->TypeError(GameScalar, array[1].GetType());
-        return NOTHING;
+        const GameType type = array[i].GetType();
+        if (type != GameString && type != GameCode)
+        {
+            state->TypeError(GameString | GameCode, type);
+            return NOTHING;
+        }
     }
 
     GameVarSpace local(state->GetContext());
@@ -1193,7 +1194,7 @@ static const GameOperator* GetDefaultBinary(int* outSize = nullptr)
         GameOperator(GameAny, "then", function, ArrayThen, GameIf, GameArray),
         GameOperator(GameAny, "exitWith", function, StringExitWith, GameIf, GameString),
         GameOperator(GameAny, "exitWith", function, StringExitWith, GameIf, GameCode),
-        GameOperator(GameArray, "else", functionFirst, StringElse, GameString, GameString),
+        GameOperator(GameArray, "else", functionFirst, StringElse, GameString | GameCode, GameString | GameCode),
         GameOperator(GameNothing, "do", function, StringRepeat, GameWhile, GameString),
         GameOperator(GameNothing, "do", function, StringRepeat, GameWhile, GameCode),
 
