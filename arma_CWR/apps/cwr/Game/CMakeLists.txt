@@ -130,9 +130,9 @@ endforeach()
 # The people's voices near the fire (POSEIDON_XP_FIRESPREAD_VOICES;
 # FireSpreadWorld.cpp FireVoices loads fx/voices/<who>_<kind>_<lang>_<n>.ogg
 # beside the executable; without them people near the fire are silent).
-# Generated speech kept out of git: put the .ogg files in
-# tools/firespread/voices and configure again (the glob is re-read when the
-# folder's file list changes).
+# Generated speech kept out of git: tools/firespread/gen_fire_voices.py writes
+# the .ogg files to tools/firespread/voices; configure again after it (the glob
+# is re-read when the folder's file list changes).
 file(GLOB _fire_voices CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/firespread/voices/*.ogg")
 foreach(_fire_voice ${_fire_voices})
     get_filename_component(_fire_voice_name "${_fire_voice}" NAME)
