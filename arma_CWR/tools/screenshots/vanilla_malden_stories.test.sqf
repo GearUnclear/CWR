@@ -140,13 +140,48 @@ call ssAim
 triSimFrames 8
 triScreenshot "02_t72_low_angle"
 
+// An uncrewed hull ignores `fire` without a word (Transport::IsFireEnabled needs
+// a gunner), so board a driver and a gunner before asking for the shot.
+call {
+    ssGrp = createGroup east;
+    ssMen = ["SoldierECrew", "SoldierECrew"];
+    ssLx = 7308; ssLz = 7946; ssGap = 1.5;
+    call ssLine;
+}
+triSimUntil { (count (units ssGrp)) >= 2 }
+call {
+    ssCrew = units ssGrp;
+    { _x setCaptive true; _x disableAI "MOVE" } forEach ssCrew;
+    (ssCrew select 0) moveInDriver ssHero;
+    (ssCrew select 1) moveInGunner ssHero;
+}
+triSimFrames 40
+
 ssOff = [-4, 2.2, -12]
 ssAimH = 1.8
 call ssAim
-ssHero fire "Gun120"
-triSimFrames 1
+// A new tank spends a few seconds loading, and a pending `fire` raises the
+// barrel the whole time.  Order the shot only once the gun is loaded, then step
+// frame by frame until a shell has left the magazine.  Order and wait share one
+// `call` so no frame slips by between them.
+call { ssI = 0; while "ssI < 600 && (ssHero muzzleReloadTime ""Gun120"") > 0" do { triSimFrames 1; ssI = ssI + 1 } }
+call {
+    ssShells = ssHero ammo "Gun120";
+    ssHero fire "Gun120";
+    ssI = 0;
+    while "ssI < 600 && (ssHero ammo ""Gun120"") >= ssShells" do { triSimFrames 1; ssI = ssI + 1 };
+}
+triAssertLt [(ssHero ammo "Gun120"), ssShells]
+triSimFrames 3
 triScreenshot "03_t72_main_gun"
 
+// The shell wrecks the house across the green, which later scenes look at.  Let
+// it finish collapsing, then stand it back up (id and place from abel.wrp).
+triSimFrames 100
+call { ssHouse = object 17138; ssHouse setDammage 0 }
+triAssertLt [(ssHouse distance [7300, 7966, 0]), 10]
+
+call ssWipeMen
 call ssWipe
 triSimFrames 8
 
