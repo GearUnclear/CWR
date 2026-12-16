@@ -2483,6 +2483,7 @@ void Scene::DrawObjectsAndShadowsPass1()
             const int wedgesBefore = hc.table.WedgesBuilt();
             const Object* cameraOn = GWorld ? GWorld->CameraOn() : nullptr;
             int tested = 0;
+            int hidden = 0;
             for (int i = 0; i < _drawMergers.Size(); i++)
             {
                 SortObject* oi = _drawMergers[i];
@@ -2501,14 +2502,33 @@ void Scene::DrawObjectsAndShadowsPass1()
                 if (r == TerrainOcclusion::Result::Hidden)
                 {
                     oi->hillHidden = true;
-                    obj->PrepareDrawTextures(oi->drawLOD, *obj);
-                    ++_hillHiddenObjects;
+                    ++hidden;
                 }
             }
-            hc.governor.Report(tested, _hillHiddenObjects);
+            hc.governor.Report(tested, hidden);
+            // A probe that leaves the cull idle hides nothing, so the draw
+            // list of a held view does not change on the probe frames.
+            const bool hides = hc.governor.Hides();
+            for (int i = 0; hidden > 0 && i < _drawMergers.Size(); i++)
+            {
+                SortObject* oi = _drawMergers[i];
+                if (!oi->hillHidden)
+                {
+                    continue;
+                }
+                if (hides)
+                {
+                    oi->object->PrepareDrawTextures(oi->drawLOD, *oi->object);
+                }
+                else
+                {
+                    oi->hillHidden = false;
+                }
+            }
+            _hillHiddenObjects = hides ? hidden : 0;
             counters.hillRan = 1;
             counters.hillTested = tested;
-            counters.hillHidden = _hillHiddenObjects;
+            counters.hillHidden = hidden;
             counters.hillWedges += hc.table.WedgesBuilt() - wedgesBefore;
             counters.hillMs += msSince(hillT0);
         }

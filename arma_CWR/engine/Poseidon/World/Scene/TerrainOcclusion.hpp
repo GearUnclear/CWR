@@ -153,8 +153,15 @@ class HorizonTable
 // The adaptive rule: hill culling pays for itself only where hills hide a
 // good share of a crowded view. After a full window of frames that tested
 // fewer than kMinTested objects on average or hid less than kMinShare of
-// them, the cull idles and runs once every kWindow frames as a probe; a probe
+// them, the cull idles and tests once every kWindow frames as a probe; a probe
 // that finds a view worth culling starts it again.
+//
+// A probe that leaves the cull idle hides nothing (Hides), so a held view draws
+// the same objects every frame. Hiding on the probe frames alone saved one
+// frame in thirty and made the draw count dip on each of them, by up to
+// kMinShare of the objects in a crowded view and by any share in a sparse one:
+// triSettleScene's default window is as long as the probe interval, so it
+// always held one dip and such a view never settled (#225).
 class CullGovernor
 {
   public:
@@ -162,10 +169,13 @@ class CullGovernor
     static constexpr int kMinTested = 200;
     static constexpr float kMinShare = 0.10f;
 
-    // Called once per frame: run the cull this frame?
+    // Called once per frame: test the objects this frame?
     bool ShouldRun();
     // The counts of a frame that ran.
     void Report(int tested, int hidden);
+    // After Report: does this frame skip the draws of the objects it found
+    // hidden?
+    bool Hides() const { return !_idle; }
     void Reset();
     bool Idle() const { return _idle; }
 
