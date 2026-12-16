@@ -70,7 +70,9 @@ reconciled against the engine source, not play-tested.)*
    next respawn: the evaluator lacked the command).
 3. **Post-load companion/loot handles are trust-but-verified** instead of
    unconditionally nulled: a GGameState link that deserialized valid and alive
-   is kept (no duplicate spawn); dead/null links are rebuilt from the rows.
+   is kept (no duplicate spawn); null links are rebuilt from the rows. A
+   companion link that comes back dead is kept as well, so `companions.sqs`
+   records the permadeath instead of respawning them (#106).
 4. **Hold-garrison group handles are not tracked** (old `GM_HOLD_GROUPS` was
    write-only).
 5. **`seedCities=1`** adds every named town as a CITY zone: town income and

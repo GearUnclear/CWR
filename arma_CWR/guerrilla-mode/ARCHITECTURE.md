@@ -718,7 +718,7 @@ state is native and needs nothing.
 | `capture.sqs`     | consumes `gmEvtCaptured`/`gmEvtSupport`/`gmEvtRevealed`/`gmEvtCapStart`/`gmEvtContested`/`gmEvtCapLost`; `GM_HOLD_*`, `GM_TT_*` | `gmZone`, faction hold keys |
 | `qrf.sqs`         | consumes `gmEvtAlert`; `GM_QRF_*` (QRF group/vehicle transient) | `gmZoneAlert`, `gmZoneLastKnown`, `gmGarrison*`, `gmWarLevel`, occupier faction keys |
 | `undercover.sqs`  | `gmUndercover`, consumes `gmEvtUcBroken`, player fired-EH | `gmUndercoverWitnesses` (advisory hint only) |
-| `campaign.sqs`    | consumes `gmEvtLoaded`; `GM_pSaveAct`; reconciles `GM_COMP_OBJ` nulls, `GM_PLAYER_GROUPS` reseed | companion rows |
+| `campaign.sqs`    | consumes `gmEvtLoaded`; `GM_pSaveAct`; re-applies skill/rank to living `GM_COMP_OBJ` bodies, `GM_PLAYER_GROUPS` reseed | companion rows |
 | `economy.sqs`     | zone income via atomic `GM_fnResourcesAdd`, `gmManpower`, `GM_ECON_*`          | `gmZone` tuples, `gmResistanceSide` |
 | `civilian_interaction*.sqs` | `GM_CI_*`, `gmCi*`, one pending action request; credits through `GM_fnResourcesAdd`, support nudges through `GM_fnSupportAdd` | ambient group roster, native zones, CIV descriptor, panic/shakedown state; emits synchronous result/resistance callbacks |
 | `escalation.sqs`  | `gmWarLevel`, heat **decay** (`gmZoneSet heatDecay`) | `gmZone` owners, `gmZoneAlert` |

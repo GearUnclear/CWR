@@ -19,8 +19,12 @@
 ;  What still needs reconciling after a load (this file's loop):
 ;    (a) companions: keep a live restored body (world serializer brought it
 ;        back and the GM_COMP_OBJ link deserialized valid) and just re-apply
-;        skill; null a dead/dangling handle so companions.sqs's own
-;        GM_fnCompSpawn path rebuilds the unit from its persisted row;
+;        skill. A handle that came back null is left to companions.sqs's
+;        own GM_fnCompSpawn path, which rebuilds the unit from its row. A
+;        handle that came back DEAD is left alone too: the body died after
+;        the last companion tick before the save, and that handle is the only
+;        record of it. companions.sqs sees it on its next tick and marks the
+;        permadeath; nulling it here would bring the companion back (#106);
 ;    (b) reseed GM_PLAYER_GROUPS = [group player] (overflow-group links are
 ;        not trusted across a load - same policy as the old persistence.sqs);
 ;    (c) re-arm exactly ONE "Save Game" action (stale action ids do not
@@ -34,7 +38,7 @@
 ;
 ;  EVENT-QUEUE CONSUMER: drains gmEvtLoaded ([saveVersion]).
 ;  OWNS: gmEvtLoaded (consumer), GM_pSaveAct; writes the transient
-;        GM_COMP_OBJ nulls + GM_PLAYER_GROUPS reseed described above.
+;        GM_PLAYER_GROUPS reseed described above. Never writes GM_COMP_OBJ.
 ;
 ;  JOURNAL (native Journal, map-screen Notes/Plan pages; gmJournal* commands,
 ;  serialized with the campaign): this manager writes the campaign's opening
@@ -82,10 +86,10 @@ GM_pI = 0
 ? GM_pI >= (count GM_COMP_NAMES) : goto "cchkdone"
 ? not (GM_COMP_ALIVE select GM_pI) : goto "cchknext"
 GM_pO = GM_COMP_OBJ select GM_pI
-? (isNull GM_pO) or (not (alive GM_pO)) : GM_COMP_OBJ set [GM_pI, objNull]
-; a validly restored body just gets its skill re-applied (rank is baked);
-; a nulled row is rebuilt by companions.sqs's spawn branch within one tick
-? not (isNull (GM_COMP_OBJ select GM_pI)) : GM_pI call GM_fnCompApply
+; a living restored body just gets its skill and rank re-applied. A null
+; handle (spawn branch) and a dead one (permadeath branch) both belong to
+; companions.sqs, which settles them within one tick
+? alive GM_pO : GM_pI call GM_fnCompApply
 #cchknext
 GM_pI = GM_pI + 1
 goto "cchk"
