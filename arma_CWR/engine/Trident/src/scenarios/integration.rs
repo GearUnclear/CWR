@@ -16,7 +16,7 @@
 //!   `no_player` = true                    — mission has no player; skip player-ready wait
 //!   `extra_args` = \["--flag", "value"\]  — additional CLI args
 
-use crate::client::GameInstance;
+use crate::client::{GameInstance, HarnessError};
 use crate::scenarios::ScenarioResult;
 use anyhow::{Context, Result};
 use std::cmp::Reverse;
@@ -1045,6 +1045,37 @@ async fn finish_condition_failure(
     })
 }
 
+/// How long a game may take to leave after the harness answered a statement
+/// with an error, before the runner calls it stuck.
+const HARNESS_ERROR_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Verdict after the harness answered a plain statement with an error, for
+/// example "command timed out". The script stops there, so nothing would ever
+/// tell the game to quit: without this it free-runs until the exit wait is over
+/// and the run looks hung (#233).
+///
+/// `None` means the game left by itself within `grace`. The harness answers the
+/// same way when it shuts down under a pending command (`triEndTest`), and then
+/// the exit code decides.
+async fn stop_after_harness_error(
+    game: &mut GameInstance,
+    start: Instant,
+    stmt: &str,
+    error: &str,
+    grace: std::time::Duration,
+) -> Option<ScenarioResult> {
+    if game.exits_within(grace).await {
+        return None;
+    }
+    game.kill_after_failure().await;
+    let elapsed = start.elapsed();
+    Some(ScenarioResult {
+        passed: false,
+        message: format!("{stmt} — {error} ({:.1}s)", elapsed.as_secs_f64()),
+        duration: elapsed,
+    })
+}
+
 /// Run a single integration test with an ephemeral config directory.
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub async fn run_test(
@@ -1744,6 +1775,7 @@ async fn run_sqf_test(
         let poll_interval = effective_cfg.poll_interval;
         let mut last_result = String::new();
         let mut succeeded = false;
+        let mut harness_error = None;
 
         // Capybara-style synchronisation: any command that returns
         // "FAIL:..." gets retried until the assertion timeout.  This
@@ -1777,6 +1809,9 @@ async fn run_sqf_test(
                 Err(e) => {
                     tracing::debug!("[{name}]   → connection error: {e}");
                     last_result = format!("connection error: {e}");
+                    harness_error = e
+                        .downcast_ref::<HarnessError>()
+                        .map(std::string::ToString::to_string);
                     break;
                 }
             }
@@ -1826,6 +1861,19 @@ async fn run_sqf_test(
         }
 
         if !succeeded {
+            if let Some(error) = harness_error {
+                if let Some(result) = stop_after_harness_error(
+                    &mut game,
+                    start,
+                    stmt,
+                    &error,
+                    HARNESS_ERROR_EXIT_GRACE,
+                )
+                .await
+                {
+                    return Ok(result);
+                }
+            }
             // Connection dropped — game exited (triEndTest, quit, or crash)
             break;
         }
@@ -2489,6 +2537,67 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// A stand-in game process that stays up for half a minute, or leaves at once.
+    fn fake_game(stays_up: bool) -> GameInstance {
+        let (program, args): (&str, &[&str]) = match (cfg!(windows), stays_up) {
+            (true, true) => ("ping", &["-n", "30", "127.0.0.1"]),
+            (true, false) => ("cmd", &["/C", "exit 0"]),
+            (false, true) => ("sleep", &["30"]),
+            (false, false) => ("true", &[]),
+        };
+        let process = tokio::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        GameInstance::from_process(process)
+    }
+
+    #[tokio::test]
+    async fn harness_error_stops_a_game_that_keeps_running() {
+        let mut game = fake_game(true);
+        let result = stop_after_harness_error(
+            &mut game,
+            Instant::now(),
+            "triSimFrames 600",
+            "eval failed: command timed out",
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect("a running game after a harness error is a failure");
+
+        assert!(!result.passed);
+        assert!(
+            result
+                .message
+                .starts_with("triSimFrames 600 — eval failed: command timed out"),
+            "{}",
+            result.message
+        );
+        assert!(
+            game.exits_within(std::time::Duration::ZERO).await,
+            "the game must be stopped, not left running"
+        );
+    }
+
+    #[tokio::test]
+    async fn harness_error_from_a_game_shutting_down_keeps_its_exit_code() {
+        let mut game = fake_game(false);
+        let result = stop_after_harness_error(
+            &mut game,
+            Instant::now(),
+            "triEndTest",
+            "eval failed: command timed out",
+            std::time::Duration::from_secs(10),
+        )
+        .await;
+
+        assert!(result.is_none());
+        let code = game.wait_exit(std::time::Duration::from_secs(1)).await;
+        assert_eq!(code.unwrap(), 0);
+    }
 
     fn fake_test(name: &str) -> IntegrationTest {
         IntegrationTest {
