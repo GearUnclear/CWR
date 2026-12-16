@@ -91,11 +91,20 @@ struct UCObservation
     UCWeaponShow weapon = UCWNone;
     float dist2 = 0;     // observer-to-subject distance squared (m^2)
     float cosFacing = 1; // subject facing vs (observer - subject); negative = seen from behind
-    float visibility = 0;
+    float visibility = 0; // seen visibility (UndercoverSeenVisibility); 0 = not looked at
     float sideAccuracy = 0; // this tick's sensor side accuracy (pre-boost)
     bool alreadyCompromised = false; // this group's record is compromised
     float warDetect = 0;             // gmWarLevel / 10
 };
+
+// Visual evidence for the rules.  CalcVisibility is geometric (line of sight,
+// size, fog) and knows nothing about where the observer looks, so a subject
+// outside both the eye and the weapon cone (inView false) counts as unseen:
+// hearing him must never pass for seeing his weapon.
+inline float UndercoverSeenVisibility(float geometricVisibility, bool inView)
+{
+    return inView ? geometricVisibility : 0.0f;
+}
 
 // The person rule.  Returns the verdict and writes the (possibly boosted)
 // side accuracy the caller should record.  Pure and world-free.
@@ -174,7 +183,8 @@ class UndercoverSystem
     // per-observer verdict; writes target->side/sideChecked/sideAccuracy/
     // sideAccuracyTime and, on a false->true compromise edge, queues a
     // witness notification.  Routes to the vehicle rule when ai is the
-    // subject's vehicle.
+    // subject's vehicle.  visibility is the SEEN visibility
+    // (UndercoverSeenVisibility), never the raw geometric value.
     void ResolvePerceivedSide(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai, Target* target,
                               float sensorSideAccuracy, float dist2, float visibility);
     // record compromised, honoring the undercoverForgetSeconds decay knob
