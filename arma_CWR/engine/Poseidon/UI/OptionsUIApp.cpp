@@ -569,11 +569,19 @@ static void StartBriefingOrMission(Display* disp)
     }
 }
 
+static RString MissionMountFailedMessage(RString missionBase)
+{
+    char msg[512];
+    snprintf(msg, sizeof(msg), "Mission failed to mount:\n%s.pbo", (const char*)missionBase);
+    return RString(msg);
+}
+
 // Resume a Guerrilla campaign from `save` (the GUERRILLA screen's CONTINUE),
 // the IDD_SINGLE_MISSION IDC_SINGLE_LOAD path specialised to the island's
 // template: mount a banked template first so the save's mission header
 // resolves (World::Serialize reparses its description.ext), apply the
-// template's view distance, load, run. False when the save does not load.
+// template's view distance, load, run. False when the template does not mount or the save
+// does not load.
 static bool ResumeGuerrillaCampaign(Display* disp, RString island, RString save)
 {
     if (save.GetLength() == 0 || !QIFStream::FileExists(save))
@@ -589,10 +597,11 @@ static bool ResumeGuerrillaCampaign(Display* disp, RString island, RString save)
     if (FilePathExists(missionBase + RString(".pbo")))
     {
         RString bank = CreateSingleMissionBank(missionBase);
-        if (bank.GetLength() > 0)
+        if (bank.GetLength() == 0)
         {
-            CurrentMissionViewDistance = MissionLanguageDetector::DetectPreview(bank).missionViewDistance;
+            return false; // mount failed: the caller reports it
         }
+        CurrentMissionViewDistance = MissionLanguageDetector::DetectPreview(bank).missionViewDistance;
     }
     else
     {
@@ -911,6 +920,7 @@ void DisplayMain::OnChildDestroyed(int idd, int exit)
                     if (*buffer == 0)
                     {
                         Display::OnChildDestroyed(idd, exit);
+                        CreateMsgBox(MB_BUTTON_OK, MissionMountFailedMessage(directory));
                         break;
                     }
                     char* str = strrchr(buffer, '\\');
@@ -961,9 +971,13 @@ void DisplayMain::OnChildDestroyed(int idd, int exit)
                     if (lbox->GetValue(sel) == 1)
                     {
                         RString bank = CreateSingleMissionBank(dir + mission);
-                        if (bank.GetLength() > 0)
-                            CurrentMissionViewDistance =
-                                MissionLanguageDetector::DetectPreview(bank).missionViewDistance;
+                        if (bank.GetLength() == 0)
+                        {
+                            Display::OnChildDestroyed(idd, exit);
+                            CreateMsgBox(MB_BUTTON_OK, MissionMountFailedMessage(dir + mission));
+                            break;
+                        }
+                        CurrentMissionViewDistance = MissionLanguageDetector::DetectPreview(bank).missionViewDistance;
                     }
                     else
                     {

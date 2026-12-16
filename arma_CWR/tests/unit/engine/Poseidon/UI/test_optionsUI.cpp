@@ -1,6 +1,7 @@
 #include <Poseidon/UI/Options/OptionsScrollList.hpp>
 #include <Poseidon/Foundation/Strings/Mbcs.hpp>
 #include <Poseidon/UI/Options/OptionsShell.hpp>
+#include <Poseidon/IO/Streams/QBStream.hpp>
 #include <Poseidon/UI/OptionsUI.hpp>
 #include <Poseidon/UI/Controls/UIControlsBase.hpp>
 #include <Poseidon/UI/OptionsUICommon.hpp>
@@ -252,4 +253,28 @@ TEST_CASE("User missions use profile save directories", "[optionsUI][savegame]")
     SetBaseSubdirectory(baseSubdirectory);
     Glob.header.filenameReal = filenameReal;
     std::snprintf(Glob.header.worldname, sizeof(Glob.header.worldname), "%s", worldName.c_str());
+}
+
+TEST_CASE("CreateSingleMissionBank reports a mission bank that cannot be opened", "[optionsUI][mission_bank]")
+{
+    TempOptionsDir dir;
+    const int initialBanks = GFileBanks.Size();
+
+    // Dotted template name, as every caller passes, with no .pbo behind it. The
+    // callers only test the returned alias for emptiness before they go on to
+    // SetMission and the intro.
+    const std::string missing = (dir.root / "Guerrilla.Abel").string();
+    CHECK(CreateSingleMissionBank(missing.c_str()).GetLength() == 0);
+    CHECK(GFileBanks.Size() == initialBanks);
+
+    // A good bank still mounts, and a failed open afterwards unmounts it
+    // without leaving anything behind under the shared alias.
+    const std::string present = (dir.root / "Good.Abel").string();
+    std::ofstream(present + ".pbo", std::ios::binary) << std::string(21, '\0');
+    const RString alias = CreateSingleMissionBank(present.c_str());
+    CHECK(CmpStartStr(alias, "missions\\__cur_sp.abel\\") == 0);
+    CHECK(GFileBanks.Size() == initialBanks + 1);
+
+    CHECK(CreateSingleMissionBank(missing.c_str()).GetLength() == 0);
+    CHECK(GFileBanks.Size() == initialBanks);
 }
