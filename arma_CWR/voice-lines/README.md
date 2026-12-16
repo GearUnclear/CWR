@@ -99,12 +99,33 @@ Triggering from SQF/SQS or a trigger:
 
 ```sqf
 soldier1 say "taking_fire";                  // 3D positional, from the soldier's mouth
-soldier1 say ["roadblock_ahead", 200, 1.0];  // explicit audible distance + pitch
+soldier1 say ["roadblock_ahead", 200, 1.5];  // subtitle shown within 200 m, stays up 1.5x as long
 playSound "taking_fire";                     // 2D, non-positional UI cue
 ~ (soundLength "roadblock_ahead") + 0.3      // SQS: pace follow-up dialogue to clip length
 ```
 
 Command implementations: `say` at `Game/Commands/GameStateExtUi.cpp:993`, `playSound` at `:1054`, `soundLength` at `:1067`.
+
+The two optional numbers in `unit say ["name", distance, speed]` control the **subtitle only**, never the audio (`SoundObject::SimulateTitles` in `Audio/DynSound.cpp`):
+
+- `distance` (default 100): the subtitle shows only if the camera is within this many metres of the speaker. 0 means no limit.
+- `speed` (default 1.0): stretches how long the subtitle stays up. Despite the name, larger is slower: 2.0 keeps it up twice as long.
+
+How far the clip carries and how it is pitched come from `sound[] = {file, volume, pitch}` in `CfgSounds`. A louder entry carries further. To play the same clip at another pitch, declare a second entry and `say` that one:
+
+```c
+class roadblock_ahead_deep {
+    name = "roadblock_ahead_deep";
+    sound[] = { "sound\roadblock_ahead.ogg", db+5, 0.9 };   // 0.9 = lower and slower, 1.0 = as recorded
+    titles[] = { 0, "Looks like there's a roadblock up ahead." };
+};
+```
+
+```sqf
+soldier1 say "roadblock_ahead_deep";
+```
+
+Pitch changes the playback rate, so this clip also runs longer (length / 0.9). `soundLength` returns the length of the file as recorded and does not account for pitch.
 
 ### Radio-flavored variant: CfgRadio + `sideRadio`
 
