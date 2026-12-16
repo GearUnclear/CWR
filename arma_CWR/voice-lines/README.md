@@ -31,6 +31,7 @@ The script prints the transcript of what was actually spoken. **Check it matches
 ### API gotchas (learned the hard way)
 
 - **Audio output requires `stream: true`.** A plain non-streaming request returns HTTP 400 ("Audio output requires stream: true"). The script parses the SSE stream and concatenates the base64 `delta.audio.data` chunks.
+- **A stream can fail after it has started.** The HTTP status stays 200 and the error arrives as an SSE chunk, possibly after some audio. The script only writes the WAV when the stream finished normally; otherwise it exits with an error and leaves any existing file alone.
 - **Streaming audio arrives as raw `pcm16`**, not a WAV container. The script wraps it in a RIFF/WAV header itself (24 kHz, mono, 16-bit).
 - **The model improvises if you let it.** A polite "say this line" system prompt got back ad-libbed squad chatter ("Stay down! Get to cover now, move!") instead of the requested line. The fix is framing it as a verbatim line-reading tool and quoting the script line in the user message. Always verify the printed transcript.
 
