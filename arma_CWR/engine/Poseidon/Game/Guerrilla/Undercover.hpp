@@ -61,7 +61,8 @@ struct UndercoverTuning
     float undercoverMinVisibility = 0.02f;
     // war-level scaling: warBoost = 1 + scale * warDetect (warDetect = gmWarLevel/10)
     float undercoverWarDetectScale = 0.5f;
-    // per-group compromise decay in seconds; 0 (the default) = permanent
+    // per-group compromise decay in seconds since the group last had the
+    // subject in view; 0 (the default) = permanent
     float undercoverForgetSeconds = 0.0f;
     // getaway rule: a compromised person record seen this recently marks the
     // vehicle he boarded (the witnesses watched the getaway)
@@ -209,11 +210,14 @@ class UndercoverSystem
     LSError Serialize(ParamArchive& ar);
 
   private:
+    // unit tests set the subject vehicle SyncCaches would read off the world
+    friend struct UndercoverTestAccess;
+
     void ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai, Target* target,
                                      float sensorSideAccuracy, float dist2, float visibility);
     // shared verdict writer; queues the notification on the compromise edge
-    void ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai, Target* target,
-                      const char* reason);
+    void ApplyVerdict(UCVerdict verdict, float boostedAccuracy, float visibility, EntityAI* observer, EntityAI* ai,
+                      Target* target, const char* reason);
     void QueueCompromise(Vector3Par witnessPos, RString reason);
     // subject resolution for on-demand queries (cache, else the real player)
     Person* Subject() const;

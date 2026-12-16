@@ -1,15 +1,29 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <Poseidon/AI/AI.hpp>
+#include <Poseidon/AI/EntityAIType.hpp>
+#include <Poseidon/AI/VehicleAI.hpp>
+#include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/World/Scene/Scene.hpp>
 
 #include <string.h>
 
 using namespace Poseidon;
 using namespace Poseidon::Guerrilla;
 using Catch::Approx;
+
+namespace Poseidon::Guerrilla
+{
+struct UndercoverTestAccess
+{
+    static void SetSubjectVehicle(UndercoverSystem& system, EntityAI* vehicle) { system._subjectVehicle = vehicle; }
+};
+} // namespace Poseidon::Guerrilla
 
 namespace
 {
@@ -531,5 +545,164 @@ TEST_CASE("Undercover - vehicle rule boundaries", "[game][guerrilla]")
         REQUIRE(EvaluateUndercoverVehicleRule(MakeVehObs(UCVOccupierMilitary, false, false, false, 100.0f, 0.02f,
                                                          0.4f),
                                               tuning, out) == UCExposed);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// undercoverForgetSeconds: repeated ResolvePerceivedSide ticks on a live
+// target record (issue #136).  Only the entity type is synthetic.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+class ForgetTestType : public EntityAIType
+{
+  public:
+    explicit ForgetTestType(TargetSide side) : EntityAIType(nullptr)
+    {
+        _scopeLevel = 2;
+        _typicalSide = side;
+    }
+};
+
+class ForgetTestEntity : public EntityAI
+{
+  public:
+    explicit ForgetTestEntity(EntityAIType* type) : EntityAI(type, false) {}
+    bool QIsManual() const override { return false; }
+};
+
+struct ForgetWorld
+{
+    static constexpr float Hidden = 0.0f;
+    static constexpr float Visible = 0.5f;
+    static constexpr float Far2 = 3600.0f; // 60 m, outside the notice radius
+
+    Scene* savedScene = GScene;
+    Foundation::Time savedTime = Glob.time;
+    Scene scene;
+    UndercoverFixture undercover;
+    Ref<EntityAIType> type;
+    Ref<EntityAI> observer;
+    Ref<EntityAI> subject;
+
+    ForgetWorld(TargetSide subjectSide, const char* config)
+    {
+        GScene = &scene;
+        Glob.time = Foundation::Time(1000000);
+        undercover.Load(config);
+        type = new ForgetTestType(subjectSide);
+        observer = new ForgetTestEntity(type);
+        subject = new ForgetTestEntity(type);
+    }
+
+    ~ForgetWorld()
+    {
+        UndercoverTestAccess::SetSubjectVehicle(undercover.system, nullptr);
+        subject = nullptr;
+        observer = nullptr;
+        type = nullptr;
+        Glob.time = savedTime;
+        GScene = savedScene;
+    }
+
+    void Expose(Target& record)
+    {
+        record.ucCompromised = true;
+        record.ucCompromisedTime = Glob.time;
+    }
+
+    // one processed tick per second, the way TrackTargets feeds the resolver
+    void Tick(Target& record, int seconds, float visibility)
+    {
+        for (int i = 0; i < seconds; i++)
+        {
+            Glob.time = Glob.time + 1.0f;
+            undercover.system.ResolvePerceivedSide(observer, nullptr, subject, &record, 0.4f, Far2, visibility);
+        }
+    }
+};
+
+const char* kForget120 = "class CfgGuerrillaZones { undercoverForgetSeconds = 120; };\n";
+const char* kForgetNever = "class CfgGuerrillaZones { undercoverForgetSeconds = 0; };\n";
+
+} // namespace
+
+TEST_CASE("Undercover - hiding outlasts the forget timeout", "[game][guerrilla]")
+{
+    // the same ticks run against the person record and the vehicle record
+    const bool aboard = GENERATE(false, true);
+    CAPTURE(aboard);
+
+    SECTION("memory-only ticks keep the record hostile but do not renew it")
+    {
+        ForgetWorld world(TWest, kForget120);
+        if (aboard)
+        {
+            UndercoverTestAccess::SetSubjectVehicle(world.undercover.system, world.subject);
+        }
+        Target record(nullptr);
+        world.Expose(record);
+
+        world.Tick(record, 110, ForgetWorld::Hidden);
+        CHECK(world.undercover.system.IsCompromised(record));
+        CHECK(record.side == TWest);
+        CHECK(record.sideChecked);
+
+        world.Tick(record, 20, ForgetWorld::Hidden);
+        CHECK_FALSE(world.undercover.system.IsCompromised(record));
+        CHECK_FALSE(record.ucCompromised);
+
+        // back in view, unarmed and 60 m off: not recognized again
+        world.Tick(record, 1, ForgetWorld::Visible);
+        CHECK_FALSE(record.ucCompromised);
+    }
+
+    SECTION("a visible contact restarts the timeout")
+    {
+        ForgetWorld world(TWest, kForget120);
+        if (aboard)
+        {
+            UndercoverTestAccess::SetSubjectVehicle(world.undercover.system, world.subject);
+        }
+        Target record(nullptr);
+        world.Expose(record);
+
+        world.Tick(record, 100, ForgetWorld::Hidden);
+        world.Tick(record, 1, ForgetWorld::Visible);
+        world.Tick(record, 110, ForgetWorld::Hidden);
+        CHECK(world.undercover.system.IsCompromised(record));
+        world.Tick(record, 20, ForgetWorld::Hidden);
+        CHECK_FALSE(world.undercover.system.IsCompromised(record));
+    }
+
+    SECTION("a subject who stays in view is never forgotten")
+    {
+        ForgetWorld world(TWest, kForget120);
+        if (aboard)
+        {
+            UndercoverTestAccess::SetSubjectVehicle(world.undercover.system, world.subject);
+        }
+        Target record(nullptr);
+        world.Expose(record);
+
+        world.Tick(record, 300, ForgetWorld::Visible);
+        CHECK(world.undercover.system.IsCompromised(record));
+    }
+
+    SECTION("the default of zero stays permanent")
+    {
+        ForgetWorld world(TWest, kForgetNever);
+        if (aboard)
+        {
+            UndercoverTestAccess::SetSubjectVehicle(world.undercover.system, world.subject);
+        }
+        Target record(nullptr);
+        world.Expose(record);
+
+        world.Tick(record, 1000, ForgetWorld::Hidden);
+        CHECK(world.undercover.system.IsCompromised(record));
+        CHECK(record.side == TWest);
     }
 }
