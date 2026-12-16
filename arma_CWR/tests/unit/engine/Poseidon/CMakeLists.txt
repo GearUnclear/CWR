@@ -477,6 +477,7 @@ list(APPEND POSEIDON_TEST_SOURCES
 
     # Detection tests
     World/Detection/test_detector.cpp
+    World/Detection/test_target_last_known.cpp
 
     # Infantry tests
     World/Entities/Infantry/test_soldierOld.cpp

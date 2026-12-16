@@ -143,6 +143,16 @@ bool Target::IsKnown() const
     return IsKnownBySome();
 }
 
+bool Target::HasReport() const
+{
+    return timeReported > TIME_MIN;
+}
+
+Vector3 Target::LastKnownPosition() const
+{
+    return HasReport() ? posReported : position;
+}
+
 void Target::LimitError(float error)
 {
     if (posError.SquareSize() > Square(error))

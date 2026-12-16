@@ -593,12 +593,13 @@ void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registr
         if (know > zi.knows)
         {
             zi.knows = know;
-            // last-known from the group's reported target position (the
-            // knownTargets source); alert.sqs approximated with getPos aP
+            // last-known from the group's reported target position, or its
+            // remembered one before the first report (the knownTargets
+            // source); alert.sqs approximated with getPos aP
             if (tgt->IsKnown())
             {
                 zi.hasLastKnown = true;
-                zi.lastKnown = tgt->posReported;
+                zi.lastKnown = tgt->LastKnownPosition();
             }
         }
     }

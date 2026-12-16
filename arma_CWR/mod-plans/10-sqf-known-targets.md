@@ -100,11 +100,11 @@ It is registered as a binary operator: `knowsAbout` (GameStateExt.cpp:1263). The
                continue;                  // contact object no longer exists
            }
 
-           // last reported position as SQF [x, y, z] (engine X, Z, Y)
+           // last reported position (remembered one until a report) as SQF [x, y, z] (engine X, Z, Y)
            GameValue posVal = state->CreateGameValue(GameArray);
            GameArrayType& pos = posVal;
            pos.Resize(3);
-           Vector3Val p = tgt->posReported;
+           const Vector3 p = tgt->LastKnownPosition();
            pos[0] = p.X();
            pos[1] = p.Z();
            pos[2] = p.Y();
@@ -124,7 +124,7 @@ It is registered as a binary operator: `knowsAbout` (GameStateExt.cpp:1263). The
    ```
 
    Notes:
-   - Use `tgt->posReported` for "last reported position" (the position the group last *believed*), which is the script-meaningful value; `position` is the internal best estimate. Pick one and document it; `posReported` matches the "knowledge" framing.
+   - Position contract (issue #105): the last reported position (`posReported`), or the group's remembered `position` while no report has been made. `posReported` is `VZero` until the first report (right after `reveal`, for example), so returning it unchecked put fresh contacts at `[0,0,0]`. `Target::LastKnownPosition()` holds the rule. Never return the live object position.
    - Use the **same** accuracy `GrpKnowsAbout` returns (`FadingSideAccuracy()`) so `knownTargets` and `knowsAbout` agree on the "knowledge" number.
    - Filtering: `IsKnown()` (VehicleAI.hpp:302) is the right gate; optionally also skip `tgt->destroyed`/`tgt->vanished` if you want only live, present contacts. Decide and document the contract.
    - The engine's `Y` is up; SQF positions are `[x, y, z]` where SQF `z` is engine `Y` (height). This mirrors `ObjGetPos` (GameStateExtGrp.cpp:1540-1542 fills `[X, Z, ...]`).
@@ -150,7 +150,7 @@ It is registered as a binary operator: `knowsAbout` (GameStateExt.cpp:1263). The
 
 No config classes, no `.pbo` data, no stringtable entries. The only new surface is the SQF command:
 
-- `knownTargets <group>` → array of `[object, side, knowledge, lastReportedPos]`.
+- `knownTargets <group>` → array of `[object, side, knowledge, lastReportedPos]`. `lastReportedPos` is the group's remembered position until the contact is first reported.
 - `knownTargets <object>` (if the `GameObject` overload is kept) → same, for the object's own group.
 
 Optional documentation touchpoint: if the repo keeps an SQF command reference list, add `knownTargets` there for discoverability. (Search the repo for where `knowsAbout` is documented, if anywhere; none is required for the command to function.)
