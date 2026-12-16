@@ -301,6 +301,9 @@ void ContextControlsConfig::LoadDefaults()
         profiles[i].LoadDefaults();
         ApplyContextDefaults(static_cast<InputContext>(i), profiles[i]);
     }
+    // Not part of ApplyContextDefaults: Load() seeds older files from that, and
+    // an ordinary load must not move the stance keys of an existing player.
+    ApplyInfantryStanceDefaults(profiles[static_cast<int>(InputContext::Infantry)]);
 }
 
 void ContextControlsConfig::ApplyArma3Preset()
@@ -325,7 +328,9 @@ void ContextControlsConfig::ApplyArma3Preset()
             profile.SetBindingEntries(action, std::move(bindings));
         }
     }
-    ApplyInfantryLeanDefaults(profiles[static_cast<int>(InputContext::Infantry)]);
+    InputProfile& foot = profiles[static_cast<int>(InputContext::Infantry)];
+    ApplyInfantryLeanDefaults(foot);
+    ApplyInfantryStanceDefaults(foot);
 }
 
 void ContextControlsConfig::ApplyInfantryLeanDefaults(InputProfile& profile)
@@ -354,6 +359,33 @@ void ContextControlsConfig::ApplyInfantryLeanDefaults(InputProfile& profile)
     // when migrating a profile which only had Q.
     if (profile.BindingCount(UAMoveUp) == 0)
         profile.Bind(UAMoveUp, InputCode::Key(SDL_SCANCODE_PAGEUP));
+}
+
+void ContextControlsConfig::ApplyInfantryStanceDefaults(InputProfile& profile)
+{
+    const InputCode x = InputCode::Key(SDL_SCANCODE_X);
+    const InputCode z = InputCode::Key(SDL_SCANCODE_Z);
+    const InputCode c = InputCode::Key(SDL_SCANCODE_C);
+    for (int a = 0; a < UAN; ++a)
+    {
+        UserAction action = static_cast<UserAction>(a);
+        // On foot UAMoveLeft/Right turn the body (the strafe is UATurnLeft/Right).
+        const bool turn = action == UAMoveLeft || action == UAMoveRight;
+        std::vector<InputBinding> kept;
+        // The stance key goes first so the binding screen shows it as primary.
+        if (action == UAMoveUp)
+            kept.emplace_back(x);
+        else if (action == UAMoveDown)
+            kept.emplace_back(z);
+        for (const InputBinding& binding : profile.GetBindingEntries(action))
+        {
+            const bool displaced = binding.code == x || binding.code == z || (turn && binding.code == c);
+            if (displaced && !binding.modifier.valid())
+                continue;
+            kept.push_back(binding);
+        }
+        profile.SetBindingEntries(action, std::move(kept));
+    }
 }
 
 bool ContextControlsConfig::Load(const std::string& path)

@@ -1,7 +1,7 @@
 LANGUAGE,English,French,Italian,Spanish,German,Czech,Polish,Russian
 STR_DISP_OPT_CTL_ARMA3,Arma 3 controls,,,,,,,
 STR_DISP_OPT_CTL_ARMA3_TITLE,Apply Arma 3 controls?,,,,,,,
-STR_DISP_OPT_CTL_ARMA3_BODY,"Set aim, watch and Q/E lean?",,,,,,,
+STR_DISP_OPT_CTL_ARMA3_BODY,"Set aim, watch, Q/E lean and X/Z stance?",,,,,,,
 STR_DISP_OPT_CTL_ARMA3_APPLY,Apply preset,,,,,,,
 STR_DISP_MAIN_OPTIONS,OPTIONS,OPTIONS,OPZIONI,OPCIONES,OPTIONEN,NASTAVENÍ,OPCJE,НАСТРОЙКИ
 STR_DISP_OPTIONS_TITLE,Options,Options,Opzioni,Opciones,Optionen,Nastavení,Opcje,Настройки

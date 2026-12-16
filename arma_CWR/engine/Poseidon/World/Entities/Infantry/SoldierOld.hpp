@@ -12,6 +12,7 @@
 #include <Poseidon/World/Entities/Infantry/ManActs.hpp>
 #include <Poseidon/World/Entities/Infantry/Wounds.hpp>
 #include <Poseidon/World/Entities/Infantry/LeanState.hpp>
+#include <Poseidon/World/Entities/Infantry/StanceKeyState.hpp>
 #include <Poseidon/Graphics/Rendering/Effects/Smokes.hpp>
 
 namespace Poseidon
@@ -524,6 +525,7 @@ class Man: public Person
 	bool _leanRequireRelease = false;
     MoveId _leanStanceMove = MoveIdNone;
     unsigned _leanInputEpoch = 0;
+    StanceKeyState _stanceKeys;
     // Pivots, ankles and roll axis, captured from the unleaned pose by PrepareLeanRoll.
     LeanRig _leanRig;
 	void SimulateLean(float deltaT);
