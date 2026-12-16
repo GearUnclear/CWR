@@ -175,6 +175,16 @@ cmd /c mklink /J packages\RemasterUD D:\Arma_CWA\tmp\remaster-shadow
 tri test --retries 2 tests/integration/ui/remaster
 ```
 
+**CTest.** CMake looks for this data too, in this order: the
+`OFPR_TEST_DATA_DIR` cache variable, the `UD_DATA_DIR` environment variable
+(read when CMake configures), then `packages/RemasterUD`. With data, `ctest`
+also runs the unit tests that read game files; without it they are left out and
+the configure output says so. `-DOFPR_REGISTER_TRIDENT_CTESTS=ON` (default OFF)
+adds one `TridentIntegration - <folder>` test per folder in `tests/integration`
+that holds tests. A suite whose data is missing shows as skipped, and
+`ctest -V` names what it needs. `TridentIntegration - discovery` fails if
+`tri test --list` finds a test that no suite covers.
+
 Delete a shadow's junctions with `cmd /c rmdir <link>` (removes the link only)
 before deleting the folder; a recursive delete that follows a junction would
 reach the Steam files.

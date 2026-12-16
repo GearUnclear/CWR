@@ -78,6 +78,10 @@ jobs:
             libdecor-0-dev libpipewire-0.3-dev libsndio-dev libaudio-dev libjack-dev liburing-dev
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$CCACHE_DIR"
 
+      - name: Trident CTest registration (fixture project, no game data)
+        working-directory: arma_CWR
+        run: python3 tests/ci/test_trident_ctest_registration.py
+
       - name: Restore the vcpkg binary cache
         uses: actions/cache@v4
         with:
@@ -116,7 +120,7 @@ jobs:
         # and the ones this workflow does not build (Studio, Server, Evaluator,
         # Tetris) have no such file, which is a hard ctest error (exit 8, run
         # 33716613520). The tag spec is the one tests/unit/engine/Poseidon/
-        # CMakeLists.txt applies when packages/Remaster is absent, and
+        # CMakeLists.txt applies when it finds no Remaster data, and
         # --allow-running-no-tests matches cmake/CatchWindowsSafe.cmake. Each
         # binary runs from its own build directory, as ctest would run it.
         run: |

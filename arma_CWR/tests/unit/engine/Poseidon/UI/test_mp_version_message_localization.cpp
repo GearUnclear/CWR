@@ -17,9 +17,13 @@ std::string PackageStringtablePath(const char* package)
 
 void CheckMpVersionMessage(const char* package)
 {
+    const std::string path = PackageStringtablePath(package);
+    if (!std::filesystem::exists(path))
+        SKIP("Package stringtable not available: " << path);
+
     Poseidon::ClearStringtable();
     GLanguage = "German";
-    Poseidon::LoadStringtable("global", PackageStringtablePath(package).c_str(), 0, true);
+    Poseidon::LoadStringtable("global", path.c_str(), 0, true);
 
     const int versionMessageId = Poseidon::RegisterString("STR_MSG_MP_VERSION");
     REQUIRE(versionMessageId >= 0);
