@@ -224,7 +224,10 @@ Accepted degradation, engine-side safe.
   is dead hands its `MaxGroups` slot back at once (dead units stay group
   members until their bodies are deleted, and the register is shared with
   the market dealers and the civilian layer), the corpses staying where
-  they fell; `wreckAge` now serializes. **Ordinances read before obeyed**:
+  they fell; `wreckAge` now serializes. A released row whose hull vanished
+  just before a save is kept through the load while a corpse or the crew
+  group came back, so the first pass still deletes the bodies and frees the
+  slot (`KeepLoadedReleased`). **Ordinances read before obeyed**:
   every `traffic*` key is range-checked at load - a radius at or under
   `trafficMinSpawnDist` (an empty band, every road silent) is repaired to
   floor + default width, a day window written in hours is read as hours,
@@ -279,6 +282,7 @@ Trident integration suite is **fully migrated to the `gm*` surface** (verified
 | `scripting/guerrilla_traffic_escape.test` | `full_cwa` (issue #66: chance 0, armed player off the lane aiming: choice `escape`, driver stays seated, same destination, faster than cruise (41 km/h = 1.5 x the 27.3 km/h SpeedLimited cruise, calibrated in game) while the escape owns movement, no `commandeered`, one roll) - green 2026-10-11 |
 | `scripting/guerrilla_traffic_roadblock.test` | `full_cwa` (issue #66: unarmed player in the lane: `laneWait`, no roll, held past `trafficStallTimeout` with no abandon or U-turn, drives on once he steps aside) - green 2026-10-11 (6 of 7 runs; the one red, on the pre-review build, lost its `laneWait` before the 100 s mark and was not reproduced) |
 | `scripting/guerrilla_traffic_threat_danger.test` | `full_cwa` (issue #66: a shot during the pending surrender becomes a danger reaction, never a `commandeered`; encounter danger-owned with the choice kept as history; re-aiming starts no roll) - green 2026-10-11 (cower, U-turn and bail branches each seen green) |
+| `scripting/guerrilla_traffic_released_save_reload.seq` | `full_cwa`, `save-load` (issue #55: a save between the loss of a released hull and the next traffic pass; after the load the corpse is deleted and the crew group handed back) - green 2026-12-16 |
 | `scripting/guerrilla_traffic_escape_save_reload.seq` / `guerrilla_traffic_surrender_save_reload.seq` | `full_cwa`, `save-load` (issue #66: the choice and the elapsed surrender delay survive a save; no reroll after the load: the reload flips the chance to the other outcome and re-threatens) - both green 2026-10-11 |
 | `scripting/guerrilla_traffic_patrol.test` | `full_cwa` (Camp flipped to the occupier, patrol hull from the Outpost on the road, occupier crew, drives) |
 | `scripting/guerrilla_traffic_park.test` | `full_cwa` (car teleported onto its destination: `parked`, driver dwells on foot 10-20 s, stock GetIn re-board, `departed`) - **red 2026-10-11, pre-existing**: strict-mode abort at the dismount (`TransportCrew.cpp:951` ValidateOutVehicle), also red 3/3 on the pre-#66 `dist/x64-win-rwdi` build |
@@ -406,7 +410,8 @@ negative caps/durations = four lines, the formerly silent interval /
 danger-close clamps now speak, a reload clears the list), the parked census
 (`DecidePark` with room / at the cap / `maxParked` 0 / the census-free
 form, `CountParked` counts only civ park-state rows), the roadside recovery
-clock (`ReleasedStale` boundary + 0 = never), and the coroner's names (all
+clock (`ReleasedStale` boundary + 0 = never), the released-row load prune
+(`KeepLoadedReleased`), and the coroner's names (all
 verdicts distinct, `unknown` only out of range) plus the empty diag block.
 `[guerrilla]` 251 cases / 4238 assertions green. The world half - the
 freed group slot, the aged wreck clearance, the road survey cache - has no

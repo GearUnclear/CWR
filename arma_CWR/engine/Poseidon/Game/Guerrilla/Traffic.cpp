@@ -1386,6 +1386,11 @@ bool Traffic::ReleasedStale(float age, const TrafficTuning& tuning)
     return tuning.wreckClearAfter > 0 && age >= tuning.wreckClearAfter;
 }
 
+bool Traffic::KeepLoadedReleased(bool hullLoaded, int bodiesLoaded, bool groupLoaded)
+{
+    return hullLoaded || bodiesLoaded > 0 || groupLoaded;
+}
+
 TrafficState Traffic::LoadedParkState(TrafficState saved, bool driverSeated)
 {
     switch (saved)
@@ -4330,14 +4335,29 @@ void Traffic::ApplyPendingLoad()
     // the danger ring is transient: no episode survives a load
     _danger.Clear();
     _dangerNow.Clear();
-    // released hulls / fleeing drivers: prune dead links
+    // released remains: a row whose hull is gone but whose corpses or crew
+    // group came back still has its teardown ahead of it (the hull went in
+    // the window between two passes, and the save landed there).  This row is
+    // the last thing that remembers them, so it stays for CleanupReleased to
+    // finish on the first simulated pass - nothing is deleted in here, the
+    // world serializer is still loading (issue #55)
     for (int i = _released.Size() - 1; i >= 0; i--)
     {
-        if (!_released[i].vehicle.GetLink())
+        const ReleasedEntry& r = _released[i];
+        int bodies = 0;
+        for (int b = 0; b < r.bodies.Size(); b++)
+        {
+            if (r.bodies[b].GetLink())
+            {
+                bodies++;
+            }
+        }
+        if (!KeepLoadedReleased(r.vehicle.GetLink() != nullptr, bodies, r.group.GetLink() != nullptr))
         {
             _released.Delete(i);
         }
     }
+    // fleeing drivers: prune dead links
     for (int i = _fleeing.Size() - 1; i >= 0; i--)
     {
         if (!_fleeing[i].person.GetLink())
