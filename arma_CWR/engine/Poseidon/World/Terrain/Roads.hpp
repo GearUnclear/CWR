@@ -33,7 +33,8 @@ class RoadLink
 	Vector3 GetCenter() const;
 	float NearestConnectionDist2(Vector3Val pos) const;
 
-	bool IsLocked() const {return _locks > 0 || !_object || _object->IsDammageDestroyed();}
+	bool IsDestroyed() const {return !_object || _object->IsDammageDestroyed();}
+	bool IsLocked() const {return _locks > 0 || IsDestroyed();}
 	void Lock() {_locks++;}
 	void Unlock() {_locks--;}
 
@@ -86,6 +87,17 @@ class RoadList
 typedef StaticArray<Vector3> RoadPathArray;
 
 
+// Road positions from fromPos (on the start link) to toPos (on the goal link):
+// both ends plus every crossing from one link to the next. The search is bounded
+// only by the size of the net. A destroyed link (a blown bridge) blocks the way;
+// a link locked by a vehicle standing on it does not, because the vehicle that
+// asks for the route usually stands on its own first link.
+// False, with an empty route, when the links are not connected.
+bool FindRoadRoute
+(
+	const RoadLink *start, Vector3Par fromPos, const RoadLink *goal, Vector3Par toPos, AutoArray<Vector3> &route
+);
+
 class RoadNet: public RefCount
 {
 	// road information kept separate from objects (in object-like manner)
@@ -95,6 +107,8 @@ class RoadNet: public RefCount
 	//BIG_ARRAY<RoadList,LandRange,LandRange> _roads; // all roads
 
 	inline RoadList &SelectRoadList( float x, float z );
+	// the link nearest pos within 20 m and the nearest point on it, null when none
+	const RoadLink *GetNearestRoadLink( Vector3Par pos, Vector3 &point ) const;
 
 	public:
 	RoadNet();
@@ -107,7 +121,12 @@ class RoadNet: public RefCount
 
 	void Build( Landscape *land ); // all steps together
 
+	// the AI's short-hop search: at most 100 links, and prec must be above 0
+	// (no link ever counts as holding a point at prec 0)
 	bool SearchPath( Vector3Par from, Vector3Par to, RoadPathArray &path, float prec = 0) const;
+	// a route of any length between the road points nearest from and to (20 m
+	// reach, as GetNearestRoadPoint)
+	bool FindRoute( Vector3Par from, Vector3Par to, AutoArray<Vector3> &route ) const;
 	const RoadLink *IsOnRoad( Vector3Par pos, float size ) const;
 	Vector3 GetNearestRoadPoint( Vector3Par pos ) const;
 	inline RoadList &GetRoadList( int xx, int zz ); // used for diags

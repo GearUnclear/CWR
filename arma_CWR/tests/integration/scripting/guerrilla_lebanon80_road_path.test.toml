@@ -1,0 +1,9 @@
+# The shadow's own @LoBo copy, whose bin/config.cpp setup generated with the war
+# rosters. --no-strict: @LoBo's legacy pbos log ERROR-level noise.
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "guerrilla-mode/mission/Guerrilla.Lebanon80"
+tags = ["scripting", "guerrilla", "remaster_ud", "lobo", "headless"]
+timeout = 420
+assert_timeout = 120
+extra_args = ["--dev", "--no-strict", "--mods-dir", ".", "--mod", "@LoBo"]
