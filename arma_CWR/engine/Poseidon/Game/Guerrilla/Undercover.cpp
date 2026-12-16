@@ -338,7 +338,7 @@ void UndercoverSystem::ResolvePerceivedSide(EntityAI* observer, AIUnit* observer
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverRule(obs, _tuning, boosted);
     const char* reason = obs.weapon == UCWInHands ? "weapon" : (obs.weapon == UCWSlung ? "slung" : "recognized");
-    ApplyVerdict(verdict, boosted, observer, ai, target, reason);
+    ApplyVerdict(verdict, boosted, visibility, observer, ai, target, reason);
 }
 
 void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai,
@@ -378,11 +378,11 @@ void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* o
 
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverVehicleRule(obs, _tuning, boosted);
-    ApplyVerdict(verdict, boosted, observer, ai, target, "vehicle");
+    ApplyVerdict(verdict, boosted, visibility, observer, ai, target, "vehicle");
 }
 
-void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai,
-                                    Target* target, const char* reason)
+void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, float visibility, EntityAI* observer,
+                                    EntityAI* ai, Target* target, const char* reason)
 {
     // stay inside the vanilla side-accuracy range (sensor path caps at 4)
     saturate(boostedAccuracy, 0, 4);
@@ -398,9 +398,10 @@ void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, En
                 target->ucCompromisedTime = Glob.time;
                 QueueCompromise(observer->Position(), RString(reason));
             }
-            else
+            else if (visibility >= _tuning.undercoverMinVisibility)
             {
-                // refresh the decay window while the contact holds
+                // refresh the decay window while the contact holds; a verdict
+                // reached from memory alone must let it run out
                 target->ucCompromisedTime = Glob.time;
             }
             break;
