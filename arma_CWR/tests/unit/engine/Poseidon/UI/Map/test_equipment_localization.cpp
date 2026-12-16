@@ -27,7 +27,7 @@
 //      and ships at least the M16 keys with non-empty values across
 //      EN/FR/IT/DE/ES/CZ/PL/RU.
 //   3. The replacement HTML at
-//      `packages/Remaster/DTA/dtaExt/equip/equipment.utf8.html`
+//      `<game data>/dtaExt/equip/equipment.utf8.html`
 //      references `$STR_EQ_M16_*` tokens (proving it's the new
 //      tokenized variant, not the legacy CP1252 file).
 
@@ -106,8 +106,8 @@ TEST_CASE("GetEquipmentFile prefers .utf8.html over the legacy CP-encoded varian
 TEST_CASE("STRINGTABLE_EQUIPMENT.utf8.csv ships M16 keys for all 8 languages",
           "[ui][map][equipment][localization][regression][external-data]")
 {
-    const std::filesystem::path csvPath = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "packages" /
-                                          "Remaster" / "BIN" / "STRINGTABLE_EQUIPMENT.utf8.csv";
+    const std::filesystem::path csvPath =
+        std::filesystem::path(GAME_DATA_DIR) / "BIN" / "STRINGTABLE_EQUIPMENT.utf8.csv";
     const std::string src = ReadTextFile(csvPath);
     CAPTURE(csvPath.string());
     REQUIRE_FALSE(src.empty());
@@ -160,8 +160,8 @@ TEST_CASE("STRINGTABLE_EQUIPMENT.utf8.csv ships M16 keys for all 8 languages",
 TEST_CASE("equipment.utf8.html lives loose and references STR_EQ_M16 tokens",
           "[ui][map][equipment][localization][regression][external-data]")
 {
-    const std::filesystem::path htmlPath = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "packages" /
-                                           "Remaster" / "dtaExt" / "equip" / "equipment.utf8.html";
+    const std::filesystem::path htmlPath =
+        std::filesystem::path(GAME_DATA_DIR) / "dtaExt" / "equip" / "equipment.utf8.html";
     const std::string src = ReadTextFile(htmlPath);
     CAPTURE(htmlPath.string());
     REQUIRE_FALSE(src.empty());
@@ -184,8 +184,8 @@ TEST_CASE("equipment.utf8.html line endings are clean CRLF (no doubled CR)",
     // equipment page rendered as a blank tab with no icons.
     //
     // Pin the byte sequence so that regression can't reappear.
-    const std::filesystem::path htmlPath = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "packages" /
-                                           "Remaster" / "dtaExt" / "equip" / "equipment.utf8.html";
+    const std::filesystem::path htmlPath =
+        std::filesystem::path(GAME_DATA_DIR) / "dtaExt" / "equip" / "equipment.utf8.html";
     std::ifstream f(htmlPath, std::ios::binary);
     REQUIRE(f.is_open());
     std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -208,8 +208,8 @@ TEST_CASE("equipment.utf8.html preserves every EQ_ anchor and weapon image",
     // entries.  After tokenization the count must still be 29 and
     // each entry must keep its `<img src="@equip\...">` reference so
     // the inventory page renders pictures for every weapon.
-    const std::filesystem::path htmlPath = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "packages" /
-                                           "Remaster" / "dtaExt" / "equip" / "equipment.utf8.html";
+    const std::filesystem::path htmlPath =
+        std::filesystem::path(GAME_DATA_DIR) / "dtaExt" / "equip" / "equipment.utf8.html";
     const std::string src = ReadTextFile(htmlPath);
     REQUIRE_FALSE(src.empty());
 
