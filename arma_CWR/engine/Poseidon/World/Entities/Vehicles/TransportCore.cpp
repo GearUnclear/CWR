@@ -554,6 +554,12 @@ void Transport::ReactToDammage()
         }
     }
 
+    if (!GetAllowDammage())
+    {
+        // Every vehicle class arms this timer itself (air crashes, burning fuel or
+        // engine), so one check here keeps allowDammage false from being bypassed.
+        _explosionTime = TIME_MAX;
+    }
     if (Glob.time > _explosionTime)
     {
         if (GetRawTotalDammage() < 1)
