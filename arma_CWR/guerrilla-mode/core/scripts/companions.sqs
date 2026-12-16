@@ -86,6 +86,12 @@ GM_fnCompSkillForRank = {GM_tmpCs = GM_COMP_SKILLBASE + (GM_COMP_SKILLSTEP * _th
 ;    (setRank exists now; also called by campaign.sqs after a load)
 GM_fnCompApply = {GM_tmpCo = GM_COMP_OBJ select _this; if (not (isNull GM_tmpCo)) then {GM_tmpCo setSkill (GM_COMP_SKILL select _this); GM_tmpCo setRank (GM_COMP_RANK select _this)}}
 
+; -- GM_fnCompTrained( [unit, skill] ) -> record a paid skill raise (recruit.sqs
+;    Train Squad) in the roster row when the unit is a named companion. The row
+;    is what a load, a respawn and GM_fnCompApply push back onto the body, so a
+;    raise on the live body alone would be lost. No-op for anybody else.
+GM_fnCompTrained = {GM_tmpCk = 0; while {GM_tmpCk < (count GM_COMP_OBJ)} do {if ((GM_COMP_OBJ select GM_tmpCk) == (_this select 0)) then {GM_COMP_SKILL set [GM_tmpCk, _this select 1]}; GM_tmpCk = GM_tmpCk + 1}}
+
 ; -- GM_fnCompEquip( i ) -> re-apply stored loadout. NO-OP when the loadout has
 ;    no weapons (keeps the class default rifle for a fresh recruit).
 GM_fnCompEquip = {GM_tmpCo = GM_COMP_OBJ select _this; GM_tmpCl = GM_COMP_LOADOUT select _this; GM_tmpCw = GM_tmpCl select 0; GM_tmpCm = GM_tmpCl select 1; if ((not (isNull GM_tmpCo)) and ((count GM_tmpCw) > 0)) then {removeAllWeapons GM_tmpCo; GM_tmpCk = 0; while {GM_tmpCk < (count GM_tmpCw)} do {GM_tmpCo addWeapon (GM_tmpCw select GM_tmpCk); GM_tmpCk = GM_tmpCk + 1}; GM_tmpCk = 0; while {GM_tmpCk < (count GM_tmpCm)} do {GM_tmpCo addMagazine (GM_tmpCm select GM_tmpCk); GM_tmpCk = GM_tmpCk + 1}}}
@@ -149,7 +155,9 @@ goto "next"
 
 #promote
 GM_COMP_RANK set [GM_cI, GM_COMP_RANKLADDER select GM_cNi]
-GM_COMP_SKILL set [GM_cI, GM_cNi call GM_fnCompSkillForRank]
+; a promotion never lowers a companion whom Train Squad took past the rank's skill
+GM_cSk = GM_cNi call GM_fnCompSkillForRank
+? GM_cSk > (GM_COMP_SKILL select GM_cI) : GM_COMP_SKILL set [GM_cI, GM_cSk]
 GM_cI call GM_fnCompApply
 ; The Legend registry announces promotions and earned names on its 1 Hz poll,
 ; after the name is updated, and writes the attributed diary line.
