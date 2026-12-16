@@ -295,11 +295,13 @@ void Man::SimulateLean(float deltaT)
 {
     auto& input = InputSubsystem::Instance();
     const float previous = _leanAmount;
+    float current = previous;
     // Menus may pause simulation completely. Remember context/focus changes
     // so a held key cannot restore the old pose on the first resumed frame.
     if (_leanInputEpoch != input.GetGameplayInputEpoch())
     {
         ResetLean();
+        current = 0;
         _leanInputEpoch = input.GetGameplayInputEpoch();
     }
     const int stance = GetActUpDegree();
@@ -329,7 +331,13 @@ void Man::SimulateLean(float deltaT)
         _waterDepth < 0.6f && _externalMove.id == MoveIdNone && (_forceMove.id == MoveIdNone || stanceTransition) &&
         (!WeaponsDisabled() || stanceTransition) && !IsActionInProgress(MFReload) && !LauncherSelected() &&
         !BinocularSelected() && Speed().SquareSize() <= Square(3.0f) && input.GetAction(UATurbo) < 0.1f;
-    LeanState state{_leanAmount, _leanRequireRelease};
+    // An interruption (reload, sprint, menu, focus loss) drops the request at
+    // once, but the body is still where it was and has to get back. Only a pose
+    // that no longer exists (death, prone, launcher, scripted move) is dropped
+    // without looking at the way back.
+    const bool canReturn = previous != 0 && GWorld->GetMode() != GModeNetware && !_isDead && !_ladderBuilding &&
+                           stanceAllows && (_externalMove.id == MoveIdNone || IsActionInProgress(MFReload));
+    LeanState state{current, _leanRequireRelease};
     const float left = input.GetAction(InputContext::Infantry, UALeanLeft, false);
     const float right = input.GetAction(InputContext::Infantry, UALeanRight, false);
     const float requested = state.Advance(left, right, eligible, deltaT);
@@ -337,7 +345,7 @@ void Man::SimulateLean(float deltaT)
     _leanAmount = 0;
 
     const int memoryLevel = _shape->FindMemoryLevel();
-    if (requested != 0 && memoryLevel >= 0 && Type()->_pilotPoint >= 0)
+    if ((requested != 0 || canReturn) && memoryLevel >= 0 && Type()->_pilotPoint >= 0)
     {
         PrepareLeanRoll();
         // Sample the production point/proxy deformation along the roll. A model
@@ -348,18 +356,27 @@ void Man::SimulateLean(float deltaT)
         constexpr int LeanSteps = 2;
         const Selection& pilot = _shape->LevelOpaque(memoryLevel)->NamedSel(Type()->_pilotPoint);
         const Vector3 eyeModel = AnimatePoint(memoryLevel, pilot[0]);
-        Vector3 eye[LeanSteps + 1], aim[LeanSteps + 1], muzzle[LeanSteps + 1];
-        Vector3 shoulderL[LeanSteps + 1], shoulderR[LeanSteps + 1];
+        // Eye sphere also reserves space for the camera near plane. Two
+        // shoulder probes and the torso cover the visible upper-body width.
+        constexpr int UpperProbes = 4;
+        constexpr float upperRadius[UpperProbes] = {0.14f, 0.18f, 0.13f, 0.13f};
+        using UpperPaths = Vector3[UpperProbes][LeanSteps + 1]; // eye, aim, left and right shoulder
+        auto sampleUpper = [&](UpperPaths& paths, int k)
+        {
+            paths[0][k] = CalculateCameraPosition(*this);
+            paths[1][k] = CalculateAimingPosition(*this);
+            // The shoulders turn with the head, so they ride the full roll.
+            const Matrix4 roll = LeanUpperMatrix();
+            paths[2][k] = PositionModelToWorld(roll.FastTransform(eyeModel + Vector3(-0.16f, -0.3f, 0)));
+            paths[3][k] = PositionModelToWorld(roll.FastTransform(eyeModel + Vector3(0.16f, -0.3f, 0)));
+        };
+        UpperPaths upper;
+        Vector3 muzzle[LeanSteps + 1];
         for (int k = 0; k <= LeanSteps; ++k)
         {
             _leanAmount = requested * k / LeanSteps;
-            eye[k] = CalculateCameraPosition(*this);
+            sampleUpper(upper, k);
             muzzle[k] = PositionModelToWorld(GetWeaponPoint(_currentWeapon));
-            aim[k] = CalculateAimingPosition(*this);
-            // The shoulders turn with the head, so they ride the full roll.
-            const Matrix4 roll = LeanUpperMatrix();
-            shoulderL[k] = PositionModelToWorld(roll.FastTransform(eyeModel + Vector3(-0.16f, -0.3f, 0)));
-            shoulderR[k] = PositionModelToWorld(roll.FastTransform(eyeModel + Vector3(0.16f, -0.3f, 0)));
         }
 
         // The collision body (Geometry LOD) moves too: the hips sway, the
@@ -371,7 +388,7 @@ void Man::SimulateLean(float deltaT)
         int bodyIndex[MaxBodyProbes];
         int bodyCount = 0;
         const int geometryLevel = _shape->FindGeometryLevel();
-        if (geometryLevel >= 0)
+        if (geometryLevel >= 0 && requested != 0)
         {
             _leanAmount = requested;
             const AutoArray<int>& corners = Type()->_leanBodyPoints;
@@ -390,7 +407,7 @@ void Man::SimulateLean(float deltaT)
             }
         }
         _leanAmount = 0;
-        float fraction = eye[LeanSteps].Distance2(eye[0]) > Square(0.001f) ? 1.0f : 0.0f;
+        float fraction = upper[0][LeanSteps].Distance2(upper[0][0]) > Square(0.001f) ? 1.0f : 0.0f;
 
         // Returns the clear part of one straight sweep, 1 when unobstructed.
         // A body corner that already rests inside cover at the start of a
@@ -432,22 +449,66 @@ void Man::SimulateLean(float deltaT)
             {
                 const float clear = sweep(path[k], path[k + 1], radius, body);
                 if (clear < 1.0f)
-                {
-                    fraction = std::min(fraction, (k + clear) / LeanSteps);
-                    return;
-                }
+                    return (k + clear) / LeanSteps;
             }
+            return 1.0f;
         };
-        // Eye sphere also reserves space for the camera near plane. Two
-        // shoulder probes and the torso cover the visible upper-body width.
-        sweepPath(eye, 0.14f);
-        sweepPath(aim, 0.18f);
-        sweepPath(shoulderL, 0.13f);
-        sweepPath(shoulderR, 0.13f);
-        sweepPath(muzzle, 0.04f);
-        for (int b = 0; b < bodyCount; b++)
-            sweepPath(bodyPath[b], 0.0f, true);
-        _leanAmount = requested * fraction;
+        if (requested != 0)
+        {
+            for (int i = 0; i < UpperProbes; ++i)
+                fraction = std::min(fraction, sweepPath(upper[i], upperRadius[i]));
+            fraction = std::min(fraction, sweepPath(muzzle, 0.04f));
+            for (int b = 0; b < bodyCount; b++)
+                fraction = std::min(fraction, sweepPath(bodyPath[b], 0.0f, true));
+        }
+
+        // The sweep above starts at neutral. A door or vehicle that moved in
+        // behind the leaned body is not in its way there, so check the path
+        // back from the previous pose too.
+        float clearBack = 1.0f;
+        float start = previous;
+        // The previous pose only counts as safe if the soldier did not carry
+        // it through cover himself, by turning or by being moved.
+        const Vector3 carriedEye = PositionModelToWorld(_leanEyeModel);
+        if (canReturn && _leanEyeWorld.Distance2(carriedEye) < Square(1.0f) &&
+            sweep(_leanEyeWorld, carriedEye, 0.0f, true) >= 1.0f)
+        {
+            UpperPaths back;
+            auto sampleBack = [&](float from, float to)
+            {
+                for (int k = 0; k <= LeanSteps; ++k)
+                {
+                    _leanAmount = from + (to - from) * k / LeanSteps;
+                    sampleUpper(back, k);
+                }
+                _leanAmount = 0;
+            };
+            // Animation sways the head, so the previous pose may have drifted
+            // into the cover it rests against. Start a little farther out,
+            // as far as the outer side is clear.
+            const float out = std::clamp(previous + std::copysign(0.25f, previous), -1.0f, 1.0f);
+            float clearOut = 1.0f;
+            sampleBack(previous, out);
+            for (int i = 0; i < UpperProbes; ++i)
+                clearOut = std::min(clearOut, sweepPath(back[i], upperRadius[i]));
+            start = previous + (out - previous) * clearOut;
+
+            sampleBack(start, 0);
+            for (int i = 0; i < UpperProbes; ++i)
+            {
+                // Brushing cover with the clearance sphere on the way in is
+                // normal next to a wall. Only a path whose centre line enters
+                // cover is blocked; it then stops with clearance.
+                if (sweepPath(back[i], 0.0f, true) < 1.0f)
+                    clearBack = std::min(clearBack, sweepPath(back[i], upperRadius[i]));
+            }
+        }
+        _leanAmount = ResolveLeanReturn(previous, requested, requested * fraction, start, clearBack);
+    }
+    if (_leanAmount != 0)
+    {
+        _leanEyeWorld = CalculateCameraPosition(*this);
+        _leanEyeModel = PositionWorldToModel(_leanEyeWorld);
     }
     if (previous != 0 || _leanAmount != 0)
     {

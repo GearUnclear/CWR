@@ -51,6 +51,28 @@ struct LeanState
     }
 };
 
+// Combine this frame's lean with the way back from the previous safe pose.
+// `target` is the part of `requested` that a sweep outward from neutral
+// allows. That sweep starts on the neutral side, so after a door or vehicle
+// has moved in behind a leaned body it would put the body down on the far
+// side of it. `clearBack` is the clear part (0..1) of the path back to neutral
+// from `start`, a pose at or just outside `previous`. When it is less than 1
+// the body stays on its own side, no nearer to neutral than the contact. Input
+// still moves it within that range, and a contact outside `previous` (the
+// animation swayed the head toward the cover) eases it back out.
+inline float ResolveLeanReturn(float previous, float requested, float target, float start, float clearBack)
+{
+    if (previous == 0 || clearBack >= 1)
+        return target;
+    const float contact = start * (1 - std::max(clearBack, 0.0f));
+    const float side = previous > 0 ? 1.0f : -1.0f;
+    // Cover closing from outside may still push the body in, up to the contact.
+    if (target * side >= contact * side)
+        return target;
+    const float outer = std::max(previous * side, contact * side);
+    return side * std::clamp(requested * side, contact * side, outer);
+}
+
 // Rigid roll of one body part about the lean axis. `frame` holds the axis as
 // its Direction() and a reference up/aside pair; `pivot` is a point on the
 // axis. A positive angle tips the frame's up toward its aside (the soldier's

@@ -61,6 +61,39 @@ TEST_CASE("Lean analog dead zone agrees with held input and interruption recover
     CHECK(lean.Advance(0, 0.5f, true, 1) == Catch::Approx(0.5f));
 }
 
+TEST_CASE("Lean returns no further than cover that arrived behind it", "[Infantry][lean]")
+{
+    // Fully leaned, then cover arrives: the outward sweep from neutral now
+    // allows 0.2, on the far side of it, and 30% of the way back is clear.
+    for (float side : {-1.0f, 1.0f})
+    {
+        CAPTURE(side);
+        const float previous = side, target = 0.2f * side;
+        // Holding the key keeps the pose, releasing it eases toward the contact.
+        CHECK(ResolveLeanReturn(previous, side, target, side, 0.3f) == Catch::Approx(side));
+        CHECK(ResolveLeanReturn(previous, 0.9f * side, target, side, 0.3f) == Catch::Approx(0.9f * side));
+        CHECK(ResolveLeanReturn(previous, 0.5f * side, target, side, 0.3f) == Catch::Approx(0.7f * side));
+        // A reload or focus loss asks for neutral at once; the other key asks past it.
+        CHECK(ResolveLeanReturn(previous, 0, 0, side, 0.3f) == Catch::Approx(0.7f * side));
+        CHECK(ResolveLeanReturn(previous, -side, -side, side, 0.3f) == Catch::Approx(0.7f * side));
+        // Resting against the cover is stable.
+        CHECK(ResolveLeanReturn(0.7f * side, 0, 0, 0.7f * side, 0) == Catch::Approx(0.7f * side));
+        // Animation sway toward the cover is answered by leaning back out.
+        CHECK(ResolveLeanReturn(0.6f * side, 0, 0, 0.8f * side, 0.1f) == Catch::Approx(0.72f * side));
+        // Cover that closes from outside still pushes the body in.
+        CHECK(ResolveLeanReturn(previous, side, 0.8f * side, side, 0.3f) == Catch::Approx(0.8f * side));
+    }
+}
+
+TEST_CASE("Lean return check leaves an open path alone", "[Infantry][lean]")
+{
+    CHECK(ResolveLeanReturn(0, 0.5f, 0.3f, 0, 1) == Catch::Approx(0.3f));
+    CHECK(ResolveLeanReturn(0, 0, 0, 0, 1) == 0);
+    CHECK(ResolveLeanReturn(1, 0, 0, 1, 1) == 0);
+    CHECK(ResolveLeanReturn(1, 1, 0.4f, 1, 1) == Catch::Approx(0.4f));
+    CHECK(ResolveLeanReturn(-0.5f, 0.5f, 0.5f, -0.75f, 1) == Catch::Approx(0.5f));
+}
+
 namespace
 {
 float Degrees(float radians)
