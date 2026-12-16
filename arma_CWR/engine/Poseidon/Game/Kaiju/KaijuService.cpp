@@ -681,7 +681,7 @@ bool SetSteerPos(Object* obj, Vector3Par pos, Gait gait, float arriveRadius, flo
     u.steerPos = pos;
     u.steerRate = rate;
     u.gait = gait;
-    u.arriveRadius = std::max(arriveRadius, 1.0f);
+    u.arriveRadius = std::max(arriveRadius, kSteerMinArrive);
     u.arrived = false;
     Recount();
     return true;
