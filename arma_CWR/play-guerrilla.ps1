@@ -2,8 +2,9 @@
    executable. -LoBoDir is optional: leave it out to play the stock islands.
 
    The game starts detached. Output capture is on by default, exactly like
-   run-game.ps1: each launch writes three timestamped files to -LogDir
-   (default <arma_CWR>\logs, gitignored):
+   run-game.ps1: each launch writes three files to -LogDir (default
+   <arma_CWR>\logs, gitignored). <ts> is the launch time plus a random suffix
+   (yyyyMMdd-HHmmss-xxxxxxxx), so runs never overwrite each other:
      game-<ts>.log         engine log (--log-file)
      game-<ts>.stdout.log  raw stdout
      game-<ts>.stderr.log  raw stderr; crash-handler stack traces, minidump
@@ -65,7 +66,9 @@ $start = @{
 if (-not $NoLog) {
     [void][IO.Directory]::CreateDirectory($LogDir)
     $LogDir = [IO.Path]::GetFullPath($LogDir)
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    # The random suffix keeps two launches in the same second apart: the engine
+    # opens --log-file with truncate, so a shared name wipes the other run's log.
+    $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
     $engineLog = Join-Path $LogDir "game-$stamp.log"
     $stdoutLog = Join-Path $LogDir "game-$stamp.stdout.log"
     $stderrLog = Join-Path $LogDir "game-$stamp.stderr.log"
