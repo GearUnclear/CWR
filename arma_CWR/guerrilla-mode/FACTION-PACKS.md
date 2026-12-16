@@ -449,7 +449,11 @@ scan.
    after that point in the file is silently missing. Re-declare the base chain
    empty instead (`class All {}; class AllVehicles : All {}; ...`), which merges
    back onto the originals without changing them. Both fixture configs do this
-   and say why.
+   and say why. A class may also be opened only **once per config**, includes
+   counted: a second `class CfgVehicles` is refused ("Member already defined")
+   and everything in it is lost. That is why the bodies of UD's own
+   `WhiteShirtRebellion` preset sit in `guerrilla-hq.hpp`, whose `CfgVehicles`
+   block `config-extra.cpp` already pulls in.
 2. **A mod's `bin\config.cpp` is parsed standalone**, before the deferred merge
    layers it onto `Pars`. The base package's classes are not visible during that
    parse, which is the real reason for pitfall 1.

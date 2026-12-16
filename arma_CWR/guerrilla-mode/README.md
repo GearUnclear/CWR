@@ -56,6 +56,10 @@ roster ships once and shows up on every island:
   `<GameDir>\bin\config-extra.cpp` `#include`s it; the engine merges that file
   into the global config last. An existing `config-extra.cpp` is appended to,
   never overwritten.
+- **Ready-made rebel presets** live in the same file, after the stock rosters.
+  The first is `WhiteShirtRebellion` (issue #237): the GUER motor pool with
+  every fighter in the stock pale work shirt. Its bodies are in
+  [`config/guerrilla-hq.hpp`](config/guerrilla-hq.hpp).
 - **@LoBo rosters (IDF, EgyptFrontier, EgyptArmy, Syria, Jordan, Hizballah,
   PLO, PLO_East)**: `guerrilla-mode/config/lobo-factions.hpp`, installed into
   `@LoBo\bin\config.cpp` by `tools/lobo/install-lobo-factions.ps1` (rerun

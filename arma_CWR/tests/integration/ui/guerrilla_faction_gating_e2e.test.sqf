@@ -9,7 +9,8 @@
 //    Merged ring on Abel (island block = CIV only, excluded): the mod
 //    configs merge earliest-listed first, then bin\config-extra.cpp's
 //    vanilla library last, so the OCCUPIER cycler walks
-//      EAST (default) -> GUER -> UDFaction -> UDBrokenFaction -> WEST -> EAST.
+//      EAST (default) -> GUER -> WhiteShirtRebellion -> UDFaction ->
+//      UDBrokenFaction -> WEST -> EAST.
 //    UDBrokenFaction must read "(not in loaded data)" and be REFUSED on OK;
 //    UDFaction must be selectable as the resistance and land in the mission
 //    as the bound resistance roster.
@@ -28,6 +29,8 @@ triAssertEq [(triControlText 150), "OCCUPIER: EAST"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: GUER"]
 triClick 150
+triAssertEq [(triControlText 150), "OCCUPIER: WhiteShirtRebellion"]
+triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: UDFaction"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: UDBrokenFaction (not in loaded data)"]
@@ -42,6 +45,8 @@ triAssertEq [(triControlText 150), "OCCUPIER: EAST"]
 
 // -- resistance: the pack, picked on an island that never declared it ------
 triAssertEq [(triControlText 151), "RESISTANCE: GUER"]
+triClick 151
+triAssertEq [(triControlText 151), "RESISTANCE: WhiteShirtRebellion"]
 triClick 151
 triAssertEq [(triControlText 151), "RESISTANCE: UDFaction"]
 
