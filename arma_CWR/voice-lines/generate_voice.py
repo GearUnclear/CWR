@@ -59,19 +59,35 @@ def generate(line: str, direction: str, voice: str, out_path: Path) -> None:
 
     audio = bytearray()
     transcript = []
+    complete = False
     with urllib.request.urlopen(req) as resp:
         for raw in resp:
             raw = raw.decode("utf-8").strip()
-            if not raw.startswith("data: ") or raw == "data: [DONE]":
+            if not raw.startswith("data: "):
                 continue
+            if raw == "data: [DONE]":
+                complete = True
+                break
             chunk = json.loads(raw[len("data: "):])
-            delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+            # Once streaming has started the HTTP status stays 200, so a failure
+            # only shows up here, possibly after some audio has already arrived.
+            if chunk.get("error"):
+                sys.exit(f"API error during stream, {out_path} not written: {chunk['error']}")
+            choice = (chunk.get("choices") or [{}])[0]
+            finish_reason = choice.get("finish_reason")
+            if finish_reason == "stop":
+                complete = True
+            elif finish_reason:
+                sys.exit(f"Audio incomplete (finish_reason {finish_reason!r}), {out_path} not written")
+            delta = choice.get("delta") or {}
             a = delta.get("audio") or {}
             if a.get("data"):
                 audio.extend(base64.b64decode(a["data"]))
             if a.get("transcript"):
                 transcript.append(a["transcript"])
 
+    if not complete:
+        sys.exit(f"Stream ended before the audio was complete, {out_path} not written")
     if not audio:
         sys.exit("No audio received from API")
 
