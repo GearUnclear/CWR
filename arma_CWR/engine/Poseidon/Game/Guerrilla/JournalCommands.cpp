@@ -9,7 +9,9 @@
 //                                         Legend registry character it is about
 //   gmJournalObjective [id, text, state]  upsert an objective row
 //                                         (state "ACTIVE"|"DONE"|"FAILED"|"HIDDEN")
-//   gmJournalStatus [key, text]           upsert a Situation line ("" removes)
+//   gmJournalStatus [key, text]           upsert a stored status line ("" removes);
+//                                         the pages render only "Standard issue"
+//                                         (or "Unlocked gear") and "Next pattern"
 //   gmJournalCount                        -> scalar, diary entries
 //   gmJournalEntry <i>                    -> [stamp, text, zone, kind] (0 = oldest),
 //                                            [] out of range.  Four elements, not
