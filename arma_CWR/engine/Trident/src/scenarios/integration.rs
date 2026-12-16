@@ -1171,8 +1171,13 @@ fn clear_legacy_network_asset_dirs(
     tests: &[IntegrationTest],
     default_dir: Option<&str>,
 ) -> Result<()> {
-    for data_dir in effective_data_dirs(tests, default_dir)? {
-        super::multi::clear_legacy_network_asset_tmp(&data_dir)?;
+    let data_dirs = effective_data_dirs(tests, default_dir)?;
+    // Check every directory before touching any, so a refused run deletes nothing.
+    for data_dir in &data_dirs {
+        crate::client::refuse_steam_data_dir(data_dir)?;
+    }
+    for data_dir in &data_dirs {
+        super::multi::clear_legacy_network_asset_tmp(data_dir)?;
     }
     Ok(())
 }
@@ -1222,6 +1227,7 @@ async fn run_mission_test(
     let work_dir = effective_data_dir.map_or_else(|| game_dir_abs.clone(), PathBuf::from);
     let work_dir = std::path::absolute(&work_dir)
         .with_context(|| format!("failed to resolve work_dir '{}'", work_dir.display()))?;
+    crate::client::refuse_steam_data_dir(&work_dir)?;
 
     let mut cmd = Command::new(&binary);
     cmd.args(["--window", "--no-splash", "--test-mission", &resolved]);
@@ -2741,6 +2747,70 @@ mod tests {
         .collect();
 
         assert_eq!(actual, expected);
+    }
+
+    /// Link `link` to the directory `target`, the way `packages/<name>` entries are made.
+    fn link_dir(link: &Path, target: &Path) {
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        {
+            // A junction, unlike a symlink, needs no elevated rights.
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([link, target])
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[test]
+    fn stale_package_alias_into_steam_is_refused_before_any_cleanup() {
+        let dir = TempDir::new().unwrap();
+        let steam = dir
+            .path()
+            .join("SteamApps")
+            .join("common")
+            .join("Remastered");
+        let default_data = dir.path().join("default-data");
+        let mut sentinels = Vec::new();
+        for data_dir in [&steam, &default_data] {
+            for cache in ["squads", "players"] {
+                let cache_dir = data_dir.join("tmp").join(cache);
+                fs::create_dir_all(&cache_dir).unwrap();
+                fs::write(cache_dir.join("sentinel.txt"), "keep").unwrap();
+                sentinels.push(cache_dir.join("sentinel.txt"));
+            }
+        }
+        let alias = dir.path().join("packages").join("Game");
+        link_dir(&alias, &steam);
+
+        sqf(dir.path(), "default.test.sqf");
+        sqf(dir.path(), "pinned.test.sqf");
+        toml(
+            dir.path(),
+            "pinned.test.toml",
+            &format!(
+                "data_dir = {}\n",
+                toml::Value::String(alias.to_string_lossy().into())
+            ),
+        );
+        let tests = ["default", "pinned"].map(|name| IntegrationTest {
+            name: name.into(),
+            kind: TestKind::Sqf(dir.path().join(format!("{name}.test.sqf"))),
+            tags: Vec::new(),
+        });
+
+        let result = clear_legacy_network_asset_dirs(&tests, default_data.to_str());
+
+        for sentinel in &sentinels {
+            assert!(sentinel.exists(), "deleted {}", sentinel.display());
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("Steam library"), "{error}");
     }
 
     fn sqf(base: &Path, rel: &str) {

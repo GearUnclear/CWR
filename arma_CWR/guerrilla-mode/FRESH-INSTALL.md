@@ -187,7 +187,9 @@ beside the data folder or the checkout; check the test's `--mods-dir` for other
 layouts. The `full_cwa`/`lobo` lanes still default to prepared Classic data.
 The Demo and the unmodified retail Remaster are only needed for their own
 integration/UI lanes; see `../CLAUDE.md` for the `packages/Demo` and
-`packages/Game` paths.
+`packages/Game` paths. `packages/Game` is a plain copy of the retail folder made
+by `tools/runtime/new-remaster-retail-copy.ps1`, never the Steam folder:
+Trident refuses any data folder that resolves into a Steam library.
 
 Run the setup regression test with `pwsh -File tests/runtime/test-setup.ps1`.
 It uses temporary synthetic data for both modes (a Remaster-shaped folder whose
