@@ -91,6 +91,7 @@ void GuerrillaBase::Clear()
     _cacheWarned = false;
     _accum = 0;
     _beep = BeepState();
+    _guards.Clear();
 }
 
 void GuerrillaBase::InitMission()
@@ -113,6 +114,7 @@ void GuerrillaBase::LoadFromConfig()
 void GuerrillaBase::LoadFromParams(const ParamEntry* zonesCfg)
 {
     _tuning = BaseTuning();
+    _guards.LoadFromParams(zonesCfg);
     if (!zonesCfg)
     {
         return;
@@ -801,6 +803,7 @@ bool GuerrillaBase::Establish(Vector3Par pos)
     if (moving)
     {
         _moveCount++;
+        _guards.OnHqMoved(); // they take post at the new HQ on the next tick
         // vehicles left outside the relocated ring are no longer garaged
         for (int i = _rows.Size() - 1; i >= 0; i--)
         {
@@ -1144,6 +1147,7 @@ void GuerrillaBase::Simulate(float deltaT)
     {
         return;
     }
+    const float elapsed = _accum;
     _accum = 0;
     if (!GWorld || !_established)
     {
@@ -1172,6 +1176,12 @@ void GuerrillaBase::Simulate(float deltaT)
     }
 
     SyncVisuals();
+
+    const ZoneRegistry& registry = ZoneRegistry::Instance();
+    if (const ZoneRecord* z = registry.GetZone(registry.FindZoneIndex(_zone)))
+    {
+        _guards.Tick(*z, _hqPos, elapsed);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1210,6 +1220,7 @@ LSError GuerrillaBase::Serialize(ParamArchive& ar)
     PARAM_CHECK(ar.Serialize("propPos", _propPos, 1, VZero))
     PARAM_CHECK(ar.Serialize("layoutPlaced", _layoutPlaced, 1, false))
     PARAM_CHECK(ar.Serialize("Garage", _rows, 1))
+    PARAM_CHECK(_guards.SerializeFields(ar))
 
     if (ar.IsLoading() && ar.GetPass() == ParamArchive::PassSecond)
     {

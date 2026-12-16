@@ -25,6 +25,7 @@
 //     locked (beep-beep) - lock state and invulnerability are re-asserted
 //     every tick for the live rows, so neither needs its own serialization;
 //     a garaged vehicle that ends up far outside the ring is released.
+//   * Guard: armed fighters in civilian clothes posted at the HQ (HqGuards).
 //
 // Native core in the TownFlags / StashRegistry mold: pure, unit-testable
 // pickers under a thin world layer, Serialize + a *Commands.cpp script
@@ -36,6 +37,7 @@
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Foundation/Types/LLinks.hpp>   // LLink == OLink (NetworkObject.hpp)
 #include <Poseidon/Foundation/Types/Pointers.hpp> // Ref (the beep wave)
+#include <Poseidon/Game/Guerrilla/HqGuards.hpp>   // the guard posted at the HQ (issue #16 M2)
 #include <Poseidon/Audio/IAudioSystem.hpp>        // IWave (complete: Ref<IWave> lives in the class)
 #include <Poseidon/IO/Serialization/SerializeClass.hpp>
 
@@ -107,6 +109,7 @@ class GuerrillaBase : public SerializeClass
     EntityAI* Cache() const;
     EntityAI* Prop() const;
     int MoveCount() const { return _moveCount; }
+    const HqGuards& Guards() const { return _guards; }
     // the zone (any type) whose area contains pos; -1 when none
     int ZoneAt(Vector3Par pos) const;
     bool CanEstablish(Vector3Par pos) const { return IsActive() && ZoneAt(pos) >= 0; }
@@ -217,6 +220,7 @@ class GuerrillaBase : public SerializeClass
     bool _cacheWarned = false;
     float _accum = 0;
     BeepState _beep;
+    HqGuards _guards;
 };
 
 } // namespace Guerrilla

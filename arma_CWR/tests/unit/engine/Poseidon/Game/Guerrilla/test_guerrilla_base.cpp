@@ -3,6 +3,7 @@
 
 #include <Poseidon/Core/SaveVersion.hpp> // WorldSerializeVersion
 #include <Poseidon/Game/Guerrilla/GuerrillaBase.hpp>
+#include <Poseidon/Game/Guerrilla/HqGuards.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp> // ExtParsMission (load-pass config rebuild)
@@ -288,5 +289,160 @@ TEST_CASE("GuerrillaBase - an unestablished base round-trips as unestablished", 
     }
     CHECK_FALSE(loaded.IsEstablished());
     CHECK(loaded.GarageCount() == 0);
+    std::filesystem::remove(archivePath);
+}
+
+// ---------------------------------------------------------------------------
+// the headquarters guard (issue #16 M2)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+HqGuardInput GuardIn(int alive, bool clear, bool held, bool playerNear = false)
+{
+    HqGuardInput in;
+    in.alive = alive;
+    in.clear = clear;
+    in.held = held;
+    in.playerNear = playerNear;
+    return in;
+}
+
+void LoadGuards(HqGuards& guards, const char* config)
+{
+    ParamFile file;
+    QIStream in(config, strlen(config));
+    file.Parse(in);
+    guards.LoadFromParams(file.FindEntry("CfgGuerrillaZones"));
+}
+
+} // namespace
+
+TEST_CASE("HqGuards - config parse of the hqGuard* keys", "[game][guerrilla][base][guards]")
+{
+    HqGuards guards;
+    guards.LoadFromParams(nullptr);
+    CHECK(guards.Tuning().count == 5);
+    CHECK(guards.Tuning().interval == Approx(600.0f));
+
+    LoadGuards(guards, "class CfgGuerrillaZones { hqGuardCount = 3; hqGuardInterval = 90; };");
+    CHECK(guards.Tuning().count == 3);
+    CHECK(guards.Tuning().interval == Approx(90.0f));
+
+    LoadGuards(guards, "class CfgGuerrillaZones { hqGuardCount = 40; hqGuardInterval = -1; };");
+    CHECK(guards.Tuning().count == HqGuards::MaxCount); // one engine group
+    CHECK(guards.Tuning().interval == Approx(0.0f));
+
+    LoadGuards(guards, "class CfgGuerrillaZones { hqGuardCount = 0; };");
+    CHECK(guards.Step(GuardIn(0, true, true), 1000.0f) == 0); // switched off
+}
+
+TEST_CASE("HqGuards - the first roster takes post only once the zone is clear", "[game][guerrilla][base][guards]")
+{
+    HqGuards guards;
+    CHECK(guards.Step(GuardIn(0, false, false), 2.0f) == 0); // an HQ inside an enemy post
+    // a neutral start town is enough, and the player is right there
+    CHECK(guards.Step(GuardIn(0, true, false, true), 2.0f) == 5);
+
+    // the world path could only field three of them: the rest stay due
+    guards.Fielded(3);
+    CHECK(guards.Waiting() == 2);
+    CHECK(guards.Step(GuardIn(3, true, false), 2.0f) == 2);
+    guards.Fielded(2);
+    CHECK(guards.Waiting() == 0);
+    CHECK(guards.Step(GuardIn(5, true, true), 10000.0f) == 0);
+}
+
+TEST_CASE("HqGuards - the fallen are replaced one per interval in a held, clear zone",
+          "[game][guerrilla][base][guards]")
+{
+    HqGuards guards;
+    LoadGuards(guards, "class CfgGuerrillaZones { hqGuardInterval = 100; };");
+    guards.Fielded(5);
+
+    CHECK(guards.Step(GuardIn(3, true, true), 60.0f) == 0);
+    CHECK(guards.Step(GuardIn(3, true, true), 60.0f) == 1);
+    guards.Fielded(1);
+    CHECK(guards.Step(GuardIn(4, true, true), 60.0f) == 0); // a fresh interval per man
+
+    SECTION("an occupier in the zone restarts the wait")
+    {
+        CHECK(guards.Step(GuardIn(4, false, true), 60.0f) == 0);
+        CHECK(guards.Step(GuardIn(4, true, true), 60.0f) == 0);
+        CHECK(guards.Step(GuardIn(4, true, true), 60.0f) == 1);
+    }
+    SECTION("no replacements in a zone the resistance does not own")
+    {
+        CHECK(guards.Step(GuardIn(4, true, false), 10000.0f) == 0);
+    }
+    SECTION("nobody appears in front of the player; the man comes when he leaves")
+    {
+        CHECK(guards.Step(GuardIn(4, true, true, true), 10000.0f) == 0);
+        CHECK(guards.Step(GuardIn(4, true, true, false), 2.0f) == 1);
+    }
+    SECTION("interval 0 never replaces")
+    {
+        LoadGuards(guards, "class CfgGuerrillaZones { hqGuardInterval = 0; };");
+        CHECK(guards.Step(GuardIn(4, true, true), 10000.0f) == 0);
+    }
+}
+
+TEST_CASE("HqGuards - moving the HQ takes the living along and does not refill the roster",
+          "[game][guerrilla][base][guards]")
+{
+    HqGuards guards;
+    guards.CarryOver(0); // moved before anyone took post: the full roster is still due
+    CHECK(guards.Step(GuardIn(0, true, false), 2.0f) == 5);
+    guards.Fielded(5);
+
+    guards.CarryOver(2); // three had fallen
+    CHECK(guards.Waiting() == 2);
+    CHECK(guards.Step(GuardIn(0, true, false), 2.0f) == 2);
+    guards.Fielded(2);
+    CHECK(guards.Step(GuardIn(2, true, false), 2.0f) == 0);
+}
+
+TEST_CASE("HqGuards - the guard holds a zone but never wins one", "[game][guerrilla][base][guards]")
+{
+    CHECK(HqGuards::CountsAsPresence("GUER", "GUER"));
+    CHECK(HqGuards::CountsAsPresence("guer", "GUER"));
+    CHECK_FALSE(HqGuards::CountsAsPresence("NEUTRAL", "GUER"));
+    CHECK_FALSE(HqGuards::CountsAsPresence("EAST", "GUER"));
+    CHECK_FALSE(HqGuards::CountsAsPresence(nullptr, "GUER"));
+}
+
+TEST_CASE("HqGuards - roster state round-trips, an older save is due a first roster",
+          "[game][guerrilla][base][guards][save][load]")
+{
+    const std::filesystem::path dir = std::filesystem::current_path() / "tmp";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path archivePath = dir / "guerrilla-hq-guards.bin";
+
+    const auto roundTrip = [&](HqGuards* saved)
+    {
+        {
+            ParamArchiveSave ar(WorldSerializeVersion);
+            if (saved)
+            {
+                REQUIRE(saved->SerializeFields(ar) == LSOK);
+            }
+            REQUIRE(ar.SaveBin(archivePath.string().c_str()));
+        }
+        HqGuards loaded;
+        loaded.Fielded(5); // stale state the load has to overwrite
+        ParamArchiveLoad ar;
+        REQUIRE(ar.LoadBin(archivePath.string().c_str()));
+        ar.FirstPass();
+        REQUIRE(loaded.SerializeFields(ar) == LSOK);
+        ar.SecondPass();
+        REQUIRE(loaded.SerializeFields(ar) == LSOK);
+        return loaded.Waiting();
+    };
+
+    HqGuards guards;
+    guards.Fielded(3);
+    CHECK(roundTrip(&guards) == 2);
+    CHECK(roundTrip(nullptr) == -1); // no guard fields in the file
     std::filesystem::remove(archivePath);
 }

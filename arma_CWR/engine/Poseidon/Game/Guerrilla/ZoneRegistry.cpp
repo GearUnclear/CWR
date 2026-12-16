@@ -6,6 +6,7 @@
 #include <Poseidon/Game/Guerrilla/AlertMachine.hpp>
 #include <Poseidon/Game/Guerrilla/CounterAttack.hpp>  // flip hook + abstract presence (issue #79)
 #include <Poseidon/Game/Guerrilla/GarrisonCache.hpp>  // GatherSimDiag census
+#include <Poseidon/Game/Guerrilla/GuerrillaBase.hpp>  // the HQ guard never wins a zone (issue #16)
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>        // GatherSimDiag census
 #include <Poseidon/Dev/Diag/FrameProfiler.hpp>        // GatherSimDiag gm/frame timings
 #include <Poseidon/Asset/Addon/AddonClosure.hpp>      // faction addon closure (issue #54 C1)
@@ -2544,9 +2545,12 @@ void ZoneRegistry::EvaluateTick(const ZoneTickInputs& in, AutoArray<ZoneEventRec
 // counts only in its own target town (issue #79 review M1), so a column
 // marching through another held town on its road neither drains it nor is
 // adopted as its garrison.
+//
+// hqGuard (resistance census only, may be null): the headquarters guard holds
+// a zone that is already ours but never wins one (HqGuards::CountsAsPresence).
 static void CountSidePresence(AICenter* center, const AutoArray<ZoneRecord>& zones, float areaSq,
                               const Person* excludePerson, AutoArray<int>& out, const CounterAttack* counter = nullptr,
-                              const ZoneRegistry* registry = nullptr)
+                              const ZoneRegistry* registry = nullptr, const AIGroup* hqGuard = nullptr)
 {
     if (!center)
     {
@@ -2575,6 +2579,11 @@ static void CountSidePresence(AICenter* center, const AutoArray<ZoneRecord>& zon
             for (int i = 0; i < zones.Size(); i++)
             {
                 if (!CounterAttack::CountsInZone(onlyZone, i))
+                {
+                    continue;
+                }
+                if (grp == hqGuard && registry &&
+                    !HqGuards::CountsAsPresence(zones[i].owner, registry->ResistanceSide()))
                 {
                     continue;
                 }
@@ -2635,7 +2644,8 @@ void ZoneRegistry::GatherInputs(ZoneTickInputs& in) const
             exclude = player;
         }
     }
-    CountSidePresence(FindSideCenter(_resistanceSide), _zones, areaSq, exclude, in.guerCount);
+    CountSidePresence(FindSideCenter(_resistanceSide), _zones, areaSq, exclude, in.guerCount, nullptr, this,
+                      GuerrillaBase::Instance().Guards().Group());
     CountSidePresence(FindSideCenter(_occupierSide), _zones, areaSq, nullptr, in.occCount, &CounterAttack::Instance(),
                       this);
 
