@@ -14,6 +14,7 @@
 
 #include <Poseidon/Input/InputSubsystem.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
+#include <Poseidon/World/Scene/Camera/CameraAngles.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/World/World.hpp>
@@ -129,6 +130,8 @@ CameraVehicle::CameraVehicle()
 
     // all commited
     _timeCommitted = TIME_MIN;
+    _anglePan = false;
+    _panFrom = _panTo = VForward;
     // set all actual properties to default values
     _minFov = 0.7, _maxFov = 0.7;
     _lastFov = 0.7;
@@ -214,6 +217,11 @@ Vector3 CameraVehicle::GetTarget() const
     {
         return _target.GetPos();
     }
+    if (_anglePan && Glob.time < _targetTime)
+    {
+        const float ipol = (Glob.time - _oldTargetTime) / (_targetTime - _oldTargetTime);
+        return Position() + InterpolateViewDirection(_panFrom, _panTo, ipol) * 1e5;
+    }
     Vector3 nTgt = _target.GetPos();
     Vector3 oTgt = _oldTarget.GetPos();
     if (oTgt.SquareSize() < 0.5)
@@ -247,6 +255,17 @@ Vector3 CameraVehicle::GetTarget() const
     Vector3 iDir = nDir * ipol + oDir * (1 - ipol);
     float iDist = nDist * ipol + oDist * (1 - ipol);
     return iDir * iDist + Position();
+}
+
+Vector3 CameraVehicle::ViewDirection() const
+{
+    const Vector3 tPos = GetTarget();
+    const Vector3 rel = tPos - Position();
+    if (tPos.SquareSize() < 0.5 || rel.SquareSize() < 1e-6)
+    {
+        return Direction(); // nothing to look at, the orientation is kept
+    }
+    return rel.Normalized();
 }
 
 float CameraVehicle::CamEffectFOV() const
@@ -283,6 +302,7 @@ void CameraVehicle::ResetTargets()
     Vector3 tPos = Position() + Direction() * 1e5; // virtual infinity
     _target = tPos;
     _oldTarget = nullptr;
+    _anglePan = false;
     _lastTgtPos = _target._pos;
 }
 
@@ -558,6 +578,8 @@ void CameraVehicle::Command(RString mode)
 void CameraVehicle::Commit(float time)
 {
     Time cTime = Glob.time + time;
+    // take the current view before the settings below replace the targets
+    const Vector3 viewDir = ViewDirection();
     // commit all settings
     if (_set._camPos)
     {
@@ -567,10 +589,19 @@ void CameraVehicle::Commit(float time)
     }
     if (_set._camTgt)
     {
-        _oldTarget = _target;
+        if (_anglePan && Glob.time < _targetTime)
+        {
+            // interrupting a pan: go on from where it got to, not from its end
+            _oldTarget = Position() + viewDir * 1e5;
+        }
+        else
+        {
+            _oldTarget = _target;
+        }
         _target = _camTgt;
         _targetTime = cTime;
         _oldTargetTime = Glob.time;
+        _anglePan = false;
         _set._camTgt = false;
     }
     if (_set._camHeading || _set._camDive)
@@ -590,13 +621,17 @@ void CameraVehicle::Commit(float time)
         float dive = HDegree(_camDive);
         saturate(dive, -H_PI * 0.499f, H_PI * 0.499f);
 
-        const float cosDive = cos(dive);
-        const Vector3 dir(sin(head) * cosDive, sin(dive), cos(head) * cosDive);
+        const Vector3 dir = ViewDirectionFromAngles(head, dive);
         // Anchor on the committed destination when a move is pending, so a
         // camSetPos + camSetDir pair in one commit aims from where the camera
         // ends up rather than where it started.
         const Vector3 from = _movePos.SquareSize() > 0.5 ? _movePos : Position();
 
+        // A timed commit pans from the current view to the new angles, see
+        // GetTarget. Once it is over, _target alone decides.
+        _anglePan = time > 0;
+        _panFrom = viewDir;
+        _panTo = dir;
         _oldTarget = nullptr;
         _target = from + dir * 1e5;
         _targetTime = cTime;
