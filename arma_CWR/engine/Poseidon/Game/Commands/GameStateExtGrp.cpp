@@ -1580,6 +1580,9 @@ GameValue VehRemoveAllEventHandlers(const GameState* state, GameValuePar oper1, 
     return NOTHING;
 }
 
+// For a static prop this is the bounding-box centre, not the point given to setPos:
+// PlaceOnSurface puts the model's authored origin on that point. Bohemia's engine
+// does the same. See agent_guidelines/static-prop-positions.md (issue #232).
 GameValue ObjGetPos(const GameState* state, GameValuePar oper1)
 {
     Object* obj1 = GetObject(oper1);
