@@ -128,9 +128,9 @@ Accepted degradation, engine-side safe.
   partially-visible player oscillates RED↔YELLOW; there is no calming grace
   period below `alertYellowKnows`; occupier groups farther than `zoneArea`
   from every zone center contribute no `knowsAbout` unless they are a live
-  Traffic crew (see the closed ambient-traffic gap below), so a running
-  firefight *between* zones with a non-traffic garrison group still raises
-  no alert; an undercover compromise heats the zone
+  Traffic crew (see the closed ambient-traffic gap below) or a cached
+  garrison group, which counts for its home zone at any distance while the
+  occupier holds that zone (issue #109); an undercover compromise heats the zone
   nearest the *witness* regardless of distance.
 - **Overflow recruit groups are dropped from `GM_PLAYER_GROUPS` on load**
   (`campaign.sqs` reseeds to `[group aP]`): deliberate Phase-1 policy; cells

@@ -1,5 +1,6 @@
 #include <Poseidon/Game/Guerrilla/AlertMachine.hpp>
 
+#include <Poseidon/Game/Guerrilla/GarrisonCache.hpp> // HomeZoneOf (pursuing garrisons)
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
@@ -465,6 +466,55 @@ void AlertMachine::EvaluateAlert(const AlertTickInputs& in, float dt, ZoneRegist
     }
 }
 
+int AlertMachine::AttributeGroup(const ZoneRegistry& registry, Vector3Par pos, int homeZone, bool trafficGroup) const
+{
+    const RString occ = registry.OccupierSide();
+    const ZoneRecord* home = registry.GetZone(homeZone);
+    if (home && (stricmp(home->owner, occ) == 0 || registry.IsAdministeredTown(*home)))
+    {
+        return homeZone;
+    }
+
+    const int n = registry.NZones();
+    int zone = -1;
+    float bestSq = registry.Tuning().zoneArea * registry.Tuning().zoneArea;
+    for (int i = 0; i < n; i++)
+    {
+        const ZoneRecord* z = registry.GetZone(i);
+        float dSq = Dist2DSq(pos.X(), pos.Z(), z->pos.X(), z->pos.Z());
+        if (dSq < bestSq)
+        {
+            bestSq = dSq;
+            zone = i;
+        }
+    }
+    if (zone >= 0 || !trafficGroup)
+    {
+        return zone;
+    }
+
+    // a road patrol/convoy crew between zones sits outside every zoneArea
+    // and used to be discarded (the STATUS.md ambient traffic alert gap):
+    // attribute a live traffic group to the nearest occupier-owned zone
+    // within trafficAmbushRadius instead
+    bestSq = _tuning.trafficAmbushRadius * _tuning.trafficAmbushRadius;
+    for (int i = 0; i < n; i++)
+    {
+        const ZoneRecord* z = registry.GetZone(i);
+        if (stricmp(z->owner, occ) != 0)
+        {
+            continue;
+        }
+        float dSq = Dist2DSq(pos.X(), pos.Z(), z->pos.X(), z->pos.Z());
+        if (dSq < bestSq)
+        {
+            bestSq = dSq;
+            zone = i;
+        }
+    }
+    return zone;
+}
+
 void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registry) const
 {
     const int n = registry.NZones();
@@ -502,8 +552,8 @@ void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registr
     }
 
     // per-zone knowsAbout: max FadingSideAccuracy of the player across the
-    // occupier center's groups, each group assigned to the nearest zone
-    // whose center is within zoneArea of its leader (or first alive unit).
+    // occupier center's groups, each group assigned to a zone by
+    // AttributeGroup from its leader's (or first alive unit's) position.
     // No center == no occupier units == nothing perceives the player.
     RString occ = registry.OccupierSide();
     AICenter* occupier = FindSideCenter(occ);
@@ -511,12 +561,11 @@ void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registr
     {
         return;
     }
-    // no kind filter on the traffic fallback below: this loop walks the
+    // no kind filter on AttributeGroup's traffic fallback: this loop walks the
     // OCCUPIER center's groups only, so civ traffic (CIV side) never
     // reaches it
     const Traffic& traffic = Traffic::Instance();
-    const float trafficRadiusSq = _tuning.trafficAmbushRadius * _tuning.trafficAmbushRadius;
-    const float areaSq = registry.Tuning().zoneArea * registry.Tuning().zoneArea;
+    const GarrisonCache& garrisons = GarrisonCache::Instance();
     for (int g = 0; g < occupier->NGroups(); g++)
     {
         AIGroup* grp = occupier->GetGroup(g);
@@ -542,43 +591,7 @@ void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registr
             continue;
         }
         Vector3 pos = refUnit->Position();
-        int zone = -1;
-        float bestSq = areaSq;
-        for (int i = 0; i < n; i++)
-        {
-            const ZoneRecord* z = registry.GetZone(i);
-            float dSq = Dist2DSq(pos.X(), pos.Z(), z->pos.X(), z->pos.Z());
-            if (dSq < bestSq)
-            {
-                bestSq = dSq;
-                zone = i;
-            }
-        }
-        if (zone < 0)
-        {
-            // a road patrol/convoy crew between zones sits outside every
-            // zoneArea and used to be discarded (the STATUS.md ambient
-            // traffic alert gap): attribute a live traffic group to the
-            // nearest occupier-owned zone within trafficAmbushRadius instead
-            if (traffic.IsTrafficGroup(grp))
-            {
-                float bestTrafficSq = trafficRadiusSq;
-                for (int i = 0; i < n; i++)
-                {
-                    const ZoneRecord* z = registry.GetZone(i);
-                    if (stricmp(z->owner, occ) != 0)
-                    {
-                        continue;
-                    }
-                    float dSq = Dist2DSq(pos.X(), pos.Z(), z->pos.X(), z->pos.Z());
-                    if (dSq < bestTrafficSq)
-                    {
-                        bestTrafficSq = dSq;
-                        zone = i;
-                    }
-                }
-            }
-        }
+        const int zone = AttributeGroup(registry, pos, garrisons.HomeZoneOf(grp), traffic.IsTrafficGroup(grp));
         if (zone < 0)
         {
             continue;

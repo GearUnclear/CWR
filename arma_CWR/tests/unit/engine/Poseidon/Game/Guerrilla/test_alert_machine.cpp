@@ -164,6 +164,73 @@ UCCompromise MakeCompromise(float x, float z, const char* reason, bool firstEver
 
 } // namespace
 
+// kAmbushConfig geometry: Town (NEUTRAL) 0 at (1000, 1000), Outpost (EAST) 1
+// at (2000, 1000), Depot (EAST) 2 at (9000, 9000); zoneArea is the default 150
+TEST_CASE("AlertMachine - a pursuing garrison keeps counting for its home zone", "[game][guerrilla]")
+{
+    AlertFixture f;
+    f.Load(kAmbushConfig);
+    REQUIRE(f.registry.Tuning().zoneArea == Approx(150.0f));
+
+    // chasing the player from the post: inside zoneArea, just past it, far past it
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2100.0f, 0.0f, 1000.0f), 1, false) == 1);
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2151.0f, 0.0f, 1000.0f), 1, false) == 1);
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2600.0f, 0.0f, 1000.0f), 1, false) == 1);
+    // even when the chase crosses another zone
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(1010.0f, 0.0f, 1000.0f), 1, false) == 1);
+    // an administered (NEUTRAL) town's garrison is the occupier's too
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(1300.0f, 0.0f, 1000.0f), 0, false) == 0);
+
+    // a group no cache owns keeps the geometric rule
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2100.0f, 0.0f, 1000.0f), -1, false) == 1);
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2600.0f, 0.0f, 1000.0f), -1, false) == -1);
+    // and traffic its wider occupier-zone band
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2600.0f, 0.0f, 1000.0f), -1, true) == 1);
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(5500.0f, 0.0f, 5000.0f), -1, true) == -1);
+}
+
+TEST_CASE("AlertMachine - a lost home zone no longer claims its old garrison", "[game][guerrilla]")
+{
+    AlertFixture f;
+    f.Load(kAmbushConfig);
+    f.registry.GetZoneMutable(1)->owner = "GUER";
+
+    // the released groups live until the next cache pass: out in the open
+    // they must not alert the post the resistance now holds
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(2600.0f, 0.0f, 1000.0f), 1, false) == -1);
+    // near another zone they fall back to geometry
+    CHECK(f.machine.AttributeGroup(f.registry, Vector3(1010.0f, 0.0f, 1000.0f), 1, false) == 0);
+}
+
+TEST_CASE("AlertMachine - pursuit past zoneArea holds the alert without any other stimulus", "[game][guerrilla]")
+{
+    AlertFixture f;
+    f.Load(kAmbushConfig);
+    AutoArray<AlertEventRecord> fired;
+
+    // the garrison leader walks 100 m per tick away from the post, 100 to
+    // 400 m out, knowing the player all the way (YELLOW band)
+    for (int tick = 0; tick < 4; tick++)
+    {
+        AlertTickInputs in = MakeInputs(f.registry);
+        Vector3 leader(2100.0f + 100.0f * (float)tick, 0.0f, 1000.0f);
+        int zone = f.machine.AttributeGroup(f.registry, leader, 1, false);
+        if (zone >= 0)
+        {
+            in.zones[zone].knows = 1.0f;
+            in.zones[zone].hasLastKnown = true;
+            in.zones[zone].lastKnown = leader;
+        }
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        INFO("tick " << tick);
+        CHECK(f.machine.GetZoneState(1) == ASYellow);
+    }
+    CHECK(CountChanged(fired, 1, ASGreen, ASYellow) == 1);
+    CHECK(CountChanged(fired, 1, ASYellow, ASGreen) == 0);
+    CHECK(f.machine.GetZoneState(0) == ASGreen);
+    CHECK(f.machine.GetZoneState(2) == ASGreen);
+}
+
 TEST_CASE("AlertMachine - defaults match alert.sqs tunables", "[game][guerrilla]")
 {
     AlertMachine machine;
