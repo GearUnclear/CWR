@@ -1,0 +1,12 @@
+# Full Remaster lane: data_dir "packages/RemasterUD" is a gitignored junction to
+# a setup-prepared shadow of the Steam Remastered folder (see "Development
+# tests" in guerrilla-mode/FRESH-INSTALL.md). Without the junction the test
+# reports spawn failed, which is not a regression. The shadow must carry the
+# current gmcore (guerrilla-mode/install-missions.ps1).
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "tests/integration/missions/guerrilla_native.abel"
+timeout = 240
+assert_timeout = 60
+extra_args = ["--dev"]
