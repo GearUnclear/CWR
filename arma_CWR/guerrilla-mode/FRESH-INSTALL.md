@@ -194,6 +194,9 @@ It uses temporary synthetic data for both modes (a Remaster-shaped folder whose
 every file is hashed before and after, reruns, a simulated Steam restore, and a
 tamper check); actual engine smoke tests require real data.
 
+The argument checks for `run-game.ps1` and `run-game-with-mods.ps1` are in
+`tests/runtime/test-launch-args.ps1` (Windows; needs no build and no game data).
+
 ## Licenses and fonts
 
 UD's compatibility configuration and menu keep the source license. The APL-SA

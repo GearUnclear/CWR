@@ -71,7 +71,8 @@
     Additional raw arguments appended to the game command line, for callers
     that wrap this script (run-game-with-mods.ps1 uses it for --mod /
     --mods-dir). Elements are passed through verbatim, so an element whose
-    value contains a space must carry its own quotes.
+    value contains a space must carry its own quotes: encode it with
+    ConvertTo-NativeArgument (tools/runtime/NativeArgument.psm1).
 
 .EXAMPLE
     .\run-game.ps1
@@ -111,15 +112,9 @@ if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
     throw "DataDir not found: $DataDir"
 }
 
-# Start-Process joins -ArgumentList elements with spaces and quotes nothing,
-# so a value this script adds must carry its own quotes (Windows argv rules:
-# backslashes double only before a quote or the closing quote).
-function ConvertTo-NativeArgument([string]$Value) {
-    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
-    $escaped = [regex]::Replace($Value, '(\\*)"', { param($m) ($m.Groups[1].Value * 2) + '\"' })
-    $escaped = [regex]::Replace($escaped, '(\\+)$', { param($m) $m.Groups[1].Value * 2 })
-    return '"' + $escaped + '"'
-}
+# Start-Process quotes nothing, so a value this script adds is quoted with
+# ConvertTo-NativeArgument first.
+Import-Module (Join-Path $RepoRoot 'tools\runtime\NativeArgument.psm1') -Force
 
 $modPaths = @()
 foreach ($entry in $Mod) {

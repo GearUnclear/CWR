@@ -23,6 +23,8 @@ on:
       - "arma_CWR/guerrilla-mode/**"
       - "arma_CWR/setup-guerrilla.ps1"
       - "arma_CWR/play-guerrilla.ps1"
+      - "arma_CWR/run-game.ps1"
+      - "arma_CWR/run-game-with-mods.ps1"
       - "arma_CWR/tools/runtime/**"
       - "arma_CWR/tools/lobo/**"
       - "arma_CWR/thirdparty/classic-ui/**"
@@ -57,6 +59,10 @@ jobs:
       - name: Synthetic fresh-install and repeat-install checks
         shell: pwsh
         run: ./arma_CWR/tests/runtime/test-setup.ps1
+      - name: Launch script argument checks (stand-in game exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./arma_CWR/tests/runtime/test-launch-args.ps1
 
   unit-and-tools:
     name: Linux unit tests + mod-intake tools (no game data)
