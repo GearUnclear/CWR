@@ -207,6 +207,33 @@ TEST_CASE("ContextControlsConfig: Save then Load preserves an empty positional s
     std::filesystem::remove(path);
 }
 
+TEST_CASE("ContextControlsConfig: a cleared gamepad primary survives save, reload and the Arma 3 preset",
+          "[Settings][ContextControlsConfig]")
+{
+    const std::string path = TmpPath("context_controls_empty_gamepad_slot.cfg");
+    std::filesystem::remove(path);
+
+    const std::vector<InputBinding> cleared{InputBinding(InputCode::GamepadEmptySlot()),
+                                            InputBinding(InputCode::GamepadBtn(1))};
+    ContextControlsConfig src;
+    src.profiles[(int)InputContext::Infantry].SetBindingEntries(UAOptics, cleared);
+    REQUIRE(src.Save(path));
+
+    ContextControlsConfig dst;
+    REQUIRE(dst.Load(path));
+    CHECK(dst.profiles[(int)InputContext::Infantry].GetBindingEntries(UAOptics) == cleared);
+
+    // The preset replaces keyboard and mouse cells only.
+    dst.ApplyArma3Preset();
+    std::vector<InputBinding> pad;
+    for (const InputBinding& binding : dst.profiles[(int)InputContext::Infantry].GetBindingEntries(UAOptics))
+        if (binding.code.toLegacy() >= INPUT_DEVICE_STICK)
+            pad.push_back(binding);
+    CHECK(pad == cleared);
+
+    std::filesystem::remove(path);
+}
+
 // A real, full contextControls.cfg captured from a version-2 user profile, from
 // before several actions existed. Loading and copying the profiles is the path
 // InputSubsystem::LoadKeys runs: listed bindings are preserved, and actions the

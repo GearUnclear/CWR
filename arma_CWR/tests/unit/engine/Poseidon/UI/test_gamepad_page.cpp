@@ -3,6 +3,7 @@
 // row layout, and the toggle / slider scalar mapping for the tuning
 // page.  Snapshots GInput state so parallel ctest runs stay clean.
 
+#include <Poseidon/Input/ControlsCategory.hpp>
 #include <Poseidon/Input/InputDeviceConstants.hpp>
 #include <Poseidon/Input/InputBinding.hpp>
 #include <Poseidon/Input/InputCode.hpp>
@@ -18,6 +19,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using namespace Poseidon;
 namespace Poseidon
@@ -65,6 +67,8 @@ class TestableGamepadPage : public GamepadPage
     {
         return ApplyCaptureOverride(category, action, 0, packedCode, modifier);
     }
+    void Bind(UserAction action, int slot, int packedCode) { ApplyCapture(action, slot, packedCode, -1, false); }
+    void Clear(UserAction action, int slot) { ClearCapture(action, slot); }
 };
 
 class ProfileSnapshot
@@ -277,6 +281,133 @@ TEST_CASE("GamepadPage: grouped freelook capture writes LB-modified right-stick 
     CheckAxisBinding(infantry, UALookDown, 4, 1.0f, INPUT_DEVICE_STICK + 4);
     CheckAxisBinding(infantry, UALookLeft, 3, -1.0f, INPUT_DEVICE_STICK + 4);
     CheckAxisBinding(infantry, UALookRight, 3, 1.0f, INPUT_DEVICE_STICK + 4);
+}
+
+// ---------------------------------------------------------------------------
+// GamepadPage: clearing a slot keeps the other slot where it is (issue #150).
+
+namespace
+{
+int OnFootGamepadRow(UserAction action)
+{
+    int row = 1;
+    const UserAction* actions = GetControlsCategoryActions(ControlsCategoryOnFoot);
+    for (int i = 0; actions[i] != UAN; ++i)
+    {
+        if (!IsActionVisibleOnGamepad(actions[i], ControlsCategoryOnFoot))
+            continue;
+        if (actions[i] == action)
+            return row;
+        ++row;
+    }
+    return -1;
+}
+
+// Buttons whose names are literals in GetKeyName, so the cells read non-empty
+// with the small test stringtable.
+constexpr int kPadLT = INPUT_DEVICE_STICK + 6;
+constexpr int kPadRT = INPUT_DEVICE_STICK + 7;
+constexpr int kPadLS = INPUT_DEVICE_STICK + 10;
+} // namespace
+
+TEST_CASE("GamepadPage: clearing the primary leaves the alternate in its slot", "[UI][GamepadPage]")
+{
+    LoadMainMenuStringtable();
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    InputProfile& infantry = sub.GetProfile(InputContext::Infantry);
+    infantry.ClearBindings(UAFire);
+    infantry.Bind(UAFire, InputCode::Key(SDL_SCANCODE_LCTRL));
+    infantry.Bind(UAFire, InputCode::FromLegacy(kPadLT));
+    infantry.Bind(UAFire, InputCode::FromLegacy(kPadRT));
+
+    TestableGamepadPage page;
+    auto& p = page.Provider();
+    const int row = OnFootGamepadRow(UAFire);
+    REQUIRE(row > 0);
+    const std::string altLabel = p.BindingAlt(row);
+    REQUIRE_FALSE(altLabel.empty());
+
+    page.Clear(UAFire, 0);
+    CHECK(std::string(p.BindingPrimary(row)).empty());
+    CHECK(std::string(p.BindingAlt(row)) == altLabel);
+
+    // Editing the cleared primary must not overwrite or move the alternate.
+    page.Bind(UAFire, 0, kPadLS);
+    CHECK(infantry.GetBindings(UAFire) == std::vector<InputCode>{InputCode::Key(SDL_SCANCODE_LCTRL),
+                                                                 InputCode::FromLegacy(kPadLS),
+                                                                 InputCode::FromLegacy(kPadRT)});
+
+    // Clearing both slots leaves no placeholder behind.
+    page.Clear(UAFire, 0);
+    page.Clear(UAFire, 1);
+    CHECK(infantry.GetBindings(UAFire) == std::vector<InputCode>{InputCode::Key(SDL_SCANCODE_LCTRL)});
+}
+
+TEST_CASE("GamepadPage: binding the alternate of an empty row does not fill the primary", "[UI][GamepadPage]")
+{
+    LoadMainMenuStringtable();
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    InputProfile& infantry = sub.GetProfile(InputContext::Infantry);
+    infantry.ClearBindings(UAFire);
+
+    TestableGamepadPage page;
+    auto& p = page.Provider();
+    const int row = OnFootGamepadRow(UAFire);
+    REQUIRE(row > 0);
+
+    page.Bind(UAFire, 1, kPadRT);
+    CHECK(std::string(p.BindingPrimary(row)).empty());
+    CHECK_FALSE(std::string(p.BindingAlt(row)).empty());
+
+    page.Bind(UAFire, 0, kPadLT);
+    CHECK(infantry.GetBindings(UAFire) ==
+          std::vector<InputCode>{InputCode::FromLegacy(kPadLT), InputCode::FromLegacy(kPadRT)});
+}
+
+TEST_CASE("GamepadPage: a cleared slot belongs to the gamepad page only", "[UI][GamepadPage]")
+{
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    InputProfile& infantry = sub.GetProfile(InputContext::Infantry);
+    infantry.ClearBindings(UAFire);
+    infantry.Bind(UAFire, InputCode::FromLegacy(kPadLT));
+    infantry.Bind(UAFire, InputCode::FromLegacy(kPadRT));
+
+    TestableGamepadPage page;
+    page.Clear(UAFire, 0);
+
+    const auto& bindings = infantry.GetBindingEntries(UAFire);
+    REQUIRE(bindings.size() == 2);
+    CHECK(bindings[0].code.emptySlot());
+    // The keyboard page shows codes below INPUT_DEVICE_STICK, so the marker
+    // must sit above that or it takes up a keyboard cell.
+    CHECK(page.Filter(bindings[0].code.toLegacy()));
+    CHECK(bindings[1].code == InputCode::FromLegacy(kPadRT));
+
+    // It never fires, even with every POV direction and button held.
+    struct PadInputSnapshot
+    {
+        GamepadState saved = GInput.gamepad;
+        ~PadInputSnapshot() { GInput.gamepad = saved; }
+    } padSnap;
+    infantry.SetBindingEntries(UAFire, {InputBinding(bindings[0].code)});
+    const InputContext savedContext = sub.GetContext();
+    sub.SetContext(InputContext::Infantry);
+    for (int i = 0; i < N_JOYSTICK_BUTTONS; ++i)
+    {
+        GInput.gamepad.stickButtons[i] = 1.0f;
+        GInput.gamepad.stickButtonsToDo[i] = true;
+    }
+    for (int i = 0; i < N_JOYSTICK_POV; ++i)
+    {
+        GInput.gamepad.stickPov[i] = true;
+        GInput.gamepad.stickPovToDo[i] = true;
+    }
+    CHECK(sub.GetAction(UAFire, false) == 0.0f);
+    CHECK_FALSE(sub.GetActionToDo(UAFire, false, false));
+    sub.SetContext(savedContext);
 }
 
 // ---------------------------------------------------------------------------
