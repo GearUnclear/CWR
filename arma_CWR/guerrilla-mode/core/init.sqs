@@ -163,7 +163,7 @@ GM_PLAYER_GROUPS = []
 ;   the gmEvt* prefix: it is a script-EH queue, not a native-event queue
 ;   (the drain-swap discipline is the same).
 ; GM_PSEUDO_GROUPS  pseudo-team roster (GROUP handles). Seeded EMPTY here;
-;   issue #2's spawner is the sole future writer (and owns post-load
+;   pseudogang.sqs (issue #2) is the sole writer (and owns post-load
 ;   reconciliation). civilians.sqs only READS it for killer classification:
 ;   (group killer) in GM_PSEUDO_GROUPS -> PSEUDO -> blame the player.
 ; GM_PANIC_ZONES / GM_PANIC_UNTIL  town panic ledger (parallel arrays):
@@ -269,8 +269,9 @@ gmZoneOnEvent ["townLost", {gmEvtTownLost = gmEvtTownLost + [_this]}]
 gmZoneOnEvent ["counterAttack", {gmEvtCounter = gmEvtCounter + [_this]}]
 gmZoneOnEvent ["counterRepelled", {gmEvtRepelled = gmEvtRepelled + [_this]}]
 ; Native events have ONE handler slot: fan out the load notification here,
-; preserving campaign.sqs's queue while asking the civilian menu to remount.
-gmZoneOnEvent ["campaignLoaded", {gmEvtLoaded = gmEvtLoaded + [_this]; GM_CI_REMOUNT = true}]
+; preserving campaign.sqs's queue while asking the civilian menu and the
+; pseudo-gang challenge action to remount.
+gmZoneOnEvent ["campaignLoaded", {gmEvtLoaded = gmEvtLoaded + [_this]; GM_CI_REMOUNT = true; GM_PG_REMOUNT = true}]
 gmAlertOnEvent ["alertChanged", {gmEvtAlert = gmEvtAlert + [_this]}]
 gmAlertOnEvent ["undercoverBroken", {gmEvtUcBroken = gmEvtUcBroken + [_this]}]
 gmGarrisonOnEvent ["garrisonSpawned", {gmEvtGarSpawned = gmEvtGarSpawned + [_this]}]
@@ -313,6 +314,7 @@ GM_LIB_READY = false
 ;   civilians.sqs   town population cache + kill-queue consumer + panic FSM
 ;   civilian_interaction.sqs  solicit/extort menu + local opinion/fear service
 ;   shakedown.sqs   occupier street-theatre director + resentment ticker
+;   pseudogang.sqs  occupier teams in resistance clothes + the challenge
 [] exec "\gmcore\scripts\capture.sqs"
 [] exec "\gmcore\scripts\qrf.sqs"
 [] exec "\gmcore\scripts\undercover.sqs"
@@ -327,5 +329,6 @@ GM_LIB_READY = false
 [] exec "\gmcore\scripts\civilian_interaction.sqs"
 [] exec "\gmcore\scripts\assailants.sqs"
 [] exec "\gmcore\scripts\shakedown.sqs"
+[] exec "\gmcore\scripts\pseudogang.sqs"
 
 exit

@@ -1,0 +1,338 @@
+; ============================================================================
+;  pseudogang.sqs  -  occupier teams in resistance clothes (issue #2)
+; ----------------------------------------------------------------------------
+;  From war level 4 some "resistance" patrols are occupier teams: classes from
+;  the RESISTANCE descriptor, spawned into an OCCUPIER-side group. createUnit
+;  takes the side from the group's center, so they are occupier soldiers who
+;  look like ours. They walk in quietly, hold their fire, and turn on you when
+;  you are close, when they know who you are, or when a challenge goes wrong.
+;
+;  The disguise fools the player only. The engine resolves the true side as
+;  knowsAbout builds, so a companion sees through them first: that is the tell.
+;
+;  OWNS: GM_PSEUDO_GROUPS (the sole writer; civilians.sqs reads it to blame
+;        their killings on the player), GM_PG_* state and tunables, the
+;        "Challenge" action on the player.
+;  READS: gmWarLevel, gmDayCount, gmZone tuples, both side strings, the
+;        resistance descriptor (gmFactionSquad / gmFactionTierClass),
+;        gmPseudoSite, gmUndercoverStatus, GM_PLAYER_GROUPS.
+;        NO classnames, NO side-string literals.
+;
+;  SPAWN GATE: gmPseudoSite (native) answers with a point 400 to 800 m out that
+;  the player cannot see, inside the shared live-body and group budgets, or
+;  with the reason there is none. A refused spawn stays DUE and is retried, so
+;  the first encounter after the HQ warning is never lost and never doubled.
+;
+;  SAVES: globals and this loop serialize. A group handle that comes back null
+;  is dropped by the prune; its men carry on as ordinary occupier soldiers.
+;
+;  DIALECT: `and` / `or` evaluate BOTH sides; a mid-line ; ends a statement.
+; ============================================================================
+
+@GM_LIB_READY
+
+; ---- no-op rule: needs a town to walk to and a resistance body to wear
+gmPgN = 0; gmPgI = 0; while {gmPgI < gmZoneCount} do {if (((gmZone gmPgI) select GM_Z_TYPE) == "CITY") then {gmPgN = gmPgN + 1}; gmPgI = gmPgI + 1}
+? gmPgN < 1 : exit
+? (gmFactionTierClass [gmResistanceSide, gmWarLevel]) == "" : exit
+
+; ===========================================================================
+;  TUNABLES (read at use time, so tests may override them)
+; ===========================================================================
+;   GM_PG_TICK     loop tick (s)
+;   GM_PG_MINWL    war level from which teams are fielded
+;   GM_PG_MAX      teams out at once
+;   GM_PG_SIZE     men per team
+;   GM_PG_PERIOD   s between spawn rolls
+;   GM_PG_CHANCE   chance per roll
+;   GM_PG_RETRY    s before a refused spawn is tried again
+;   GM_PG_INTRO_T  s between the HQ warning and the first team
+;   GM_PG_LOUD_R   m at which they open up on a man they take for a guerrilla
+;   GM_PG_KNOW     knowsAbout at which they have made the player out (engine: 1.5)
+;   GM_PG_TELL     knowsAbout at which a companion sees through them. Lower than
+;                  the engine's 1.5, which comes inside GM_PG_LOUD_R: too late
+;                  for a warning
+;   GM_PG_ASK_R    m reach of the challenge
+;   GM_PG_GRACE    s between a wrong countersign and the shooting
+;   GM_PG_FAR      m from the player at which a team is removed
+;   GM_PG_RENEGADE a revealed team turns renegade (hostile to every side)
+;   GM_PG_ASKROLL  challenge roll override, -1 = random (tests)
+GM_PG_TICK     = 2
+GM_PG_MINWL    = 4
+GM_PG_MAX      = 2
+GM_PG_SIZE     = 5
+GM_PG_PERIOD   = 60
+GM_PG_CHANCE   = 0.25
+GM_PG_RETRY    = 20
+GM_PG_INTRO_T  = 30
+GM_PG_LOUD_R   = 80
+GM_PG_KNOW     = 1.5
+GM_PG_TELL     = 0.5
+GM_PG_ASK_R    = 150
+GM_PG_GRACE    = 8
+GM_PG_FAR      = 2000
+GM_PG_RENEGADE = true
+GM_PG_ASKROLL  = -1
+
+; the day's sign and countersign, one pair per campaign day
+GM_PG_SIGNS    = ["Lantern", "Harvest", "Anvil", "Ferry", "Chapel", "Thistle", "Mule"]
+GM_PG_COUNTERS = ["River", "Salt", "Orchard", "Needle", "Winter", "Copper", "Bread"]
+
+; ===========================================================================
+;  STATE. Parallel arrays, one row per team:
+;   GM_PSEUDO_GROUPS  group handle (seeded [] by init.sqs)
+;   GM_PG_STR         men spawned (one missing = they have been shot at)
+;   GM_PG_LOUD        the disguise is off
+;   GM_PG_LOUDAT      time they go loud after a wrong countersign, -1 = none
+;   GM_PG_TOLD        a companion has already pointed them out
+;   GM_PG_VIA         first leg, past where the player stood; [] once walked
+;   GM_PG_BORN        spawn time
+;  and the campaign flags GM_PG_INTRO_DONE (HQ warning given), GM_PG_DUE (a
+;  team is owed and is retried until it is out), GM_PG_FIELDED (teams so far).
+;  GM_PG_LASTSITE / GM_PG_LASTSIGN / GM_PG_LASTREAL: last spawn answer, last
+;  countersign heard ("" = none) and whether a real patrol gave it (tests).
+; ===========================================================================
+GM_PG_STR    = []
+GM_PG_LOUD   = []
+GM_PG_LOUDAT = []
+GM_PG_TOLD   = []
+GM_PG_VIA    = []
+GM_PG_BORN   = []
+GM_PG_INTRO_DONE = false
+GM_PG_DUE     = false
+GM_PG_FIELDED = 0
+GM_PG_NEXT    = 0
+GM_PG_ORDERS  = 0
+GM_PG_LASTSITE = ""
+GM_PG_LASTSIGN = ""
+GM_PG_LASTREAL = false
+GM_PG_ASK     = false
+GM_PG_ACTION  = -1
+GM_PG_REMOUNT = false
+
+GM_PG_SIDE = gmOccupierSide call GM_fnSideFromString
+gmPgC = createCenter GM_PG_SIDE
+
+; ---- alive( group ) -> living members
+GM_PG_fnAlive = {gmPgFa = []; {if (alive _x) then {gmPgFa = gmPgFa + [_x]}} forEach (units _this); gmPgFa}
+
+; ---- town( pos ) -> nearest CITY zone the resistance does not hold, or -1
+;      (a team inside a held town would drain it: any occupier counts, #79 D8)
+GM_PG_fnTown = {gmPgFr = -1; gmPgFd = 999999; gmPgFi = 0; while {gmPgFi < gmZoneCount} do {gmPgFz = gmZone gmPgFi; if (((gmPgFz select GM_Z_TYPE) == "CITY") and ((gmPgFz select GM_Z_OWNER) != gmResistanceSide)) then {gmPgFe = _this distance (gmPgFz select GM_Z_POS); if (gmPgFe < gmPgFd) then {gmPgFd = gmPgFe; gmPgFr = gmPgFi}}; gmPgFi = gmPgFi + 1}; gmPgFr}
+
+; ---- marks() -> the men a team would take for guerrillas: the player unless
+;      his cover holds, and everybody who walks with him
+GM_PG_fnMarks = {gmPgFm = []; {if ((alive _x) and ((_x != aP) or (not gmUndercover) or (gmUndercoverStatus == 2))) then {gmPgFm = gmPgFm + [_x]}} forEach (units (group aP)); gmPgFm}
+
+; ---- goLoud( row ): drop the disguise and fight
+GM_PG_fnGoLoud = {GM_PG_LOUD set [_this, true]; gmPgFg = GM_PSEUDO_GROUPS select _this; gmPgFg setBehaviour "COMBAT"; gmPgFg setCombatMode "RED"; gmPgFt = aP; gmPgFn = 999999; {if ((_x distance (leader gmPgFg)) < gmPgFn) then {gmPgFn = _x distance (leader gmPgFg); gmPgFt = _x}} forEach ([] call GM_PG_fnMarks); gmPgFg reveal gmPgFt; (gmPgFg call GM_PG_fnAlive) doTarget gmPgFt; if (GM_PG_RENEGADE) then {{_x addRating -100000} forEach (gmPgFg call GM_PG_fnAlive)}; gmJournalNote ["The patrol in our clothes was theirs.", "", "danger"]}
+
+GM_PG_READY = true
+
+; ============================================================================
+;  MAIN LOOP
+; ============================================================================
+#loop
+~GM_PG_TICK
+
+; ---------- 1) prune: wiped, null and far teams leave the roster -------------
+gmPgKG = []; gmPgKS = []; gmPgKL = []; gmPgKA = []; gmPgKT = []; gmPgKV = []; gmPgKB = []
+gmPgI = 0
+#prune
+? gmPgI >= (count GM_PSEUDO_GROUPS) : goto "pruned"
+gmPgG = GM_PSEUDO_GROUPS select gmPgI
+gmPgL = gmPgG call GM_PG_fnAlive
+? (count gmPgL) < 1 : goto "prunenext"
+? ((gmPgL select 0) distance aP) > GM_PG_FAR : goto "prunefar"
+gmPgKG = gmPgKG + [gmPgG]
+gmPgKS = gmPgKS + [GM_PG_STR select gmPgI]
+gmPgKL = gmPgKL + [GM_PG_LOUD select gmPgI]
+gmPgKA = gmPgKA + [GM_PG_LOUDAT select gmPgI]
+gmPgKT = gmPgKT + [GM_PG_TOLD select gmPgI]
+gmPgKV = gmPgKV + [GM_PG_VIA select gmPgI]
+gmPgKB = gmPgKB + [GM_PG_BORN select gmPgI]
+goto "prunenext"
+#prunefar
+{deleteVehicle _x} forEach (units gmPgG)
+deleteGroup gmPgG
+#prunenext
+gmPgI = gmPgI + 1
+goto "prune"
+#pruned
+GM_PSEUDO_GROUPS = gmPgKG
+GM_PG_STR    = gmPgKS
+GM_PG_LOUD   = gmPgKL
+GM_PG_LOUDAT = gmPgKA
+GM_PG_TOLD   = gmPgKT
+GM_PG_VIA    = gmPgKV
+GM_PG_BORN   = gmPgKB
+
+; ---------- 2) quiet teams: the tell, then the reasons to go loud ------------
+gmPgMarks = [] call GM_PG_fnMarks
+gmPgI = 0
+#team
+? gmPgI >= (count GM_PSEUDO_GROUPS) : goto "teamdone"
+? GM_PG_LOUD select gmPgI : goto "teamnext"
+gmPgG = GM_PSEUDO_GROUPS select gmPgI
+gmPgL = gmPgG call GM_PG_fnAlive
+; the tell: the companion who knows them best speaks up, once per team
+? GM_PG_TOLD select gmPgI : goto "toldyet"
+gmPgW = objNull; gmPgK = GM_PG_TELL; {if ((alive _x) and (_x != aP)) then {if ((_x knowsAbout (gmPgL select 0)) >= gmPgK) then {gmPgK = _x knowsAbout (gmPgL select 0); gmPgW = _x}}} forEach (units (group aP))
+? isNull gmPgW : goto "toldyet"
+GM_PG_TOLD set [gmPgI, true]
+gmPgW doWatch (gmPgL select 0)
+gmPgW groupChat "Those are not ours. Look how they carry their rifles."
+#toldyet
+gmPgGo = false
+; shot at
+? (count gmPgL) < (GM_PG_STR select gmPgI) : gmPgGo = true
+{if ((damage _x) > 0.05) then {gmPgGo = true}} forEach gmPgL
+; a guerrilla close by, or the player himself made out from farther off. His
+; companions do not count at range: they would end every disguise long before
+; anybody could see through it
+{gmPgM = _x; if ((gmPgM == aP) and ((gmPgG knowsAbout aP) >= GM_PG_KNOW)) then {gmPgGo = true}; {if ((_x distance gmPgM) < GM_PG_LOUD_R) then {gmPgGo = true}} forEach gmPgL} forEach gmPgMarks
+; a wrong countersign whose grace has run out. Asking for it named the player
+; as a guerrilla, so his cover goes with it
+gmPgAt = GM_PG_LOUDAT select gmPgI
+? (gmPgAt >= 0) and (time >= gmPgAt) : goto "failed"
+goto "judged"
+#failed
+gmPgG reveal aP
+gmBreakUndercover "challenge"
+gmPgGo = true
+#judged
+? gmPgGo : gmPgI call GM_PG_fnGoLoud
+#teamnext
+gmPgI = gmPgI + 1
+goto "team"
+#teamdone
+
+; ---------- 3) marching orders for quiet teams, every 20 s -------------------
+? time < GM_PG_ORDERS : goto "ordersdone"
+GM_PG_ORDERS = time + 20
+gmPgI = 0
+#order
+? gmPgI >= (count GM_PSEUDO_GROUPS) : goto "ordersdone"
+? GM_PG_LOUD select gmPgI : goto "ordernext"
+gmPgL = (GM_PSEUDO_GROUPS select gmPgI) call GM_PG_fnAlive
+gmPgV = GM_PG_VIA select gmPgI
+? (count gmPgV) < 2 : goto "totown"
+; the first leg ends on arrival, or after four minutes of trying
+? (((gmPgL select 0) distance gmPgV) < 50) or (time > ((GM_PG_BORN select gmPgI) + 240)) : goto "viadone"
+gmPgL doMove gmPgV
+goto "ordernext"
+#viadone
+GM_PG_VIA set [gmPgI, []]
+#totown
+gmPgT = (getPos (gmPgL select 0)) call GM_PG_fnTown
+; every town is held: stand where they are
+? gmPgT < 0 : goto "halt"
+? ((gmPgL select 0) distance ((gmZone gmPgT) select GM_Z_POS)) > 50 : gmPgL doMove ((gmZone gmPgT) select GM_Z_POS)
+goto "ordernext"
+#halt
+doStop gmPgL
+#ordernext
+gmPgI = gmPgI + 1
+goto "order"
+#ordersdone
+
+; ---------- 4) below the war level there is nothing more to do ---------------
+? gmWarLevel < GM_PG_MINWL : goto "unmount"
+? GM_PG_INTRO_DONE : goto "challenge"
+; HQ says it first, so the first encounter reads as a trick and not as a bug
+GM_PG_INTRO_DONE = true
+GM_PG_DUE = true
+GM_PG_NEXT = time + GM_PG_INTRO_T
+[(gmResistanceSide call GM_fnSideFromString), "HQ"] sideChat "All cells: the enemy walks in our clothes. Challenge any patrol you do not know."
+gmJournalNote ["HQ warns that the enemy walks in our clothes. Challenge patrols I do not know, and listen to whoever is with me.", "", "danger"]
+
+; ---------- 5) challenge: the action is offered while a patrol is in reach ---
+#challenge
+; the nearest man who LOOKS like resistance and is not the player's own: a
+; real resistance soldier, or a member of a team still in disguise
+gmPgCand = objNull
+gmPgCrow = -1
+{if ((isNull gmPgCand) and (alive _x) and ((group _x) != (group aP)) and (not ((group _x) in GM_PLAYER_GROUPS))) then {gmPgR = GM_PSEUDO_GROUPS find (group _x); if (gmPgR < 0) then {if ((format ["%1", side _x]) == gmResistanceSide) then {gmPgCand = _x}} else {if (not (GM_PG_LOUD select gmPgR)) then {gmPgCand = _x; gmPgCrow = gmPgR}}}} forEach (nearestObjects [aP, ["Man"], GM_PG_ASK_R])
+? GM_PG_ASK : goto "ask"
+; a load keeps the action id but not the action: take it off and put it back
+? GM_PG_REMOUNT : goto "unmount"
+? isNull gmPgCand : goto "unmount"
+? GM_PG_ACTION < 0 : GM_PG_ACTION = aP addAction ["Challenge the patrol", "\gmcore\scripts\challenge_action.sqs"]
+goto "spawn"
+
+#ask
+GM_PG_ASK = false
+gmPgD = gmDayCount mod (count GM_PG_SIGNS)
+? isNull gmPgCand : goto "asknone"
+aP sideChat format ["%1?", GM_PG_SIGNS select gmPgD]
+GM_PG_LASTREAL = (gmPgCrow < 0)
+? not GM_PG_LASTREAL : goto "askfalse"
+GM_PG_LASTSIGN = GM_PG_COUNTERS select gmPgD
+gmPgLd = leader (group gmPgCand)
+gmPgLd sideChat GM_PG_LASTSIGN
+hint format ["They answer: %1.\nToday's countersign is %1.", GM_PG_LASTSIGN]
+goto "spawn"
+#askfalse
+gmPgRl = GM_PG_ASKROLL
+? gmPgRl < 0 : gmPgRl = random 1
+GM_PG_LASTSIGN = ""
+? gmPgRl >= 0.5 : goto "askloud"
+; a guess: any countersign but today's
+gmPgRn = random ((count GM_PG_SIGNS) - 1)
+gmPgRn = gmPgRn - (gmPgRn mod 1)
+? gmPgRn > ((count GM_PG_SIGNS) - 2) : gmPgRn = (count GM_PG_SIGNS) - 2
+GM_PG_LASTSIGN = GM_PG_COUNTERS select ((gmPgD + 1 + gmPgRn) mod (count GM_PG_SIGNS))
+hint format ["They answer: %1.\nToday's countersign is %2.", GM_PG_LASTSIGN, GM_PG_COUNTERS select gmPgD]
+? (GM_PG_LOUDAT select gmPgCrow) < 0 : GM_PG_LOUDAT set [gmPgCrow, time + GM_PG_GRACE]
+goto "spawn"
+#askloud
+hint "No answer."
+GM_PG_LOUDAT set [gmPgCrow, time]
+goto "spawn"
+#asknone
+hint "Nobody is close enough to challenge."
+goto "spawn"
+
+#unmount
+? GM_PG_ACTION >= 0 : aP removeAction GM_PG_ACTION
+GM_PG_ACTION = -1
+GM_PG_REMOUNT = false
+
+; ---------- 6) spawn ---------------------------------------------------------
+#spawn
+? gmWarLevel < GM_PG_MINWL : goto "loop"
+? time < GM_PG_NEXT : goto "loop"
+GM_PG_NEXT = time + GM_PG_PERIOD
+? (count GM_PSEUDO_GROUPS) >= GM_PG_MAX : goto "loop"
+; a team already owed skips the roll
+? not GM_PG_DUE : GM_PG_DUE = (random 1) < GM_PG_CHANCE
+? not GM_PG_DUE : goto "loop"
+GM_PG_NEXT = time + GM_PG_RETRY
+gmPgT = (getPos aP) call GM_PG_fnTown
+GM_PG_LASTSITE = "NOTOWN"
+? gmPgT < 0 : goto "loop"
+gmPgS = gmPseudoSite [gmPgT, GM_PG_SIZE]
+GM_PG_LASTSITE = gmPgS select 0
+? GM_PG_LASTSITE != "OK" : goto "loop"
+; resistance men, occupier side
+gmPgCl = gmFactionSquad [gmResistanceSide, gmWarLevel, GM_PG_SIZE]
+? (count gmPgCl) > 0 : gmPgG = [GM_PG_SIDE, gmPgCl, gmPgS select 1] call GM_fnSpawnSquad
+? (count gmPgCl) < 1 : gmPgG = [GM_PG_SIDE, gmFactionTierClass [gmResistanceSide, gmWarLevel], GM_PG_SIZE, gmPgS select 1] call GM_fnSpawnGroup
+? (count (units gmPgG)) < 1 : goto "loop"
+gmPgG setBehaviour "SAFE"
+gmPgG setCombatMode "BLUE"
+gmPgG setSpeedMode "LIMITED"
+gmPgG allowFleeing 0
+gmPgV = [getPos aP, 100] call GM_fnRandPosNear
+(units gmPgG) doMove gmPgV
+GM_PSEUDO_GROUPS = GM_PSEUDO_GROUPS + [gmPgG]
+GM_PG_STR    = GM_PG_STR + [count (units gmPgG)]
+GM_PG_LOUD   = GM_PG_LOUD + [false]
+GM_PG_LOUDAT = GM_PG_LOUDAT + [-1]
+GM_PG_TOLD   = GM_PG_TOLD + [false]
+GM_PG_VIA    = GM_PG_VIA + [gmPgV]
+GM_PG_BORN   = GM_PG_BORN + [time]
+GM_PG_DUE    = false
+GM_PG_FIELDED = GM_PG_FIELDED + 1
+GM_PG_NEXT   = time + GM_PG_PERIOD
+goto "loop"

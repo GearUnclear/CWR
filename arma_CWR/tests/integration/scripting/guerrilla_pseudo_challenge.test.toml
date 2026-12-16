@@ -1,0 +1,11 @@
+# Pseudo-gangs (issue #2): the challenge, a real patrol against a false one, and the blame for a killing.
+# Full Remaster lane: data_dir "packages/RemasterUD" is a gitignored junction
+# to a setup-prepared shadow (guerrilla-mode/FRESH-INSTALL.md) that carries the
+# current gmcore.
+mission = "guerrilla-mode/mission/Guerrilla.Abel"
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+tags = ["scripting", "guerrilla", "remaster_ud", "headless", "pseudogang"]
+timeout = 420
+assert_timeout = 120
+extra_args = ["--dev"]

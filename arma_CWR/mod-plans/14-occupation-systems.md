@@ -116,6 +116,8 @@ They read as friendly at a distance (model/uniform), don't fire until close or u
 
 > **Update (2026-07-16), partially superseded:** for the undercover *player* this is no longer true. The native `UndercoverSystem` overrides the perceived side per observing group at the target-tracking sites, so a disguise now fools the simulation itself, not just the player's eyes. Pseudo-teams are not yet undercover subjects (the built system is player-only, SP scope), so for THEM the vanilla true-side resolution above still applies and the hold-fire tell design stands; extending per-observer evaluation to pseudo-teams is the natural upgrade path when this system is built.
 
+> **Built (issue #2):** `guerrilla-mode/core/scripts/pseudogang.sqs` over the native `gmPseudoSite`. Sides come from the faction descriptors, never from a side literal: Sinai and Lebanon80 swap them.
+
 ### The side-slot budget (verified)
 
 The engine has exactly **four combat sides** — `TEast`/`TWest`/`TGuerrila`/`TCivilian` (`World/Scene/Object.hpp:19`; `TSideUnknown` must stay last — the diplomacy matrix is `_friends[TSideUnknown]`, `AI/AICenter.hpp:191`) — each with a hardcoded world center (`WorldInit.cpp:570-586`; a fifth is `Fail("invalid center")`, `WorldSetup.cpp:203`). Adding a true fifth side is a days-class audit (friendship array, centers, network messages, save format, `mission.sqm` sides, `ASAT*Detected` waypoint enums, map colors) — not planned.
