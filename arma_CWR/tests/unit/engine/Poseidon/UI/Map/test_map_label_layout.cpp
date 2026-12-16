@@ -137,3 +137,29 @@ TEST_CASE("MapLabelLayout: Clear resets both lists for the next frame", "[ui][ma
     CHECK(layout.IconCount() == 0);
     CHECK(layout.ClaimLabel(Rect2DFloat(0.5f, 0.5f, 0.1f, 0.1f)));
 }
+
+TEST_CASE("MapLabelLayout: a sign is in view while any of it is inside the map", "[ui][map][labels]")
+{
+    // binary-exact numbers so the edge cases really are equality
+    const Rect2DFloat view(0.25f, 0.25f, 0.5f, 0.5f);
+    const float w = 0.0625f;
+    const float h = 0.125f;
+
+    CHECK(MapLabelLayout::SignInView(view, 0.5f, 0.5f, w, h, 0));
+
+    // each edge: touching still draws, one step further does not
+    const float step = 0.0078125f;
+    CHECK(MapLabelLayout::SignInView(view, 0.25f - 0.5f * w, 0.5f, w, h, 0));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.25f - 0.5f * w - step, 0.5f, w, h, 0));
+    CHECK(MapLabelLayout::SignInView(view, 0.75f + 0.5f * w, 0.5f, w, h, 0));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.75f + 0.5f * w + step, 0.5f, w, h, 0));
+    CHECK(MapLabelLayout::SignInView(view, 0.5f, 0.25f - 0.5f * h, w, h, 0));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.5f, 0.25f - 0.5f * h - step, w, h, 0));
+    CHECK(MapLabelLayout::SignInView(view, 0.5f, 0.75f + 0.5f * h, w, h, 0));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.5f, 0.75f + 0.5f * h + step, w, h, 0));
+
+    // a rotated sign reaches as far as its half diagonal (3-4-5: 0.15625)
+    CHECK(MapLabelLayout::SignInView(view, 0.25f - 0.15f, 0.5f, 0.1875f, 0.25f, 1.0f));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.25f - 0.15f, 0.5f, 0.1875f, 0.25f, 0));
+    CHECK_FALSE(MapLabelLayout::SignInView(view, 0.25f - 0.16f, 0.5f, 0.1875f, 0.25f, 1.0f));
+}

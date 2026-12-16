@@ -499,6 +499,12 @@ bool CStaticMap::DrawSign(Texture* texture, PackedColor color, DrawCoord posMap,
     w *= 1.0 / 640;
     h *= 1.0 / 480;
 
+    // the same cull ReserveMarkerLabels applies
+    if (!MapLabelLayout::SignInView(Rect2DFloat(_x, _y, _w, _h), posMap.x, posMap.y, w, h, azimut))
+    {
+        return false;
+    }
+
     if (azimut == 0)
     {
         // draw via Draw2D
@@ -506,23 +512,6 @@ bool CStaticMap::DrawSign(Texture* texture, PackedColor color, DrawCoord posMap,
         // center sign
         posMap.x -= 0.5 * w;
         posMap.y -= 0.5 * h;
-
-        if (posMap.x + w < _x)
-        {
-            return false;
-        }
-        if (posMap.y + h < _y)
-        {
-            return false;
-        }
-        if (posMap.x > _x + _w)
-        {
-            return false;
-        }
-        if (posMap.y > _y + _h)
-        {
-            return false;
-        }
 
         MipInfo mip = GEngine->TextBank()->UseMipmap(texture, 0, 0);
         GEngine->Draw2D(
@@ -538,24 +527,6 @@ bool CStaticMap::DrawSign(Texture* texture, PackedColor color, DrawCoord posMap,
         // draw via DrawPoly
         float a = 0.5 * w;
         float b = 0.5 * h;
-
-        float r = sqrt(Square(a) + Square(b));
-        if (posMap.x + r < _x)
-        {
-            return false;
-        }
-        if (posMap.y + r < _y)
-        {
-            return false;
-        }
-        if (posMap.x - r > _x + _w)
-        {
-            return false;
-        }
-        if (posMap.y - r > _y + _h)
-        {
-            return false;
-        }
 
         float s = sin(azimut);
         float c = cos(azimut);
@@ -1252,6 +1223,12 @@ bool CStaticMap::MarkerLabelRect(const ArcadeMarkerInfo& mInfo, RString text, Re
     float w = mInfo.size * mInfo.a * (1.0 / 640);
     float h = mInfo.size * mInfo.b * (1.0 / 480);
     float azimut = mInfo.angle * (H_PI / 180.0);
+    if (!MapLabelLayout::SignInView(Rect2DFloat(_x, _y, _w, _h), posMap.x, posMap.y, w, h, azimut))
+    {
+        // DrawSign culls the icon and its label with it: an off-screen marker
+        // must not claim space from a visible one
+        return false;
+    }
     float textX;
     if (azimut == 0)
     {
