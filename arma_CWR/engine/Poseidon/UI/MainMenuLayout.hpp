@@ -26,6 +26,15 @@ struct MainMenuModsPlacement
 MainMenuModsPlacement CalculateMainMenuModsPlacement(const MainMenuControlRect& quit,
                                                      const std::vector<MainMenuControlRect>& foreground);
 
+/// Where the injected GUERRILLA button goes: left of `anchor` (the Mods button, else Quit) when
+/// that slot is on screen and free, otherwise the nearest free row above the anchor, then below.
+/// `foreground` is every control already on the menu and may include the anchor itself.
+MainMenuModsPlacement CalculateMainMenuGuerrillaPlacement(const MainMenuControlRect& anchor,
+                                                          const std::vector<MainMenuControlRect>& foreground);
+
+/// True when `rect` overlaps any visible control in `foreground`. Touching edges do not count.
+bool OverlapsForeground(const MainMenuControlRect& rect, const std::vector<MainMenuControlRect>& foreground);
+
 class ParamClass;
 
 /// The UD front-door menu class, defined by bin/ud-mainmenu.hpp (guerrilla-mode/runtime/common).
