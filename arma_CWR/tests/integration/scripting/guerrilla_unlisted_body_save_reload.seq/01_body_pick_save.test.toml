@@ -1,0 +1,9 @@
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+timeout = 300
+assert_timeout = 180
+# No mission=: this boots to the main menu and takes the GUERRILLA path.
+# --mods-dir is relative to the game CWD (the data dir). --focus: a
+# menu-launched session pauses when another window takes focus.
+extra_args = ["--dev", "--focus", "--no-strict", "--mods-dir", "../../tests/fixtures/mods-unlisted", "--mod", "@udunlisted"]
