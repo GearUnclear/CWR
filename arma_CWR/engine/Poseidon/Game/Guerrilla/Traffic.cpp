@@ -1806,6 +1806,12 @@ void Traffic::IssueRoute(TrafficEntry& e, Vector3Par dest, int combatMode, int s
         }
     }
     GetNetworkManager().UpdateObject(grp);
+    // every new leg goes through here: a changed destination owes a fresh
+    // arrival, while a re-issued leg (resume, retry, escape) keeps its record
+    if (Dist2DSq(e.dest, dest) > Square(1.0f))
+    {
+        e.arrivalCounted = false;
+    }
     e.dest = dest;
 }
 
@@ -2647,9 +2653,9 @@ void Traffic::UpdateEntries(Vector3Par playerPos, bool playerValid, float dt, Au
                 if (near < 0 || quietDist > _tuning.dangerRadius * DangerScaleMax)
                 {
                     // resume where the trip left off; a car that cowered
-                    // inside its arrival radius returns to TSArrived so the
-                    // arrival ladder is not re-armed (no duplicate arrived
-                    // event, no second park roll)
+                    // inside its arrival radius goes back to the arrival
+                    // ladder, where arrivalCounted decides whether the
+                    // arrived event and the park roll are still due
                     e.state = atDest ? TSArrived : TSDriving;
                     e.stateTime = 0;
                     e.stallTime = 0;
@@ -2744,9 +2750,13 @@ void Traffic::UpdateEntries(Vector3Par playerPos, bool playerValid, float dt, Au
         float destD2 = Dist2DSq(veh->Position(), e.dest);
         if (destD2 <= Square(_tuning.arriveRadius))
         {
-            if (e.state != TSArrived)
+            e.state = TSArrived;
+            // keyed on the trip, not on the state: a car that cowered or was
+            // held up inside the radius before this ran still owes its
+            // arrival, and one that already had it never repeats it
+            if (!e.arrivalCounted)
             {
-                e.state = TSArrived;
+                e.arrivalCounted = true;
                 TrafficEventRecord ev;
                 ev.type = TEArrived;
                 ev.kind = e.kind;
@@ -4238,6 +4248,9 @@ LSError Traffic::TrafficEntry::Serialize(ParamArchive& ar)
     PARAM_CHECK(ar.Serialize("destZone", destZone, 1, RString()))
     PARAM_CHECK(ar.Serialize("dest", dest, 1, VZero))
     PARAM_CHECK(ar.Serialize("legs", legs, 1, 0))
+    // absent from older saves: default false, so at worst a loaded car that
+    // ended its trip observed repeats one arrival after a hold-up
+    PARAM_CHECK(ar.Serialize("arrivalCounted", arrivalCounted, 1, false))
     PARAM_CHECK(ar.Serialize("stallTime", stallTime, 1, 0.0f))
     // absent from older saves: default 0 hands a loaded stall its full retries
     PARAM_CHECK(ar.Serialize("blockedRetries", blockedRetries, 1, 0))
