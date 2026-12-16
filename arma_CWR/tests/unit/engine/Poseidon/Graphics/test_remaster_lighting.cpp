@@ -1304,6 +1304,13 @@ TEST_CASE("The photoreal camera's encoding in the shaders is PhotoCamera's", "[G
     // stretched (LowSunGlowCos).
     CHECK(constant(skyPiece, "kCamGlowFlat") == Catch::Approx(kLowSunGlowFlat));
     CHECK(skyPiece.find("float away = 1.0 - smoothstep(0.86, 0.985, camLowSunGlowCos(d));") != std::string::npos);
+    // The twilight afterglow takes the horizon's light with the haze's phase at
+    // the pixel's own angle to the sun (Atmosphere.hpp SkyAfterglow), not the
+    // horizon's: that drew a column over a sun on the horizon.
+    CHECK(skyPiece.find("vec3 hc = skyRadianceAt(normalize(vec3(d.x, 0.012, d.z)), dot(d, skySunDir()), mh);") !=
+          std::string::npos);
+    CHECK(skyPiece.find("a += hc * (0.4 * tw * exp(-e / 0.2) * smoothstep(0.0, 0.04, e) * (0.5 + 0.5 * az));") !=
+          std::string::npos);
     // Every sky roll-off knows its direction to the sun (the glow round it),
     // and the sun's disc is round on the screen (solved per pixel, not the
     // angle's oval near the corners).

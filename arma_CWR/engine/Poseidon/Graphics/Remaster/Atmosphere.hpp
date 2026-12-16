@@ -154,6 +154,13 @@ float SkyViewRowGlow(float sunElevationRad, int row);
 // direction given by its elevation, its azimuth from the sun and its cosine to
 // the sun: the lookup the shaders make.
 Rgb SampleSkyView(const SkyViewTable& table, float elevationRad, float azimuthFromSunRad, float cosToSun);
+// The afterglow the camera's look adds to the sky at twilight (the sky shader's
+// camSkyLook, before its fade with the sun's height): the horizon light of a
+// direction's azimuth carried up over about 12 degrees. The light is the
+// horizon's, the haze's phase the direction's own angle to the sun, so the
+// aureole of a sun on the horizon stays round the sun. With the horizon's own
+// phase it stood over the sun as a column several times as bright as the sky.
+Rgb SkyAfterglow(const SkyViewTable& table, float elevationRad, float azimuthFromSunRad);
 
 // The frame's use of the table.
 // True when the sky-view table must be (re)built: none yet, a new haze, or the
