@@ -141,7 +141,9 @@ GUERRILLA lets you pick island/faction interactively). `run-game-with-mods.ps1` 
 
 `run-game.ps1` launches the game **detached** and captures all console output into
 timestamped files under `logs\` (gitignored), so a play session never dumps output into
-the terminal/AI-session transcript. Per run it writes:
+the terminal/AI-session transcript. `<ts>` is the launch time plus a random suffix
+(`yyyyMMdd-HHmmss-xxxxxxxx`), so launches in the same second keep separate files. Per run
+it writes:
 
 - `logs\game-<ts>.log` — the engine log (`--log-file` spdlog file sink; everything the
   engine logger prints to the console also lands here)

@@ -14,7 +14,8 @@
     whatever is already in dist/ without touching the build at all.
 
     CONSOLE OUTPUT CAPTURE (on by default): every launch writes three files
-    into <repo>\logs\ (gitignored), timestamped so runs never overwrite:
+    into <repo>\logs\ (gitignored). <ts> is the launch time plus a random
+    suffix (yyyyMMdd-HHmmss-xxxxxxxx), so runs never overwrite each other:
       game-<ts>.log         engine log (spdlog file sink via --log-file;
                             everything LogF/spdlog emits, same as console)
       game-<ts>.stdout.log  raw stdout (CLI help/version text)
@@ -188,7 +189,9 @@ if ($NoLog) {
     # the crash handler and CLI-error paths write straight to stderr and
     # would otherwise be lost with a detached windowed process.
     New-Item -ItemType Directory -Force $LogDir | Out-Null
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    # The random suffix keeps two launches in the same second apart: the engine
+    # opens --log-file with truncate, so a shared name wipes the other run's log.
+    $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
     $engineLog = Join-Path $LogDir "game-$stamp.log"
     $stdoutLog = Join-Path $LogDir "game-$stamp.stdout.log"
     $stderrLog = Join-Path $LogDir "game-$stamp.stderr.log"
