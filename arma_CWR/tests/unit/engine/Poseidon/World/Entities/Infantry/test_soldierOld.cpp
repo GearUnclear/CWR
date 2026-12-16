@@ -8,6 +8,7 @@
 #include <limits>
 #include <Poseidon/World/Entities/Weapons/Weapons.hpp>
 
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -403,4 +404,130 @@ TEST_CASE("MotionType ignores an out-of-range animation edge", "[Infantry][soldi
 
     REQUIRE_FALSE(motion.FindPath(path, idle, MotionPathItem(walk)));
     REQUIRE(path.Size() == 0);
+}
+
+// Issue #236: an edge stored cost x 50 in a signed char, so a config cost above 2.54 wrapped negative. A negative
+// edge let the search relax settled moves, the predecessor chain closed into a loop and FindPath never returned.
+TEST_CASE("MotionType finds a path through an edge with a cost above 2.54", "[Infantry][soldierOld][motion]")
+{
+    ParamFile pf = ParseConfig("class EmptyActions {};\n"
+                               "class TestMoves {\n"
+                               "  class States {\n"
+                               "    class Stand { connectFrom[] = {}; connectTo[] = {\"Gesture\", 0.5};\n"
+                               "      interpolateWith[] = {}; interpolateTo[] = {}; interpolateFrom[] = {};\n"
+                               "      connectAs = \"\"; };\n"
+                               "    class Gesture { connectFrom[] = {}; connectTo[] = {\"Run\", 3};\n"
+                               "      interpolateWith[] = {}; interpolateTo[] = {}; interpolateFrom[] = {};\n"
+                               "      connectAs = \"\"; };\n"
+                               "    class Run { connectFrom[] = {}; connectTo[] = {\"Gesture\", 0.1, \"Prone\", 0.1};\n"
+                               "      interpolateWith[] = {}; interpolateTo[] = {}; interpolateFrom[] = {};\n"
+                               "      connectAs = \"\"; };\n"
+                               "    class Prone { connectFrom[] = {}; connectTo[] = {};\n"
+                               "      interpolateWith[] = {}; interpolateTo[] = {}; interpolateFrom[] = {};\n"
+                               "      connectAs = \"\"; };\n"
+                               "  };\n"
+                               "  class Interpolations {};\n"
+                               "  transitionsInterpolated[] = {};\n"
+                               "  transitionsSimple[] = {};\n"
+                               "  transitionsDisabled[] = {};\n"
+                               "  vehicleActions = EmptyActions;\n"
+                               "};\n");
+    MotionType motion;
+    motion.Load(pf >> "TestMoves");
+    const MoveId stand = motion.GetMoveId("Stand");
+    const MoveId gesture = motion.GetMoveId("Gesture");
+    const MoveId run = motion.GetMoveId("Run");
+    const MoveId prone = motion.GetMoveId("Prone");
+
+    // REQUIRE before searching: with a negative cost here the search below would hang instead of failing.
+    REQUIRE(motion.EdgeCost(gesture, run) == 150);
+
+    MotionPath path;
+    REQUIRE(motion.FindPath(path, stand, MotionPathItem(prone)));
+    REQUIRE(path.Size() == 3);
+    CHECK(path[0].id == gesture);
+    CHECK(path[1].id == run);
+    CHECK(path[2].id == prone);
+}
+
+TEST_CASE("MotionType path search treats a negative edge cost as unreachable", "[Infantry][soldierOld][motion]")
+{
+    ParamFile pf = ParseConfig("class EmptyActions {};\n"
+                               "class TestMoves {\n"
+                               "  class States {\n"
+                               "    class Stand {};\n"
+                               "    class Gesture {};\n"
+                               "    class Run {};\n"
+                               "    class Prone {};\n"
+                               "  };\n"
+                               "  class Interpolations {};\n"
+                               "  transitionsInterpolated[] = {};\n"
+                               "  transitionsSimple[] = {};\n"
+                               "  transitionsDisabled[] = {};\n"
+                               "  vehicleActions = EmptyActions;\n"
+                               "};\n");
+    MotionType motion;
+    motion.Load(pf >> "TestMoves");
+    const MoveId stand = motion.GetMoveId("Stand");
+    const MoveId gesture = motion.GetMoveId("Gesture");
+    const MoveId run = motion.GetMoveId("Run");
+    const MoveId prone = motion.GetMoveId("Prone");
+    motion.AddEdge(stand, gesture, MEdgeSimple, 0.5f);
+    motion.AddEdge(gesture, run, MEdgeSimple, -1000.0f);
+    motion.AddEdge(run, prone, MEdgeSimple, 0.1f);
+    // A large negative cost must not wrap back to a small positive one.
+    REQUIRE(motion.EdgeCost(gesture, run) == INT_MAX);
+
+    MotionPath path;
+    REQUIRE_FALSE(motion.FindPath(path, stand, MotionPathItem(prone)));
+    REQUIRE(path.Size() == 0);
+
+    // A finite detour is used even though it costs more than the negative edge claims.
+    motion.AddEdge(gesture, prone, MEdgeSimple, 2.0f);
+    REQUIRE(motion.FindPath(path, stand, MotionPathItem(prone)));
+    REQUIRE(path.Size() == 2);
+    CHECK(path[0].id == gesture);
+    CHECK(path[1].id == prone);
+}
+
+TEST_CASE("MotionType keeps high edge costs in order", "[Infantry][soldierOld][motion]")
+{
+    ParamFile pf = ParseConfig("class EmptyActions {};\n"
+                               "class TestMoves {\n"
+                               "  class States {\n"
+                               "    class Cargo {};\n"
+                               "    class CargoDead {};\n"
+                               "    class StandDead {};\n"
+                               "    class DeadState {};\n"
+                               "  };\n"
+                               "  class Interpolations {};\n"
+                               "  transitionsInterpolated[] = {};\n"
+                               "  transitionsSimple[] = {};\n"
+                               "  transitionsDisabled[] = {};\n"
+                               "  vehicleActions = EmptyActions;\n"
+                               "};\n");
+    MotionType motion;
+    motion.Load(pf >> "TestMoves");
+    const MoveId cargo = motion.GetMoveId("Cargo");
+    const MoveId cargoDead = motion.GetMoveId("CargoDead");
+    const MoveId standDead = motion.GetMoveId("StandDead");
+    const MoveId dead = motion.GetMoveId("DeadState");
+
+    // The stock config gives its DeadState edges a cost of 10 or of 1. The cheap one must win.
+    motion.AddEdge(cargo, standDead, MEdgeSimple, 1.0f);
+    motion.AddEdge(standDead, dead, MEdgeSimple, 10.0f);
+    motion.AddEdge(cargo, cargoDead, MEdgeSimple, 2.0f);
+    motion.AddEdge(cargoDead, dead, MEdgeSimple, 1.0f);
+    MotionPath path;
+    REQUIRE(motion.FindPath(path, cargo, MotionPathItem(dead)));
+    REQUIRE(path.Size() == 2);
+    CHECK(path[0].id == cargoDead);
+    CHECK(path[1].id == dead);
+
+    // A cost past the storable range is held at the maximum, never wrapped.
+    motion.AddEdge(cargoDead, dead, MEdgeSimple, 1000.0f);
+    CHECK(motion.EdgeCost(cargoDead, dead) == 32767);
+    REQUIRE(motion.FindPath(path, cargo, MotionPathItem(dead)));
+    REQUIRE(path.Size() == 2);
+    CHECK(path[0].id == standDead);
 }

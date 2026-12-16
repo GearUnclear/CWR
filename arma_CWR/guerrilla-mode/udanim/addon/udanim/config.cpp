@@ -9,8 +9,9 @@
 // - an existing class re-declared here is updated in place and its base is reset to what this file says, so
 //   every re-declared stock class carries exactly its stock base and stays empty;
 // - never `class X;` (the parser aborts on forward declarations), never `class X : X`.
-// Edge costs: the engine keeps cost x 50 in a signed char (SoldierOld.hpp MotionEdge), so a cost above 2.54
-// wraps negative and a negative cycle hangs every soldier's move path search. Keep every cost at 2.5 or less.
+// Edge costs: engines without the issue #236 fix keep cost x 50 in a signed char (SoldierOld.hpp MotionEdge), so a
+// cost above 2.54 wraps negative there and a negative cycle hangs every soldier's move path search. Keep every cost
+// at 2.5 or less so the addon is safe on those too.
 // Entry costs are the maximum on purpose: playMove asks for a move by name, so the cost never stops it, but a
 // cheap entry would let the AI route an ordinary stance change through a gesture.
 

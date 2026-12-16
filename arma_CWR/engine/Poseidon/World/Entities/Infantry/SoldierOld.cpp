@@ -132,6 +132,16 @@ int MotionType::EdgeCost(MoveId a, MoveId b) const
 void MotionType::AddEdge(MoveId a, MoveId b, MotionEdgeType type, float cost)
 {
     int iCost = toInt(cost * 50);
+    if (iCost > MotionEdge::MaxCost)
+    {
+        LOG_WARN(Physics, "Move transition cost {} from {} to {} is too high, using {}", cost,
+                 (const char*)GetMoveName(a), (const char*)GetMoveName(b), MotionEdge::MaxCost * (1.0f / 50));
+        iCost = MotionEdge::MaxCost;
+    }
+    else if (iCost < 0)
+    {
+        iCost = -1; // infinity
+    }
     MotionEdges& edges = _vertex[a];
     for (int i = 0; i < edges.Size(); i++)
     {
@@ -227,6 +237,10 @@ bool MotionType::FindPath(MotionPath& path, MoveId from, MotionPathItem to) cons
             {
                 continue;
             }
+            if (ei.cost < 0)
+            {
+                continue; // infinite cost, same as EdgeCost
+            }
             int costToTarget = vCost + ei.cost;
             if (costToTarget < d[target])
             {
@@ -245,7 +259,8 @@ bool MotionType::FindPath(MotionPath& path, MoveId from, MotionPathItem to) cons
     LOG_DEBUG(Physics, "State search from {} to {}", NAME(from), NAME(to.id));
     LOG_DEBUG(Physics, "  insert {}, cost {}", NAME(to.id), d[to.id]);
 #endif
-    for (;;)
+    // a simple path has fewer than nVerts steps, more would mean the predecessors form a cycle
+    for (int step = 0; step < nVerts; step++)
     {
         int predecessor = p[to.id];
         if (predecessor < 0 || predecessor >= nVerts)
@@ -266,6 +281,9 @@ bool MotionType::FindPath(MotionPath& path, MoveId from, MotionPathItem to) cons
         LOG_DEBUG(Physics, "  insert {}, cost {}", NAME(to.id), d[to.id]);
 #endif
     }
+    LOG_ERROR(Physics, "Move path search found a cycle, path dropped");
+    path.Resize(0);
+    return false;
 }
 
 ActionVehMap::ActionVehMap() = default;
