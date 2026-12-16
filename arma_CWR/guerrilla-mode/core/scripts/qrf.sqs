@@ -10,7 +10,8 @@
 ;      (GREEN "SAFE" / YELLOW "AWARE" / RED "COMBAT");
 ;    * while a zone sits YELLOW: re-issue an investigate `move` each tick
 ;      toward the native last-known position (the old scripts approximated
-;      this with `getPos aP`; gmZoneLastKnown is the honest value);
+;      this with `getPos aP`; gmZoneLastKnown is the honest value). Only the
+;      responders go: the fixed guards of a town keep their posts (issue #72);
 ;    * while a zone is RED: field ONE QRF - officer + role-mixed war-level
 ;      tier squad (native gmFactionSquad composition, plan 15) +
 ;      war-level escort vehicle, staged a few hundred metres out and
@@ -22,7 +23,8 @@
 ;
 ;  OWNS: gmEvtAlert (consumer), GM_QRF_* state/tunables, the QRF group and
 ;        escort vehicle handles (transient).
-;  READS: gmZoneAlert / gmZoneLastKnown / gmGarrisonSpawned / gmGarrisonGroups,
+;  READS: gmZoneAlert / gmZoneLastKnown / gmGarrisonSpawned / gmGarrisonGroups /
+;        gmGarrisonResponders,
 ;        gmZone tuples, gmWarLevel, gmOccupierSide + faction descriptors
 ;        (squad via gmFactionSquad with gmFactionTierClass as the tier-less
 ;        fallback, escort via gmFactionVehicle, officer via gmFactionValue).
@@ -81,7 +83,7 @@ GM_qZ = 0
 ? not (gmGarrisonSpawned GM_qZ) : goto "ynext"
 GM_qTgt = gmZoneLastKnown GM_qZ
 ? (count GM_qTgt) < 3 : GM_qTgt = (gmZone GM_qZ) select GM_Z_POS
-{_x move GM_qTgt} forEach (gmGarrisonGroups GM_qZ)
+{_x move GM_qTgt} forEach (gmGarrisonResponders GM_qZ)
 #ynext
 GM_qZ = GM_qZ + 1
 goto "ywalk"

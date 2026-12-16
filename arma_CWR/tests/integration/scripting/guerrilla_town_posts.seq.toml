@@ -1,0 +1,7 @@
+# Town guard posts and the street patrol (issue #72): where a town's garrison
+# stands, who answers a YELLOW alert, and that the roles survive a save
+# reloaded in a fresh process (shared user dir across the ordered phases).
+# Full Remaster lane: data_dir "packages/RemasterUD" is a gitignored junction
+# to a setup-prepared shadow; it must carry the current gmcore
+# (guerrilla-mode/install-missions.ps1), the YELLOW stage runs its qrf.sqs.
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]

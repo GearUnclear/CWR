@@ -101,6 +101,7 @@ All live in `class CfgGuerrillaZones` of a template's `description.ext`.
 | `garrisonRecoverInterval` | 600 | D2 seconds per recovered body (0 = off) |
 | `garrisonMax` (per zone) | the zone's `garrison` | D2 ceiling; for a CITY also the retake refill |
 | `cityGarrison` | 4 | occupier defenders of every administered town (whole number 0..24, repaired and logged otherwise); a CITY's own `garrison` overrides it; 0 = the pre-#79 free towns |
+| `townPosts` | 1 | a town's live garrison is split into fixed guards at one or two road approaches and a street patrol (issue #72); 0 = one group scattered around the label |
 | `townRetake` | 1 | town retake on (0 = liberated towns are permanent and inert, the pre-#79 rule) |
 | `townRevertSupport` | 30 | a held town reverts below this support, not below `supportFlip` (range 0..`supportFlip`, repaired and logged; `= supportFlip` is the pre-hysteresis rule) |
 | `counterAttack` | 1 | 0 = no counter-attacks at all |
@@ -252,10 +253,12 @@ Owned elsewhere; this contract only fixes the rules they must follow.
 - **#72:** the partial-spawn leak (a class that fails to spawn inside a
   garrison group is subtracted from the reserve; since issue #79 it is
   logged at WARN, not refunded, because a stored body beside a live
-  garrison would block a town's support gate forever). Town defender
-  placement is still `RandomNear` around the marker, and a YELLOW alert
-  still sends every cached garrison group, town garrisons included, toward
-  the last-known position.
+  garrison would block a town's support gate forever). Town defenders now
+  stand at the road approaches and walk a street patrol (`TownPosts`, key
+  `townPosts`), and a YELLOW alert sends only the patrol. Posts and other
+  military zones still use `RandomNear` around the marker and still send
+  every group. Still open: entrance props, positions inside buildings, a
+  size that follows the town, and the measured walk-through.
 
 ## 9. Pacing: the counter-attack (decision C)
 

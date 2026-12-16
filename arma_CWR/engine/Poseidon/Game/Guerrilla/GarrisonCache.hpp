@@ -34,6 +34,10 @@ struct GarrisonTuning
     // occupier post regains one body per garrisonRecoverInterval seconds,
     // up to its garrisonMax (default: the authored garrison).  0 = off.
     float recoverInterval = 600.0f;
+    // issue #72: a town's garrison mans its road approaches and walks a
+    // street patrol (TownPosts.hpp).  false = the old single group scattered
+    // around the map label, for every town.
+    bool townPosts = true;
 };
 
 enum GarrisonEventType
@@ -104,6 +108,9 @@ class GarrisonCache : public SerializeClass
     int LiveCount(int zoneIndex) const; // alive bodies; 0 when despawned
     int NGroups(int zoneIndex) const;
     AIGroup* GetGroup(int zoneIndex, int i) const; // may be null (dead link)
+    // a fixed town guard (issue #72): it keeps its post while the rest of the
+    // garrison answers a suspicion.  False for every other garrison group.
+    bool IsGuardGroup(int zoneIndex, const AIGroup* grp) const;
 
     // events ----------------------------------------------------------------
     void SetEventHandler(GarrisonEventType type, RString handler);
@@ -153,6 +160,8 @@ class GarrisonCache : public SerializeClass
         bool spawned = false;
         // OLink semantics: deleted groups read back as null and are pruned
         LLinkArray<AIGroup> groups;
+        // the subset of groups that holds a town post (issue #72)
+        LLinkArray<AIGroup> guards;
     };
 
     // one savegame row per spawned zone
@@ -161,6 +170,7 @@ class GarrisonCache : public SerializeClass
         RString name;
         bool spawned = false;
         LLinkArray<AIGroup> groups;
+        LLinkArray<AIGroup> guards; // absent in a save from before town posts: nobody is fixed
 
         LSError Serialize(ParamArchive& ar);
     };

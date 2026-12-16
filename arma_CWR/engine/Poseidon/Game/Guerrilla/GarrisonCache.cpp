@@ -1,4 +1,5 @@
 #include <Poseidon/Game/Guerrilla/GarrisonCache.hpp>
+#include <Poseidon/Game/Guerrilla/TownPosts.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/AlertMachine.hpp> // D2 recovery: zone alert GREEN
 
@@ -9,6 +10,7 @@
 
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp> // GLOB_LAND surface Y
+#include <Poseidon/World/Terrain/Roads.hpp>     // GRoadNet town road survey
 #include <Poseidon/World/Entities/Infantry/Person.hpp>
 #include <Poseidon/AI/AI.hpp>
 #include <Poseidon/AI/AICore.hpp>              // MaxGroups
@@ -27,6 +29,8 @@
 
 #include <limits.h>
 #include <string.h>
+
+extern SRef<EntityAI> GDummyVehicle; // the generic hull of the free-position search
 
 // Shared command internals from Game/Commands/GameStateExtWorld.cpp - the
 // bodies of createUnit / deleteVehicle without the script-value parsing.
@@ -107,6 +111,7 @@ void GarrisonCache::LoadFromParams(const ParamEntry* zonesCfg)
     _tuning.cacheInterval = zonesCfg->ReadValue("cacheInterval", _tuning.cacheInterval);
     _tuning.groupSize = toInt(zonesCfg->ReadValue("groupSize", (float)_tuning.groupSize));
     _tuning.recoverInterval = zonesCfg->ReadValue("garrisonRecoverInterval", _tuning.recoverInterval);
+    _tuning.townPosts = zonesCfg->ReadValue("townPosts", _tuning.townPosts ? 1.0f : 0.0f) != 0.0f;
     if (_tuning.groupSize < 1)
     {
         _tuning.groupSize = 1;
@@ -161,6 +166,24 @@ AIGroup* GarrisonCache::GetGroup(int zoneIndex, int i) const
         return nullptr;
     }
     return state.groups[i];
+}
+
+bool GarrisonCache::IsGuardGroup(int zoneIndex, const AIGroup* grp) const
+{
+    if (!grp || zoneIndex < 0 || zoneIndex >= _states.Size())
+    {
+        return false;
+    }
+    const GarrisonState& state = _states[zoneIndex];
+    for (int g = 0; g < state.guards.Size(); g++)
+    {
+        const AIGroup* guard = state.guards[g];
+        if (guard == grp)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 int GarrisonCache::CountAlive(const GarrisonState& state) const
@@ -324,16 +347,19 @@ static Vector3 RandomNear(Vector3Par center, float radius)
 // so its command center is created on demand; the group mirrors GroupCreate
 // (GameStateExtWorldConfig.cpp:693).
 
-// hold-the-zone posture from spawning.sqs: waypoint on the zone (SENTRY for
-// the officer group, GUARD otherwise), behaviour AWARE, combat mode YELLOW -
-// mirrors WaypointAdd / WaypointSetType / GrpSetBehaviour / GrpSetCombatMode
-static void SetHoldPosture(AIGroup* grp, Vector3Par zonePos, bool firstGroup)
+static void AddOrder(AIGroup* grp, Vector3Par pos, ArcadeWaypointType type, SpeedMode speed = SpeedUnchanged)
 {
-    int index = grp->AddWaypoint();
-    ArcadeWaypointInfo& wp = grp->GetWaypoint(index);
-    wp.position = zonePos;
+    ArcadeWaypointInfo& wp = grp->GetWaypoint(grp->AddWaypoint());
+    wp.position = pos;
     wp.placement = 0;
-    wp.type = firstGroup ? ACSENTRY : ACGUARD;
+    wp.type = type;
+    wp.speed = speed;
+}
+
+// starts the orders added so far, combat mode YELLOW - mirrors WaypointAdd /
+// WaypointSetType / GrpSetBehaviour / GrpSetCombatMode
+static void StartOrders(AIGroup* grp, CombatMode behaviour = CMAware)
+{
     if (grp->GetCurrent())
     {
         AIGroupContext context(grp);
@@ -342,7 +368,7 @@ static void SetHoldPosture(AIGroup* grp, Vector3Par zonePos, bool firstGroup)
         ::OnWaypointsUpdated(&context);
     }
 
-    grp->SetCombatModeMajor(CMAware);
+    grp->SetCombatModeMajor(behaviour);
     grp->SetSemaphore(AI::SemaphoreYellow);
     PackedBoolArray all;
     for (int i = 0; i < MAX_UNITS_PER_GROUP; i++)
@@ -355,6 +381,198 @@ static void SetHoldPosture(AIGroup* grp, Vector3Par zonePos, bool firstGroup)
     grp->SendSemaphore(AI::SemaphoreYellow, all);
 
     GetNetworkManager().UpdateObject(grp);
+}
+
+// hold-the-zone posture from spawning.sqs: one waypoint on the zone, SENTRY
+// for the officer group and GUARD otherwise
+static void SetHoldPosture(AIGroup* grp, Vector3Par zonePos, bool firstGroup)
+{
+    AddOrder(grp, zonePos, firstGroup ? ACSENTRY : ACGUARD);
+    StartOrders(grp);
+}
+
+// town roles (issue #72).  A guard gets a HOLD waypoint: the engine walks the
+// group back to it after a fight, and it never completes, where SENTRY ends
+// on the first enemy.  A patrol walks the circuit for good, SAFE like qrf.sqs
+// leaves a GREEN zone (an AWARE group jogs).
+static void SetTownOrders(AIGroup* grp, const TownPostPlan& plan, const TownGroupPlan& role)
+{
+    if (role.role == TGRoleGuard)
+    {
+        AddOrder(grp, plan.posts[role.post], ACHOLD);
+        StartOrders(grp);
+    }
+    else
+    {
+        // born at circuit[0], so the first leg goes to circuit[1]
+        const int n = plan.circuit.Size();
+        for (int i = 1; i <= n; i++)
+        {
+            AddOrder(grp, plan.circuit[i % n], ACMOVE, SpeedLimited);
+        }
+        AddOrder(grp, plan.circuit[1 % n], ACCYCLE, SpeedLimited);
+        StartOrders(grp, CMSafe);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// town road survey (issue #72)
+// ---------------------------------------------------------------------------
+
+static constexpr float GuardRoadOffset = 7.0f;  // m from the road centre line to a guard post
+static constexpr float GuardRoadClear = 0.5f;   // m a post keeps from any road surface
+static constexpr float GuardSpotNudge = 3.0f;   // m the free-position search may move a post
+static constexpr float GuardGroupSpread = 4.0f; // m the bodies are spread around their anchor
+static constexpr float DryHeight = 0.5f;        // m above sea level
+static constexpr int MaxTownLinks = 512;
+
+static bool DryOffRoad(Vector3& pos)
+{
+    pos[1] = GLOB_LAND->SurfaceY(pos.X(), pos.Z());
+    return pos.Y() >= DryHeight && !GRoadNet->IsOnRoad(pos, GuardRoadClear);
+}
+
+static bool FindShoulder(const RoadLink& link, Vector3Par centre, Vector3& out)
+{
+    const int n = link.NConnections();
+    if (n < 2)
+    {
+        return false;
+    }
+    Vector3 along = link.PosConnections()[1] - link.PosConnections()[0];
+    along[1] = 0;
+    const float len = along.SizeXZ();
+    if (len < 0.1f)
+    {
+        return false;
+    }
+    const Vector3 side(along.Z() / len * GuardRoadOffset, 0, -along.X() / len * GuardRoadOffset);
+    for (int s = 0; s < 2; s++)
+    {
+        Vector3 pos = s == 0 ? centre + side : centre - side;
+        if (DryOffRoad(pos))
+        {
+            out = pos;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Every dry road link within radius that the road nearest the town centre
+// connects to: a patrol can walk between any two of them.
+static void SurveyTownRoads(Vector3Par centre, float radius, AutoArray<TownRoadSample>& out)
+{
+    out.Clear();
+    if (!GRoadNet || !GLandscape)
+    {
+        return;
+    }
+    AutoArray<RoadLink*> open;
+    float bestD2 = radius * radius;
+    RoadLink* nearest = nullptr;
+    const int cells = toIntCeil(radius * InvLandGrid);
+    const int cx = toIntFloor(centre.X() * InvLandGrid);
+    const int cz = toIntFloor(centre.Z() * InvLandGrid);
+    for (int zz = cz - cells; zz <= cz + cells; zz++)
+    {
+        for (int xx = cx - cells; xx <= cx + cells; xx++)
+        {
+            if (!InRange(zz, xx))
+            {
+                continue;
+            }
+            const RoadList& list = GRoadNet->GetRoadList(xx, zz);
+            for (int i = 0; i < list.Size(); i++)
+            {
+                if (!list[i])
+                {
+                    continue;
+                }
+                const Vector3 at = list[i]->GetCenter();
+                const float d2 = Dist2DSq(at.X(), at.Z(), centre.X(), centre.Z());
+                if (d2 < bestD2 && GLOB_LAND->SurfaceY(at.X(), at.Z()) >= DryHeight)
+                {
+                    bestD2 = d2;
+                    nearest = list[i];
+                }
+            }
+        }
+    }
+    if (!nearest)
+    {
+        return;
+    }
+    open.Add(nearest);
+    for (int head = 0; head < open.Size(); head++)
+    {
+        const RoadLink& link = *open[head];
+        TownRoadSample s;
+        s.road = link.GetCenter();
+        s.hasShoulder = FindShoulder(link, s.road, s.shoulder);
+        out.Add(s);
+        for (int c = 0; c < link.NConnections() && open.Size() < MaxTownLinks; c++)
+        {
+            RoadLink* next = link.Connections()[c];
+            bool known = !next;
+            for (int i = 0; i < open.Size() && !known; i++)
+            {
+                known = open[i] == next;
+            }
+            if (known)
+            {
+                continue;
+            }
+            const Vector3 at = next->GetCenter();
+            if (Dist2DSq(at.X(), at.Z(), centre.X(), centre.Z()) <= radius * radius &&
+                GLOB_LAND->SurfaceY(at.X(), at.Z()) >= DryHeight)
+            {
+                open.Add(next);
+            }
+        }
+    }
+}
+
+// The free-position search is too dear to run on every link, so only the
+// posts the planner picked are checked; a post inside a house or a wall
+// strikes its link off the list and the town is planned again.
+static bool PlanTownPosts(Vector3Par centre, float radius, int roster, int groupSize, TownPostPlan& plan)
+{
+    AutoArray<TownRoadSample> roads;
+    SurveyTownRoads(centre, radius, roads);
+    const int maxTries = 12;
+    for (int t = 0; t < maxTries; t++)
+    {
+        if (!TownPosts::Plan(roads, centre, radius, roster, groupSize, plan))
+        {
+            return false;
+        }
+        bool clear = true;
+        for (int p = 0; p < plan.posts.Size() && GDummyVehicle; p++)
+        {
+            const Vector3 post = plan.posts[p];
+            Vector3 pos = post;
+            Vector3 normal = VUp;
+            const bool found = AIUnit::FindFreePosition(pos, normal, true, GDummyVehicle);
+            if (found && Dist2DSq(pos.X(), pos.Z(), post.X(), post.Z()) <= GuardSpotNudge * GuardSpotNudge)
+            {
+                continue;
+            }
+            clear = false;
+            for (int i = 0; i < roads.Size(); i++)
+            {
+                if (Dist2DSq(roads[i].shoulder.X(), roads[i].shoulder.Z(), post.X(), post.Z()) < 0.01f)
+                {
+                    roads[i].hasShoulder = false;
+                }
+            }
+        }
+        if (clear)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void GarrisonCache::SyncStates()
@@ -401,9 +619,32 @@ void GarrisonCache::SpawnGarrison(int zoneIndex, float warLevel, AutoArray<Garri
 
     AutoArray<int> takes;
     int reserve = toInt(z->garrison);
-    PlanGroups(reserve, _tuning.groupSize, takes);
+    // a town mans its approaches and streets (issue #72); a post, and a town
+    // whose roads give no usable approach, keep the one zone-wide scatter
+    TownPostPlan town;
+    bool townPlanned = false;
+    if (_tuning.townPosts && stricmp(z->type, "CITY") == 0)
+    {
+        townPlanned = PlanTownPosts(z->pos, registry.Tuning().zoneArea, reserve, _tuning.groupSize, town);
+        if (!townPlanned)
+        {
+            LOG_INFO(Core, "GarrisonCache: town '{}' has no usable road approach, its garrison stands around the label",
+                     (const char*)z->name);
+        }
+    }
+    if (townPlanned)
+    {
+        for (int g = 0; g < town.groups.Size(); g++)
+        {
+            takes.Add(town.groups[g].bodies);
+        }
+    }
+    else
+    {
+        PlanGroups(reserve, _tuning.groupSize, takes);
+    }
 
-    const float spread = registry.Tuning().zoneArea / 3.0f;
+    const float spread = townPlanned ? GuardGroupSpread : registry.Tuning().zoneArea / 3.0f;
     int spawned = 0;
     int remaining = reserve;
     bool firstGroup = true;
@@ -422,11 +663,17 @@ void GarrisonCache::SpawnGarrison(int zoneIndex, float warLevel, AutoArray<Garri
         // pre-plan-15 squad
         AutoArray<RString> classes;
         registry.FactionSquad(side, warLevel, takes[g], classes);
+        const bool guard = townPlanned && town.groups[g].role == TGRoleGuard;
+        Vector3 anchor = z->pos;
+        if (townPlanned)
+        {
+            anchor = guard ? town.posts[town.groups[g].post] : town.circuit[0];
+        }
         for (int u = 0; u < takes[g]; u++)
         {
             bool officer = firstGroup && u == 0;
             RString unitClass = u < classes.Size() ? classes[u] : tierClass;
-            Vector3 pos = RandomNear(z->pos, spread);
+            Vector3 pos = RandomNear(anchor, spread);
             int before = grp->NUnits();
             ::CreateUnit(grp, officer ? officerClass : unitClass, pos, RString(), officer ? 0.6f : 0.5f,
                          officer ? RankSergeant : RankPrivate);
@@ -442,14 +689,33 @@ void GarrisonCache::SpawnGarrison(int zoneIndex, float warLevel, AutoArray<Garri
             grp->RemoveFromCenter();
             continue;
         }
-        SetHoldPosture(grp, z->pos, firstGroup);
+        // ::CreateUnit never stores a leader: it asks Leader(), which falls back
+        // to any live unit.  Without a stored one the group's waypoints and
+        // `move` orders reach nobody, so neither the patrol nor the YELLOW
+        // response would walk.
+        center->SelectLeader(grp);
+        if (townPlanned)
+        {
+            SetTownOrders(grp, town, town.groups[g]);
+            LOG_INFO(Core, "GarrisonCache: town '{}' {} of {} at [{:.0f}, {:.0f}]", (const char*)z->name,
+                     guard ? "guard post" : "street patrol", grp->NUnits(), anchor.X(), anchor.Z());
+        }
+        else
+        {
+            SetHoldPosture(grp, z->pos, firstGroup);
+        }
         state.groups.Add(grp);
+        if (guard)
+        {
+            state.guards.Add(grp);
+        }
         firstGroup = false;
     }
 
     if (spawned == 0)
     {
         state.groups.Clear();
+        state.guards.Clear();
         return; // reserve untouched; retried next tick
     }
 
@@ -535,6 +801,7 @@ void GarrisonCache::DespawnGarrison(int zoneIndex, AutoArray<GarrisonEventRecord
         }
     }
     state.groups.Clear();
+    state.guards.Clear();
     state.spawned = false;
 
     // authoritative survivor write-back (spawning.sqs #dsDone)
@@ -602,6 +869,7 @@ void GarrisonCache::Simulate(float deltaT)
             // deleted groups read back as null links; drop them, then keep
             // the zone's transient live-occupier mirror fresh
             state.groups.Compact();
+            state.guards.Compact();
             z->liveOccupiers = (float)CountAlive(state);
         }
 
@@ -752,6 +1020,7 @@ LSError GarrisonCache::GarrisonSaveState::Serialize(ParamArchive& ar)
     // group refs resolve on the second load pass (SerializeRefs), after the
     // world's vehicle serializer has recreated the garrison units
     PARAM_CHECK(ar.SerializeRefs("Groups", groups, 1))
+    PARAM_CHECK(ar.SerializeRefs("Guards", guards, 1))
     return LSOK;
 }
 
@@ -776,6 +1045,14 @@ void GarrisonCache::ApplyPendingLoad()
             if (row.groups[g].GetLink())
             {
                 state.groups.Add(row.groups[g]);
+            }
+        }
+        state.guards.Clear();
+        for (int g = 0; g < row.guards.Size(); g++)
+        {
+            if (row.guards[g].GetLink())
+            {
+                state.guards.Add(row.guards[g]);
             }
         }
         ZoneRecord* z = registry.GetZoneMutable(index);
@@ -822,6 +1099,7 @@ LSError GarrisonCache::Serialize(ParamArchive& ar)
             row.name = z->name;
             row.spawned = true;
             row.groups = _states[i].groups;
+            row.guards = _states[i].guards;
             _pending.Add(row);
         }
     }
