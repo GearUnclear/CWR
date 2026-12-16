@@ -1,0 +1,10 @@
+# Issue #140. The data_dir junction points at a setup-prepared Remaster shadow
+# (tools/runtime/new-remaster-shadow.ps1, then setup-guerrilla.ps1). Without it
+# the test reports spawn failed, which is not a regression.
+tags = ["controls", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "tests/integration/missions/cam_set_dir.Abel"
+timeout = 180
+assert_timeout = 20
+extra_args = ["--dev"]

@@ -1115,10 +1115,18 @@ public:
 
 	//! Set request for forced fire (result of scripting)
 	void ForceFire(int weapon) {_forceFireWeapon = weapon;}
-	//! Pending scripted force-fire weapon index (-1 = none). The in-game UI
-	//! checks this so its per-frame cursor aim yields to the forced aim on a
-	//! manual (player) unit until the shot leaves (see InGameUIMenuSim.cpp).
-	int GetForceFireWeapon() const {return _forceFireWeapon;}
+	//! A pending force-fire only acts on the aim while its weapon is the selected
+	//! one: SimulateWeaponActivity does not service any other weapon.
+	static bool ForceFireOwnsAim(int forceFireWeapon, int selectedWeapon)
+	{
+		return forceFireWeapon >= 0 && forceFireWeapon == selectedWeapon;
+	}
+	//! True while the pending force-fire is raising the selected weapon. The
+	//! in-game UI checks this so its per-frame cursor aim yields to the forced
+	//! aim on a manual (player) unit until the shot leaves. A request for a
+	//! weapon that is not selected must not take the aim away from the player
+	//! (see InGameUIMenuSim.cpp).
+	bool ForceFireOwnsAim() const {return ForceFireOwnsAim(_forceFireWeapon, SelectedWeapon());}
 
 	/*!
 	\name Engage decision

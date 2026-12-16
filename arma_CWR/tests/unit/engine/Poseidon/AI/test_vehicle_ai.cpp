@@ -72,6 +72,20 @@ TEST_CASE("vehicleAI compiles", "[vehicleAI][tier3]")
     REQUIRE(sizeof(EntityAI) > 0);
 }
 
+// Issue #140: a scripted `fire` request for a weapon that is not selected is never
+// serviced, so it must not take the aim away from a manual player.
+TEST_CASE("pending force-fire owns the aim only for the selected weapon", "[vehicleAI][forceFire]")
+{
+    CHECK(EntityAI::ForceFireOwnsAim(0, 0));
+    CHECK(EntityAI::ForceFireOwnsAim(2, 2));
+
+    CHECK_FALSE(EntityAI::ForceFireOwnsAim(2, 0));   // loaded but not selected
+    CHECK_FALSE(EntityAI::ForceFireOwnsAim(0, 2));   // switched while pending
+    CHECK_FALSE(EntityAI::ForceFireOwnsAim(1, -1));  // no weapon selected
+    CHECK_FALSE(EntityAI::ForceFireOwnsAim(-1, 0));  // nothing pending
+    CHECK_FALSE(EntityAI::ForceFireOwnsAim(-1, -1)); // nothing pending, nothing selected
+}
+
 TEST_CASE("license plate text tuning preserves legacy engine fallback by default", "[vehicleAI][licensePlate]")
 {
     ResetLicensePlateTextTuning();

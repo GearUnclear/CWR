@@ -1455,9 +1455,12 @@ void InGameUI::SimulateHUD(const Camera& camera, EntityAI* vehicle, CameraType c
             // per-frame cursor re-aim used to overwrite that wanted direction
             // right back to the (level) cursor, so on a manual player the gun
             // never rose and the forced shot never fired. Yield while the
-            // force-fire latch is pending; normal cursor aim resumes as soon as
-            // the shot consumes the latch (_forceFireWeapon returns to -1).
-            if (vehicle->GetForceFireWeapon() < 0 &&
+            // force-fire latch is pending on the selected weapon; normal cursor
+            // aim resumes as soon as the shot consumes the latch
+            // (_forceFireWeapon returns to -1) or another weapon is selected.
+            // A request for an unselected weapon is never serviced, so yielding
+            // to it would freeze the player's aim (issue #140).
+            if (!vehicle->ForceFireOwnsAim() &&
                 weaponDir.Distance2(vehicle->GetWeaponDirectionWanted(weapon)) > threshold2)
             {
                 if (vehicle->IsLocal())
