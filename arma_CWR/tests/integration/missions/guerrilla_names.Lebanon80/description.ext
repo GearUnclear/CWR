@@ -45,14 +45,14 @@ class CfgGuerrillaZones
     // is a 25.6 km THEATER map, not a town list. Type-less entries include
     // "Mediterranean Sea" {7847,16012} and "Sea of Galilee" {13856,4724}
     // (both at -5 m on the heightmap), country labels (Lebanon/Israel/Syria/
-    // Jordan), terrain labels (Golan Heights, Mt. Hermon, Bekaa Valley) and
-    // deep-rear cities (Damascus, Haifa, Beirut) with no buildings modelled.
+    // Jordan) and terrain labels (Golan Heights, Bekaa Valley, Mt. Dov).
     // The engine's settlement classifier (dry land + houses within 300 m)
-    // refuses all of those, one INFO line each, and the real towns in play
-    // (Tyre, Saida, Ghajar) are authored by hand on/near their Names entries,
-    // so the name/300 m dedup leaves exactly the explicit zones below.
-    // guerrilla_lebanon80_boot asserts that count. seedCities = 0 is the
-    // manual override if a world ever needs it; = 1 seeds every entry.
+    // refuses all of those, one INFO line each, and accepts the eight rear
+    // places that have buildings modelled (Beirut, Damascus, ...). The towns
+    // in play (Tyre, Saida, Ghajar) are authored by hand on/near their Names
+    // entries, so the name/300 m dedup keeps them from being seeded twice.
+    // guerrilla_names_classify asserts the complete resulting zone list.
+    // seedCities = 0 is the manual override; = 1 seeds every entry.
     seedCitySupport = 20;
 
     class Zones

@@ -49,8 +49,8 @@ class CfgGuerrillaZones
     // classifier (absent key: dry land + houses within 300 m) correctly
     // refuses its 13 labels - "Mediterranean Sea", "Sea of Galilee", the
     // country and terrain names, the two bridges, UNDOF - but it ACCEPTS the
-    // nine rear settlements that really have buildings modelled (Beirut,
-    // Haifa, Damascus, Sabra, Shatila, the two airports, ...). Those are
+    // eight rear settlements that really have buildings modelled (Beirut,
+    // Damascus, Sabra, Aley, the two airports, ...). Those are
     // real towns; they are just outside THIS campaign's play area (an IDF
     // occupation of South Lebanon), which no classifier can know. So this
     // template keeps the override and authors its towns (Tyre, Saida,
