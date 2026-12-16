@@ -448,6 +448,12 @@ float FogSeenExtinctionAt(const FogMedium& m, float y, float floorY, float above
     return sigma;
 }
 
+float FogBeamExtinctionAt(const FogMedium& m, float y, float floorY, float layer)
+{
+    return m.weatherSigma * std::exp(-std::max(y - floorY, 0.0f) / std::max(m.weatherHeight, 1.0f)) +
+           m.mistSigma * MistShape(m, y, floorY, layer);
+}
+
 float FogEdgeKeep(const FogMedium& m, float dist)
 {
     const float range = m.fogEnd - m.fogStart;

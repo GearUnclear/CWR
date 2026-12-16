@@ -1054,12 +1054,14 @@ void EngineGL33::PostFog(const PostFrame& f)
             for (int c = 0; c < 3; ++c)
                 a.col[c] = colour[c] * s;
             // The air's scattering at the light (the medium without the mist's
-            // noise or the eye's near thinning).
+            // noise or the eye's near thinning). A headlight's beam takes only
+            // the fog and the mist: in clear air it would hide its own car.
             const float wx = desc.pos.X(), wy = desc.pos.Y(), wz = desc.pos.Z();
             const float ground = SampleMap(sight, &rm::FogSightMap::ground, wx, wz);
             const float floorY = SampleMap(sight, &rm::FogSightMap::floorY, wx, wz);
             const float layer = SampleMap(sight, &rm::FogSightMap::layer, wx, wz);
-            a.sigma = rm::FogExtinctionAt(m, wy, floorY, wy - ground, layer);
+            a.sigma = spot ? rm::FogBeamExtinctionAt(m, wy, floorY, layer)
+                           : rm::FogExtinctionAt(m, wy, floorY, wy - ground, layer);
         }
     }
     const bool nearOn = beams || lights > 0;
