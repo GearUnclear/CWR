@@ -20,13 +20,17 @@
 //   * every `exec`/`addAction` target that names the core resolves to a file
 //     that actually exists in core/scripts;
 //   * no relative "scripts/..." reference survives anywhere in the core or in
-//     a template init.sqs - that form would silently resolve to nothing.
+//     a template init.sqs - that form would silently resolve to nothing;
+//   * the civilian wander pass, run as shipped in the script evaluator with
+//     mock units, leaves the live shakedown victim where the scene put it.
 //
 // Repo root discovery uses the TESTS_ROOT_DIR compile definition
 // (${CMAKE_SOURCE_DIR}/tests, see tests/unit/engine/Poseidon/CMakeLists.txt),
 // the same idiom as the Graphics audit tests.
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <Evaluator/EvaluatorHost.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -212,6 +216,59 @@ std::vector<std::string> CodeLines(const std::string& text)
     return code;
 }
 
+// Units the script under test gave a doMove order, in order.
+std::vector<int> g_moveOrders;
+
+GameValue RecordDoMove(const GameState*, GameValuePar unit, GameValuePar)
+{
+    g_moveOrders.push_back(getObjectId(unit));
+    return GameValue();
+}
+
+// The engine compares objects with ==; the evaluator's mocks do not.
+GameValue MockObjectEquals(const GameState*, GameValuePar lhs, GameValuePar rhs)
+{
+    return GameValue(getObjectId(lhs) == getObjectId(rhs));
+}
+
+GameValue MockGmZoneIndex(const GameState*, GameValuePar)
+{
+    return GameValue(0.0f);
+}
+
+// A zone row cut down to its first field, a position at the origin.
+GameValue MockGmZone(const GameState*, GameValuePar)
+{
+    GameArrayType pos;
+    pos.Add(GameValue(0.0f));
+    pos.Add(GameValue(0.0f));
+    pos.Add(GameValue(0.0f));
+    GameArrayType zone;
+    zone.Add(GameValue(pos));
+    return GameValue(zone);
+}
+
+// The code lines of civilians.sqs's wander pass, without the '?' deadline
+// guard (an SQS jump, which the caller stands in for by running the pass).
+std::vector<std::string> WanderPassLines(const fs::path& repo)
+{
+    const std::string text = ReadText(CoreDir(repo) / "scripts" / "civilians.sqs");
+    const size_t begin = text.find("; ---------- 6) wander pass");
+    REQUIRE(begin != std::string::npos);
+    const size_t end = text.find("#wanderdone", begin);
+    REQUIRE(end != std::string::npos);
+
+    std::vector<std::string> lines;
+    for (const std::string& line : CodeLines(text.substr(begin, end - begin)))
+    {
+        if (line[0] != '?')
+        {
+            lines.push_back(line);
+        }
+    }
+    return lines;
+}
+
 } // namespace
 
 TEST_CASE("The Guerrilla script core is one directory holding exactly the manifest", "[guerrilla][missions]")
@@ -341,4 +398,61 @@ TEST_CASE("Every core-script reference resolves to a file in the core", "[guerri
     // the walk found real references, not an empty regex sweep (init.sqs alone
     // execs 13 managers)
     REQUIRE(seen >= 13);
+}
+
+TEST_CASE("The civilian wander pass leaves the live shakedown victim alone", "[guerrilla][missions][shakedown]")
+{
+    const std::vector<std::string> pass = WanderPassLines(RepoRoot());
+    REQUIRE(!pass.empty());
+
+    EvaluatorHost host;
+    EvalState& state = host.State();
+    state.NewOperator(GameOperator(GameNothing, "doMove", function, RecordDoMove, MockGameObject, GameArray));
+    state.NewOperator(GameOperator(GameBool, "==", function, MockObjectEquals, MockGameObject, MockGameObject));
+    state.NewFunction(GameFunction(GameScalar, "gmZoneIndex", MockGmZoneIndex, GameString));
+    state.NewFunction(GameFunction(GameArray, "gmZone", MockGmZone, GameScalar));
+
+    const auto run = [&state](const std::string& line)
+    {
+        INFO("script line: " << line);
+        state.Execute(line.c_str());
+        REQUIRE(state.GetLastError() == EvalOK);
+    };
+
+    // one populated, calm town with a group of three civilians
+    run("GM_CIV_WANDER = 60; GM_CIV_WANDER_R = 80; GM_PANIC_ZONES = []");
+    run("GM_Z_POS = 0; GM_fnRandPosNear = {[10, 10, 0]}");
+    run("cvGrp = createGroup civilian");
+    run("cvA = createUnit [\"Civilian\", [0, 0, 0], cvGrp]");
+    run("cvB = createUnit [\"Civilian\", [0, 0, 0], cvGrp]");
+    run("cvC = createUnit [\"Civilian\", [0, 0, 0], cvGrp]");
+    run("GM_CIV_GROUPS = [cvGrp]; GM_CIV_GROUP_ZONE = [\"Village\"]");
+    const int a = getObjectId(state.VarGet("cva"));
+    const int b = getObjectId(state.VarGet("cvb"));
+    const int c = getObjectId(state.VarGet("cvc"));
+
+    const auto wander = [&]
+    {
+        g_moveOrders.clear();
+        for (const std::string& line : pass)
+        {
+            run(line);
+        }
+        return g_moveOrders;
+    };
+
+    // shakedown.sqs has not run yet (exec order is not a dependency)
+    REQUIRE(wander() == std::vector<int>{a, b, c});
+
+    // seeded, no scene running
+    run("GM_SHK_VICTIM = objNull");
+    REQUIRE(wander() == std::vector<int>{a, b, c});
+
+    // a scene holds the second civilian: the neighbours wander, he does not
+    run("GM_SHK_VICTIM = cvB");
+    REQUIRE(wander() == std::vector<int>{a, c});
+
+    // released
+    run("GM_SHK_VICTIM = objNull");
+    REQUIRE(wander() == std::vector<int>{a, b, c});
 }

@@ -19,7 +19,9 @@
 //      5. resentment applied: with GM_RESENT_DELAY shrunk to 10 s the
 //         shakedown ticker drains the due row and support comes back UP
 //         (the delayed repression-radicalizes tick);
-//      6. the scene winds down (GM_SHK_ACTIVE false, hooks consumed).
+//      6. the scene winds down (GM_SHK_ACTIVE false, hooks consumed);
+//      7. a wander pass that falls due mid-scene leaves the halted victim
+//         where it stands (issue #124) while the text beats run.
 //
 //  Determinism: the walk phase is collapsed by setPos-ing the initiator
 //  pair onto the victim (the arrival gate is a distance check), so no AI
@@ -77,6 +79,14 @@ triAssertEq [(format ["%1", isNull GM_SHK_VICTIM]), "false"]
 // -- collapse the walk phase: teleport the pair onto the victim (arrival is a
 //    distance gate; GM_SHK_WALK_T stays untouched, nothing can time out) ------
 "_x setPos (getPos GM_SHK_VICTIM)" forEach (units GM_SHK_GRP)
+
+// -- a wander pass falls due mid-scene: the victim must hold its ground through
+//    the dialogue (two beats, ~16 s), not walk off to a wander point (#124) ----
+gcHold = getPos GM_SHK_VICTIM
+gmCvWanderAt = 0
+triSimUntil { gmCvWanderAt > 0 }
+triSimUntil { gmShkBeat >= 2 }
+triAssertEq [(format ["%1", ((getPos GM_SHK_VICTIM) distance gcHold) < 5]), "true"]
 
 // -- the execution landed ----------------------------------------------------------
 triSimUntil { not (alive GM_SHK_VICTIM) }
