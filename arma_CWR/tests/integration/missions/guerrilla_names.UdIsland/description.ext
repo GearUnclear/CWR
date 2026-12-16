@@ -1,0 +1,74 @@
+// guerrilla_names.UdIsland - settlement classification on the synthetic
+// island (issue #178). Guerrilla.UdIsland next door is the verbatim scaffold
+// output, which authors every town of the world as a CITY zone, so it cannot
+// show that the mission-time classifier accepted anything: the towns are
+// there whatever the classifier answers.
+//
+// This copy authors only the Camp, the Outpost and Northam. The world's Names
+// block (tests/fixtures/mods-island/@udisland) has three more entries, and
+// what becomes of them is up to LandscapeSettlementProbe alone:
+//   Eastwick, Southmere   five houses each   -> seeded as CITY zones
+//   Bald Hill             dry, no houses     -> refused
+// DO NOT author any of those three here, and keep every authored zone more
+// than 300 m from them: the seeding dedups by name and by that distance.
+
+onLoadMission = "Guerrilla Mode - UD Island settlement classification";
+onLoadIntro  = "Settlement classification test.";
+respawn = 0;
+joinInProgress = 0;
+
+class CfgGuerrillaZones
+{
+    defaultOccupier = "EAST";
+    defaultResistance = "GUER";
+    playerSide = "GUER";
+    // seedCities is deliberately ABSENT (= Auto): 0 would seed nothing and 1
+    // would seed every entry without asking the classifier.
+    seedCitySupport = 20;
+
+    class Zones
+    {
+        // position[] is getPos order [easting, northing, elevation]
+        class Camp
+        {
+            name = "Camp";
+            type = "CAMP";
+            owner = "RESISTANCE";
+            garrison = 0;
+            income = 0;
+            support = 100;
+            marker = "gmZoneMarker_0";
+            position[] = {1292, 1950, 36.1};
+        };
+        class Outpost1
+        {
+            name = "Outpost 1";
+            type = "OUTPOST";
+            owner = "OCCUPIER";
+            garrison = 6;
+            income = 25;
+            marker = "gmZoneMarker_1";
+            position[] = {1700, 658, 24.0};
+        };
+        class Northam
+        {
+            name = "Northam";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 20;
+            marker = "gmZoneMarker_2";
+            position[] = {1000, 2350, 23.6};
+        };
+    };
+};
+
+class CfgGuerrillaFactions
+{
+    class CIV
+    {
+        side = "CIV";
+        civClassCount = 1;
+        civClass1 = "Civilian";
+        civVehicles[] = {};
+    };
+};
