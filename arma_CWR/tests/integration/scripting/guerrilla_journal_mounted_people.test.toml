@@ -1,0 +1,13 @@
+# Issue #180: mounted fighters stay in the journal's roster and people count.
+# Full Remaster lane: data_dir "packages/RemasterUD" is a gitignored junction to
+# a setup-prepared shadow of the Steam Remastered folder
+# (tools/runtime/new-remaster-shadow.ps1, then setup-guerrilla.ps1 in Remaster
+# mode; see guerrilla-mode/FRESH-INSTALL.md). Without the junction the test
+# reports spawn failed, which is not a regression.
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "tests/integration/missions/guerrilla_offscreen.abel"
+timeout = 240
+assert_timeout = 90
+extra_args = ["--dev"]
