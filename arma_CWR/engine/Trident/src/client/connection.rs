@@ -7,12 +7,42 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
+/// The harness answered a command with `ok: false` (a command timeout, for
+/// example). The connection is up and the game is still there, unlike any other
+/// error from [`HarnessClient`], so a caller that gives up has to stop the game.
+#[derive(Debug)]
+pub struct HarnessError {
+    command: &'static str,
+    message: String,
+}
+
+impl HarnessError {
+    fn new(command: &'static str, response: &Response) -> Self {
+        Self {
+            command,
+            message: response
+                .error
+                .clone()
+                .unwrap_or_else(|| "unknown error".into()),
+        }
+    }
+}
+
+impl std::fmt::Display for HarnessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.command, self.message)
+    }
+}
+
+impl std::error::Error for HarnessError {}
+
 /// Configuration for [`HarnessClient`] timeouts and connection behaviour.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     /// Timeout for TCP connection attempts.
     pub connect_timeout: Duration,
-    /// Timeout waiting for command responses.
+    /// How long the harness may take to answer one command. The game side
+    /// enforces it: `GameInstance` hands it over as `HARNESS_CMD_TIMEOUT_SEC`.
     pub command_timeout: Duration,
     /// Default timeout for event waits.
     pub event_timeout: Duration,
@@ -267,10 +297,7 @@ impl HarnessClient {
             })
             .await?;
         if !resp.ok {
-            anyhow::bail!(
-                "eval failed: {}",
-                resp.error.as_deref().unwrap_or("unknown error")
-            );
+            return Err(HarnessError::new("eval", &resp).into());
         }
         Ok(resp
             .data
@@ -288,10 +315,7 @@ impl HarnessClient {
             })
             .await?;
         if !resp.ok {
-            anyhow::bail!(
-                "exec failed: {}",
-                resp.error.as_deref().unwrap_or("unknown error")
-            );
+            return Err(HarnessError::new("exec", &resp).into());
         }
         Ok(())
     }
@@ -536,6 +560,31 @@ mod tests {
 
         let mut client = HarnessClient::connect(&addr.to_string()).await.unwrap();
         client.exec("hint 'hello'").await.unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn harness_error_answer_is_told_apart_from_a_dropped_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf).await.unwrap();
+            stream
+                .write_all(b"{\"ok\":false,\"error\":\"command timed out\"}\n")
+                .await
+                .unwrap();
+            let _ = stream.read(&mut buf).await.unwrap();
+        });
+
+        let mut client = HarnessClient::connect(&addr.to_string()).await.unwrap();
+        let answered = client.eval("triSimFrames 600").await.unwrap_err();
+        assert_eq!(answered.to_string(), "eval failed: command timed out");
+        assert!(answered.downcast_ref::<HarnessError>().is_some());
+
+        let dropped = client.eval("triSimFrames 600").await.unwrap_err();
+        assert!(dropped.downcast_ref::<HarnessError>().is_none());
         server.await.unwrap();
     }
 }
