@@ -1493,8 +1493,10 @@ void LegendRegistry::ResolveBosses()
     // `all`, not `zones`: the ladder drops the CITY zones from the sampled set,
     // and those are precisely the centres a stand has to stay away from.  A
     // commander inside a town's presence radius counts as occupier presence
-    // there and pins its support at the floor for the whole campaign.
-    BuildLegendSamples(zones, campIndex, samples, &all);
+    // there and pins its support at the floor for the whole campaign.  The
+    // template's own zoneArea goes along because that is the radius the
+    // presence count uses.
+    BuildLegendSamples(zones, campIndex, samples, &all, registry.Tuning().zoneArea);
 
     LegendRoleCapability cap;
     if (const FactionRecord* faction = registry.FindFactionForSide(occupier))
@@ -1580,8 +1582,8 @@ void LegendRegistry::ApplyBossResolution(const LegendRoleCapability& cap, const 
 
     if (placed.picked.Size() < bossRows.Size())
     {
-        static const char* const kReason[] = {"ok", "no military zone on this island", "every candidate stand is water",
-                                              "every candidate stand is on a road",
+        static const char* const kReason[] = {"ok", "no military zone with a stand clear of the other zones",
+                                              "every candidate stand is water", "every candidate stand is on a road",
                                               "the stands are too close together"};
         const int reason = (placed.reason >= 0 && placed.reason <= LPTooCrowded) ? placed.reason : 0;
         LOG_WARN(Core, "Legends: only {} of {} enemy commanders could be placed on {} ({})", placed.picked.Size(),
