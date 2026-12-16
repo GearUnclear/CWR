@@ -1111,6 +1111,47 @@ TEST_CASE("CounterAttack - a holding force does nothing to a town in the player'
     CHECK(fired.Size() == 1);
 }
 
+TEST_CASE("CounterAttack - the zone tick reads a holding force at the player's current position",
+          "[game][guerrilla][counterattack]")
+{
+    // World runs the zone tick before CounterAttack::Step, so the stored
+    // suspended flag is one step old when the zone tick reads the force
+    // (issue #202)
+    Fixture f;
+    f.Load(Certain());
+    f.RaiseTown(f.town);
+    REQUIRE(f.ca.OnTownFlipped(f.registry, f.town, Fixture::GroupSize));
+    const CounterAttackView far = Fixture::View(FarX, FarZ);
+    AutoArray<ZoneEventRecord> fired;
+    f.ca.Step(f.registry, far, 300.0f, nullptr, fired);
+    f.ca.Step(f.registry, far, 5000.0f, nullptr, fired);
+    REQUIRE(f.ca.Get(0)->phase == CAHolding);
+    REQUIRE_FALSE(f.ca.Get(0)->suspended);
+
+    // the player has just entered the bubble and the flag still says "off
+    // screen": a town on the revert line must not be lost to that old flag
+    const Vector3 town = f.Z(f.town).pos;
+    const CounterAttackView near = Fixture::View(town.X() + 200.0f, town.Z());
+    const float line = f.registry.Tuning().townRevertSupport;
+    f.Z(f.town).support = line;
+    fired.Clear();
+    ZoneTickInputs in =
+        f.Inputs(near.playerX, near.playerZ, -1, 0, f.town, f.ca.AbstractPresence(f.registry, f.town, &near));
+    f.registry.EvaluateTick(in, fired);
+    CHECK(f.Z(f.town).support == Approx(line));
+    CHECK(Fixture::Str(f.Z(f.town).owner) == "GUER");
+    CHECK(CountEvents(fired, ZETownLost, f.town) == 0);
+
+    // the other way round: the step suspended the force, then the player
+    // left; the force works the town again on the very next zone tick
+    f.ca.Step(f.registry, near, 1.0f, nullptr, fired);
+    REQUIRE(f.ca.Get(0)->suspended);
+    CHECK(f.ca.AbstractPresence(f.registry, f.town, &near) == 0);
+    CHECK(f.ca.AbstractPresence(f.registry, f.town, &far) == 5);
+    // only the held town has the force, wherever the player stands
+    CHECK(f.ca.AbstractPresence(f.registry, f.other, &far) == 0);
+}
+
 TEST_CASE("CounterAttack - a live squad counts as occupier presence only in its own target town",
           "[game][guerrilla][counterattack]")
 {
