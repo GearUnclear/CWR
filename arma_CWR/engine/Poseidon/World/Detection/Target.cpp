@@ -884,6 +884,10 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
             cosEyeAdjusted = -1;
         }
 
+        // false only when the target sits outside both the weapon-optics and the
+        // eye cone: the geometric visibility still counts for spotting by ear,
+        // but nothing about the target was seen this tick
+        bool inView = true;
         float nightAccCoef = 1 - night;
         if (radarContact || laserContact)
         {
@@ -904,7 +908,11 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
         else
         {
             visibleAccuracy = 0;
+            inView = false;
         }
+        // the undercover layer judges what the observer SEES; an open line of
+        // sight behind his back is not an observation
+        float seenVisibility = Guerrilla::UndercoverSeenVisibility(visibility, inView);
 
         audibleAccuracy *= sensitivityEar * aiAudible * 0.25;
 
@@ -957,7 +965,7 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
             // inside ResolvePerceivedSide so fade semantics survive.
             float sensorSideAccuracy = floatMax(audibleSideAccuracy, visibleSideAccuracy);
             Guerrilla::UndercoverSystem::Instance().ResolvePerceivedSide(this, unit, ai, target, sensorSideAccuracy,
-                                                                         dist2, visibility);
+                                                                         dist2, seenVisibility);
             fadingSideAccuracy = target->FadingSideAccuracy();
         }
         else
@@ -1082,9 +1090,10 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
             if (uc)
             {
                 // firing means the weapon is necessarily in hands; the
-                // undercover rule reaches the same verdict on its own
+                // undercover rule reaches the same verdict on its own for an
+                // observer who sees it (a shot only heard identifies nobody)
                 Guerrilla::UndercoverSystem::Instance().ResolvePerceivedSide(this, unit, ai, target, newSideAccuracy,
-                                                                             dist2, visibility);
+                                                                             dist2, seenVisibility);
                 fadingSideAccuracy = target->FadingSideAccuracy();
             }
             else

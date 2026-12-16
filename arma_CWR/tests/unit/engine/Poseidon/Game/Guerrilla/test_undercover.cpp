@@ -279,6 +279,47 @@ TEST_CASE("Undercover - person rule branch semantics", "[game][guerrilla]")
     }
 }
 
+TEST_CASE("Undercover - hearing outside the view cones is no visual evidence", "[game][guerrilla]")
+{
+    UndercoverTuning tuning;
+    float out = -1.0f;
+
+    // clear line of sight, but the observer looks the other way
+    const float seen = UndercoverSeenVisibility(5.0f, false);
+    REQUIRE(seen < tuning.undercoverMinVisibility);
+
+    SECTION("footsteps at the hearing cap do not identify a weapon in hands")
+    {
+        // 1.4 (the TrackTargets hearing cap) x 2.0 would cross the 1.5 threshold
+        REQUIRE(EvaluateUndercoverRule(MakeObs(UCWInHands, 100.0f, 0.8f, seen, 1.4f), tuning, out) == UCCivil);
+        REQUIRE(out == Approx(1.4f)); // no weapon boost
+    }
+
+    SECTION("a slung rifle at conversational range stays unnoticed")
+    {
+        REQUIRE(EvaluateUndercoverRule(MakeObs(UCWSlung, 100.0f, 0.8f, seen, 0.0f), tuning, out) == UCCivil);
+        REQUIRE(EvaluateUndercoverRule(MakeObs(UCWSlung, 3600.0f, -0.8f, seen, 1.4f), tuning, out) == UCCivil);
+    }
+
+    SECTION("a stolen military vehicle is not looked into")
+    {
+        REQUIRE(EvaluateUndercoverVehicleRule(MakeVehObs(UCVOccupierMilitary, false, false, false, 100.0f, seen, 0.4f),
+                                              tuning, out) == UCCivil);
+    }
+
+    SECTION("a group that already knows him still does")
+    {
+        REQUIRE(EvaluateUndercoverRule(MakeObs(UCWNone, 100.0f, 0.8f, seen, 0.4f, true), tuning, out) == UCExposed);
+    }
+
+    SECTION("inside a view cone the visibility passes through")
+    {
+        const float looked = UndercoverSeenVisibility(5.0f, true);
+        REQUIRE(looked == Approx(5.0f));
+        REQUIRE(EvaluateUndercoverRule(MakeObs(UCWInHands, 100.0f, 0.8f, looked, 1.4f), tuning, out) == UCExposed);
+    }
+}
+
 TEST_CASE("Undercover - war level scales identification", "[game][guerrilla]")
 {
     UndercoverTuning tuning;
