@@ -1338,6 +1338,27 @@ TEST_CASE("Traffic - convoy bail trigger matrix", "[game][guerrilla]")
     }
 }
 
+TEST_CASE("Traffic - which ends leave an ambush for the alert", "[game][guerrilla]")
+{
+    // violent patrol/convoy ends, the bail with a living crew included (#170)
+    REQUIRE(Traffic::EndLeavesAmbush(TKConvoy, "bailed"));
+    REQUIRE(Traffic::EndLeavesAmbush(TKConvoy, "destroyed"));
+    REQUIRE(Traffic::EndLeavesAmbush(TKConvoy, "crewDead"));
+    REQUIRE(Traffic::EndLeavesAmbush(TKPatrol, "destroyed"));
+    REQUIRE(Traffic::EndLeavesAmbush(TKPatrol, "crewDead"));
+    // quiet ends never do
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKConvoy, "arrived"));
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKConvoy, "far"));
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKPatrol, "stalled"));
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKPatrol, "vanished"));
+    // civilians never do, however it ended; the hull memory still knows
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKCiv, "destroyed"));
+    REQUIRE_FALSE(Traffic::EndLeavesAmbush(TKCiv, "panicked"));
+    REQUIRE(Traffic::ViolentEnd("destroyed"));
+    REQUIRE_FALSE(Traffic::ViolentEnd("abandoned"));
+    REQUIRE_FALSE(Traffic::ViolentEnd("panicked"));
+}
+
 TEST_CASE("Traffic - crew disposal when a bailed vehicle is cleaned up", "[game][guerrilla]")
 {
     // dead: the seat does not matter, the person is a body either way

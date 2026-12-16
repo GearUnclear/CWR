@@ -1,0 +1,12 @@
+# Issue #170. Full Remaster lane: data_dir "packages/RemasterUD" is a gitignored
+# junction to a setup-prepared shadow of the Steam Remastered folder (see
+# guerrilla_offscreen_convoy.test.toml). Without the junction the test reports
+# spawn failed, which is not a regression.
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "tests/integration/missions/guerrilla_offscreen.abel"
+# a LAW discloses the convoy, one traffic pass (5 s) bails, one alert pass (5 s)
+timeout = 300
+assert_timeout = 60
+extra_args = ["--dev"]

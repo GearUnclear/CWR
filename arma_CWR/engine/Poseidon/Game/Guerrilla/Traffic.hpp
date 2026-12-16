@@ -24,8 +24,8 @@
 //
 // Inactive whenever the ZoneRegistry is inactive or trafficEnabled=0, so
 // ordinary missions are unaffected.  Patrol/convoy traffic feeds the
-// AlertMachine two ways: a violent end (destroyed / crewDead) queues a
-// TrafficAmbush the alert tick drains into a per-zone knowledge floor,
+// AlertMachine two ways: a violent end (destroyed / crewDead / bailed)
+// queues a TrafficAmbush the alert tick drains into a per-zone knowledge floor,
 // and a live traffic crew under fire between zones is attributed to the
 // nearest occupier zone within trafficAmbushRadius (IsTrafficGroup).
 
@@ -142,9 +142,9 @@ enum TrafficKind
     NTrafficKinds
 };
 
-// One queued violent traffic end: a patrol or convoy that despawned
-// "destroyed" or "crewDead".  Drained by the AlertMachine tick
-// (ConsumeAmbushes), which floors the attributed zone's acted-on knowsAbout
+// One queued violent traffic end: a patrol or convoy that ended "destroyed"
+// or "crewDead", or a convoy that "bailed" under fire.  Drained by the
+// AlertMachine tick (ConsumeAmbushes), which floors the attributed zone's acted-on knowsAbout
 // for trafficAmbushWindow seconds - the wiped-patrol alert.  Queued rows
 // survive a save, same contract as the UndercoverSystem's pending
 // compromises.
@@ -746,6 +746,12 @@ class Traffic : public SerializeClass
     // crew bails (AbandonEntry panic flavor) instead of driving on
     static bool ConvoyBailTriggered(bool escortExisted, bool escortDead, float sinceDisclosed,
                                     const TrafficTuning& tuning);
+    // is this end reason a violent one (player-caused remains): destroyed /
+    // crewDead / bailed.  EndLeavesAmbush: the same for a patrol or convoy,
+    // whose violent end also queues a TrafficAmbush, whichever teardown
+    // (DespawnEntry or AbandonEntry) finishes the row
+    static bool ViolentEnd(const char* reason);
+    static bool EndLeavesAmbush(TrafficKind kind, const char* reason);
     // DespawnEntry(keepHull) crew filing: only the actual dead ride
     // ReleasedEntry::bodies (which CleanupReleased deletes wholesale)
     static TrafficCrewDisposal CrewDisposal(bool personDead, bool seated);
@@ -770,7 +776,7 @@ class Traffic : public SerializeClass
     // save/load rows are unit-testable
     void MarkEntryForTest(TrafficKind kind, const char* originZone, const char* destZone, int legs);
     // test aid: queue an ambush stimulus without world objects (the engine
-    // path queues from DespawnEntry's violent ends)
+    // path queues from the violent ends, see EndLeavesAmbush)
     void QueueAmbushForTest(Vector3Par pos, TrafficKind kind, const char* originZone);
     // test/debug aid (gmTrafficPercept): take a fresh perception snapshot
     // and report the verdict for one point - whether a camera exists, the
@@ -955,6 +961,8 @@ class Traffic : public SerializeClass
     void ExecuteLoadRestore(TrafficEntry& e, Transport* veh);
     void CleanupReleased(Vector3Par playerPos, bool playerValid, float dt);
     void CleanupFleeing(Vector3Par playerPos, bool playerValid, float dt);
+    // queue the alert stimulus for one ending patrol/convoy row
+    void QueueAmbush(const TrafficEntry& e);
     void DespawnEntry(int index, const char* reason, bool keepHull, AutoArray<TrafficEventRecord>& fired);
     // observed endings (issue #53) -------------------------------------------
     // observed civ stall: the living crew dismounts and walks off (the
