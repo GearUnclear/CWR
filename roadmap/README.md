@@ -38,6 +38,17 @@ explicitly. The generator warns (stderr, HTML, and `status.json`) when:
 - a GitHub issue is not linked from any roadmap item (`gh_issues:` list), or
 - a roadmap item references an issue number GitHub does not know about.
 
+When `gh` fails and there is no cache, neither check can run. The dependency
+graph is still validated, but the HTML says issue coverage was not checked and
+`unlinked_gh_issues` in `status.json` is `null` (an empty list means the check
+ran and found nothing).
+
+## Tests
+
+```
+python -m unittest discover -s roadmap
+```
+
 ## Editing rules
 
 - One item per meaningful chunk of work. Keep ids stable (kebab-case).
