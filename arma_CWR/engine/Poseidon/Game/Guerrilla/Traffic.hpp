@@ -381,7 +381,10 @@ struct TrafficDangerEvent
     Vector3 pos = VZero;   // engine axes
     float severity = 1.0f; // dimensionless; ~1 = a rifle shot (audibleFire / DangerRifleAudibleFire)
     bool playerCaused = false;
-    float age = 0; // s since the newest coalesced constituent
+    // s since the newest coalesced constituent, as of the last main pass: an
+    // event added between passes starts at minus the part of the interval that
+    // was already over, so the next pass brings it to its true age (issue #165)
+    float age = 0;
 };
 
 // One zone as the pure route picker sees it.
@@ -642,7 +645,10 @@ class Traffic : public SerializeClass
     // a full ring evicts the oldest episode, AgeDangerEvents expires at ttl
     static constexpr int MaxDangerEvents = 8;
     static constexpr float DangerCoalesceRadius = 50.0f; // m
-    static void AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused);
+    // sincePass: s since the ring was last aged, so that time is not charged
+    // to an event that did not exist yet
+    static void AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused,
+                               float sincePass = 0);
     static void AgeDangerEvents(AutoArray<TrafficDangerEvent>& buf, float dt, float ttl);
     // index of the episode nearest pos (2D), -1 when the buffer is empty;
     // outDist gets the winner's distance (-1 when none).  The cower-hold

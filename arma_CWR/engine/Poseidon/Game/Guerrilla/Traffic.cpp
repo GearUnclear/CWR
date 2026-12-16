@@ -1150,7 +1150,8 @@ TrafficBlockedAction Traffic::DecideBlocked(float stalledSeconds, int retries, b
 // danger response (civ danger response) - pure core
 // ---------------------------------------------------------------------------
 
-void Traffic::AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused)
+void Traffic::AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused,
+                             float sincePass)
 {
     // coalesce first: automatic fire must collapse into one refreshed
     // episode, not fill the ring one round at a time
@@ -1163,7 +1164,7 @@ void Traffic::AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos,
                 buf[i].severity = severity;
             }
             buf[i].playerCaused = buf[i].playerCaused || playerCaused;
-            buf[i].age = 0; // the episode is fresh again
+            buf[i].age = -sincePass; // the episode is fresh again
             return;
         }
     }
@@ -1171,7 +1172,7 @@ void Traffic::AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos,
     e.pos = pos;
     e.severity = severity;
     e.playerCaused = playerCaused;
-    e.age = 0;
+    e.age = -sincePass;
     if (buf.Size() >= MaxDangerEvents)
     {
         // full ring: the oldest episode makes room
@@ -3836,7 +3837,9 @@ void Traffic::NotifyDanger(Vector3Par pos, float severity, bool playerCaused)
             return;
         }
     }
-    AddDangerEvent(_danger, pos, severity, playerCaused);
+    // the next pass ages the ring by the whole interval: credit the part of
+    // it that ran before this event (issue #165)
+    AddDangerEvent(_danger, pos, severity, playerCaused, _accum);
 }
 
 void Traffic::NotifyShot(EntityAI* shooter, float audibleFire)
