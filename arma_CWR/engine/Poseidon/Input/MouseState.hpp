@@ -55,8 +55,9 @@ struct MouseState
 
     // Buffering (called from the SDL event thread)
 
-    // timestampMs is the GlobalTickCount() poll time (same monotonic epoch as
-    // the keyboard events); it only feeds the tap window.  NOT Glob.uiTime.
+    // timestampMs is the SDL event time in ms (SDL_GetTicks epoch), so a slow
+    // frame cannot change how long a press lasted.  It only feeds the tap
+    // window and is not comparable to GlobalTickCount() or Glob.uiTime.
     void BufferButton(int btn, bool down, DWORD timestampMs = 0);
     void BufferMotion(float dx, float dy);
     void BufferWheel(float dy);
@@ -154,10 +155,10 @@ struct MouseState
     ButtonEvent btnBuffer_[kButtonBufferSize] = {};
     int btnCount_ = 0;
     int buttonLastPressedMs_[N_MOUSE_BUTTONS] = {};
-    // Tap tracking: press tick (GlobalTickCount epoch) plus an explicit "press
+    // Tap tracking: press tick (SDL event time) plus an explicit "press
     // seen through the event buffer" flag.  The flag, not a magic timestamp,
-    // marks the press because GlobalTickCount() is legitimately 0 in unit
-    // tests.  TestSetButton never sets it, so an injected hold cannot tap.
+    // marks the press because 0 is a legitimate timestamp.  TestSetButton never
+    // sets it, so an injected hold cannot tap.
     DWORD buttonPressTickMs_[N_MOUSE_BUTTONS] = {};
     bool buttonPressTracked_[N_MOUSE_BUTTONS] = {};
     float bufDeltaX_ = 0, bufDeltaY_ = 0;

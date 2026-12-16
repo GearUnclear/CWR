@@ -1121,3 +1121,14 @@ TEST_CASE("MouseState: the tap timestamp epoch is the event stamp, not currentTi
     ms.Update(cursor, 0, false, UITime(1e6f + 60.0f), nullptr);
     CHECK(ms.buttonsTapToDo[1]);
 }
+
+TEST_CASE("MouseState: a release stamped slightly before its press is still a tap", "[input][mouse][tap]")
+{
+    MouseState ms;
+    MouseState::CursorAccum cursor;
+
+    ms.BufferButton(1, true, 1000);
+    ms.BufferButton(1, false, 995);
+    ms.Update(cursor, 0, false, UITime(), nullptr);
+    CHECK(ms.buttonsTapToDo[1]);
+}

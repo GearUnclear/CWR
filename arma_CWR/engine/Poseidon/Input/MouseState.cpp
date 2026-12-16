@@ -90,8 +90,11 @@ bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundE
                 if (buttonPressTracked_[btn])
                 {
                     // Strict <, so tapWindowMs == 0 never taps.
-                    const DWORD held = btnBuffer_[i].timestampMs - buttonPressTickMs_[btn];
-                    if (tapWindowMs > 0 && held < static_cast<DWORD>(tapWindowMs))
+                    // Signed, so a release stamped a few ms before its press
+                    // (SDL's raw-input and window-message clocks can disagree)
+                    // is a short press, not a huge one.
+                    const int held = static_cast<int>(btnBuffer_[i].timestampMs - buttonPressTickMs_[btn]);
+                    if (tapWindowMs > 0 && held < tapWindowMs)
                         buttonsTapToDo[btn] = true;
                     buttonPressTracked_[btn] = false;
                 }
