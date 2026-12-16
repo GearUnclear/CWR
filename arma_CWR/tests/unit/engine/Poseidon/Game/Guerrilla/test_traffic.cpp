@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <Evaluator/express.hpp>                    // GGameState (the gmTrafficOnEvent cases)
 #include <Poseidon/Core/SaveVersion.hpp>            // WorldSerializeVersion
 #include <Poseidon/Game/Guerrilla/AlertMachine.hpp> // ASYellow / ASRed
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
@@ -2218,4 +2219,75 @@ TEST_CASE("Traffic - the coroner's names and the diag block", "[game][guerrilla]
         REQUIRE(t.NReleased() == 0);
         REQUIRE(t.NFleeing() == 0);
     }
+}
+
+// ===========================================================================
+// the script surface: gmTrafficOnEvent's handler argument (issue #156)
+// ===========================================================================
+
+// External linkage in TrafficCommands.cpp so this suite can call it without
+// the evaluator's module registry (same arrangement as GmJournalNote)
+GameValue GmTrafficOnEvent(const GameState* state, GameValuePar oper1);
+
+namespace
+{
+
+void Register(const GameValue& handler)
+{
+    GGameState.SetError(EvalOK);
+    GameArrayType args;
+    args.Add(GameValue(RString("spawned")));
+    args.Add(handler);
+    GmTrafficOnEvent(&GGameState, GameValue(args));
+}
+
+std::string SpawnedHandler()
+{
+    return Str(Traffic::Instance().GetEventHandler(TESpawned));
+}
+
+} // namespace
+
+TEST_CASE("gmTrafficOnEvent rejects a handler that is not STRING or CODE", "[game][guerrilla][traffic]")
+{
+    const RString before = Traffic::Instance().GetEventHandler(TESpawned);
+
+    Register(GameValue(RString("hSpawned")));
+    REQUIRE(GGameState.GetLastError() == EvalOK);
+    REQUIRE(SpawnedHandler() == "hSpawned");
+
+    SECTION("bad values raise an error and keep the working handler")
+    {
+        const GameValue bad[] = {
+            GameValue(1.0f),
+            GameValue(true),
+            GameValue(GameArrayType()),
+            GameValue(new GameDataNil(GameVoid)),
+            GameValue(new GameDataNil(GameString)), // a nil that claims to be a STRING
+        };
+        for (const GameValue& value : bad)
+        {
+            CAPTURE(value.GetType(), value.GetNil());
+            Register(value);
+            CHECK(GGameState.GetLastError() != EvalOK);
+            CHECK(SpawnedHandler() == "hSpawned");
+        }
+    }
+
+    SECTION("CODE replaces the handler with its source")
+    {
+        Register(GameValue(new GameDataCode(RString("hCode"))));
+        CHECK(GGameState.GetLastError() == EvalOK);
+        CHECK(SpawnedHandler() == "hCode");
+    }
+
+    SECTION("an empty string still clears the handler")
+    {
+        Register(GameValue(RString("")));
+        CHECK(GGameState.GetLastError() == EvalOK);
+        CHECK(SpawnedHandler().empty());
+    }
+
+    GGameState.SetError(EvalOK);
+    Traffic::Instance().SetEventHandler(TESpawned, before);
 }

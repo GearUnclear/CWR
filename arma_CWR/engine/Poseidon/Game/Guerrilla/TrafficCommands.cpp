@@ -200,9 +200,12 @@ static GameValue GmTrafficDest(const GameState* state, GameValuePar oper1)
 // gmTrafficOnEvent ["spawned"|"despawned"|"commandeered"|"arrived"|"driverKilled"
 // |"parked"|"departed"|"bailed"|"panicked", handler]
 // handler may be a STRING or a CODE value (GameDataCode's GetString returns
-// the source, so the plain string coercion covers both).  driverKilled is
+// the source, so the plain string coercion covers both); "" clears it.  Any
+// other value is an error and leaves the registered handler alone: its
+// GetString is "", which would read as a clear (issue #156).  driverKilled is
 // the killed-EH EXPRESSION attached to every civilian driver at spawn.
-static GameValue GmTrafficOnEvent(const GameState* state, GameValuePar oper1)
+// External linkage so test_traffic.cpp can call it, as GmJournalNote does.
+GameValue GmTrafficOnEvent(const GameState* state, GameValuePar oper1)
 {
     const GameArrayType& array = oper1;
     if (!CheckSize(state, array, 2))
@@ -216,6 +219,16 @@ static GameValue GmTrafficOnEvent(const GameState* state, GameValuePar oper1)
     GameStringType eventName = array[0];
     int type = Traffic::EventTypeFromName(eventName);
     if (type < 0)
+    {
+        return NOTHING;
+    }
+    // a nil can carry the STRING type (nil + "x"), so test it before the type
+    if (array[1].GetNil())
+    {
+        state->SetError(EvalGen, "gmTrafficOnEvent: handler is nil");
+        return NOTHING;
+    }
+    if (array[1].GetType() != GameCode && !CheckType(state, array[1], GameString))
     {
         return NOTHING;
     }
