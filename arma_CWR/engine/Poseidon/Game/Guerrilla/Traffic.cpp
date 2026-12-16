@@ -3643,15 +3643,25 @@ void Traffic::CleanupFleeing(Vector3Par playerPos, bool playerValid, float dt)
 
 PerceptionCamera PerceptionCamera::Capture()
 {
-    PerceptionCamera p;
     const Camera* cam = GScene ? GScene->GetCamera() : nullptr;
     if (!cam)
     {
-        return p; // dedicated server / no scene: no viewer
+        return PerceptionCamera(); // dedicated server / no scene: no viewer
     }
+    return FromView(cam->Position(), cam->Direction(), cam->Left(), cam->Top());
+}
+
+PerceptionCamera PerceptionCamera::FromView(Vector3Par pos, Vector3Par dir, float left, float top)
+{
+    PerceptionCamera p;
     p.hasCamera = true;
-    p.camPos = cam->Position();
-    Vector3 heading = cam->Direction();
+    p.camPos = pos;
+    if (dir.SquareSize() > 1e-6f)
+    {
+        p.viewDir = dir.Normalized();
+        p.viewCornerCos = 1.0f / sqrtf(1.0f + left * left + top * top);
+    }
+    Vector3 heading = dir;
     heading[1] = 0;
     if (heading.SquareSize() > 1e-6f)
     {
@@ -3678,7 +3688,19 @@ bool PerceptionCamera::InFrustum(Vector3Par pos, float cosHalfAngle) const
         return true; // on top of the camera
     }
     float dot = camDir.X() * dx + camDir.Z() * dz;
-    return dot >= cosHalfAngle * sqrtf(len2);
+    if (dot >= cosHalfAngle * sqrtf(len2))
+    {
+        return true;
+    }
+    // issue #162: the heading says nothing about pitch.  Looking steeply down,
+    // the lower part of the screen shows ground BEHIND the heading, so the
+    // point must be outside the cone round the real view direction too.
+    if (viewDir.SquareSize() <= 0)
+    {
+        return false;
+    }
+    Vector3 delta = pos - camPos;
+    return viewDir.DotProduct(delta) >= floatMin(cosHalfAngle, viewCornerCos) * delta.Size();
 }
 
 bool PerceptionCamera::LosBlocked(Vector3Par pos, float targetHeight) const

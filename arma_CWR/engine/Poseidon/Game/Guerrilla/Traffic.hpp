@@ -353,10 +353,10 @@ struct TrafficExposeObs
 
 // The viewer half of the perception gate (issue #53), shared by every
 // service that must not create things in the player's sight (Traffic, the
-// counter-attack's road spawns): the scene camera's position and 2D heading,
-// snapshotted once per pass.  No scene (dedicated server) = hasCamera false:
-// the cone test answers "in view" and the terrain ray "not hidden", so only
-// the distance legs of a gate apply.
+// counter-attack's road spawns): the scene camera's position, view direction
+// and perspective, snapshotted once per pass.  No scene (dedicated server) =
+// hasCamera false: the cone test answers "in view" and the terrain ray "not
+// hidden", so only the distance legs of a gate apply.
 struct PerceptionCamera
 {
     bool hasCamera = false;
@@ -364,10 +364,21 @@ struct PerceptionCamera
     bool camDirValid = false;  // false = near-vertical camera: no usable 2D heading, the
                                // cone test degrades to "everything in frustum" (conservative)
     Vector3 camDir = VForward; // 2D unit heading (meaningless while !camDirValid)
+    Vector3 viewDir = VZero;   // 3D unit view direction (zero = unknown: the 3D cone adds nothing)
+    float viewCornerCos = 1;   // cosine of the angle from the view axis to a screen corner
 
     // the scene camera now; a default (no camera) snapshot without a scene
     static PerceptionCamera Capture();
-    // generous 2D cone test: within acos(cosHalfAngle) of the heading
+    // a snapshot from plain view geometry: dir need not be unit length; left
+    // and top are the half-width and half-height of the screen at distance 1
+    // (Camera::Left / Camera::Top)
+    static PerceptionCamera FromView(Vector3Par pos, Vector3Par dir, float left, float top);
+    // generous view test, true when EITHER cone holds the point:
+    // - the 2D cone, within acos(cosHalfAngle) of the heading whatever the
+    //   pitch;
+    // - the 3D cone round the real view direction, as wide as the 2D one and
+    //   never narrower than the screen corners.  A steep view also shows
+    //   ground that lies behind the heading (issue #162).
     bool InFrustum(Vector3Par pos, float cosHalfAngle) const;
     // terrain ray from the camera to targetHeight above pos
     bool LosBlocked(Vector3Par pos, float targetHeight) const;
