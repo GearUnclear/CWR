@@ -82,6 +82,14 @@ class HumanSuiteContract(unittest.TestCase):
         self.assertIn('? HT_ACTIVE : exit', text)
         self.assertIn('HT_SETUP_HISTORY = HT_SETUP_HISTORY +', text)
 
+    def test_commander_case_never_names_a_legend_row_by_number(self):
+        # Companion rows come first, so a literal row is a companion (issue #191).
+        row = [line for line in (HUMAN / "cases.sqs").read_text().splitlines()
+               if line.startswith('HT_CASES = HT_CASES + [["legend_boss"')]
+        self.assertEqual(len(row), 1)
+        self.assertNotRegex(row[0], r"\bgmLegend\w+\s+\d")
+        self.assertIn("{gmLegendDefeated ([] call HT_fnBossRow)}", row[0])
+
     def test_guard_rejects_bypasses_even_inside_code_values(self):
         for text in ['GM_COMP_XP set [0, 100]', 'HT_fake = {gmResources = 999}',
                      'player setDammage 1', '[] call GM_fnCompDie',
