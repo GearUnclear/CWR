@@ -524,6 +524,9 @@ class Man: public Person
 	bool _leanRequireRelease = false;
     MoveId _leanStanceMove = MoveIdNone;
     unsigned _leanInputEpoch = 0;
+    // Eye of the last leaned pose, valid while _leanAmount != 0.
+    Vector3 _leanEyeWorld = VZero;
+    Vector3 _leanEyeModel = VZero;
     // Pivots, ankles and roll axis, captured from the unleaned pose by PrepareLeanRoll.
     LeanRig _leanRig;
 	void SimulateLean(float deltaT);
