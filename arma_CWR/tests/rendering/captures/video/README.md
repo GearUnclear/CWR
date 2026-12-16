@@ -71,6 +71,7 @@ The Lebanon80 promo's shoot, check and edit tools, and the shoot checklist every
 (branch check, detail pin and settle, tremor guard, pop scan and judder check, the thirds gate, the lens
 model, true night, 1440p, one game at a time), are in
 [`arma_CWR/experiments/lebanon80-promo/README.md`](../../../../experiments/lebanon80-promo/README.md).
+Its section "First-person takes" is the recipe for walking the first-person player with a scripted key.
 
 ## Cleanup warning
 
