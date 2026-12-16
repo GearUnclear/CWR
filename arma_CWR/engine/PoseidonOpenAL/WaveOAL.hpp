@@ -184,6 +184,11 @@ class WaveOAL : public IWave
     // next Commit — same pattern as Wave8::Play -> SetCurrentPosition(_curPosition).
     void StoreCurrentOffset();
     bool PumpDrainUpload(bool kickDecode);
+    // Return fully played buffers to the free list.  Caller holds _audioMutex.
+    void RecycleProcessedBuffers();
+    // LastLoop for a streamed source: let the pass being heard finish and
+    // drop everything decoded beyond it, without moving the play position.
+    void EndStreamAtAudiblePass();
 
   public:
     // Diagnostic: live playback offset in seconds.  Reads AL_SEC_OFFSET when

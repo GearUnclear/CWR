@@ -1050,6 +1050,91 @@ TEST_CASE("OAL - LastLoop keeps current loop offset instead of restarting", "[Au
     delete sys;
 }
 
+TEST_CASE("OAL - streamed LastLoop near the end does not play the decoded-ahead next pass",
+          "[Audio][parity][oal][last-loop][streaming]")
+{
+    auto* sys = dynamic_cast<SoundSystemOAL*>(CreateSoundSystemOAL());
+    if (!sys)
+    {
+        SKIP("OpenAL not available");
+    }
+
+    const std::string ogg = GET_FIXTURE("audio/stream_loop.ogg");
+    auto* wave = dynamic_cast<WaveOAL*>(sys->CreateWave(ogg.c_str(), false, true));
+    if (!wave)
+    {
+        delete sys;
+        SKIP("Cannot create streamed OGG fixture wave");
+    }
+    REQUIRE(wave->IsStreamed());
+    const float length = wave->GetLength();
+    REQUIRE(length > 1.f);
+
+    bool pausedDuringLastLoop = false;
+    SECTION("while playing") {}
+    SECTION("while paused")
+    {
+        pausedDuringLastLoop = true;
+    }
+
+    wave->Repeat(2);
+    wave->Play();
+
+    // Wait until the first pass is still being heard but the decoder has
+    // already wrapped into the second one.
+    bool straddling = false;
+    float before = 0.f;
+    for (int i = 0; i < 1000 && !straddling && before < length; ++i)
+    {
+        sys->Commit();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        before = wave->GetCurrentOffsetSeconds();
+        const int64_t decoded = wave->StreamingState().decodeOffsetBytes.load();
+        // 0.26: inside a 100 ms buffer, so a lost offset would show.
+        straddling = before > length - 0.26f && before < length - 0.1f && decoded > 0 &&
+                     decoded <= 3 * wave->StreamingState().chunkBytes;
+    }
+    INFO("length=" << length << " offset before LastLoop=" << before);
+    REQUIRE(straddling);
+
+    if (pausedDuringLastLoop)
+    {
+        wave->Pause();
+        before = wave->GetCurrentOffsetSeconds();
+    }
+    wave->LastLoop();
+    const float after = wave->GetCurrentOffsetSeconds();
+    INFO("offset after LastLoop=" << after);
+    CHECK(after + 0.001f >= before);
+    CHECK(after < before + 0.1f);
+    if (pausedDuringLastLoop)
+    {
+        CHECK(wave->State() == WaveState::Paused);
+        wave->Resume();
+    }
+
+    // At most 0.26 s is left, so this wait only runs out if the next pass
+    // plays too.
+    float last = after;
+    bool ended = false;
+    const auto start = std::chrono::steady_clock::now();
+    while (!ended && std::chrono::steady_clock::now() - start < std::chrono::duration<float>(length * 0.8f))
+    {
+        sys->Commit();
+        last = std::max(last, wave->GetCurrentOffsetSeconds());
+        ended = wave->IsTerminated();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    INFO("last offset heard=" << last);
+    CHECK(ended);
+    CHECK(last > length - 0.1f);
+    CHECK(last < length + 0.1f); // consumed bytes are counted in whole chunks
+
+    wave->Release();
+    sys->Commit();
+    delete sys;
+}
+
 TEST_CASE("OAL - streamed LastLoop finishes current OGG pass instead of restarting",
           "[Audio][parity][oal][last-loop][streaming]")
 {
