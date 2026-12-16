@@ -634,7 +634,12 @@ void AICenter::RemoveOldExposures()
             continue;
         }
 
-        if (Glob.time > info._time + ExposureTimeout)
+        // A friendship change alone does not touch the target record, so a target
+        // kept fresh by stable sightings would hold its old category forever
+        // (issue #139). AddNewExposures books it again if it still qualifies.
+        const bool categoryHolds = info._exposureEnemy ? IsEnemy(info._side) : IsUnknown(info._side);
+
+        if (!categoryHolds || Glob.time > info._time + ExposureTimeout)
         {
             // hand the exposure back to the map it was booked into (issue #24):
             // re-deriving the category from the current side is wrong once the
