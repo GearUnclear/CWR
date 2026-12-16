@@ -22,10 +22,14 @@
 ;      (a hint) - NO setCaptive false, NO gmUndercover = false. Groups that
 ;      never saw the break still read the player as a civilian; killing the
 ;      witnesses kills the knowledge.
+;    * CURFEW is native too: from war level 3, after dark, anyone outside a
+;      town reads as a suspect. gmUndercoverCurfew (0 none / 1 in force, in
+;      town / 2 in force, abroad) is polled here only to tell the player when
+;      it starts and ends.
 ;
 ;  EVENT-QUEUE CONSUMER: drains gmEvtUcBroken ([reason, zoneName]).
 ;  OWNS: gmUndercover, gmEvtUcBroken (consumer), the player's fired-EH.
-;  READS: gmUndercoverWitnesses (advisory hint only).
+;  READS: gmUndercoverWitnesses, gmUndercoverCurfew (advisory hints only).
 ; ============================================================================
 @GM_LIB_READY
 
@@ -37,11 +41,19 @@ aP setCaptive true
 ; the guerrilla is always armed; only actually firing blows the disguise.
 aP addEventHandler ["fired", {gmBreakUndercover "fired"}]
 
+; the curfew state the player was last told about
+GM_ucCurfewTold = false
+
 ; ============================================================================
-;  MAIN LOOP - consume the native break event (ADVISORY reaction only)
+;  MAIN LOOP - announce the curfew, consume the native break event (both
+;  ADVISORY only)
 ; ============================================================================
 #loop
 ~2
+GM_uCurfew = gmUndercoverCurfew > 0
+? GM_uCurfew and !GM_ucCurfewTold : hint "Curfew. Until daylight, anyone seen outside a town is a suspect, armed or not. Stay in town or stay out of sight."
+? !GM_uCurfew and GM_ucCurfewTold : hint "The curfew is over. A man on the road is nothing unusual again."
+GM_ucCurfewTold = GM_uCurfew
 ? (count gmEvtUcBroken) < 1 : goto "loop"
 GM_uBatch = gmEvtUcBroken + []; gmEvtUcBroken = []
 hint format ["Your face is known - %1 occupier group(s) can identify you. Garrisons that never saw it still take you for a civilian.", gmUndercoverWitnesses]

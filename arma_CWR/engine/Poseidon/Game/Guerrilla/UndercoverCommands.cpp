@@ -34,6 +34,14 @@ static GameValue GmUndercoverWitnesses(const GameState* /*state*/)
     return (float)UndercoverSystem::Instance().WitnessCount();
 }
 
+// gmUndercoverCurfew -> 0 no curfew (or no cover to keep) | 1 in force, the
+// subject is in a town | 2 in force and he is abroad, so every occupier who
+// sees him suspects him
+static GameValue GmUndercoverCurfew(const GameState* /*state*/)
+{
+    return (float)UndercoverSystem::Instance().Curfew();
+}
+
 // gmUndercoverForget - clears every compromised record plus the campaign
 // first-compromise latch (test aid + future disguise-swap hook)
 static GameValue GmUndercoverForget(const GameState* /*state*/)
@@ -46,5 +54,6 @@ INIT_MODULE(GuerrillaUndercover, 3)
 {
     GGameState.NewNularOp(GameNular(GameScalar, "gmUndercoverStatus", GmUndercoverStatus));
     GGameState.NewNularOp(GameNular(GameScalar, "gmUndercoverWitnesses", GmUndercoverWitnesses));
+    GGameState.NewNularOp(GameNular(GameScalar, "gmUndercoverCurfew", GmUndercoverCurfew));
     GGameState.NewNularOp(GameNular(GameNothing, "gmUndercoverForget", GmUndercoverForget));
 }

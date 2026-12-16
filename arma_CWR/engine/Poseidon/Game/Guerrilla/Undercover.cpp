@@ -1,5 +1,6 @@
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 
+#include <Poseidon/Game/Guerrilla/Traffic.hpp>      // the curfew rule
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp> // FindSideCenter / occupier side
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
 
@@ -57,6 +58,8 @@ UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTunin
     {
         return UCCivil; // effectively unseen: nothing to evaluate
     }
+    // nothing incriminating on show: a civilian, unless he breaks the curfew
+    UCVerdict nothingShown = obs.curfewAbroad ? UCSuspect : UCCivil;
     float warBoost = 1.0f + tuning.undercoverWarDetectScale * obs.warDetect;
     if (obs.weapon == UCWInHands)
     {
@@ -76,9 +79,9 @@ UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTunin
             outBoostedAccuracy = obs.sideAccuracy * tuning.undercoverSlungBoost * warBoost;
             return outBoostedAccuracy >= tuning.undercoverIdentifyAccuracy ? UCExposed : UCSuspect;
         }
-        return UCCivil; // front-on: the rifle hides behind the torso
+        return nothingShown; // front-on: the rifle hides behind the torso
     }
-    return UCCivil; // unarmed and not previously identified
+    return nothingShown; // unarmed and not previously identified
 }
 
 UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const UndercoverTuning& tuning,
@@ -102,10 +105,10 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
         return UCExposed;
     }
     // 3. civilian vehicle type: anonymous by policy - no suspicion
-    //    accumulates from the vehicle itself
+    //    accumulates from the vehicle itself, only from driving it after curfew
     if (obs.vehicleClass == UCVCivilian)
     {
-        return UCCivil;
+        return obs.curfewAbroad && seen ? UCSuspect : UCCivil;
     }
     // 4. military vehicle (theft): the disguise fails at checkpoint range...
     if (seen && close)
@@ -124,6 +127,25 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
     return UCCivil;
 }
 
+UCCurfew EvaluateUndercoverCurfew(bool inForce, const ZoneRegistry& registry, float x, float z,
+                                  const UndercoverTuning& tuning)
+{
+    if (!inForce || !tuning.undercoverCurfew)
+    {
+        return UCCurfewNone;
+    }
+    for (int i = 0; i < registry.NZones(); i++)
+    {
+        const ZoneRecord* zone = registry.GetZone(i);
+        if (stricmp(zone->type, "CITY") == 0 &&
+            Square(zone->pos.X() - x) + Square(zone->pos.Z() - z) < Square(tuning.undercoverCurfewTownRadius))
+        {
+            return UCCurfewInTown;
+        }
+    }
+    return UCCurfewAbroad;
+}
+
 // ---------------------------------------------------------------------------
 // lifecycle / config
 // ---------------------------------------------------------------------------
@@ -136,6 +158,7 @@ void UndercoverSystem::Clear()
     _subjectVehicle = nullptr;
     _occupierSide = -1;
     _warDetect = 0;
+    _curfew = UCCurfewNone;
     _everCompromised = false;
     _pending.Clear();
     GUndercoverActive = false;
@@ -162,6 +185,9 @@ void UndercoverSystem::LoadFromParams(const ParamEntry* zonesCfg)
     _tuning.undercoverForgetSeconds = zonesCfg->ReadValue("undercoverForgetSeconds", _tuning.undercoverForgetSeconds);
     _tuning.undercoverBoardWitnessSeconds =
         zonesCfg->ReadValue("undercoverBoardWitnessSeconds", _tuning.undercoverBoardWitnessSeconds);
+    _tuning.undercoverCurfew = zonesCfg->ReadValue("undercoverCurfew", _tuning.undercoverCurfew ? 1.0f : 0.0f) != 0.0f;
+    _tuning.undercoverCurfewTownRadius =
+        zonesCfg->ReadValue("undercoverCurfewTownRadius", _tuning.undercoverCurfewTownRadius);
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +201,7 @@ void UndercoverSystem::SyncCaches()
     _subjectVehicle = nullptr;
     _occupierSide = -1;
     _warDetect = 0;
+    _curfew = UCCurfewNone;
 
     World* world = GWorld;
     if (world)
@@ -207,6 +234,10 @@ void UndercoverSystem::SyncCaches()
                 EntityAI* veh = unit->GetVehicle();
                 _subjectVehicle = veh && veh != player ? veh : nullptr;
                 _warDetect = warLevel * 0.1f;
+                const Traffic& traffic = Traffic::Instance();
+                _curfew = EvaluateUndercoverCurfew(
+                    Traffic::CurfewInForce(warLevel, traffic.CurrentNightEffect(), traffic.Tuning()), registry,
+                    unit->Position().X(), unit->Position().Z(), _tuning);
                 _active = true;
             }
         }
@@ -334,6 +365,7 @@ void UndercoverSystem::ResolvePerceivedSide(EntityAI* observer, AIUnit* observer
     obs.sideAccuracy = effAccuracy;
     obs.alreadyCompromised = target->ucCompromised;
     obs.warDetect = _warDetect;
+    obs.curfewAbroad = _curfew == UCCurfewAbroad;
 
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverRule(obs, _tuning, boosted);
@@ -375,6 +407,7 @@ void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* o
     obs.dist2 = dist2;
     obs.visibility = visibility;
     obs.sideAccuracy = sensorSideAccuracy;
+    obs.curfewAbroad = _curfew == UCCurfewAbroad;
 
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverVehicleRule(obs, _tuning, boosted);

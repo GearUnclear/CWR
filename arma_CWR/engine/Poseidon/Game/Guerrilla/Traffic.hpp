@@ -511,6 +511,10 @@ class Traffic : public SerializeClass
     static constexpr float DayRampFraction = 2.0f / 24.0f; // trapezoid edge ramp
     static constexpr float AlertYellowCivScale = 0.4f;
     static constexpr float CurfewNightEffect = 0.5f; // darkness gate, agrees with the headlight system
+    // the one curfew rule: the roads here and the undercover layer both ask it
+    static bool CurfewInForce(float warLevel, float nightEffect, const TrafficTuning& tuning);
+    // sun darkness right now, 0 day .. 1 night
+    float CurrentNightEffect() const;
     static void ModulationFactors(const TrafficModulationInput& in, const TrafficTuning& tuning, float& civScale,
                                   float& patrolScale);
     // route endpoints from the candidate table.  civ: CITY within radius of
