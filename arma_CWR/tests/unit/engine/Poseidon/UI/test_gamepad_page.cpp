@@ -13,6 +13,7 @@
 #include <Poseidon/UI/Options/GamepadTuningPage.hpp>
 #include <Poseidon/UI/Options/OptionsScrollList.hpp>
 #include <Poseidon/UI/Locale/Stringtable/Stringtable.hpp>
+#include <Poseidon/UI/Settings/ContextControlsConfig.hpp>
 #include <SDL3/SDL_scancode.h>
 #include <catch2/catch_test_macros.hpp>
 
@@ -64,6 +65,31 @@ class TestableGamepadPage : public GamepadPage
     bool Capture(ControlsCategory category, UserAction action, int packedCode, int modifier = -1)
     {
         return ApplyCaptureOverride(category, action, 0, packedCode, modifier);
+    }
+    // Clears the cell through the provider, the same path as the Delete key and the controller's Y button.
+    bool ClearRow(ControlsCategory category, const std::string& label, int slot)
+    {
+        const int row = FindRow(category, label);
+        if (row < 0)
+            return false;
+        Provider().OnBindingCleared(row, slot);
+        return true;
+    }
+    std::string RowText(ControlsCategory category, const std::string& label)
+    {
+        const int row = FindRow(category, label);
+        return row < 0 ? "<no row>" : Provider().BindingPrimary(row);
+    }
+
+  private:
+    int FindRow(ControlsCategory category, const std::string& label)
+    {
+        auto& p = Provider();
+        p.SetRowValue(0, category);
+        for (int row = 1; row < p.RowCount(); ++row)
+            if (label == p.RowLabel(row))
+                return row;
+        return -1;
     }
 };
 
@@ -118,6 +144,15 @@ void CheckAxisBinding(const InputProfile& profile, UserAction action, int axis, 
     const int actualModifier = binding->modifier.valid() ? binding->modifier.toLegacy() : -1;
     CHECK(actualModifier == modifier);
 }
+
+int CountGamepadBindings(const InputProfile& profile, UserAction action)
+{
+    int count = 0;
+    for (const InputBinding& binding : profile.GetBindingEntries(action))
+        if (binding.code.toLegacy() >= INPUT_DEVICE_STICK)
+            ++count;
+    return count;
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -146,6 +181,13 @@ TEST_CASE("GamepadPage: device filter rejects keyboard scancodes and mouse butto
 TEST_CASE("GamepadPage: on-foot rows expose grouped stick bindings", "[UI][GamepadPage]")
 {
     LoadMainMenuStringtable();
+
+    // The cells show what is bound, so start from the shipped gamepad defaults.
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    ContextControlsConfig defaults;
+    defaults.LoadDefaults();
+    sub.GetProfile(InputContext::Infantry) = defaults.profiles[static_cast<int>(InputContext::Infantry)];
 
     TestableGamepadPage page;
     auto& p = page.Provider();
@@ -277,6 +319,90 @@ TEST_CASE("GamepadPage: grouped freelook capture writes LB-modified right-stick 
     CheckAxisBinding(infantry, UALookDown, 4, 1.0f, INPUT_DEVICE_STICK + 4);
     CheckAxisBinding(infantry, UALookLeft, 3, -1.0f, INPUT_DEVICE_STICK + 4);
     CheckAxisBinding(infantry, UALookRight, 3, 1.0f, INPUT_DEVICE_STICK + 4);
+}
+
+TEST_CASE("GamepadPage: clearing the movement row removes all four stick directions", "[UI][GamepadPage]")
+{
+    LoadMainMenuStringtable();
+
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    InputProfile& infantry = sub.GetProfile(InputContext::Infantry);
+    const UserAction directions[] = {UAMoveForward, UAMoveBack, UAMoveLeft, UAMoveRight};
+    for (UserAction action : directions)
+        infantry.ClearBindings(action);
+    infantry.Bind(UAMoveForward, InputCode::Key(SDL_SCANCODE_W));
+    infantry.Bind(UAMoveLeft, InputCode::Key(SDL_SCANCODE_A));
+
+    TestableGamepadPage page;
+    REQUIRE(page.Capture(ControlsCategoryOnFoot, UAMoveForward, INPUT_DEVICE_STICK_AXIS + 0));
+    REQUIRE(page.RowText(ControlsCategoryOnFoot, "Movement") == "LS");
+
+    // The Alt cell of a grouped row is always empty, so clearing it changes nothing.
+    REQUIRE(page.ClearRow(ControlsCategoryOnFoot, "Movement", 1));
+    for (UserAction action : directions)
+        CHECK(CountGamepadBindings(infantry, action) == 1);
+
+    REQUIRE(page.ClearRow(ControlsCategoryOnFoot, "Movement", 0));
+    for (UserAction action : directions)
+        CHECK(CountGamepadBindings(infantry, action) == 0);
+    CHECK(page.RowText(ControlsCategoryOnFoot, "Movement") == "");
+
+    // Keyboard bindings on the same actions stay.
+    CHECK(infantry.HasBinding(UAMoveForward, InputCode::Key(SDL_SCANCODE_W)));
+    CHECK(infantry.HasBinding(UAMoveLeft, InputCode::Key(SDL_SCANCODE_A)));
+}
+
+TEST_CASE("GamepadPage: clearing the aim row removes all four directions in both gunner profiles", "[UI][GamepadPage]")
+{
+    LoadMainMenuStringtable();
+
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot tankGunnerSnap(sub, InputContext::TankGunner);
+    ProfileSnapshot gunnerSnap(sub, InputContext::Gunner);
+
+    TestableGamepadPage page;
+    REQUIRE(page.Capture(ControlsCategoryGunner, UAAimRight, INPUT_DEVICE_STICK_AXIS + 3));
+    REQUIRE(page.ClearRow(ControlsCategoryGunner, "Aim", 0));
+
+    for (InputContext ctx : {InputContext::TankGunner, InputContext::Gunner})
+        for (UserAction action : {UAAimUp, UAAimDown, UAAimLeft, UAAimRight})
+            CHECK(CountGamepadBindings(sub.GetProfile(ctx), action) == 0);
+    CHECK(page.RowText(ControlsCategoryGunner, "Aim") == "");
+}
+
+TEST_CASE("GamepadPage: clearing the freelook row removes the modifier and every look direction", "[UI][GamepadPage]")
+{
+    LoadMainMenuStringtable();
+
+    auto& sub = InputSubsystem::Instance();
+    ProfileSnapshot infantrySnap(sub, InputContext::Infantry);
+    ProfileSnapshot carSnap(sub, InputContext::CarDriver);
+    ProfileSnapshot tankSnap(sub, InputContext::TankDriver);
+    ProfileSnapshot shipSnap(sub, InputContext::ShipDriver);
+    const UserAction looks[] = {UALookAround, UALookUp,      UALookDown,     UALookLeft,     UALookRight,
+                                UALookLeftUp, UALookRightUp, UALookLeftDown, UALookRightDown};
+
+    TestableGamepadPage page;
+    InputProfile& infantry = sub.GetProfile(InputContext::Infantry);
+    REQUIRE(page.Capture(ControlsCategoryOnFoot, UALookAround, INPUT_DEVICE_STICK_AXIS + 3));
+    // The diagonals have no gamepad row of their own, so this row is the only place to clear them.
+    infantry.Bind(UALookLeftUp, InputCode::GamepadPov(7));
+    REQUIRE(page.RowText(ControlsCategoryOnFoot, "Freelook") == "LB+RS");
+
+    REQUIRE(page.ClearRow(ControlsCategoryOnFoot, "Freelook", 0));
+    for (UserAction action : looks)
+        CHECK(CountGamepadBindings(infantry, action) == 0);
+    CHECK(page.RowText(ControlsCategoryOnFoot, "Freelook") == "");
+
+    // Vehicles look directly: UALookAround itself holds nothing, only the directions do.
+    REQUIRE(page.Capture(ControlsCategoryVehicles, UALookAround, INPUT_DEVICE_STICK_AXIS + 3));
+    REQUIRE(page.RowText(ControlsCategoryVehicles, "Freelook") == "RS");
+    REQUIRE(page.ClearRow(ControlsCategoryVehicles, "Freelook", 0));
+    for (InputContext ctx : {InputContext::CarDriver, InputContext::TankDriver, InputContext::ShipDriver})
+        for (UserAction action : looks)
+            CHECK(CountGamepadBindings(sub.GetProfile(ctx), action) == 0);
+    CHECK(page.RowText(ControlsCategoryVehicles, "Freelook") == "");
 }
 
 // ---------------------------------------------------------------------------
