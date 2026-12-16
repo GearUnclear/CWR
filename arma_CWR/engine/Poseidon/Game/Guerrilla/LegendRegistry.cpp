@@ -1999,7 +1999,8 @@ void LegendRegistry::PruneBossHull(LegendRow& row)
     // the flag lives on the brain and should ride the dismount, but that path
     // is unmeasured: re-OR it the first time the hull is gone
     PinBossActors(row);
-    LOG_INFO(Core, "Legends: '{}' lost his hull; the objective stands until he himself is dead", (const char*)row.id);
+    LOG_INFO(Core, "Legends: '{}' lost his hull; {}", (const char*)row.id,
+             row.defeated ? "he was already dead" : "the objective stands until he himself is dead");
 }
 
 void LegendRegistry::BossTick()
@@ -2012,7 +2013,14 @@ void LegendRegistry::BossTick()
     for (int i = 0; i < _rows.Size(); i++)
     {
         LegendRow& row = _rows[i];
-        if (row.kind != LKBoss || !row.spawned || row.defeated)
+        if (row.kind != LKBoss || !row.spawned)
+        {
+            continue;
+        }
+        // Before the defeated exit: the commander can die while his hull is
+        // still whole, and the hull can be destroyed later.
+        PruneBossHull(row);
+        if (row.defeated)
         {
             continue;
         }
@@ -2021,7 +2029,6 @@ void LegendRegistry::BossTick()
         {
             row.bodySeen = true;
         }
-        PruneBossHull(row);
         // ALIVENESS IS THE LIFE STATE, NEVER LINK NULLNESS: an LLink to a
         // corpse does not null, only a deleted object does.
         AIUnit* unit = person ? person->Brain() : nullptr;
@@ -2079,6 +2086,16 @@ void LegendRegistry::BossTickForTest(int row, bool alive, bool hullDestroyed)
     {
         LatchDefeat(r);
     }
+}
+
+void LegendRegistry::AttachBossHullForTest(int row, Object* hull)
+{
+    if (row < 0 || row >= _rows.Size() || _rows[row].kind != LKBoss)
+    {
+        return;
+    }
+    _rows[row].spawned = true;
+    _rows[row].vehicle = hull;
 }
 
 void LegendRegistry::LatchDefeat(LegendRow& row)

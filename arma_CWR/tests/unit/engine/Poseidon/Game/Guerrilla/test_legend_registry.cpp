@@ -31,6 +31,7 @@
 #include <Poseidon/Game/Guerrilla/LegendRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
+#include <Poseidon/World/Scene/Object.hpp> // a real hull for the live boss poll
 
 #include <Evaluator/express.hpp> // GGameState (the DERIVED-mode GM_COMP_* reads)
 
@@ -1328,6 +1329,40 @@ TEST_CASE("Legend registry - destroying the hull alone does not complete the obj
     CHECK(registry.Row(tankRow).defeated);
     CHECK(ObjectiveState("legend_boss_2") == "DONE");
     CHECK(CountEntriesFor(Journal::Instance(), "boss_2") == 1);
+}
+
+TEST_CASE("Legend registry - a hull destroyed after its commander died is still pruned",
+          "[game][guerrilla][legends][boss]")
+{
+    // Runs the LIVE poll, not BossTickForTest: the fault was in the live row
+    // filter, which skipped a defeated row before it looked at the hull.
+    Journal::Instance().Clear();
+    LegendRegistry registry;
+    SeedAndResolve(registry);
+    const int b0 = FirstBossRow(registry);
+    REQUIRE(b0 >= 0);
+    const int tankRow = b0 + 2;
+    REQUIRE(Str(registry.Row(tankRow).role) == "Tank Commander");
+
+    Ref<ObjectPlain> hull = new ObjectPlain(nullptr, 1);
+    registry.AttachBossHullForTest(tankRow, hull);
+
+    registry.BossTickForTest(tankRow, false, false); // he dies, the hull does not
+    REQUIRE(registry.Row(tankRow).defeated);
+    const int entries = Journal::Instance().EntryCount();
+
+    registry.LiveBossTickForTest();
+    CHECK(registry.RowVehicle(tankRow) == hull.GetRef()); // an intact hull stays linked
+
+    hull->SetTotalDammageValue(1.0f);
+    REQUIRE(hull->IsDammageDestroyed());
+    registry.LiveBossTickForTest();
+    CHECK(registry.RowVehicle(tankRow) == nullptr);
+
+    // late cleanup only: the defeat is not reported a second time
+    CHECK(registry.Row(tankRow).defeated);
+    CHECK(registry.DefeatedCount() == 1);
+    CHECK(Journal::Instance().EntryCount() == entries);
 }
 
 TEST_CASE("Legend registry - a boss poll that changed nothing repaints nothing", "[game][guerrilla][legends][boss]")
