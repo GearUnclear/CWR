@@ -255,8 +255,9 @@ last three a live observation; `[]` when untracked), `gmTrafficSurrenderChance
 <n>` (-> the effective chance; overrides the config value until the next
 config load, i.e. mission start or a save load), `gmTrafficDiag` (slot 16 =
 surrender/escape rolls drawn). Roads (issue #33, first half): `gmRoadNearest <pos>` (-> road
-point within 20 m or `[]`), `gmRoadPath [from, to]` (-> positions; the
-engine's short-hop A*, empty on failure), `gmRoadsNear [pos, radius]` and its
+point within 20 m or `[]`), `gmRoadPath [from, to]` (-> road
+positions of a route of any length, both ends snapped to the road within 20 m;
+`[]` when an end has no road or the roads are not connected), `gmRoadsNear [pos, radius]` and its
 binary alias `<pos> nearestRoads <radius>` (-> unlocked road-segment centre
 positions). All positions in getPos order with height above ground.
 

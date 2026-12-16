@@ -310,8 +310,9 @@ static GameValue GmRoadNearest(const GameState* state, GameValuePar oper1)
     return MakePosValue(state, road);
 }
 
-// gmRoadPath [from, to] -> array of positions along the road net (the
-// engine's short-hop A*; empty when no path is found within its budget)
+// gmRoadPath [from, to] -> array of positions along the road net, of any
+// length, between the road points nearest from and to; empty when either has no
+// road within 20 m or the two roads are not connected
 static GameValue GmRoadPath(const GameState* state, GameValuePar oper1)
 {
     GameValue value = state->CreateGameValue(GameArray);
@@ -326,8 +327,9 @@ static GameValue GmRoadPath(const GameState* state, GameValuePar oper1)
     {
         return value;
     }
-    RoadPathArray path;
-    if (!GRoadNet->SearchPath(from, to, path))
+    // not SearchPath: that is the AI's 100-link hop, and it needs a precision
+    AutoArray<Vector3> path;
+    if (!GRoadNet->FindRoute(from, to, path))
     {
         return value;
     }

@@ -1,0 +1,7 @@
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "guerrilla-mode/mission/Guerrilla.Abel"
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+timeout = 240
+assert_timeout = 90
+extra_args = ["--dev"]
