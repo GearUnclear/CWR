@@ -206,9 +206,10 @@ tag; zone/kind optional), both stamped "Day N HH:MM" from the clock +
 "ACTIVE"|"DONE"|"FAILED"|"HIDDEN"]` (upsert by id; `""` text keeps the
 existing text, so a state flip is `["firstZone", "", "DONE"]`),
 `gmJournalStatus [key, text]` (a keyed line; `""` removes. The renderer
-routes `Standard issue` and `Next pattern` to the roster's Arms block; other
-keys are kept but not rendered since the dossier redesign), and the queries `gmJournalCount`
-(nular), `gmJournalEntry <i>` (→ `[stamp, text, zone, kind]`, 0 = oldest,
+routes `Standard issue` (or its older name `Unlocked gear`) and
+`Next pattern` to the roster's Arms block; other keys are kept but not
+rendered since the dossier redesign), and the queries `gmJournalCount` (nular),
+`gmJournalEntry <i>` (→ `[stamp, text, zone, kind]`, 0 = oldest,
 `[]` out of range), `gmJournalObjectiveState "<id>"` (→ state name or `""`),
 `gmJournalStatusText "<key>"` (→ text or `""`), plus `gmIslandName` (nular →
 the world's CfgWorlds `description`, e.g. "Malden"; the only sanctioned
@@ -536,9 +537,9 @@ added or retired without a doc edit fails the unit lane.
 ready/lost/liberated lines + `firstZone`/`firstTown` objectives; qrf = QRF
 launch; undercover = cover blown; companions = the "Companions" status line
 (`GM_fnCompStatus`) only, since the promotion and death lines moved to the
-Legend registry (A.8); loot = unlock + "Unlocked gear"
-status line (`GM_fnLootStatus`) + `firstUnlock` objective; escalation = War
-Level edges (`gmEsc_prevWL`); recruit = recruit/train + `firstRecruit`
+Legend registry (A.8); loot = unlock + "Standard issue" /
+"Next pattern" status lines (`GM_fnLootStatus`) + `firstUnlock` objective;
+escalation = War Level edges (`gmEsc_prevWL`); recruit = recruit/train + `firstRecruit`
 objective. No script renders anything: the map pages are native
 (`UI/Guerrilla/GuerrillaJournalPages` gathers, `JournalCompose*` composes,
 `JournalRender` lays the paper; see the Journal row in A.2).

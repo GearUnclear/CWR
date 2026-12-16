@@ -107,7 +107,8 @@ GM_fnCompSpawn = {GM_tmpSi = _this select 0; GM_tmpSp = _this select 1; GM_tmpSo
 GM_fnCompDie = {GM_COMP_ALIVE set [_this, false]; GM_COMP_OBJ set [_this, objNull]; hint format ["%1 has fallen. Gone for good.", gmLegendName _this]; [] call GM_fnCompStatus}
 
 ; -- GM_fnCompStatus( [] ) -> publish the roster as ONE journal status line
-;    ("Petra (CORPORAL), Ivan (fallen)") on the map's Notes page. Called at
+;    ("Petra (CORPORAL), Ivan (fallen)"). Stored and read back with
+;    gmJournalStatusText "Companions"; no journal page renders it. Called at
 ;    boot and after every promotion / death; native Journal, serializes.
 GM_fnCompStatus = {GM_tmpCS = ""; GM_tmpCi = 0; while {GM_tmpCi < (count GM_COMP_NAMES)} do {if (GM_tmpCi > 0) then {GM_tmpCS = GM_tmpCS + ", "}; GM_tmpCS = GM_tmpCS + (gmLegendName GM_tmpCi); if (GM_COMP_ALIVE select GM_tmpCi) then {GM_tmpCS = GM_tmpCS + " (" + (GM_COMP_RANK select GM_tmpCi) + ")"} else {GM_tmpCS = GM_tmpCS + " (fallen)"}; GM_tmpCi = GM_tmpCi + 1}; gmJournalStatus ["Companions", GM_tmpCS]}
 [] call GM_fnCompStatus
