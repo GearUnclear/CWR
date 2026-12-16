@@ -8,7 +8,12 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#ifdef __linux__
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -36,6 +41,41 @@ bool StartsWithPath(const std::string& path, const fs::path& root)
     const std::string rhs = root.lexically_normal().generic_string();
     return lhs.rfind(rhs, 0) == 0;
 }
+
+void WriteText(const fs::path& path, const std::string& text)
+{
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+std::string ReadText(const fs::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// An old and a new user root side by side in a fresh temp folder.
+struct UpgradeFixture
+{
+    fs::path root;
+    fs::path previous;
+    fs::path current;
+
+    explicit UpgradeFixture(const char* name)
+        : root(fs::temp_directory_path() / name), previous(root / "data" / "CWR"), current(root / "config" / "CWR")
+    {
+        fs::remove_all(root);
+        fs::create_directories(previous);
+        fs::create_directories(current);
+    }
+    ~UpgradeFixture()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+
+    int Import() const { return GamePaths::ImportPreviousUserDir(previous.string(), current.string() + "/"); }
+};
 
 #ifndef _WIN32
 struct ScopedEnv
@@ -205,6 +245,119 @@ TEST_CASE("GamePaths: temp dir uses lowercase codename", "[gamePaths]")
     CHECK(gp.TempDir().find("/tmp/testgamepaths") != std::string::npos);
 #endif
 }
+
+TEST_CASE("GamePaths: import brings profiles, saves and settings from the previous user dir", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_basic");
+    WriteText(f.previous / "game.cfg", "old game");
+    WriteText(f.previous / "display.cfg", "old display");
+    WriteText(f.previous / "server.log", "log");
+    WriteText(f.previous / "Users/Alice/UserInfo.cfg", "alice");
+    WriteText(f.previous / "Users/Alice/Saved/campaign/save.fps", "save");
+    WriteText(f.current / "display.cfg", "new display");
+
+    CHECK(f.Import() == 2);
+    CHECK(ReadText(f.current / "game.cfg") == "old game");
+    CHECK(ReadText(f.current / "display.cfg") == "new display");
+    CHECK_FALSE(fs::exists(f.current / "server.log"));
+    CHECK(ReadText(f.current / "Users/Alice/UserInfo.cfg") == "alice");
+    CHECK(ReadText(f.current / "Users/Alice/Saved/campaign/save.fps") == "save");
+
+    // The source stays as it was.
+    CHECK(ReadText(f.previous / "Users/Alice/Saved/campaign/save.fps") == "save");
+    CHECK(ReadText(f.previous / "display.cfg") == "old display");
+}
+
+TEST_CASE("GamePaths: import keeps both profiles when the name is taken", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_conflict");
+    WriteText(f.previous / "Users/Player/UserInfo.cfg", "old");
+    WriteText(f.current / "Users/Player/UserInfo.cfg", "new");
+
+    CHECK(f.Import() == 1);
+    CHECK(ReadText(f.current / "Users/Player/UserInfo.cfg") == "new");
+    CHECK(ReadText(f.current / "Users/Player (imported)/UserInfo.cfg") == "old");
+}
+
+TEST_CASE("GamePaths: import does not repeat or revive deleted profiles", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_once");
+    WriteText(f.previous / "Users/Alice/UserInfo.cfg", "alice");
+    WriteText(f.previous / "Users/Bob/UserInfo.cfg", "bob");
+    REQUIRE(f.Import() == 2);
+
+    fs::remove_all(f.current / "Users/Alice");
+    CHECK(f.Import() == 0);
+    CHECK_FALSE(fs::exists(f.current / "Users/Alice"));
+    CHECK_FALSE(fs::exists(f.current / "Users/Bob (imported)"));
+}
+
+TEST_CASE("GamePaths: import does nothing without a distinct previous user dir", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_none");
+    WriteText(f.current / "Users/Alice/UserInfo.cfg", "alice");
+
+    CHECK(GamePaths::ImportPreviousUserDir("", f.current.string()) == 0);
+    CHECK(GamePaths::ImportPreviousUserDir((f.root / "missing").string(), f.current.string()) == 0);
+    CHECK(GamePaths::ImportPreviousUserDir(f.current.string(), f.current.string()) == 0);
+    CHECK_FALSE(fs::exists(f.current / "Users/Alice (imported)"));
+    CHECK_FALSE(fs::exists(f.current / "imported-user-data.txt"));
+}
+
+#ifdef __linux__
+TEST_CASE("GamePaths: import leaves no partial profile behind and retries a failed copy", "[gamePaths]")
+{
+    if (geteuid() == 0)
+        SKIP("root can read every file");
+
+    UpgradeFixture f("cwr_import_retry");
+    const fs::path save = f.previous / "Users/Alice/Saved/save.fps";
+    WriteText(f.previous / "Users/Alice/UserInfo.cfg", "alice");
+    WriteText(save, "save");
+    WriteText(f.previous / "Users/Bob/UserInfo.cfg", "bob");
+    fs::permissions(save, fs::perms::none);
+
+    CHECK(f.Import() == 1);
+    CHECK_FALSE(fs::exists(f.current / "Users/Alice"));
+    CHECK(fs::exists(f.current / "Users/Bob/UserInfo.cfg"));
+    for (const auto& entry : fs::directory_iterator(f.current))
+        CHECK(entry.path().filename().string().rfind(".import-", 0) != 0);
+
+    fs::permissions(save, fs::perms::owner_read);
+    CHECK(f.Import() == 1);
+    CHECK(ReadText(f.current / "Users/Alice/Saved/save.fps") == "save");
+    CHECK_FALSE(fs::exists(f.current / "Users/Bob (imported)"));
+}
+
+TEST_CASE("GamePaths: Initialize finds profiles in the pre-3.03 Linux user dir", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_initialize");
+    const ScopedEnv home("HOME", f.root.c_str());
+    const ScopedEnv data("XDG_DATA_HOME", "");
+    const ScopedEnv config("XDG_CONFIG_HOME", "");
+    const ScopedEnv cache("XDG_CACHE_HOME", "");
+    const ScopedEnv user("POSEIDON_USER_DIR", "");
+    WriteText(f.root / ".local/share/TestGamePaths/Users/Alice/UserInfo.cfg", "alice");
+
+    EnsureInitialized();
+    CHECK(fs::path(GamePaths::Instance().UserDir()) == f.root / ".config/TestGamePaths/");
+    CHECK(ReadText(f.root / ".config/TestGamePaths/Users/Alice/UserInfo.cfg") == "alice");
+}
+
+TEST_CASE("GamePaths: Initialize does not import into an explicit POSEIDON_USER_DIR", "[gamePaths]")
+{
+    UpgradeFixture f("cwr_import_override");
+    const std::string sandbox = (f.root / "sandbox").string();
+    const ScopedEnv data("XDG_DATA_HOME", (f.root / "share").c_str());
+    const ScopedEnv cache("XDG_CACHE_HOME", (f.root / "cache").c_str());
+    const ScopedEnv user("POSEIDON_USER_DIR", sandbox.c_str());
+    WriteText(f.root / "share/TestGamePaths/Users/Alice/UserInfo.cfg", "alice");
+
+    EnsureInitialized();
+    CHECK(fs::is_directory(sandbox));
+    CHECK_FALSE(fs::exists(f.root / "sandbox/Users/Alice"));
+}
+#endif
 
 TEST_CASE("GamePaths: double Initialize is idempotent", "[gamePaths]")
 {

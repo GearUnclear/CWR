@@ -77,6 +77,14 @@ public:
 	/// POSEIDON_USER_CONTENT_DIR / POSEIDON_USER_DIR override). Prefer UserContentDir().
 	static std::string ResolveUserContentDir(const char* codename, const char* product);
 
+	/// Copy profiles (Users/<name>/) and root *.cfg files from the user dir an older
+	/// release used into userDir. Only adds: the old directory is left untouched and
+	/// nothing in userDir is overwritten. A profile whose name is already taken
+	/// arrives as "<name> (imported)". Each item is recorded in userDir once handled,
+	/// so a profile the player later deletes does not come back; items that could not
+	/// be copied are retried on the next call. Returns the number of items copied.
+	static int ImportPreviousUserDir(const std::string& previousDir, const std::string& userDir);
+
 	/// App codename used for directory paths (e.g. "CWR").
 	const std::string& Codename() const { return m_codename; }
 

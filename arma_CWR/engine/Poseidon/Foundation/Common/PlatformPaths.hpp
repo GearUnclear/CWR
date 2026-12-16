@@ -12,10 +12,16 @@ namespace Poseidon::Foundation
 std::string getUserConfigDir(const char* appName);
 
 /// Returns the platform-specific user data directory for the given app.
-/// Linux:   $XDG_DATA_HOME/<appName> (defaults to ~/.local/share/<appName>)
+/// Linux:   $XDG_CONFIG_HOME/<appName> (defaults to ~/.config/<appName>)
 /// Windows: %APPDATA%/<appName>
 /// The directory is created if it does not exist.
 std::string getUserDataDir(const char* appName);
+
+/// Returns where getUserDataDir() pointed before release 3.03, or an empty
+/// string on platforms where it never moved.
+/// Linux:   $XDG_DATA_HOME/<appName> (defaults to ~/.local/share/<appName>)
+/// Unlike its siblings this never creates the directory.
+std::string getPreviousUserDataDir(const char* appName);
 
 /// Returns the platform-specific user cache directory for the given app.
 /// Linux:   $XDG_CACHE_HOME/<appName> (defaults to ~/.cache/<appName>)
