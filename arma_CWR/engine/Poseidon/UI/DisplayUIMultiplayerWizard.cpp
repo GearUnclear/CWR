@@ -215,6 +215,10 @@ void DisplayWizardTemplate::OnTemplateChanged()
     if (bank)
     {
         dir = CreateSingleMissionBank(GetMissionTemplateBasePath(_multiplayer, t, _world));
+        if (dir.GetLength() == 0)
+        {
+            return; // mount failed: leave the overview blank
+        }
     }
     else
     {

@@ -1056,7 +1056,13 @@ RString CreateSingleMissionBank(RString filename)
     // create bank
     int index = GFileBanks.Add();
     QFBank& bank = GFileBanks[index];
-    bank.open(openPath);
+    if (!bank.open(openPath))
+    {
+        // Empty return is the callers' failure signal. Drop the unopened bank
+        // so no read resolves to it under the __cur_sp alias.
+        GFileBanks.Delete(index);
+        return "";
+    }
     RString str = RString(prefix) + island + RString("\\");
     str.Lower();
     bank.SetPrefix(str);
