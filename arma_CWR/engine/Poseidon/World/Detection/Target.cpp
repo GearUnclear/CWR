@@ -444,6 +444,8 @@ void TargetList::Manage(AIGroup* group)
         }
         if (!canSee)
         {
+            // the sensor record goes, an undercover compromise stays with the group
+            group->GetUndercoverMemory().Remember(*tVis);
             Delete(s);
             continue;
         }
@@ -456,6 +458,7 @@ void TargetList::Manage(AIGroup* group)
         {
             if (!ai->IsInLandscape())
             {
+                group->GetUndercoverMemory().Remember(*tVis);
                 Delete(s);
                 continue;
             }
@@ -547,14 +550,13 @@ void EntityAI::AddNewTargets(TargetList& res, bool initialize)
         }
         if (index >= res.Size())
         {
-            Target* target = new Target(group);
+            Target* target = group->NewTarget(ai);
             res.Add(target);
             target->position = ai->AimingPosition();
             target->speed = ai->Speed();
             target->sideChecked = false;
             target->side = TSideUnknown;
             target->type = ai->GetType(0);
-            target->idExact = ai;
             target->spotabilityTime = Glob.time - 60;
             target->accuracyTime = Glob.time - 60;
             target->sideAccuracyTime = Glob.time - 60;

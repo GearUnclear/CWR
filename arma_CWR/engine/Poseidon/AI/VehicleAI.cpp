@@ -1157,7 +1157,8 @@ EntityAI::EntityAI(EntityAIType* type, bool fullCreate)
     // create reflectors
     int n = type->_reflectors.Size();
     _reflectors.Resize(n);
-    LODShapeWithShadow* shape = GLOB_SCENE->Preloaded(CobraLight);
+    // no reflectors, no scene needed (lets unit tests build an entity)
+    LODShapeWithShadow* shape = n > 0 ? GLOB_SCENE->Preloaded(CobraLight) : nullptr;
     for (int i = 0; i < n; i++)
     {
         const ReflectorInfo& info = type->_reflectors[i];

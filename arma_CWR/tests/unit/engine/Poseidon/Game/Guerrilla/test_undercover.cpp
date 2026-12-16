@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <Poseidon/AI/AI.hpp>
+#include <Poseidon/AI/EntityAIType.hpp>
+#include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
@@ -532,4 +535,124 @@ TEST_CASE("Undercover - vehicle rule boundaries", "[game][guerrilla]")
                                                          0.4f),
                                               tuning, out) == UCExposed);
     }
+}
+
+// ---------------------------------------------------------------------------
+// per-group memory across target record eviction (issue #134)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// smallest live entity: no model, no weapons, no world
+struct MemoryTestEntity : public EntityAI
+{
+    explicit MemoryTestEntity(EntityAIType* type) : EntityAI(type, false) { SetLocal(false); }
+    bool QIsManual() const override { return false; }
+};
+
+struct MemoryTestType : public EntityAIType
+{
+    MemoryTestType() : EntityAIType(nullptr) { _scopeLevel = 2; }
+};
+
+// a group nobody is in: every record is out of range of every member, so
+// TargetList::Manage evicts whatever is listed
+struct MemoryTestGroup : public AIGroup
+{
+    MemoryTestGroup() { SetLocal(false); }
+    Target* Track(EntityAI* entity)
+    {
+        Target* target = NewTarget(entity);
+        _targetList.Add(target);
+        return target;
+    }
+    void Evict() { _targetList.Manage(this); }
+    int Records() const { return _targetList.Size(); }
+};
+
+void Compromise(Target* target, Foundation::Time when)
+{
+    target->ucCompromised = true;
+    target->ucCompromisedTime = when;
+}
+
+} // namespace
+
+TEST_CASE("Undercover - a group remembers a compromise across record eviction", "[game][guerrilla]")
+{
+    Ref<MemoryTestType> type = new MemoryTestType;
+    Ref<MemoryTestEntity> subject = new MemoryTestEntity(type);
+    Ref<MemoryTestEntity> other = new MemoryTestEntity(type);
+    Ref<MemoryTestGroup> witness = new MemoryTestGroup;
+    Ref<MemoryTestGroup> bystander = new MemoryTestGroup;
+    const Foundation::Time seen = Foundation::Time(0) + 42.0f;
+
+    Compromise(witness->Track(subject), seen);
+    REQUIRE_FALSE(witness->Track(other)->ucCompromised);
+    bystander->Track(subject);
+
+    witness->Evict();
+    bystander->Evict();
+    REQUIRE(witness->Records() == 0);
+    REQUIRE(bystander->Records() == 0);
+    REQUIRE(witness->GetUndercoverMemory().Size() == 1); // only the compromised record
+
+    // the subject comes back into range: same group, same verdict, and the
+    // original time so the optional decay is not restarted
+    Target* back = witness->Track(subject);
+    REQUIRE(back->ucCompromised);
+    REQUIRE(back->ucCompromisedTime == seen);
+    REQUIRE_FALSE(back->isKnown); // remembered, not spotted
+    REQUIRE(witness->GetUndercoverMemory().Size() == 0);
+
+    // neither another entity nor another group inherits it
+    REQUIRE_FALSE(witness->Track(other)->ucCompromised);
+    REQUIRE_FALSE(bystander->Track(subject)->ucCompromised);
+
+    // and it survives going out of range again
+    witness->Evict();
+    REQUIRE(witness->Track(subject)->ucCompromised);
+}
+
+TEST_CASE("Undercover - group memory stays bounded", "[game][guerrilla]")
+{
+    Ref<MemoryTestType> type = new MemoryTestType;
+    Ref<MemoryTestEntity> subject = new MemoryTestEntity(type);
+    Ref<MemoryTestGroup> group = new MemoryTestGroup;
+    UndercoverMemory& memory = group->GetUndercoverMemory();
+
+    // one row per entity, the latest verdict wins
+    Target record(group);
+    record.idExact = subject.GetRef();
+    Compromise(&record, Foundation::Time(0) + 1.0f);
+    memory.Remember(record);
+    Compromise(&record, Foundation::Time(0) + 2.0f);
+    memory.Remember(record);
+    REQUIRE(memory.Size() == 1);
+
+    // a destroyed entity's record is not worth remembering
+    {
+        Ref<MemoryTestEntity> wreck = new MemoryTestEntity(type);
+        Target wreckRecord(group);
+        wreckRecord.idExact = wreck.GetRef();
+        Compromise(&wreckRecord, Foundation::Time(0) + 3.0f);
+        wreckRecord.destroyed = true;
+        memory.Remember(wreckRecord);
+        REQUIRE(memory.Size() == 1);
+
+        wreckRecord.destroyed = false;
+        memory.Remember(wreckRecord);
+        REQUIRE(memory.Size() == 2);
+    }
+
+    // the row of a deleted entity goes with the next write
+    memory.Remember(record);
+    REQUIRE(memory.Size() == 1);
+
+    Target back(group);
+    back.idExact = subject.GetRef();
+    memory.Recall(back);
+    REQUIRE(back.ucCompromised);
+    REQUIRE(back.ucCompromisedTime == Foundation::Time(0) + 2.0f);
 }
