@@ -1396,6 +1396,42 @@ TEST_CASE("Traffic - danger ring buffer insert/coalesce/expiry", "[game][guerril
         REQUIRE(buf.Size() == 0);
     }
 
+    // issue #165: the main pass ages the ring by the whole interval at once
+    SECTION("an event is not aged by the part of the interval before it")
+    {
+        // 4.9 s into a 5 s interval, with a ttl of one interval
+        Traffic::AddDangerEvent(buf, Vector3(0, 0, 0), 1.0f, false, 4.9f);
+        Traffic::AgeDangerEvents(buf, 5.0f, 5.0f);
+        REQUIRE(buf.Size() == 1);
+        REQUIRE(buf[0].age == Approx(0.1f).margin(1e-4));
+        // the next full interval takes it past the ttl
+        Traffic::AgeDangerEvents(buf, 5.0f, 5.0f);
+        REQUIRE(buf.Size() == 0);
+    }
+
+    SECTION("a refresh late in the interval restarts the age from the refresh")
+    {
+        Traffic::AddDangerEvent(buf, Vector3(0, 0, 0), 1.0f, false);
+        Traffic::AgeDangerEvents(buf, 4.0f, 5.0f);
+        Traffic::AddDangerEvent(buf, Vector3(10, 0, 0), 1.0f, false, 4.9f);
+        Traffic::AgeDangerEvents(buf, 5.0f, 5.0f);
+        REQUIRE(buf.Size() == 1);
+        REQUIRE(buf[0].age == Approx(0.1f).margin(1e-4));
+    }
+
+    SECTION("a full ring tells events of one interval apart by age")
+    {
+        // filled inside one interval, newest first: the last insert is oldest
+        for (int i = 0; i < Traffic::MaxDangerEvents; i++)
+        {
+            Traffic::AddDangerEvent(buf, Vector3((float)(i * 200), 0, 0), 1.0f, false,
+                                    (float)(Traffic::MaxDangerEvents - i) * 0.5f);
+        }
+        Traffic::AddDangerEvent(buf, Vector3(0, 0, 5000), 1.0f, false, 4.5f);
+        REQUIRE(buf.Size() == Traffic::MaxDangerEvents);
+        REQUIRE(buf[Traffic::MaxDangerEvents - 1].pos.Z() > 4000.0f);
+    }
+
     SECTION("ttl 0 empties the ring")
     {
         Traffic::AddDangerEvent(buf, Vector3(0, 0, 0), 1.0f, false);
