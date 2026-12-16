@@ -4,6 +4,7 @@
 #include <Poseidon/World/Simulation/FireBlastHurt.hpp>
 #include <Poseidon/World/Simulation/FireBuildingShell.hpp>
 #include <Poseidon/World/Simulation/FireBurn.hpp>
+#include <Poseidon/World/Simulation/FireGroundFuel.hpp>
 #include <Poseidon/World/Simulation/FireHeatWorld.hpp>
 #include <Poseidon/World/Simulation/FireHouseState.hpp>
 #include <Poseidon/World/Simulation/FireIgnite.hpp>
@@ -1816,7 +1817,7 @@ class FireWorld
     // a stand's a share of its height).
     Fuel FuelAtMode(float x, float z, bool heat, bool crown = false);
     // (Params::heat) The burnable share of a texture's ground, by its corner
-    // materials' codes (CodeCover) or, for a plain texture, its own.
+    // materials' codes or, for a plain texture, its own (GroundCover).
     float TextureCover(Texture* tex);
     // (Params::heat) The burnable share at a point: the textures' covers as a
     // continuous field between the 50 m squares' centres.
@@ -2523,6 +2524,8 @@ class FireWorld
     int _hotSteps = 0, _peopleSampled = 0, _burnLogs = 0, _burnFled = 0, _burnRejoined = 0;
 };
 
+// The ground's classes by texture are FireGroundFuel.hpp's; here they are
+// kept per texture.
 std::uint8_t FireWorld::TextureFuel(Texture* tex)
 {
     if (!tex)
@@ -2530,32 +2533,14 @@ std::uint8_t FireWorld::TextureFuel(Texture* tex)
     auto it = _texFuel.find(tex);
     if (it != _texFuel.end())
         return it->second;
-    std::string name = (const char*)tex->GetName();
-    std::string env = (const char*)tex->GetSoundEnv();
-    std::string n = name + "|" + env;
-    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    auto has = [&](const char* s) { return n.find(s) != std::string::npos; };
-    // Anderson models: cured summer grass is model 1 (short grass); crops and
-    // tall meadow model 3; the forest floor model 9 or 10 (set below from the
-    // forest objects); rock, sand, tarmac, concrete, mud and water nothing.
-    std::uint8_t fm = 1;
-    if (has("rock") || has("sand") || has("asphalt") || has("tarmac") || has("concrete") || has("road") ||
-        has("water") || has("mud") || has("beton") || has("stone") || has("gravel") || has("pisek") || has("skala") ||
-        has("silnice") || has("cesta") || has("more") || has("hard"))
-        fm = 0;
-    else if (has("pole") || has("field") || has("crop") || has("wheat"))
-        fm = 3;
-    else if (has("forest") || has("les") || has("wood"))
-        fm = 9;
+    const std::string name = (const char*)tex->GetName();
+    const std::string env = (const char*)tex->GetSoundEnv();
+    const std::uint8_t fm = GroundModel(name, env);
     _texFuel.emplace(tex, fm);
     LOG_INFO(Script, "UDFIRE;event=texture;name={};env={};fm={}", name.c_str(), env.c_str(), static_cast<int>(fm));
     return fm;
 }
 
-// The burnable share of a terrain texture. Island textures are blends of
-// four corner materials named by two-letter codes (abel/ttshtttt.pac: three
-// corners grass "tt", one rock "sh"); the share is the grass corners over
-// four. A plain texture is all or nothing by its class (TextureFuel).
 float FireWorld::TextureShare(Texture* tex)
 {
     if (!tex)
@@ -2563,29 +2548,7 @@ float FireWorld::TextureShare(Texture* tex)
     auto it = _texShare.find(tex);
     if (it != _texShare.end())
         return it->second;
-    std::string name = (const char*)tex->GetName();
-    std::transform(name.begin(), name.end(), name.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const std::size_t slash = name.find_last_of("\\/");
-    std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
-    const std::size_t dot = base.find('.');
-    if (dot != std::string::npos)
-        base = base.substr(0, dot);
-    float share = TextureFuel(tex) != 0 ? 1.0f : 0.0f;
-    if (base.size() == 8 && std::all_of(base.begin(), base.end(), [](unsigned char c) { return std::isalnum(c); }))
-    {
-        int grass = 0;
-        for (int k = 0; k < 4; ++k)
-        {
-            const std::string code = base.substr(2 * k, 2);
-            if (code == "tt" || code == "lt" || code == "ls")
-                grass++;
-        }
-        share = grass / 4.0f;
-        // A blend the engine calls grass with no corner code known as grass: mostly grass.
-        if (grass == 0 && TextureFuel(tex) != 0)
-            share = 0.75f;
-    }
+    const float share = GroundShare((const char*)tex->GetName(), (const char*)tex->GetSoundEnv());
     _texShare.emplace(tex, share);
     return share;
 }
@@ -2598,40 +2561,6 @@ float FireWorld::SquareShare(int i, int j)
     return TextureShare(GLandscape->GetTexture(GLandscape->GetTexture(j, i)));
 }
 
-namespace
-{
-// (Params::heat, physics step 7) The burnable share of one corner material
-// by its two-letter code (-1: not known), after the game's own surface
-// classes (CONFIG.BIN CfgSurfaces: GrassAbel tt, GrassHigh tv, Grass tn,
-// Forest pl, SandAbel pi, Sand ps, RockAbel sh, Rock s?, BetonAbel bt,
-// Runway rw) and, where the config has none, the texture's look: p4 and pb
-// scrub and bush ground, s3 rock with grass and moss in its cracks, mt dark
-// wet earth, hl bare grey ground, b1 cobbles. The old share counted only tt
-// (and lt, ls) as fuel in a blend, so tall grass (tv) and scrub (p4, pb)
-// corners counted as bare there while the same plain textures counted as
-// full fuel.
-float CodeCover(const std::string& code)
-{
-    static const std::pair<const char*, float> kCodes[] = {
-        {"tt", 1.0f}, {"tv", 1.0f}, {"tn", 1.0f}, {"tr", 1.0f}, {"tc", 1.0f},  {"lt", 1.0f}, {"ls", 1.0f},
-        {"pl", 1.0f}, {"p4", 1.0f}, {"pb", 1.0f}, {"s3", 0.5f}, {"mt", 0.25f}, {"sh", 0.0f}, {"bt", 0.0f},
-        {"pi", 0.0f}, {"ps", 0.0f}, {"hl", 0.0f}, {"rw", 0.0f}, {"b1", 0.0f}};
-    for (const auto& kv : kCodes)
-        if (code == kv.first)
-            return kv.second;
-    // (CfgSurfaces Rock: s???????)
-    if (code.size() == 2 && code[0] == 's')
-        return 0.0f;
-    return -1.0f;
-}
-} // namespace
-
-// (Params::heat) A blend's share is its corners' covers over four (a corner
-// whose code is not known counts as the texture's own class); a plain
-// texture's its code's. The village ground ("bah": CfgSurfaces' Village
-// class, the beaten and paved ground of the villages' streets and yards) and
-// a ploughed field ("pol") carry no fuel: TextureFuel, by name and sound,
-// counts them as grass (N6, the paved street of Cancon burning).
 float FireWorld::TextureCover(Texture* tex)
 {
     if (!tex)
@@ -2639,30 +2568,8 @@ float FireWorld::TextureCover(Texture* tex)
     auto it = _texCover.find(tex);
     if (it != _texCover.end())
         return it->second;
-    std::string name = (const char*)tex->GetName();
-    std::transform(name.begin(), name.end(), name.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const std::size_t slash = name.find_last_of("\\/");
-    std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
-    const std::size_t dot = base.find('.');
-    if (dot != std::string::npos)
-        base = base.substr(0, dot);
-    const float own = TextureFuel(tex) != 0 ? 1.0f : 0.0f;
-    float cover = own;
-    if (base == "bah" || base == "pol")
-        cover = 0.0f;
-    else if (base.size() == 2 && CodeCover(base) >= 0.0f)
-        cover = CodeCover(base);
-    else if (base.size() == 8 && std::all_of(base.begin(), base.end(), [](unsigned char c) { return std::isalnum(c); }))
-    {
-        float sum = 0.0f;
-        for (int k = 0; k < 4; ++k)
-        {
-            const float c = CodeCover(base.substr(2 * k, 2));
-            sum += c >= 0.0f ? c : own;
-        }
-        cover = 0.25f * sum;
-    }
+    const std::string name = (const char*)tex->GetName();
+    const float cover = GroundCover(name, (const char*)tex->GetSoundEnv());
     _texCover.emplace(tex, cover);
     LOG_INFO(Script, "UDFIRE;event=texcover;name={};cover={:.2f}", name.c_str(), cover);
     return cover;
