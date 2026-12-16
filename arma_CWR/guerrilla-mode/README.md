@@ -425,7 +425,9 @@ ctest --test-dir build/win-x64-clang-rwdi -R PoseidonTests --output-on-failure
 
 The Trident integration suite is fully migrated to the `gm*` command surface
 (the retired `GM_ZONES`/`zones.sqs` spine survives only in comments). The
-`guerrilla_native_*` twins run against the full 1.99 install (`full_cwa`), and
+`guerrilla_native_*` twins run against the full 1.99 install (`full_cwa`), except
+`guerrilla_native_undercover`, which runs with the `guerrilla_traffic_*` tests on
+the Remaster shadow (`remaster_ud`, `packages/RemasterUD`), and
 `guerrilla_sinai_swap` + `ui/guerrilla_new_game_e2e` additionally need @LoBo
 (`lobo`, repaired once with `PoseidonTools mod doctor <@LoBo> --fix`) and the
 `install-missions.ps1` install. `guerrilla_sinai_swap` mounts @LoBo alone and

@@ -1,6 +1,6 @@
 // ============================================================================
 //  Guerrilla Mode ambient road traffic (native Traffic service) - civilian
-//  cars driving town-to-town.  Proven here on full CWA data (Abel):
+//  cars driving town-to-town.  Proven here on full Remaster data (Abel):
 //    1. gmTrafficForceSpawn ["civ", Village] places a car ON the road net
 //       near the town (gmRoadNearest within 10 m), driven by a CIV-side
 //       driver, registered in the live table (count / vehicles / info) and
