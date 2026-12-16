@@ -88,6 +88,12 @@ a file Bohemia ships is appended `#include` lines.** Concretely:
   shard wins a duplicate key, so shipping our whole Options shard would
   overwrite Bohemia's newer text. Setup prints the missing keys, and retires
   the shard when Bohemia's shards cover them all.
+- Also added: `data/ural_svetlomet.pac`, a plain 128x128 lamp lens that
+  `tools/runtime/LampLens.psm1` draws during setup. The engine prefers a plain
+  `data/` file over the same name in `DTA/Data.pbo`, so the BMP, T72, T80, ZSU
+  and Ural lamps use it in place of the stock 32x32 lens, whose purple and green
+  blocks look like a face under long lenses (#242). Delete the file to get the
+  stock lens back.
 - Not installed: the Classic shims (`remaster.cpp`, `resource-extra.cpp`,
   Options headers, `STRINGTABLE_OPTIONS.utf8.csv`).
 

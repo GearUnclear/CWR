@@ -196,6 +196,33 @@ try {
     foreach ($rel in @('BIN/optionsTemplates.hpp','BIN/optionsScrollList.hpp','BIN/optionsScrollListSlots.hpp','BIN/STRINGTABLE_OPTIONS.utf8.csv')) {
         Assert (-not (Test-Path -LiteralPath (Join-Path $steam $rel))) "Classic shim installed on the Remaster: $rel"
     }
+    # The lamp lens (#242) lands where the engine looks before DTA/Data.pbo: an
+    # opaque DXT1 of at least 128x128 with no colour cast in any block of any mip.
+    $lensPath = Join-Path $steam 'data/ural_svetlomet.pac'
+    Assert (Test-Path -LiteralPath $lensPath) 'Lamp lens missing'
+    $lens = [IO.File]::ReadAllBytes($lensPath)
+    Assert ([BitConverter]::ToUInt16($lens, 0) -eq 0xFF01) 'Lamp lens is not DXT1'
+    $sides = @()
+    $at = 96   # format, average colour tag, mip offset tag, empty palette
+    while ($true) {
+        $side = [BitConverter]::ToUInt16($lens, $at)
+        if ($side -eq 0) { break }
+        Assert ([BitConverter]::ToUInt32($lens, 30 + 4 * $sides.Count) -eq $at) "Lamp lens mip offset wrong: $side"
+        $sides += $side
+        $size = $lens[$at + 4] + 256 * $lens[$at + 5]
+        Assert ($size -eq $side * $side / 2) "Lamp lens mip size wrong: $side"
+        $at += 7
+        for ($block = $at; $block -lt $at + $size; $block += 8) {
+            $first, $second = [BitConverter]::ToUInt16($lens, $block), [BitConverter]::ToUInt16($lens, $block + 2)
+            Assert ($first -gt $second) 'Lamp lens block is in DXT1 alpha mode'
+            foreach ($colour in @($first, $second)) {
+                $red, $green, $blue = ($colour -shr 11), (($colour -shr 5) -band 63), ($colour -band 31)
+                Assert ($red -eq $blue -and ($green -shr 1) -eq $red) 'Lamp lens block has a colour cast'
+            }
+        }
+        $at += $size
+    }
+    Assert (($sides -join ',') -eq '128,64,32,16,8,4') "Lamp lens mip chain wrong: $($sides -join ',')"
     $udMenu = $manifest.files | Where-Object destination -EQ 'bin/ud-mainmenu.hpp'
     Assert ((Get-FileHash -LiteralPath (Join-Path $steam 'BIN/ud-mainmenu.hpp')).Hash -ieq $udMenu.sha256) 'UD menu payload drift'
     # The gap shard holds exactly the keys Bohemia lacks, in our text.
@@ -212,6 +239,12 @@ try {
     $afterFirst = Get-TreeState $steam
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
     Assert ((Get-TreeState $steam) -eq $afterFirst) 'Remaster rerun was not idempotent'
+    # A different file at the lens path is backed up, then replaced.
+    Put $lensPath 'someone else''s lens'
+    & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
+    Assert ((Get-FileHash -LiteralPath $lensPath).Hash -eq [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($lens))) 'Lamp lens not restored'
+    $lensBackup = @(Get-ChildItem -LiteralPath (Join-Path $steam '.ud-backups') -Recurse -File | Where-Object Name -EQ 'ural_svetlomet.pac')
+    Assert ($lensBackup.Count -eq 1 -and [IO.File]::ReadAllText($lensBackup[0].FullName) -eq 'someone else''s lens') 'Lamp lens backup missing'
     # Steam update/verify restores Bohemia's pristine file: the include comes back once.
     [IO.File]::WriteAllText((Join-Path $steam 'BIN/resource-extra.cpp'), $bohemiaResource)
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
