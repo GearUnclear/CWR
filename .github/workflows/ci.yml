@@ -57,6 +57,8 @@ jobs:
       - name: Synthetic fresh-install and repeat-install checks
         shell: pwsh
         run: ./arma_CWR/tests/runtime/test-setup.ps1
+      - name: Package the Blender add-on from a bare source copy
+        run: python arma_CWR/tests/ci/test_blender_addon_package.py -v
 
   unit-and-tools:
     name: Linux unit tests + mod-intake tools (no game data)

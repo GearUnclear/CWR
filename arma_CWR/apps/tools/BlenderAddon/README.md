@@ -9,7 +9,7 @@ Supports both MLOD (source) and ODOL v7 (binarized) formats with textures, selec
 
 1. Build the DLL (if not already):
    ```
-   cmake --build build\win-x64-clang-rwdi --target PoseidonFormats_shared
+   cmake --build build\win-x64-clang-rwdi --target PoseidonFormatsDLL
    ```
 
 2. Package the addon:
