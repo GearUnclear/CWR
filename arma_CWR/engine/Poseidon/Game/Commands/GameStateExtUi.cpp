@@ -32,8 +32,7 @@
 
 #include <Poseidon/Game/Chat.hpp>
 #include <Poseidon/UI/Locale/StringtableExt.hpp>
-#include <Poseidon/UI/MissionSaves.hpp>         // gmSaveGame slot contract (issue #79 B4)
-#include <Poseidon/IO/Filesystem/Utf8Paths.hpp> // CopyFileUtf8 (gmSaveGame's Retry mirror)
+#include <Poseidon/UI/MissionSaves.hpp> // gmSaveGame slot contract (issue #79 B4)
 #include <Poseidon/UI/Locale/Stringtable/CodepageTranscode.hpp>
 
 #include <Poseidon/Game/UiActions.hpp>
@@ -2259,7 +2258,9 @@ GameValue SaveGame(const GameState* state)
 // the mission-end dialog's Load read, then mirrors it to autosave.fps so Retry
 // after a death returns to the same point. The slot contract lives in
 // UI/MissionSaves.hpp. Returns true when save.fps was written; false (and
-// writes nothing) while the player is dead, like saveGame.
+// writes nothing) while the player is dead, like saveGame. A failed mirror does
+// not change the result: it shows its own warning hint and makes gmRetrySaved
+// false, so the script must not cover the warning with a plain success hint.
 GameValue GuerrillaSaveGame(const GameState* state)
 {
     Person* player = GWorld->GetRealPlayer();
@@ -2273,8 +2274,18 @@ GameValue GuerrillaSaveGame(const GameState* state)
     {
         return false;
     }
-    CopyFileUtf8(user, dir + RString(kSaveSlotRetry), false);
+    if (!MirrorUserSaveToRetry(dir) && GWorld->UI())
+    {
+        GWorld->UI()->ShowHint(GuerrillaRetryNotSavedMessage());
+    }
     return true;
+}
+
+// gmRetrySaved - whether the last Guerrilla save also reached Retry's slot
+// (autosave.fps). Meaningful after a gmSaveGame that returned true.
+GameValue GuerrillaRetrySaved(const GameState* state)
+{
+    return RetryMirrorCurrent();
 }
 
 GameValue ShowMap(const GameState* state, GameValuePar oper1)

@@ -120,8 +120,12 @@ goto "loop"
 ;  campaign save. The GUERRILLA screen's Continue resumes the newest of
 ;  save.fps, autosave.fps and continue.fps (the snapshot an Abort writes).
 ;  The action re-reads this file on every use, so old saves get it too.
+;  gmSaveGame answers for save.fps alone. When only the Retry copy failed the
+;  engine has already put its own warning on screen and gmRetrySaved is false:
+;  leave that warning up instead of covering it with the success hint.
 ; ----------------------------------------------------------------------------
 #saveaction
 gmJournalNote ["Record kept.", "", "plain"]
-? gmSaveGame : hint "Guerrilla campaign saved."
+? not gmSaveGame : exit
+? gmRetrySaved : hint "Guerrilla campaign saved."
 exit
