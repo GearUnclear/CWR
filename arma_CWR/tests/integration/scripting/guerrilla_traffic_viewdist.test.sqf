@@ -3,7 +3,7 @@
 //  (issue #53).  The fixed spawn/despawn band breaks above ~2250 m view
 //  distance (the whole band sits inside draw range); the perception gate
 //  derives the band from the live object-cull distance instead.  Proven here
-//  on full CWA data (Abel):
+//  on full Remaster data (Abel):
 //    1. at view distance 5000 (objectsZ capped at 3000) the effective band
 //       reported by gmTrafficPercept follows the cull: spawn floor beyond
 //       3000 m, band ordered minSpawn <= radius <= despawnEdge;

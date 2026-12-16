@@ -5,4 +5,4 @@
 # for the gunman (TSStopping; UserDir/Saved/Tmp/trsurr.fps); phase 02
 # fresh-boots, loads it, flips the chance to 0 (a reroll would now escape)
 # and waits: the restored stop completes and the driver bails exactly once.
-tags = ["scripting", "guerrilla", "full_cwa", "save-load", "headless"]
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]

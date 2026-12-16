@@ -3225,9 +3225,11 @@ void Traffic::UpdateParked(int i, Vector3Par playerPos, bool playerValid, float 
             return; // one 5 s tick suffices
         }
         // dismount = the commandeer bail MINUS AllowGetIn(false) (which would
-        // block every future GetIn) and MINUS the flee move
+        // block every future GetIn) and MINUS the flee move.  The crew AI may
+        // have put him on foot already: DoGetOut on a man outside the hull adds
+        // him to the world a second time
         grp->UnassignVehicle(veh);
-        if (unit)
+        if (unit && unit->GetVehicleIn() == veh)
         {
             unit->DoGetOut(veh, false);
         }
@@ -3278,6 +3280,15 @@ void Traffic::UpdateParked(int i, Vector3Par playerPos, bool playerValid, float 
                 float r = 5.0f + GRandGen.RandomValue() * (ParkWanderRadius - 5.0f);
                 IssueSoloMove(grp, unit, veh->Position() + Vector3(sinf(a) * r, 0, cosf(a) * r));
             }
+            return;
+        }
+        if (!veh->IsAbleToMove())
+        {
+            // a broken-down car: the group AI takes the driver off a hull that
+            // cannot move, even mid-GetIn.  Dwell again and re-check; the far
+            // despawn is the backstop
+            e.stateTime = 0;
+            e.dwellDuration = 0;
             return;
         }
         // dwell over: order the re-board.  AssignAsDriver does NOT restore the

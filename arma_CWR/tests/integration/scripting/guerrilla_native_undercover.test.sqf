@@ -3,7 +3,7 @@
 //  rewrite). Cover no longer breaks globally: exposure is per-observer state
 //  on each occupier group's Target record, and the script baseline
 //  (gmUndercover + setCaptive true) PERSISTS through a break. This proves, on
-//  full CWA data (Abel):
+//  full Remaster data (Abel):
 //      1. the mission establishes cover at boot (undercover.sqs:
 //         gmUndercover = true + setCaptive true);
 //      2. an East observer group that merely KNOWS the unarmed player keeps
