@@ -1772,6 +1772,17 @@ LSError Transport::Serialize(ParamArchive& ar)
 
         PARAM_CHECK(ar.Serialize("manualFire", _manualFire, 1, false))
         PARAM_CHECK(ar.Serialize("turretFrontUntil", _turretFrontUntil, 1, TIME_MIN))
+
+        // script headlight hold (#249); older saves carry no key and load as AUTO
+        int lightHold = static_cast<int>(_lightHold);
+        PARAM_CHECK(ar.Serialize("lightHold", lightHold, 1, 0))
+        if (ar.IsLoading())
+        {
+            _lightHold = (lightHold == static_cast<int>(VehicleLightHold::On) ||
+                          lightHold == static_cast<int>(VehicleLightHold::Off))
+                             ? static_cast<VehicleLightHold>(lightHold)
+                             : VehicleLightHold::Auto;
+        }
     }
     PARAM_CHECK(ar.Serialize("fuel", _fuel, 1, Type()->GetFuelCapacity()))
     PARAM_CHECK(ar.Serialize("engineOff", _engineOff, 1, false))

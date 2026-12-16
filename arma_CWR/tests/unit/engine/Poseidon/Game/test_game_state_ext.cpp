@@ -64,6 +64,8 @@ GameValue ObjGetWeaponCargo(const GameState* state, GameValuePar oper1);
 GameValue ObjGetMagazineCargo(const GameState* state, GameValuePar oper1);
 GameValue ObjRemoveWeaponCargo(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjRemoveMagazineCargo(const GameState* state, GameValuePar oper1, GameValuePar oper2);
+GameValue ObjSetLightsHold(const GameState* state, GameValuePar oper1, GameValuePar oper2);
+GameValue ObjLightsHold(const GameState* state, GameValuePar oper1);
 extern bool GUseFileBanks;
 
 namespace
@@ -543,6 +545,36 @@ TEST_CASE("cargo getters return empty arrays and removers no-op on non-objects",
     GameValue r2 = ObjRemoveMagazineCargo(&GGameState, nullObj, GameValue("M16"));
     REQUIRE(r1.GetNil());
     REQUIRE(r2.GetNil());
+}
+
+TEST_CASE("vehicle headlight hold commands are registered in GGameState (#249)", "[game][gameStateExt][lights]")
+{
+    GGameState.Reset();
+    Poseidon::Foundation::InitModules();
+
+    AutoArray<RStringS> functions;
+    AutoArray<RStringS> operators;
+
+    GGameState.AppendFunctionList(functions, AcceptAllNames);
+    GGameState.AppendOperatorList(operators, AcceptAllNames);
+
+    REQUIRE(ContainsName(operators, "setLightsHold"));
+    REQUIRE(ContainsName(functions, "lightsHold"));
+}
+
+TEST_CASE("vehicle headlight hold commands no-op on non-vehicles (#249)", "[game][gameStateExt][lights]")
+{
+    GGameState.Reset();
+    Poseidon::Foundation::InitModules();
+
+    GameValue nullObj = GameValueExt((Object*)nullptr);
+
+    GameValue set = ObjSetLightsHold(&GGameState, nullObj, GameValue("ON"));
+    REQUIRE(set.GetNil());
+
+    GameValue held = ObjLightsHold(&GGameState, nullObj);
+    REQUIRE(held.GetType() == GameString);
+    REQUIRE(std::string((const char*)(RString)held).empty());
 }
 
 TEST_CASE("ObjectScriptVars stores per-object script variables", "[game][gameStateExt][guerrilla]")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Poseidon/AI/VehicleAI.hpp>
+#include <Poseidon/AI/VehicleLightHold.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/World/Entities/Infantry/PilotHead.hpp>
 #include <Poseidon/Audio/Speaker.hpp>
@@ -699,6 +700,9 @@ protected:
 
 	LockState _lock;
 
+	// script hold on the headlights (setLightsHold); Auto lets the AI rule or the player decide (#249)
+	VehicleLightHold _lightHold = VehicleLightHold::Auto;
+
 	LandingMode _landing;
 
 	float _azimutWanted;
@@ -952,6 +956,8 @@ protected:
 	TargetSide GetTargetSide() const override;
 
 	float VisibleLights() const override; // visibility
+	VehicleLightHold GetLightHold() const {return _lightHold;}
+	void SetLightHold(VehicleLightHold hold) {_lightHold = hold;}
 
 	bool QIsManual() const override;
 	bool QIsManual(const AIUnit *unit) const;

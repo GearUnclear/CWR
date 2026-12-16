@@ -2,6 +2,8 @@
 #include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/AI/EntityAIType.hpp>
 #include <Poseidon/AI/LicensePlateTextTuning.hpp>
+#include <Poseidon/AI/VehicleLightHold.hpp>
+#include <string>
 #include <Poseidon/Audio/Dummy/WaveDummy.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <catch2/catch_approx.hpp>
@@ -70,6 +72,56 @@ TEST_CASE("MP weapon-index OOB read in optics block", "[vehicleAI][network][oobW
 TEST_CASE("vehicleAI compiles", "[vehicleAI][tier3]")
 {
     REQUIRE(sizeof(EntityAI) > 0);
+}
+
+// Issue #249: an AI driver's headlights follow his combat mode, so they flip
+// whenever he drifts between SAFE and AWARE. A script hold pins them.
+TEST_CASE("AI headlight rule follows night and the driver's caution", "[vehicleAI][lights]")
+{
+    // dark enough, relaxed driver: lights on
+    REQUIRE(AiWantsPilotLight(0.9f, 0.5f, false));
+    // dark enough, cautious driver: lights off (the flip the issue reports)
+    REQUIRE_FALSE(AiWantsPilotLight(0.9f, 0.5f, true));
+    // daylight: lights off either way
+    REQUIRE_FALSE(AiWantsPilotLight(0.1f, 0.5f, false));
+    REQUIRE_FALSE(AiWantsPilotLight(0.5f, 0.5f, false));
+}
+
+TEST_CASE("headlight hold wins over the AI choice", "[vehicleAI][lights]")
+{
+    for (bool aiChoice : {false, true})
+    {
+        REQUIRE(ApplyVehicleLightHold(VehicleLightHold::On, aiChoice));
+        REQUIRE_FALSE(ApplyVehicleLightHold(VehicleLightHold::Off, aiChoice));
+        REQUIRE(ApplyVehicleLightHold(VehicleLightHold::Auto, aiChoice) == aiChoice);
+    }
+
+    // a cautious driver at night would switch off, but an ON hold keeps them lit
+    REQUIRE(ApplyVehicleLightHold(VehicleLightHold::On, AiWantsPilotLight(0.9f, 0.5f, true)));
+    // a relaxed driver at night would switch on, but an OFF hold keeps them dark
+    REQUIRE_FALSE(ApplyVehicleLightHold(VehicleLightHold::Off, AiWantsPilotLight(0.9f, 0.5f, false)));
+}
+
+TEST_CASE("headlight hold parses ON, OFF and AUTO in any case", "[vehicleAI][lights]")
+{
+    VehicleLightHold hold = VehicleLightHold::Auto;
+    REQUIRE(ParseVehicleLightHold("ON", hold));
+    REQUIRE(hold == VehicleLightHold::On);
+    REQUIRE(ParseVehicleLightHold("off", hold));
+    REQUIRE(hold == VehicleLightHold::Off);
+    REQUIRE(ParseVehicleLightHold("Auto", hold));
+    REQUIRE(hold == VehicleLightHold::Auto);
+
+    hold = VehicleLightHold::On;
+    REQUIRE_FALSE(ParseVehicleLightHold("", hold));
+    REQUIRE_FALSE(ParseVehicleLightHold("ONN", hold));
+    REQUIRE_FALSE(ParseVehicleLightHold("O", hold));
+    REQUIRE_FALSE(ParseVehicleLightHold(nullptr, hold));
+    REQUIRE(hold == VehicleLightHold::On);
+
+    REQUIRE(std::string(VehicleLightHoldName(VehicleLightHold::On)) == "ON");
+    REQUIRE(std::string(VehicleLightHoldName(VehicleLightHold::Off)) == "OFF");
+    REQUIRE(std::string(VehicleLightHoldName(VehicleLightHold::Auto)) == "AUTO");
 }
 
 TEST_CASE("license plate text tuning preserves legacy engine fallback by default", "[vehicleAI][licensePlate]")
