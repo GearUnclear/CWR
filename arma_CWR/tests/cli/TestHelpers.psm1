@@ -498,8 +498,9 @@ function Read-CfgFile {
         surrounding double quotes from the value, and returns a hashtable keyed by the
         raw key text. Keys may contain `[]` (e.g. `diffFriendlyTag[]` in
         difficulty.cfg's array fields), so the key pattern is intentionally wider than
-        `\w+`. Returns $null if the file does not exist, matching the local
-        Read-AudioCfg convention the other tests already use.
+        `\w+`. For those array keys the outer braces are stripped too, so
+        `diffFriendlyTag[]={0,0};` reads as `0,0`. Returns $null if the file does not
+        exist, matching the local Read-AudioCfg convention the other tests already use.
     .PARAMETER Path
         Path to the cfg file.
     .OUTPUTS
@@ -521,6 +522,7 @@ function Read-CfgFile {
             $key = $matches[1]
             $val = $matches[2].Trim()
             if ($val -match '^"(.*)"$') { $val = $matches[1] }
+            elseif ($key.EndsWith('[]') -and $val -match '^\{(.*)\}$') { $val = $matches[1].Trim() }
             $kv[$key] = $val
         }
     }
