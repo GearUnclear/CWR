@@ -13,6 +13,7 @@
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
+#include <Poseidon/Graphics/Rendering/Effects/DecalDepth.hpp>
 #include <Poseidon/Graphics/Rendering/Effects/Smokes.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Random/randomGen.hpp>
@@ -1612,7 +1613,8 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
     float invW = 1 / posp[2];
     posp[0] = project(0, 2) + project(0, 0) * posp[0] * invW;
     posp[1] = project(1, 2) + project(1, 1) * posp[1] * invW;
-    float nearPos = floatMax(posp[2] - size, nearest);
+    const float pull = DecalDepthPull(size, MaxDecalPull());
+    float nearPos = DecalTestDepth(posp[2], pull, nearest);
     float invNearPos = 1 / nearPos;
     posp[2] = project(2, 2) + project.Position()[2] * invNearPos;
     float rhw = invNearPos;
@@ -1822,7 +1824,8 @@ void Object::DrawDecal(int forceLOD, ClipFlags clipFlags, const FrameBase& pos)
         }
         // Experiment xp-particles: the puff's radius (its soft fade) and its
         // dominant light; dropped by a backend without them.
-        GEngine->SetDecalXp(size, xpLightCam, xpShare);
+        // The soft fade takes the quad to stand this far before the puff's centre.
+        GEngine->SetDecalXp(pull, xpLightCam, xpShare);
         GEngine->DrawDecal(posp, rhw, sizeX, sizeY, color, mip, special);
     }
     Deanimate(forceLOD);

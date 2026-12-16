@@ -226,3 +226,29 @@ TEST_CASE("drop reports a rejected position to the script", "[rendering][effects
     CHECK(GGameState.GetLastError() == EvalGen);
     GGameState.SetError(EvalOK);
 }
+
+TEST_CASE("a capped billboard stays behind the giant it is fired ahead of", "[rendering][effects][drop]")
+{
+    using namespace Poseidon;
+
+    // GearUnclear/CWR#247: the lens 100 m behind his back, his body 10 m deep,
+    // the 70 m ignition flash 3 m ahead of the mouth.
+    const float nearest = 1.0f;
+    const float back = 100.0f;
+    const float mouth = back + 10.0f;
+    const float flash = mouth + 3.0f;
+
+    // `drop` tests the flash at its near side, in front of his back.
+    CHECK(DecalDepthPull(70.0f, kDecalStockPull) == 70.0f);
+    CHECK(DecalTestDepth(flash, DecalDepthPull(70.0f, kDecalStockPull), nearest) < back);
+    // Capped at its distance ahead of the mouth it can not pass the mouth.
+    CHECK(DecalDepthPull(70.0f, 3.0f) == 3.0f);
+    CHECK(DecalTestDepth(flash, DecalDepthPull(70.0f, 3.0f), nearest) == mouth);
+
+    // The cap never pulls a small sprite further than `drop` would.
+    CHECK(DecalDepthPull(2.0f, 3.0f) == 2.0f);
+    // 0 tests it at its own centre.
+    CHECK(DecalTestDepth(flash, DecalDepthPull(70.0f, 0.0f), nearest) == flash);
+    // Never nearer than the decal near limit.
+    CHECK(DecalTestDepth(20.0f, 70.0f, nearest) == nearest);
+}

@@ -72,4 +72,10 @@ bool GetParticleDropWorldPosition(Vector3& ret, GameValuePar oper, ParticleDropS
 ParticleDropParse ParseParticleDrop(const GameState* state, const GameArrayType& args, ParticleDropRequest& out,
                                     ParticleDropSurfaceY surfaceY);
 
+// What `drop` does with a ParticleArray: parses it and adds the particle to the
+// world. maxDecalPull caps how far a billboard is brought toward the camera for
+// its depth test, in m (DecalDepth.hpp); kDecalStockPull for `drop`'s own look.
+// False when nothing was dropped.
+bool DropParticle(const GameState* state, const GameArrayType& args, float maxDecalPull);
+
 } // namespace Poseidon

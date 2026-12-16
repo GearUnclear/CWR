@@ -415,6 +415,9 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 
 	// Draw object as billboard (particle)
 	void DrawDecal( int level, ClipFlags clipFlags, const FrameBase &pos );
+	// The most metres DrawDecal brings the sprite toward the camera for its depth
+	// test; negative for the stock pull, its whole size (DecalDepth.hpp).
+	virtual float MaxDecalPull() const { return -1.0f; }
 	// Draw object as 2D layer. Only simple rectangles are allowed in 2D layers.
 	void Draw2D( int level );
 	// Draw given shape as 2D layer. Only simple rectangles are allowed in 2D layers.

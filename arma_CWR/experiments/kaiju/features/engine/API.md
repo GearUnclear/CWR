@@ -610,6 +610,16 @@ seen from the front (Scene::DrawFlares). `lightFlare` scales it for the unit's o
   aircraft only. The owner is never listed. The maths is `Game/Kaiju/KaijuBeamMath.hpp` (unit test
   `test_kaiju_beam.cpp`); `KJ_beam_fnBurn` and `KJ_beam_fnStrike` take nothing else.
 
+## A particle the giant can hide (kjDrop)
+
+- `kjDropVersion` (nular, 1) tells a script the command is there, asked for by itself like `kjBeamTouchVersion`.
+- `kjDrop [metres, ParticleArray]` is `drop ParticleArray` with the billboard's depth pull capped. The engine
+  tests a dropped billboard as if it stood one full size nearer the camera, so smoke is not cut by the ground
+  it rises from; a 70 m flash at his mouth was tested 70 m nearer and drew over his whole body from behind
+  (#247). Here it comes at most `metres` nearer (0: tested at its centre). A glow `m` metres ahead of his mouth
+  given `m` never passes the mouth, whatever the view. Returns false, and drops nothing, on a malformed
+  argument. The maths is `Graphics/Rendering/Effects/DecalDepth.hpp` (unit test `test_smokes.cpp`).
+
 ## A building the beam touches burns (kjBeamIgnite, version 7)
 
 - `kjBeamIgnite [building, "ignite" | "state"]` returns 1 when the building is alight (caught), 0 when it
