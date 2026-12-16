@@ -642,6 +642,9 @@ class Traffic : public SerializeClass
     // a full ring evicts the oldest episode, AgeDangerEvents expires at ttl
     static constexpr int MaxDangerEvents = 8;
     static constexpr float DangerCoalesceRadius = 50.0f; // m
+    // does an event this far from the player reach the ring at all: inside the
+    // live despawn edge, the same one that keeps entries alive (issue #168)
+    static bool DangerInBand(float playerDistSq, const TrafficTuning& tuning, const TrafficEffectiveBand& band);
     static void AddDangerEvent(AutoArray<TrafficDangerEvent>& buf, Vector3Par pos, float severity, bool playerCaused);
     static void AgeDangerEvents(AutoArray<TrafficDangerEvent>& buf, float dt, float ttl);
     // index of the episode nearest pos (2D), -1 when the buffer is empty;
