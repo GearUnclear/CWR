@@ -118,21 +118,26 @@ goto "cleanup"
 #cleanup
 [(gmZone SC_CAMP) select GM_Z_POS, 15] call SC_fnTpSolo
 ? (gmGarrisonSpawned SC_OUT) : gmGarrisonForceDespawn SC_OUT
+;  SC_cCalm is the witness for the disengage half. Running out of time must not
+;  read as a clean finish, so the verdict below checks it (#120).
 SC_cW = 0
+SC_cCalm = false
 #cwait
 SC_cQ = false; if (not (isNil "GM_QRF_ACTIVE")) then {SC_cQ = GM_QRF_ACTIVE}
 ? ((gmZoneAlert SC_OUT) == 0) and (not SC_cQ) : goto "calm"
+? SC_cW >= 60 : goto "verdict"
 ~1
 SC_cW = SC_cW + 1
-? SC_cW < 60 : goto "cwait"
-goto "verdict"
+goto "cwait"
 
 #calm
+SC_cCalm = true
 "GREEN again, QRF stood down. Alert, response and disengage - the full loop." call SC_fnSay
 
 #verdict
 false call SC_fnShield
-? SC_cRed and SC_cQrf : ["PASS", "GREEN -> YELLOW -> RED -> QRF -> disengage, all observed"] call SC_fnDone
+? SC_cRed and SC_cQrf and (not SC_cCalm) : ["FAIL", "RED and the QRF were observed, but the zone never got back to GREEN with the QRF stood down"] call SC_fnDone
+? SC_cRed and SC_cQrf and SC_cCalm : ["PASS", "GREEN -> YELLOW -> RED -> QRF -> disengage, all observed"] call SC_fnDone
 ? SC_cRed and (not SC_cQrf) : ["FAIL", "zone went RED but no QRF launched"] call SC_fnDone
 ? not SC_cRed : ["FAIL", "alert FSM never reached RED"] call SC_fnDone
 exit
