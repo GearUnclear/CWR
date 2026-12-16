@@ -101,6 +101,10 @@ public:
 		}
 		return nullptr;
 	}
+	// Leader() above never reports "no leader" while a unit is left, so code that has
+	// to pick a missing leader must ask this instead. Orders go to the selected leader
+	// only: a subgroup without one takes a Move and never carries it out.
+	bool HasSelectedLeader() const {return _whoAmI != nullptr;}
 	AIUnit *Commander() const;
 
 	AIGroup* GetGroup() const;
@@ -483,6 +487,8 @@ public:
 		}
 		return nullptr;
 	}
+	// the real state behind the Leader() fallback, see AISubgroup::HasSelectedLeader
+	bool HasSelectedLeader() const {return _leader != nullptr;}
 	bool IsCameraGroup() const;
 
 	bool IsPlayerGroup() const; // main (local) player
@@ -577,6 +583,9 @@ public:
 	void SendCommand(Command &cmd, bool channelCenter = false);
 	void SendCommand(Command &cmd, PackedBoolArray list, bool channelCenter = false);
 	void IssueCommand(Command &cmd, PackedBoolArray list);
+	// the group's speed mode: the main subgroup and every subgroup out on a mission Move
+	// (doMove / commandMove); men on player or automatic orders keep their own
+	void SetSpeedMode(SpeedMode speed);
 	void SendFormation(Formation f, AISubgroup *to);
 	void SendSemaphore(Semaphore sem, PackedBoolArray list);
 	void SendBehaviour(CombatMode mode, PackedBoolArray list);

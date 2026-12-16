@@ -294,11 +294,6 @@ GameValue GrpSetSpeedMode(const GameState* state, GameValuePar oper1, GameValueP
     {
         return NOTHING;
     }
-    AISubgroup* subgrp = grp->MainSubgroup();
-    if (!subgrp)
-    {
-        return NOTHING;
-    }
     GameStringType str = oper2;
     SpeedMode mode = SpeedNormal; // avoid warning
     const EnumName* names = GetEnumNames(mode);
@@ -307,7 +302,7 @@ GameValue GrpSetSpeedMode(const GameState* state, GameValuePar oper1, GameValueP
         if (stricmp(names[i].name, str) == 0)
         {
             mode = (SpeedMode)names[i].value;
-            subgrp->SetSpeedMode(mode);
+            grp->SetSpeedMode(mode);
             return NOTHING;
         }
     }
@@ -772,7 +767,7 @@ void ProcessJoinGroups(OLinkArray<AIUnit>& units, AIGroup* group)
     }
 
     AICenter* center = grp->GetCenter();
-    if (!grp->Leader())
+    if (!grp->HasSelectedLeader())
     {
         center->SelectLeader(grp);
     }
@@ -784,7 +779,7 @@ void ProcessJoinGroups(OLinkArray<AIUnit>& units, AIGroup* group)
     }
 
     // special case - formation leader inside vehicle
-    if (!grp->MainSubgroup()->Leader() || !grp->MainSubgroup()->Leader()->IsUnit())
+    if (!grp->MainSubgroup()->HasSelectedLeader() || !grp->MainSubgroup()->Leader()->IsUnit())
     {
         grp->MainSubgroup()->SelectLeader();
     }

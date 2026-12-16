@@ -1781,9 +1781,10 @@ void Traffic::IssueRoute(TrafficEntry& e, Vector3Par dest, int combatMode, int s
     }
     grp->IssueCommand(cmd, drivers);
     // IssueCommand pulled the addressed drivers (and, via AddUnitWithCargo,
-    // their whole crews) into a command subgroup; a fresh one constructs as
-    // FormWedge + SpeedNormal, so the MainSubgroup settings above never
-    // reach a crew that was split off - every convoy, from its first leg.
+    // their whole crews) into a command subgroup. It takes over the speed mode
+    // of the MainSubgroup, but a fresh one constructs as FormWedge, so the
+    // column never reaches a crew that was split off - every convoy, from its
+    // first leg.
     // Apply them to the subgroup the drivers actually live in, so convoys
     // really drive SpeedLimited in column (FormationPilot's follow branch
     // then tails GetFormationPrevious with the don't-overtake clamp).
@@ -3024,7 +3025,7 @@ void Traffic::AbandonEntry(int index, const char* reason, AutoArray<TrafficEvent
         if (sprint)
         {
             // the commandeer sprint: the solo Move pulled the unit into a
-            // command subgroup, and a fresh one constructs as SpeedNormal
+            // command subgroup, at the speed mode the group had until now
             AISubgroup* sub = unit->GetSubgroup();
             if (sub)
             {
