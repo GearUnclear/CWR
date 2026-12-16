@@ -396,6 +396,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     Game/Guerrilla/test_journal.cpp
     Game/Guerrilla/test_script_vars.cpp
     Game/Guerrilla/test_world_names.cpp
+    Game/Guerrilla/test_civilian_panic_scatter.cpp
     Game/Guerrilla/test_mission_script_core.cpp
     Game/Guerrilla/test_mission_world_names.cpp
     Game/Guerrilla/test_outfit_select.cpp
