@@ -1466,6 +1466,11 @@ bool Traffic::ConvoyBailTriggered(bool escortExisted, bool escortDead, float sin
     return tuning.bailCombatWindow > 0 && sinceDisclosed >= 0 && sinceDisclosed <= tuning.bailCombatWindow;
 }
 
+bool Traffic::OccupantTakesHull(bool personDead, bool ownCrew)
+{
+    return !personDead && !ownCrew;
+}
+
 TrafficCrewDisposal Traffic::CrewDisposal(bool personDead, bool seated)
 {
     if (personDead)
@@ -2319,6 +2324,40 @@ void Traffic::DespawnEntry(int index, const char* reason, bool keepHull, AutoArr
     LOG_INFO(Core, "Traffic: despawned {} ({})", KindName(e.kind), reason);
 }
 
+// everybody aboard the hull, the dead included (corpses keep their seats)
+static void CollectOccupants(const Transport* veh, AutoArray<Person*>& out)
+{
+    Person* seats[3] = {veh->Driver(), veh->Gunner(), veh->Commander()};
+    for (int s = 0; s < 3; s++)
+    {
+        if (seats[s])
+        {
+            out.Add(seats[s]);
+        }
+    }
+    const ManCargo& cargo = veh->GetManCargo();
+    for (int m = 0; m < cargo.Size(); m++)
+    {
+        Person* p = cargo[m];
+        if (p)
+        {
+            out.Add(p);
+        }
+    }
+}
+
+static bool ListsPerson(const LLinkArray<Person>& list, const Person* person)
+{
+    for (int i = 0; i < list.Size(); i++)
+    {
+        if (list[i].GetLink() == person)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool DriverAlive(const Traffic* /*self*/, Transport* veh)
 {
     if (!veh)
@@ -2552,22 +2591,20 @@ void Traffic::UpdateEntries(Vector3Par playerPos, bool playerValid, float dt, Au
                 // hull so the cleanup deletes them together (and the
                 // boarded probe is not fooled by corpses); crew that died
                 // outside stays with the group and is filed when the entry
-                // itself ends
-                Person* seats[3] = {esc->Driver(), esc->Gunner(), esc->Commander()};
-                for (int s = 0; s < 3; s++)
+                // itself ends.  A gunner or rifleman who outlived the driver
+                // keeps his seat and is remembered as the hull's own crew, so
+                // the probe does not take him for a new owner (issue #166)
+                AutoArray<Person*> aboard;
+                CollectOccupants(esc, aboard);
+                for (int p = 0; p < aboard.Size(); p++)
                 {
-                    if (seats[s] && seats[s]->IsDammageDestroyed())
+                    if (aboard[p]->IsDammageDestroyed())
                     {
-                        r.bodies.Add(seats[s]);
+                        r.bodies.Add(aboard[p]);
                     }
-                }
-                const ManCargo& cargo = esc->GetManCargo();
-                for (int m = 0; m < cargo.Size(); m++)
-                {
-                    Person* p = cargo[m];
-                    if (p && p->IsDammageDestroyed())
+                    else
                     {
-                        r.bodies.Add(p);
+                        r.survivors.Add(aboard[p]);
                     }
                 }
                 _released.Add(r);
@@ -3489,26 +3526,19 @@ void Traffic::CleanupReleased(Vector3Par playerPos, bool playerValid, float dt)
             _released.Delete(i);
             continue;
         }
-        if (!r.boarded && !veh->IsDammageDestroyed())
+        AutoArray<Person*> aboard;
+        CollectOccupants(veh, aboard);
+        bool crewAboard = false; // a living survivor of the hull's own crew
+        for (int p = 0; p < aboard.Size(); p++)
         {
-            // a LIVING occupant only: a crewDead hull keeps its corpses
-            // seated, and counting them as "boarded" would drop the row and
-            // leak hull + bodies forever
-            Person* d = veh->Driver();
-            Person* g = veh->Gunner();
-            Person* c = veh->Commander();
-            bool living =
-                (d && !d->IsDammageDestroyed()) || (g && !g->IsDammageDestroyed()) || (c && !c->IsDammageDestroyed());
-            if (!living)
-            {
-                const ManCargo& cargo = veh->GetManCargo();
-                for (int m = 0; m < cargo.Size() && !living; m++)
-                {
-                    Person* p = cargo[m];
-                    living = p && !p->IsDammageDestroyed();
-                }
-            }
-            if (living)
+            // a LIVING OUTSIDER only: a crewDead hull keeps its corpses
+            // seated, and a released escort its surviving gunner and cargo;
+            // counting either as "boarded" would drop the cleanup row with
+            // nobody having taken the hull
+            bool dead = aboard[p]->IsDammageDestroyed();
+            bool own = ListsPerson(r.survivors, aboard[p]);
+            crewAboard = crewAboard || (own && !dead);
+            if (!veh->IsDammageDestroyed() && OccupantTakesHull(dead, own))
             {
                 r.boarded = true;
             }
@@ -3549,7 +3579,9 @@ void Traffic::CleanupReleased(Vector3Par playerPos, bool playerValid, float dt)
             relEdge *= PlayerCausedLingerScale;
             relBand.despawnEdge *= PlayerCausedLingerScale;
         }
-        bool stale = ReleasedStale(r.wreckAge, _tuning);
+        // a hull its crew still mans is no abandoned remains: the recovery
+        // clock does not take living men from inside the edge, only distance
+        bool stale = !crewAboard && ReleasedStale(r.wreckAge, _tuning);
         bool wanted = ShouldDespawn(relD2, relBand) || stale;
         if (wanted && DespawnSafe(veh->Position(), relD2, stale ? _tuning.minSpawnDist : relEdge, &relBand))
         {
@@ -3558,6 +3590,16 @@ void Traffic::CleanupReleased(Vector3Par playerPos, bool playerValid, float dt)
                 if (r.bodies[b].GetLink())
                 {
                     ::DeleteVehicle(r.bodies[b]);
+                }
+            }
+            // the hull's own crew still aboard (alive, or killed in the seat
+            // since the release) goes with it; whoever got out stays with the
+            // convoy's group and is filed when that entry ends
+            for (int p = 0; p < aboard.Size(); p++)
+            {
+                if (ListsPerson(r.survivors, aboard[p]))
+                {
+                    ::DeleteVehicle(aboard[p]);
                 }
             }
             AIGroup* grp = r.group;
@@ -4266,6 +4308,8 @@ LSError Traffic::ReleasedEntry::Serialize(ParamArchive& ar)
     PARAM_CHECK(ar.SerializeRef("vehicle", vehicle, 1))
     PARAM_CHECK(ar.SerializeRef("group", group, 1))
     PARAM_CHECK(ar.SerializeRefs("Bodies", bodies, 1))
+    // absent from pre-#166 saves: loads an empty list
+    PARAM_CHECK(ar.SerializeRefs("Survivors", survivors, 1))
     return LSOK;
 }
 

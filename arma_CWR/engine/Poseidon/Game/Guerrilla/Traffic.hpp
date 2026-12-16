@@ -749,6 +749,10 @@ class Traffic : public SerializeClass
     // DespawnEntry(keepHull) crew filing: only the actual dead ride
     // ReleasedEntry::bodies (which CleanupReleased deletes wholesale)
     static TrafficCrewDisposal CrewDisposal(bool personDead, bool seated);
+    // a released hull is given up (its cleanup row dropped) only when a LIVING
+    // OUTSIDER sits in it: neither a seated corpse nor a survivor of the
+    // hull's own crew is a new owner (issue #166)
+    static bool OccupantTakesHull(bool personDead, bool ownCrew);
 
     // simulation ------------------------------------------------------------
     // per-frame engine hook; internally throttled to interval (+ a 0.5 s
@@ -850,6 +854,10 @@ class Traffic : public SerializeClass
     {
         LLink<Transport> vehicle;
         LLinkArray<Person> bodies; // dead crew deleted with the hull
+        // the hull's own crew still alive and aboard at release (a quiet
+        // escort loss): they never count as boarders, and whoever of them is
+        // still aboard goes with the hull (issue #166)
+        LLinkArray<Person> survivors;
         LLink<AIGroup> group;
         bool boarded = false;
         // issue #53 T4: the player remembers where he ambushed a patrol -

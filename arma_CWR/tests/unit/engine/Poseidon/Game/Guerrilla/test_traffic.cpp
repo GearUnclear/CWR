@@ -1350,6 +1350,17 @@ TEST_CASE("Traffic - crew disposal when a bailed vehicle is cleaned up", "[game]
     REQUIRE(Traffic::CrewDisposal(false, false) == TCDFlee);
 }
 
+TEST_CASE("Traffic - who takes over a released hull", "[game][guerrilla]")
+{
+    // a living outsider (the player, his squad) is the new owner
+    REQUIRE(Traffic::OccupantTakesHull(false, false));
+    // issue #166: the gunner or cargo who outlived the escort's driver is not
+    REQUIRE_FALSE(Traffic::OccupantTakesHull(false, true));
+    // a corpse in the seat never is, whoever he was
+    REQUIRE_FALSE(Traffic::OccupantTakesHull(true, false));
+    REQUIRE_FALSE(Traffic::OccupantTakesHull(true, true));
+}
+
 TEST_CASE("Traffic - danger ring buffer insert/coalesce/expiry", "[game][guerrilla]")
 {
     AutoArray<TrafficDangerEvent> buf;
