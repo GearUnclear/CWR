@@ -567,6 +567,59 @@ std::string TranscodeToUtf8(const std::string& input, Codepage cp)
     return out;
 }
 
+// CP1250 text can be valid UTF-8 by accident. The Czech and Slovak letters Ů (0xD9) and
+// Ú (0xDA) followed by a letter such as Ž form a two-byte sequence that reads as one
+// Arabic codepoint: "NEM\xD9\x8EU" is NEMŮŽU in CP1250, but "NEM", U+064E, "U" in UTF-8.
+// Accept the CP1250 reading only when every non-ASCII byte in the text belongs to such a
+// pair and the pair sits where Czech and Slovak words put it. Arabic and Persian letters
+// stand next to each other or to spaces, so they fail this test, and any other multi-byte
+// character in the text shows that it really is UTF-8.
+static bool IsCp1250TextThatLooksLikeUtf8(const std::string& input)
+{
+    bool found = false;
+    for (size_t i = 0; i < input.size(); ++i)
+    {
+        const auto lead = static_cast<unsigned char>(input[i]);
+        if (lead < 0x80)
+        {
+            continue;
+        }
+        if (i + 1 >= input.size())
+        {
+            return false;
+        }
+
+        const auto trail = static_cast<unsigned char>(input[i + 1]);
+        const bool upperCaron = trail == 0x8A || trail == 0x8D || trail == 0x8E; // Š Ť Ž
+        const bool lowerCaron = trail == 0x9A || trail == 0x9D || trail == 0x9E; // š ť ž
+        const bool slovakL = trail == 0xBC || trail == 0xBE;                     // Ľ ľ
+        if (lead == 0xD9)
+        {
+            // Ů never starts a word, and its capital form only follows capitals (RŮŽE, NŮŽ).
+            if (!upperCaron || i == 0 || !IsAsciiUpper(static_cast<unsigned char>(input[i - 1])))
+            {
+                return false;
+            }
+        }
+        else if (lead == 0xDA)
+        {
+            // Ú opens a word or follows a prefix, with more letters behind it (ÚŽAS, Úžas, Úľava).
+            if (!(upperCaron || lowerCaron || slovakL) || i + 2 >= input.size() ||
+                !IsAsciiAlpha(static_cast<unsigned char>(input[i + 2])))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+        found = true;
+        ++i; // skip the trail byte
+    }
+    return found;
+}
+
 Codepage SelectLegacyTextCodepage(const std::string& input, Codepage preferredCp)
 {
     if (input.empty() || preferredCp == Codepage::Utf8)
@@ -575,7 +628,7 @@ Codepage SelectLegacyTextCodepage(const std::string& input, Codepage preferredCp
     }
     if (IsValidUtf8(input))
     {
-        if (preferredCp == Codepage::CP1250 && CountUtf8CodepointsInRange(input, 0x0600, 0x06FF) > 0)
+        if (preferredCp == Codepage::CP1250 && IsCp1250TextThatLooksLikeUtf8(input))
         {
             return Codepage::CP1250;
         }

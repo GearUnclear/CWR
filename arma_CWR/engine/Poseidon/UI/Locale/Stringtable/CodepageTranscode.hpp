@@ -26,10 +26,13 @@ std::string TranscodeToUtf8(const std::string& input, Codepage cp);
 // Select the codepage used by DecodeLegacyTextToUtf8. Valid UTF-8 returns Utf8;
 // otherwise the preferred legacy codepage is used unless another supported
 // legacy codepage has stronger evidence.
+// One exception: with CP1250 preferred, text whose only non-ASCII bytes are Czech or
+// Slovak letter pairs that form valid UTF-8 by accident (NEM\xD9\x8EU) returns CP1250.
 Codepage SelectLegacyTextCodepage(const std::string& input, Codepage preferredCp);
 
 // Decode user-facing legacy text to UTF-8 without double-encoding modern content.
-// Valid UTF-8 is kept as-is. Otherwise, the preferred legacy codepage wins unless
+// Valid UTF-8 is kept as-is (see the CP1250 exception above). Otherwise, the preferred
+// legacy codepage wins unless
 // another supported legacy codepage produces clearly less-mojibaked text. This
 // keeps original mods readable when their stringtable/config literals carry
 // CP1250 or CP1251 text under a different selected language.

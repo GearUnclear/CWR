@@ -258,6 +258,70 @@ TEST_CASE("DecodeLegacyTextToUtf8 - CP1250 that is valid UTF-8 still follows Cze
                                                                 "U");
 }
 
+TEST_CASE("DecodeLegacyTextToUtf8 - CP1250 words that are valid UTF-8 by accident are repaired",
+          "[codepage][legacy][cp1250]")
+{
+    struct Case
+    {
+        const char* cp1250;
+        const char* utf8;
+    };
+    const Case cases[] = {
+        {"R\xD9\x8E"
+         "E",
+         "R\xC5\xAE\xC5\xBD"
+         "E"},                              // RŮŽE
+        {"N\xD9\x8E", "N\xC5\xAE\xC5\xBD"}, // NŮŽ
+        {"M\xD9\x8E"
+         "E R\xD9\x8E"
+         "E",
+         "M\xC5\xAE\xC5\xBD"
+         "E R\xC5\xAE\xC5\xBD"
+         "E"}, // MŮŽE RŮŽE
+        {"\xDA\x8E"
+         "AS",
+         "\xC3\x9A\xC5\xBD"
+         "AS"}, // ÚŽAS
+        {"\xDA\x9E"
+         "as",
+         "\xC3\x9A\xC5\xBE"
+         "as"}, // Úžas
+        {"\xDA\xBE"
+         "ava",
+         "\xC3\x9A\xC4\xBE"
+         "ava"}, // Úľava
+    };
+    for (const Case& c : cases)
+    {
+        REQUIRE(DecodeLegacyTextToUtf8(c.cp1250, Codepage::CP1250) == c.utf8);
+        // Text that is already repaired must not change when it is decoded again.
+        REQUIRE(DecodeLegacyTextToUtf8(c.utf8, Codepage::CP1250) == c.utf8);
+    }
+}
+
+TEST_CASE("DecodeLegacyTextToUtf8 - Arabic script UTF-8 is kept under every language", "[codepage][legacy][utf8]")
+{
+    const std::string texts[] = {
+        "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7",                          // مرحبا
+        "\xD9\x85\xD9\x8E\xD8\xB1\xD9\x92\xD8\xAD",                          // مَرْح, vowelled: contains D9 8E
+        "\xD8\xB3\xD9\x84\xD8\xA7\xD9\x85 \xD8\xAF\xD9\x86\xDB\x8C\xD8\xA7", // سلام دنیا (Persian)
+        "\xDA\x86\xD8\xA7\xDB\x8C",                                          // چای (Persian)
+        "Radio: \xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7 OK",                // Latin and Arabic
+        "P\xC5\x99\xC3\xADklad: \xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7",   // Příklad: مرحبا
+        "\xD9\x8A",                                                          // ي alone
+        "a \xD9\x88 b",                                                      // a و b
+    };
+    const char* languages[] = {"English", "Czech", "Polish", "Slovak", "Hungarian", "Russian"};
+    for (const std::string& text : texts)
+    {
+        for (const char* language : languages)
+        {
+            REQUIRE(SelectLegacyTextCodepage(text, CodepageForLanguage(language)) == Codepage::Utf8);
+            REQUIRE(DecodeLegacyTextToUtf8(text, CodepageForLanguage(language)) == text);
+        }
+    }
+}
+
 TEST_CASE("DecodeLegacyTextToUtf8 - CP1252 Western accents stay Western", "[codepage][legacy][cp1252]")
 {
     REQUIRE(SelectLegacyTextCodepage("citt\xE0"
