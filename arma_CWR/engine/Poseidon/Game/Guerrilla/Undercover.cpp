@@ -124,6 +124,21 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
     return UCCivil;
 }
 
+UCVerdict HoldUndercoverSuspicion(UCVerdict verdict, Foundation::Time now, Foundation::Time& suspectTime,
+                                  const UndercoverTuning& tuning)
+{
+    if (verdict == UCSuspect)
+    {
+        suspectTime = now;
+    }
+    // added, not subtracted: now - TIME_MIN would overflow the millisecond int
+    else if (verdict == UCCivil && now < suspectTime + tuning.undercoverSuspectSeconds)
+    {
+        return UCSuspect;
+    }
+    return verdict;
+}
+
 // ---------------------------------------------------------------------------
 // lifecycle / config
 // ---------------------------------------------------------------------------
@@ -162,6 +177,8 @@ void UndercoverSystem::LoadFromParams(const ParamEntry* zonesCfg)
     _tuning.undercoverForgetSeconds = zonesCfg->ReadValue("undercoverForgetSeconds", _tuning.undercoverForgetSeconds);
     _tuning.undercoverBoardWitnessSeconds =
         zonesCfg->ReadValue("undercoverBoardWitnessSeconds", _tuning.undercoverBoardWitnessSeconds);
+    _tuning.undercoverSuspectSeconds =
+        zonesCfg->ReadValue("undercoverSuspectSeconds", _tuning.undercoverSuspectSeconds);
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +403,7 @@ void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, En
 {
     // stay inside the vanilla side-accuracy range (sensor path caps at 4)
     saturate(boostedAccuracy, 0, 4);
+    verdict = HoldUndercoverSuspicion(verdict, Glob.time, target->ucSuspectTime, _tuning);
     switch (verdict)
     {
         case UCExposed:
@@ -555,6 +573,7 @@ void UndercoverSystem::ForgetAll()
                     Target* record = const_cast<Target*>(t);
                     record->ucCompromised = false;
                     record->ucCompromisedTime = TIME_MIN;
+                    record->ucSuspectTime = TIME_MIN;
                 }
             }
         }

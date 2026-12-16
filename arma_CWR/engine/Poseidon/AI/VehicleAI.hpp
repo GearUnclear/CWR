@@ -304,6 +304,7 @@ struct Target: public RemoveLLinks
 	// hostile; permanent per group unless undercoverForgetSeconds is set
 	bool ucCompromised;
 	Foundation::Time ucCompromisedTime; // when the compromise (re)latched
+	Foundation::Time ucSuspectTime; // last look that made the subject a suspect
 
 	// functions
 

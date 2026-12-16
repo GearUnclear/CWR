@@ -1,9 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include <Poseidon/AI/AI.hpp>
+#include <Poseidon/AI/EntityAIType.hpp>
+#include <Poseidon/AI/VehicleAI.hpp>
+#include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/World/Scene/Scene.hpp>
 
 #include <string.h>
 
@@ -26,6 +31,7 @@ const char* kUndercoverConfig = "class CfgGuerrillaZones\n"
                                 "    undercoverWarDetectScale = 1.0;\n"
                                 "    undercoverForgetSeconds = 120;\n"
                                 "    undercoverBoardWitnessSeconds = 25;\n"
+                                "    undercoverSuspectSeconds = 6;\n"
                                 "    class Zones { class A { name=\"A\"; }; };\n"
                                 "};\n";
 
@@ -94,6 +100,7 @@ TEST_CASE("Undercover - tuning defaults match the design constants", "[game][gue
     REQUIRE(t.undercoverWarDetectScale == Approx(0.5f));
     REQUIRE(t.undercoverForgetSeconds == Approx(0.0f)); // permanent per group
     REQUIRE(t.undercoverBoardWitnessSeconds == Approx(10.0f));
+    REQUIRE(t.undercoverSuspectSeconds == Approx(10.0f));
 }
 
 TEST_CASE("Undercover - config keys override the defaults", "[game][guerrilla]")
@@ -111,6 +118,7 @@ TEST_CASE("Undercover - config keys override the defaults", "[game][guerrilla]")
     REQUIRE(t.undercoverWarDetectScale == Approx(1.0f));
     REQUIRE(t.undercoverForgetSeconds == Approx(120.0f));
     REQUIRE(t.undercoverBoardWitnessSeconds == Approx(25.0f));
+    REQUIRE(t.undercoverSuspectSeconds == Approx(6.0f));
 
     // a fresh LoadFromParams(null) resets back to the defaults
     f.system.LoadFromParams(nullptr);
@@ -532,4 +540,174 @@ TEST_CASE("Undercover - vehicle rule boundaries", "[game][guerrilla]")
                                                          0.4f),
                                               tuning, out) == UCExposed);
     }
+}
+
+// ---------------------------------------------------------------------------
+// suspicion dwell (issue #21): the group's record must not flip between
+// civilian and suspect while the subject hovers at a rule threshold
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// one group's record fed one look per second, the way ApplyVerdict chains the
+// person rule and the hold
+struct SuspicionTrace
+{
+    UndercoverTuning tuning;
+    Foundation::Time now = Foundation::Time(1000000);
+    Foundation::Time suspectTime = TIME_MIN;
+    UCVerdict verdict = UCCivil;
+    int flips = 0;
+
+    UCVerdict Settle(UCVerdict fresh)
+    {
+        now = now + 1.0f;
+        UCVerdict settled = HoldUndercoverSuspicion(fresh, now, suspectTime, tuning);
+        flips += settled != verdict;
+        verdict = settled;
+        return settled;
+    }
+
+    // slung rifle at 60 m, accuracy too low for an ID
+    UCVerdict LookSlung(float cosFacing)
+    {
+        float out = 0;
+        return Settle(EvaluateUndercoverRule(MakeObs(UCWSlung, 3600.0f, cosFacing, 0.5f, 0.4f), tuning, out));
+    }
+};
+
+class DwellTestType : public EntityAIType
+{
+  public:
+    DwellTestType() : EntityAIType(nullptr)
+    {
+        _scopeLevel = 2;
+        _typicalSide = TWest;
+    }
+};
+
+class DwellTestEntity : public EntityAI
+{
+  public:
+    explicit DwellTestEntity(EntityAIType* type) : EntityAI(type, false) {}
+    bool QIsManual() const override { return false; }
+};
+
+// restores the globals even when a REQUIRE unwinds
+struct DwellGlobals
+{
+    Scene* savedScene = GScene;
+    Foundation::Time savedTime = Glob.time;
+    Scene scene;
+
+    DwellGlobals()
+    {
+        GScene = &scene;
+        Glob.time = Foundation::Time(1000000);
+    }
+    ~DwellGlobals()
+    {
+        Glob.time = savedTime;
+        GScene = savedScene;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Undercover - suspicion does not flicker at a threshold", "[game][guerrilla]")
+{
+    SuspicionTrace trace;
+
+    SECTION("facing jitter around the back arc")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            trace.LookSlung(i % 2 ? -0.19f : -0.21f);
+        }
+        CHECK(trace.verdict == UCSuspect);
+        CHECK(trace.flips == 1); // the first suspicious look, then steady
+    }
+
+    SECTION("one soldier behind the subject, three in front")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            trace.LookSlung(i % 4 ? 0.9f : -0.9f);
+        }
+        CHECK(trace.verdict == UCSuspect);
+        CHECK(trace.flips == 1);
+    }
+
+    SECTION("stolen vehicle hovering at the 1.35 accuracy threshold")
+    {
+        for (int i = 0; i < 60; i++)
+        {
+            float out = 0;
+            float accuracy = i % 2 ? 1.34f : 1.36f;
+            trace.Settle(EvaluateUndercoverVehicleRule(
+                MakeVehObs(UCVOccupierMilitary, false, false, false, 3600.0f, 0.5f, accuracy), trace.tuning, out));
+        }
+        CHECK(trace.verdict == UCSuspect);
+        CHECK(trace.flips == 1);
+    }
+}
+
+TEST_CASE("Undercover - held suspicion runs out and never invents one", "[game][guerrilla]")
+{
+    SuspicionTrace trace;
+
+    SECTION("a subject never suspected stays a civilian")
+    {
+        CHECK(trace.LookSlung(0.9f) == UCCivil);
+        CHECK(trace.suspectTime == TIME_MIN);
+    }
+
+    SECTION("held looks do not renew the dwell")
+    {
+        REQUIRE(trace.LookSlung(-0.9f) == UCSuspect);
+        for (int i = 0; i < 9; i++)
+        {
+            CHECK(trace.LookSlung(0.9f) == UCSuspect);
+        }
+        CHECK(trace.LookSlung(0.9f) == UCCivil); // 10 s after the last suspicious look
+    }
+
+    SECTION("exposure is immediate")
+    {
+        REQUIRE(trace.LookSlung(-0.9f) == UCSuspect);
+        CHECK(trace.Settle(UCExposed) == UCExposed);
+    }
+
+    SECTION("zero switches the dwell off")
+    {
+        trace.tuning.undercoverSuspectSeconds = 0;
+        REQUIRE(trace.LookSlung(-0.9f) == UCSuspect);
+        CHECK(trace.LookSlung(0.9f) == UCCivil);
+    }
+}
+
+TEST_CASE("Undercover - the target record keeps a recent suspicion", "[game][guerrilla]")
+{
+    DwellGlobals globals;
+    UndercoverSystem system;
+    Ref<EntityAIType> type = new DwellTestType();
+    Ref<EntityAI> observer = new DwellTestEntity(type);
+    Ref<EntityAI> subject = new DwellTestEntity(type); // shows no weapon: a civilian look
+
+    Target record(nullptr);
+    REQUIRE(record.ucSuspectTime == TIME_MIN);
+    record.ucSuspectTime = Glob.time;
+
+    Glob.time = Glob.time + 5.0f;
+    system.ResolvePerceivedSide(observer, nullptr, subject, &record, 0.4f, 3600.0f, 0.5f);
+    CHECK(record.side == TSideUnknown);
+    CHECK(record.sideChecked);
+    CHECK(record.sideAccuracy == Approx(0.4f)); // no weapon boost from a held look
+
+    Glob.time = Glob.time + 5.0f;
+    system.ResolvePerceivedSide(observer, nullptr, subject, &record, 0.4f, 3600.0f, 0.5f);
+    CHECK(record.side == TCivilian);
+    CHECK_FALSE(record.sideChecked);
+    CHECK_FALSE(record.ucCompromised);
 }
