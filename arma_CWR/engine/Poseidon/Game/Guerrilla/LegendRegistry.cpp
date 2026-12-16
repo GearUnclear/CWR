@@ -288,6 +288,15 @@ static bool BodyIsAlive(Person* person)
     return unit && unit->GetLifeState() == AIUnit::LSAlive;
 }
 
+// Where a body really is.  A man in a vehicle is out of the landscape and his own
+// transform stays where he boarded, so only WorldPosition follows the vehicle.
+// With no vehicle behind him WorldPosition can be the map origin (a man already
+// taken out of the world), and his own transform is the last place he stood.
+static Vector3 BodyPosition(Person* person)
+{
+    return person->GetHierachyParent() ? person->WorldPosition() : Vector3(person->Position());
+}
+
 static float Dist2D(Vector3Par a, Vector3Par b)
 {
     const float dx = a.X() - b.X();
@@ -328,7 +337,7 @@ static RString NearestZoneName(Vector3Par pos)
 static RString PlayerZoneName()
 {
     Person* player = GWorld ? GWorld->GetRealPlayer() : nullptr;
-    return player ? NearestZoneName(player->Position()) : RString();
+    return player ? NearestZoneName(BodyPosition(player)) : RString();
 }
 
 // FNV-1a over the observation, so an unchanged roster costs one hash per second
@@ -1086,6 +1095,23 @@ void LegendRegistry::PollCompanions()
     ScriptVars::StringArray("gm_comp_rank", snapshot.rank);
     ScriptVars::BoolArray("gm_comp_alive", snapshot.alive);
     JournalClockNow(snapshot.day, snapshot.minuteOfDay);
+    for (int i = 0; i < snapshot.names.Size(); i++)
+    {
+        Person* person = CompanionBody(i);
+        if (!person && i < snapshot.alive.Size() && !snapshot.alive[i])
+        {
+            // GM_fnCompDie nulls the script's handle, and it can run before the
+            // first poll after the death.  The row still links the corpse.
+            const int r = FindByCompIndex(i);
+            person = r >= 0 ? dyn_cast<Person>(_rows[r].body.GetLink()) : nullptr;
+        }
+        snapshot.hasBody.Add(person != nullptr);
+        snapshot.pos.Add(person ? BodyPosition(person) : VZero);
+    }
+
+    // Ahead of the digest, which says nothing about movement: a companion can
+    // cross into another zone and die there with nothing else having changed.
+    RefreshPlaces(snapshot);
 
     // A8: return early when nothing moved.  Without this the open map would
     // rebuild once a second while the journal is up.
@@ -1118,7 +1144,35 @@ void LegendRegistry::PollCompanions()
 
 RString LegendRegistry::PollCompanionsForTest(const CompanionSnapshot& snapshot)
 {
+    RefreshPlaces(snapshot);
     return ApplySnapshot(snapshot, false);
+}
+
+// The transient place cache (A6).  It runs before ApplySnapshot, so a diary
+// line written by the same poll is filed under the zone the deed happened in.
+// WriteEntry always passes row.lastZone, so this one cached value is the source
+// of both the prose and the entry's zone column, and a promotion does not land
+// with an empty column (which would keep it off the zone's Record page).
+//
+// A corpse counts: on the poll that latches a death it is the only thing that
+// knows where he fell.  Once the death is latched the place no longer moves.
+void LegendRegistry::RefreshPlaces(const CompanionSnapshot& snapshot)
+{
+    for (int i = 0; i < snapshot.hasBody.Size() && i < snapshot.pos.Size(); i++)
+    {
+        const int r = snapshot.hasBody[i] ? FindByCompIndex(i) : -1;
+        if (r < 0 || !_rows[r].alive)
+        {
+            continue;
+        }
+        LegendRow& row = _rows[r];
+        row.lastPos = snapshot.pos[i];
+        row.lastZone = NearestZoneName(row.lastPos);
+        if (row.lastZone.GetLength() == 0)
+        {
+            row.lastZone = PlayerZoneName();
+        }
+    }
 }
 
 RString LegendRegistry::ApplySnapshot(const CompanionSnapshot& snapshot, bool live)
@@ -1164,25 +1218,6 @@ RString LegendRegistry::ApplySnapshot(const CompanionSnapshot& snapshot, bool li
         }
 
         LegendRow& row = _rows[r];
-
-        // --- the transient place cache (A6) ------------------------------
-        // Refreshed BEFORE the ladder, the awards and the death latch, so a
-        // diary line written by THIS poll is filed under the zone the deed
-        // happened in.  WriteEntry always passes row.lastZone, so this one
-        // cached value is the source of both the prose and the entry's zone
-        // column, and a promotion no longer lands with an empty column (which
-        // would keep it off the zone's Record page).  The identity re-assert
-        // stays below: it must run after the awards, or an earned name would
-        // reach the live body a whole poll late.
-        if (person && BodyIsAlive(person))
-        {
-            row.lastPos = person->Position();
-            row.lastZone = NearestZoneName(row.lastPos);
-            if (row.lastZone.GetLength() == 0)
-            {
-                row.lastZone = PlayerZoneName();
-            }
-        }
 
         // the script may rename a companion; the id never follows it
         if (base.GetLength() > 0 && strcmp(row.baseName, base) != 0)
@@ -1285,6 +1320,8 @@ RString LegendRegistry::ApplySnapshot(const CompanionSnapshot& snapshot, bool li
         }
 
         // --- body and identity (A9) --------------------------------------
+        // After the awards, or an earned name would reach the live body a
+        // whole poll late.
         if (person)
         {
             row.body = person;
@@ -1301,10 +1338,11 @@ RString LegendRegistry::ApplySnapshot(const CompanionSnapshot& snapshot, bool li
             row.alive = false;
             row.deathDay = snapshot.day;
             row.deathMinute = snapshot.minuteOfDay;
-            // The body is already down, so the cache refresh above did not run
-            // this tick: apply A6's player fallback to the CACHED FIELD, never
-            // to a local, so the deed prose, the diary prose and the entry's
-            // zone column are the same string by construction.
+            // RefreshPlaces has already filed him where the corpse lies.  With
+            // no body left at all and nothing cached, apply A6's player
+            // fallback to the CACHED FIELD, never to a local, so the deed
+            // prose, the diary prose and the entry's zone column are the same
+            // string by construction.
             if (live && row.lastZone.GetLength() == 0)
             {
                 row.lastZone = PlayerZoneName();
