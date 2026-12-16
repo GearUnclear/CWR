@@ -570,6 +570,7 @@ GameValue ObjIsLocal(const GameState* state, GameValuePar oper1);
 GameValue ObjIsNull(const GameState* state, GameValuePar oper1);
 GameValue ObjLeader(const GameState* state, GameValuePar oper1);
 GameValue ObjLightSwitched(const GameState* state, GameValuePar oper1);
+GameValue ObjLightsHold(const GameState* state, GameValuePar oper1);
 GameValue ObjList(const GameState* state, GameValuePar oper1);
 GameValue ObjListIn(const GameState* state, GameValuePar oper1);
 GameValue ObjLocked(const GameState* state, GameValuePar oper1);
@@ -773,6 +774,7 @@ GameValue ObjSetFlagSide(const GameState* state, GameValuePar oper1, GameValuePa
 GameValue ObjSetFlagTexture(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjSetFlyingHeight(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjSetFuel(const GameState* state, GameValuePar oper1, GameValuePar oper2);
+GameValue ObjSetLightsHold(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjSetFuelCargo(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjSetIdentity(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjSetMimic(const GameState* state, GameValuePar oper1, GameValuePar oper2);
@@ -1005,6 +1007,7 @@ static const GameFunction* GetExtUnary(int& count)
 
         GameFunction(GameBool, "inflamed", ObjInflamed, GameObject),
         GameFunction(GameString, "lightIsOn", ObjLightSwitched, GameObject),
+        GameFunction(GameString, "lightsHold", ObjLightsHold, GameObject),
 
         GameFunction(GameScalar, "scudState", ObjGetScudState, GameObject),
 
@@ -1251,6 +1254,7 @@ static const GameOperator* GetExtBinary(int& count)
         GameOperator(GameNothing, "remoteExecCall", function, RemoteExecCall, GameAny, GameString | GameArray),
         GameOperator(GameArray, "buildingPos", function, ObjGetBuildingPos, GameObject, GameScalar),
         GameOperator(GameNothing, "switchLight", function, ObjSwitchLight, GameObject, GameString),
+        GameOperator(GameNothing, "setLightsHold", function, ObjSetLightsHold, GameObject, GameString),
         GameOperator(GameNothing, "inflame", function, ObjInflame, GameObject, GameBool),
         GameOperator(GameNothing, "addRating", function, ObjAddExperience, GameObject, GameScalar),
         GameOperator(GameNothing, "addScore", function, ObjAddScore, GameObject, GameScalar),

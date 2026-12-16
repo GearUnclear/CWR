@@ -1624,17 +1624,15 @@ void Transport::Simulate(float deltaT, SimulationImportance prec)
     {
         _pilotLight = false;
     }
-    else if (CommanderUnit()->HasAI())
+    else
     {
-        _pilotLight = false;
-        float thold = _randomizer * 0.6 + 0.2;
-        if (GScene->MainLight()->NightEffect() > thold)
+        if (CommanderUnit()->HasAI())
         {
-            if (!IsCautiousOrDanger())
-            {
-                _pilotLight = true;
-            }
+            float thold = _randomizer * 0.6 + 0.2;
+            _pilotLight = AiWantsPilotLight(GScene->MainLight()->NightEffect(), thold, IsCautiousOrDanger());
         }
+        // a script hold (setLightsHold) wins over the AI rule and the player's key (#249)
+        _pilotLight = ApplyVehicleLightHold(_lightHold, _pilotLight);
     }
 
     if (_markers.Size() == 0 && _markersBlink.Size() == 0)

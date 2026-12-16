@@ -203,6 +203,37 @@ GameValue ObjSetFuel(const GameState* state, GameValuePar oper1, GameValuePar op
     return NOTHING;
 }
 
+// vehicle setLightsHold "ON" | "OFF" | "AUTO" (#249): pins a vehicle's
+// headlights over the AI combat-mode rule and the player's headlight key.
+// "AUTO" releases the hold. Any other string is ignored. Applies where the
+// vehicle is local; remote copies take the light state from the owner.
+GameValue ObjSetLightsHold(const GameState* state, GameValuePar oper1, GameValuePar oper2)
+{
+    Transport* veh = dyn_cast<Transport>(GetObject(oper1));
+    if (!veh)
+    {
+        return NOTHING;
+    }
+    GameStringType str = oper2;
+    VehicleLightHold hold = VehicleLightHold::Auto;
+    if (ParseVehicleLightHold((const char*)str, hold))
+    {
+        veh->SetLightHold(hold);
+    }
+    return NOTHING;
+}
+
+// lightsHold vehicle: "ON", "OFF" or "AUTO"; "" for anything that is not a vehicle.
+GameValue ObjLightsHold(const GameState* state, GameValuePar oper1)
+{
+    Transport* veh = dyn_cast<Transport>(GetObject(oper1));
+    if (!veh)
+    {
+        return "";
+    }
+    return VehicleLightHoldName(veh->GetLightHold());
+}
+
 GameValue ObjFuel(const GameState* state, GameValuePar oper1)
 {
     Object* obj = GetObject(oper1);
