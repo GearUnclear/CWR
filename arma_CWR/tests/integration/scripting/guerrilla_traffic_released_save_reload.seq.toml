@@ -1,0 +1,8 @@
+# Guerrilla Mode ambient traffic - released remains whose hull is already gone
+# are still cleaned up after a save/reload (issue #55).
+#
+# Phase 01 kills a civ driver, lets the entry be released, deletes the hull
+# and the last living group member, and saves before the next traffic pass can
+# sweep the corpse (UserDir/Saved/Tmp/trorphan.fps); phase 02 fresh-boots,
+# loads it and waits for the corpse AND the crew group to go.
+tags = ["scripting", "guerrilla", "full_cwa", "save-load", "headless"]

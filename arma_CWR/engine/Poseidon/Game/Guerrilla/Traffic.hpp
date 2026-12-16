@@ -722,6 +722,10 @@ class Traffic : public SerializeClass
     // wreckClearAfter may be cleared inside the despawn edge (still
     // perception-gated by the caller); 0 = never
     static bool ReleasedStale(float age, const TrafficTuning& tuning);
+    // load prune for the released table (issue #55): a row is dropped only
+    // when nothing it has to clean up survived the save - a missing hull
+    // alone leaves corpses and a spent group for the first pass to tear down
+    static bool KeepLoadedReleased(bool hullLoaded, int bodiesLoaded, bool groupLoaded);
     // load downgrade for the three park states, keyed on whether the saved
     // driver came back seated (transient flags never survive the load, so an
     // on-foot departer re-dwells and re-issues the get-in from scratch)
