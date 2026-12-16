@@ -234,6 +234,33 @@ TEST_CASE("FactionSources: the merged table feeds the registry and the outfit se
     REQUIRE(Str(found->ReadValue("playerClassCiv", RString())) == "SoldierGFakeC");
 }
 
+TEST_CASE("FactionSources: a fractional vehicleThreshold survives an integer one in the base class",
+          "[guerrilla][factions]")
+{
+    // Issue #171: the base wrote an int entry and the derived 2.5 was rounded
+    // into it, which moved the war level at which the second vehicle unlocks.
+    ParsedConfig global("class CfgGuerrillaFactions\n"
+                        "{\n"
+                        "    class Base { side=\"EAST\"; vehicles[]={\"Ural\",\"BMP\"}; vehicleThreshold=3; };\n"
+                        "    class Low : Base { vehicleThreshold=2.5; };\n"
+                        "    class High : Base { vehicleThreshold=3.25; };\n"
+                        "};\n");
+    FactionSources s;
+    s.Build(global.Factions(), nullptr);
+    REQUIRE(s.Factions()->FindEntry("Base")->ReadValue("vehicleThreshold", 0.0f) == 3.0f);
+    REQUIRE(s.Factions()->FindEntry("Low")->ReadValue("vehicleThreshold", 0.0f) == 2.5f);
+    REQUIRE(s.Factions()->FindEntry("High")->ReadValue("vehicleThreshold", 0.0f) == 3.25f);
+
+    ZoneRegistry low;
+    low.LoadFromParams(nullptr, s.Factions(), "Low");
+    REQUIRE(Str(low.FactionVehicle("Low", 2.25f)) == "Ural");
+    REQUIRE(Str(low.FactionVehicle("Low", 2.5f)) == "BMP");
+    ZoneRegistry high;
+    high.LoadFromParams(nullptr, s.Factions(), "High");
+    REQUIRE(Str(high.FactionVehicle("High", 3.0f)) == "Ural");
+    REQUIRE(Str(high.FactionVehicle("High", 3.25f)) == "BMP");
+}
+
 TEST_CASE("FactionSources: a side-string default binds the class of that name, not a mod faction on that side",
           "[guerrilla][factions]")
 {
