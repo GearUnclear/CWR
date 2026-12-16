@@ -1346,9 +1346,25 @@ void CounterAttack::Step(ZoneRegistry& registry, const CounterAttackView& view, 
     {
         return; // a dead player freezes every campaign clock
     }
+    // the engine census (view) predates every birth of this step: charge each
+    // accepted one before the next record is admitted.  Departures are not
+    // credited back; the next census sees them.
+    CounterAttackView tickView = view;
     for (int i = 0; i < _records.Size();)
     {
-        if (Advance(registry, view, elapsed, ops, _records[i], fired))
+        Record& r = _records[i];
+        const bool wasLive = r.phase == CALive;
+        const bool ended = Advance(registry, tickView, elapsed, ops, r, fired);
+        if (!wasLive && r.phase == CALive)
+        {
+            tickView.occGroups++;
+            // a garrison detachment is a new group of bodies already counted
+            if (r.spawnReason != CASpawnGarrison)
+            {
+                tickView.liveBodies += r.strength;
+            }
+        }
+        if (ended)
         {
             _records.Delete(i);
         }
