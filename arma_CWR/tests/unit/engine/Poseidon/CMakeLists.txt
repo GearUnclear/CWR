@@ -488,6 +488,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     AI/test_vehicle_ai.cpp
     AI/test_entity_displayname_lang_switch.cpp
     AI/test_ai_subgroup.cpp
+    AI/test_ai_center_exposure.cpp
     AI/test_unit_number_list.cpp
 
     # UI tests
