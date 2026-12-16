@@ -69,6 +69,13 @@ given preset, no `AddOns`/`Addons` folder in the resolved game-data directory (s
 to run with `-Preset` pointed at a preset that has never been built - every test
 reports Skipped instead of erroring.
 
+The helper module has its own tests in `tests/cli/TestHelpers.tests.ps1`. They need
+no game data, no build and no `-Preset`:
+
+```powershell
+Invoke-Pester -Path tests/cli/TestHelpers.tests.ps1 -Output Detailed
+```
+
 Trident integration, screenshot, and other game-data-backed tests need a local
 `.trident.env` file. Copy `.trident.env.example` to `.trident.env`, set
 `OFPR_GAME_DIR` to the build or distribution directory containing the binaries,
