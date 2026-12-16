@@ -1339,7 +1339,7 @@ TEST_CASE("Journal compose - the PR #61 content pins hold at the document level"
     {
         const std::string res = Joined(Page(doc, "GM_FACTION"));
         CHECK(Has(res, "War level 2 of 10."));
-        CHECK(Has(res, "Island held: 25%. Level 3 at 40%; the ladder runs 20, 40, 55, 70, 85."));
+        CHECK(Has(res, "Island held: 33%. Level 3 at 40%; the ladder runs 20, 40, 55, 70, 85."));
         CHECK(Has(res, "The occupier steps up at WL 3, WL 5: better troops, heavier vehicles, sharper eyes."));
         CHECK(Has(res, "Towns: 1 risen, 1 rising, 1 neutral, 1 occupied, 1 unscouted."));
         CHECK(Has(res, "Bases: 1 held, 1 contested, 1 occupied."));
@@ -1419,6 +1419,30 @@ TEST_CASE("Journal compose - the PR #61 content pins hold at the document level"
 // ===========================================================================
 // 6. no-clip structure and the em dash lint
 // ===========================================================================
+
+TEST_CASE("Journal compose - the held share counts every zone, the Camp included, like the war-level ladder",
+          "[game][guerrilla][journal][compose]")
+{
+    // issue #181: the Camp and one of nine bases are ours.  escalation.sqs sees
+    // 2 of 10 zones, 20%, and goes to war level 2, so the page must say 20% and
+    // point at the next band, not 11% of the nine bases the objective counts.
+    JournalPageInputs in;
+    in.warLevel = 2;
+    in.militaryTotal = 9;
+    in.militaryHeld = 1;
+    in.zones.Add(Zone("Camp", "CAMP", 0, 0, 0, 0, 0, 0, 400, "SW"));
+    in.zones.Add(Zone("Base 1", "OUTPOST", 0, 0, 0, 0, 0, 0, 1000, "N"));
+    for (int i = 2; i <= 9; i++)
+    {
+        char name[16];
+        snprintf(name, sizeof(name), "Base %d", i);
+        in.zones.Add(Zone(name, "OUTPOST", 1, 0, 0, 0, 4, 0, 1000.0f * i, "N"));
+    }
+    Journal journal;
+    const JournalDocument doc = ComposeJournal(journal, in);
+    const std::string res = Joined(Page(doc, "GM_FACTION"));
+    CHECK(Has(res, "Island held: 20%. Level 3 at 40%;"));
+}
 
 TEST_CASE("Journal compose - names never sit in fixed cells and nothing carries an em dash",
           "[game][guerrilla][journal][compose]")
