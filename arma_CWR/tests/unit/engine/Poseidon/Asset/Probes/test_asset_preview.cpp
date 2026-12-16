@@ -1,10 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Poseidon/Asset/Probes/AssetPreview.hpp>
 #include "test_fixtures.hpp"
-#include <cstdio>
 #include <fstream>
 #include <stdint.h>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -224,18 +222,19 @@ TEST_CASE("PreviewImage::saveToFile writes PNG", "[tools-preview][save]")
     img.height = 2;
     img.data.assign(2 * 2 * 4, 0xAA);
 
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/test_save.png";
-    REQUIRE(img.saveToFile(path));
+    const TestFixtures::ScopedTempFile tmp("test_save.png");
+    REQUIRE(img.saveToFile(tmp.path));
 
     // Verify file exists and has PNG signature
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(tmp.path, std::ios::binary);
     REQUIRE(f.good());
     uint8_t sig[4];
     f.read(reinterpret_cast<char*>(sig), 4);
     CHECK(sig[1] == 'P');
     CHECK(sig[2] == 'N');
     CHECK(sig[3] == 'G');
-    std::remove(path.c_str());
+    f.close(); // Windows cannot delete an open file
+    CHECK(tmp.Remove());
 }
 
 TEST_CASE("PreviewImage::saveToFile writes BMP", "[tools-preview][save]")
@@ -245,16 +244,17 @@ TEST_CASE("PreviewImage::saveToFile writes BMP", "[tools-preview][save]")
     img.height = 2;
     img.data.assign(2 * 2 * 4, 0xBB);
 
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/test_save.bmp";
-    REQUIRE(img.saveToFile(path));
+    const TestFixtures::ScopedTempFile tmp("test_save.bmp");
+    REQUIRE(img.saveToFile(tmp.path));
 
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(tmp.path, std::ios::binary);
     REQUIRE(f.good());
     char sig[2];
     f.read(sig, 2);
     CHECK(sig[0] == 'B');
     CHECK(sig[1] == 'M');
-    std::remove(path.c_str());
+    f.close(); // Windows cannot delete an open file
+    CHECK(tmp.Remove());
 }
 
 TEST_CASE("PreviewImage::saveToFile writes TGA", "[tools-preview][save]")
@@ -264,16 +264,17 @@ TEST_CASE("PreviewImage::saveToFile writes TGA", "[tools-preview][save]")
     img.height = 2;
     img.data.assign(2 * 2 * 4, 0xCC);
 
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/test_save.tga";
-    REQUIRE(img.saveToFile(path));
+    const TestFixtures::ScopedTempFile tmp("test_save.tga");
+    REQUIRE(img.saveToFile(tmp.path));
 
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(tmp.path, std::ios::binary);
     REQUIRE(f.good());
     // TGA has image type at byte 2 (RLE = 10)
     uint8_t hdr[3];
     f.read(reinterpret_cast<char*>(hdr), 3);
     CHECK(hdr[2] == 10);
-    std::remove(path.c_str());
+    f.close(); // Windows cannot delete an open file
+    CHECK(tmp.Remove());
 }
 
 TEST_CASE("PreviewImage::saveToFile rejects unknown extension", "[tools-preview][save]")
@@ -283,13 +284,18 @@ TEST_CASE("PreviewImage::saveToFile rejects unknown extension", "[tools-preview]
     img.height = 2;
     img.data.assign(2 * 2 * 4, 0xFF);
 
-    CHECK_FALSE(img.saveToFile("/tmp/test_save.xyz"));
+    // The directory is writable, so only the extension can be the reason for the failure
+    const TestFixtures::ScopedTempFile tmp("test_save.xyz");
+    CHECK_FALSE(img.saveToFile(tmp.path));
+    CHECK_FALSE(TestFixtures::FileExists(tmp.path));
 }
 
 TEST_CASE("PreviewImage::saveToFile returns false for invalid image", "[tools-preview][save]")
 {
     PreviewImage img; // empty
-    CHECK_FALSE(img.saveToFile("/tmp/test_save.png"));
+    const TestFixtures::ScopedTempFile tmp("test_save_invalid.png");
+    CHECK_FALSE(img.saveToFile(tmp.path));
+    CHECK_FALSE(TestFixtures::FileExists(tmp.path));
 }
 
 TEST_CASE("PreviewImageRGB::saveToFile writes PNG", "[tools-preview][save]")
@@ -299,15 +305,16 @@ TEST_CASE("PreviewImageRGB::saveToFile writes PNG", "[tools-preview][save]")
     img.height = 4;
     img.data.assign(4 * 4 * 3, 0x55);
 
-    std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/test_save_rgb.png";
-    REQUIRE(img.saveToFile(path));
+    const TestFixtures::ScopedTempFile tmp("test_save_rgb.png");
+    REQUIRE(img.saveToFile(tmp.path));
 
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(tmp.path, std::ios::binary);
     REQUIRE(f.good());
     uint8_t sig[4];
     f.read(reinterpret_cast<char*>(sig), 4);
     CHECK(sig[1] == 'P');
     CHECK(sig[2] == 'N');
     CHECK(sig[3] == 'G');
-    std::remove(path.c_str());
+    f.close(); // Windows cannot delete an open file
+    CHECK(tmp.Remove());
 }
