@@ -1,7 +1,8 @@
 # Set up Guerrilla Mode on another machine
 
-You need this repository, a game data folder and the complete LoBo folder. Two
-data targets are supported:
+You need this repository and a game data folder. The LoBo mod is optional: it
+adds the Sinai and Lebanon80 islands with their factions, and without it you
+play the stock islands. Two data targets are supported:
 
 1. **The official Arma: Cold War Assault Remaster** (Steam app 65790, the
    `Remastered` subfolder of the Steam install). This is the target.
@@ -31,13 +32,31 @@ without `.exe`. The setup scripts require PowerShell 7 on either platform.
 ## Prepare the data
 
 Keep the game folder and LoBo in real directories (no directory junctions or
-symlinks on the path setup writes to). LoBo may be beside the game folder,
-inside it, or elsewhere. The server copy is `mega_nc:/root/mobile-dev/mod_@lobo`;
-copy its entire contents, including `deps/@LoBo_Deps`, to your chosen LoBo
-directory. That includes the recovered 73 Eastings files and the optional
-original download/readme archive.
+symlinks on the path setup writes to).
 
-From `arma_CWR`, replacing the example paths:
+### Stock islands only (no LoBo)
+
+From `arma_CWR`, replacing the example path:
+
+```powershell
+pwsh -File ./setup-guerrilla.ps1 `
+  -GameDir 'C:/Games/Steam/steamapps/common/ARMA Cold War Assault/Remastered'
+```
+
+This needs neither LoBo nor `-Tools`. Setup changes nothing in a LoBo folder,
+even when one sits beside or inside the game folder, and installs missions only
+for islands in the game folder itself. You can add LoBo later by rerunning setup
+as in the next section.
+
+### With LoBo
+
+LoBo may be beside the game folder, inside it, or elsewhere. The server copy is
+`mega_nc:/root/mobile-dev/mod_@lobo`; copy its entire contents, including
+`deps/@LoBo_Deps`, to your chosen LoBo directory. That includes the recovered 73
+Eastings files and the optional original download/readme archive.
+
+From `arma_CWR`, replacing the example paths (`-LoBoDir` also needs `-Tools`,
+because setup repairs LoBo with `PoseidonTools mod doctor`):
 
 ```powershell
 pwsh -File ./setup-guerrilla.ps1 `
@@ -46,13 +65,20 @@ pwsh -File ./setup-guerrilla.ps1 `
   -Tools './dist/x64-win-rwdi/PoseidonTools.exe'
 ```
 
-Add `-CheckOnly` to validate without installing. Setup picks the mode from the
-folder's layout and prints it (`Validated: official Remaster data ...` or
-`Validated: Classic data (legacy) ...`).
+### Updating, and what setup does
+
+Add `-CheckOnly` to validate without installing. After pulling a newer version,
+rerun the same command you installed with. If you use LoBo, pass `-LoBoDir`
+again: a run without it prepares the stock game only and removes the installed
+missions for LoBo's islands, because they cannot load without the mod. LoBo's
+own folder is left alone, and a rerun with `-LoBoDir` installs them again.
+
+Setup picks the mode from the folder's layout and prints it (`Validated:
+official Remaster data ...` or `Validated: Classic data (legacy) ...`).
 
 Both modes install the faction library, the shared `gmcore`, and missions for
-the islands they detect. They generate LoBo's factions and run
-`mod doctor --fix` on the four known repair targets: LoBoammo, LoBo_airammo,
+the islands they detect. With `-LoBoDir` they also generate LoBo's factions and
+run `mod doctor --fix` on the four known repair targets: LoBoammo, LoBo_airammo,
 LoBoWreck and LoBoPalObj. The mission installer mirrors the repo's core and
 named templates, removing stale files there; edit their repo sources, not
 installed copies. Unrelated missions are preserved. A custom LoBo root config
@@ -192,7 +218,9 @@ integration/UI lanes; see `../CLAUDE.md` for the `packages/Demo` and
 Run the setup regression test with `pwsh -File tests/runtime/test-setup.ps1`.
 It uses temporary synthetic data for both modes (a Remaster-shaped folder whose
 every file is hashed before and after, reruns, a simulated Steam restore, and a
-tamper check); actual engine smoke tests require real data.
+tamper check), plus the stock-only path: fresh install and release update with
+LoBo absent, then LoBo added later and left out again. Actual engine smoke tests
+require real data.
 
 ## Licenses and fonts
 
