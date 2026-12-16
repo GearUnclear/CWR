@@ -373,6 +373,7 @@ class Scene
         _preloaded[type] = shape;
     }
     void SetCollisionStar(Object* obj) { _collisionStar = obj; }
+    bool HasCollisionStar() const { return _collisionStar.NotNull(); }
     bool HasPreloaded() const { return _preloaded[CraterShell] != nullptr; }
     Texture* Preloaded(::Poseidon::PreloadedTexture type) const { return GPreloadedTextures.New(type); }
     Texture* Preloaded(RStringB name) const { return GPreloadedTextures.New(name); }

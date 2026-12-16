@@ -58,7 +58,9 @@ Ref<LODShapeWithShadow> LoadShape(const ParamEntry& cfgScenePreload, const char*
     if (name.GetLength() == 0)
         return nullptr;
     Ref<LODShapeWithShadow> shape = Shapes.New(name, reversed, animated);
-    if (!shape)
+    // ShapeBank::New never returns null: a file it can't open comes back as a
+    // shape with no LOD levels, and reading level 0 of that crashes.
+    if (!shape || shape->NLevels() == 0)
     {
         LOG_ERROR(Graphics, "ScenePreloader: CfgScenePreload.{}.model='{}' failed to load", className,
                   static_cast<const char*>(name));
@@ -66,6 +68,7 @@ Ref<LODShapeWithShadow> LoadShape(const ParamEntry& cfgScenePreload, const char*
             std::exit(1);
         // --no-strict (the build players run): a missing preload model is logged but
         // not fatal — return a null shape and let the engine boot rather than exit(1).
+        return nullptr;
     }
     return shape;
 }
@@ -162,20 +165,10 @@ void ScenePreloader::Initialize(Scene& scene)
         AdaptVolumeLight(s);
 
     // CollisionStar uses a dedicated field (not in _preloaded[]).
+    if (Ref<LODShapeWithShadow> collisionShape = LoadShape(sp, "CollisionStar", false, false))
     {
-        RStringB colName = sp >> "CollisionStar" >> "model";
-        if (colName.GetLength() > 0)
-        {
-            LODShapeWithShadow* collisionShape = Shapes.New(colName, false, false);
-            if (!collisionShape)
-            {
-                LOG_ERROR(Graphics, "ScenePreloader: CfgScenePreload.CollisionStar.model='{}' failed to load",
-                          static_cast<const char*>(colName));
-                std::exit(1);
-            }
-            collisionShape->OrSpecial(IsAlpha | IsAlphaFog | IsColored);
-            scene.SetCollisionStar(new ObjectColored(collisionShape, -1));
-        }
+        collisionShape->OrSpecial(IsAlpha | IsAlphaFog | IsColored);
+        scene.SetCollisionStar(new ObjectColored(collisionShape, -1));
     }
 
     _initialized = true;
