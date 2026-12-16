@@ -317,6 +317,7 @@ list(APPEND POSEIDON_TEST_SOURCES
 
     # Mission introspection
     Game/Mission/test_mission_info.cpp
+    Game/Mission/test_mission_stage.cpp
 
     # Core types tests (batch-12)
     Core/Types/test_core_types.cpp
