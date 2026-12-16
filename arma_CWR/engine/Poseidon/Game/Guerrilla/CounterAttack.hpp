@@ -398,8 +398,11 @@ class CounterAttack : public SerializeClass
 
     // the service ---------------------------------------------------------------
     // a CITY just flipped to the resistance: count it, decide and schedule.
-    // True when a counter-attack was scheduled.
-    bool OnTownFlipped(const ZoneRegistry& registry, int zoneIndex, int groupSize, float warLevel = 1.0f);
+    // True when a counter-attack was scheduled.  laterTownFlips are eligible
+    // captures already applied by the registry in this event batch but not
+    // yet counted by this service.
+    bool OnTownFlipped(const ZoneRegistry& registry, int zoneIndex, int groupSize, float warLevel = 1.0f,
+                       int laterTownFlips = 0);
     // send a force of up to size bodies from an explicit source zone on a
     // held town NOW (no delay, no roll): the launch seam for a later occupier
     // forces service.  The source's spare still caps it.  True when a force

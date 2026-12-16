@@ -645,7 +645,8 @@ int CounterAttack::HeldTowns(const ZoneRegistry& registry)
     return n;
 }
 
-bool CounterAttack::OnTownFlipped(const ZoneRegistry& registry, int zoneIndex, int groupSize, float warLevel)
+bool CounterAttack::OnTownFlipped(const ZoneRegistry& registry, int zoneIndex, int groupSize, float warLevel,
+                                  int laterTownFlips)
 {
     if (!_tuning.enabled)
     {
@@ -663,8 +664,9 @@ bool CounterAttack::OnTownFlipped(const ZoneRegistry& registry, int zoneIndex, i
         return false;
     }
     // k: the towns taken before this one, the most of the saved count and the
-    // towns held now (this town already counts as held at the event)
-    int held = HeldTowns(registry) - 1;
+    // towns held before this event.  EvaluateTick applies the whole batch
+    // before dispatch, so later captures must not enter the history early.
+    int held = HeldTowns(registry) - 1 - laterTownFlips;
     if (held < 0)
     {
         held = 0;
@@ -1867,12 +1869,26 @@ EngineOps& Ops()
 void CounterAttack::OnZoneEvents(const AutoArray<ZoneEventRecord>& fired)
 {
     ZoneRegistry& registry = ZoneRegistry::Instance();
+    // the captures OnTownFlipped counts (same checks as there)
+    const auto countedTownFlip = [&](const ZoneEventRecord& ev)
+    {
+        const ZoneRecord* z = registry.GetZone(ev.zoneIndex);
+        return ev.type == ZECaptured && z && !z->garrisonExempt && stricmp(z->type, "CITY") == 0 &&
+               stricmp(z->owner, registry.ResistanceSide()) == 0;
+    };
+    int laterTownFlips = 0;
+    for (int i = 0; i < fired.Size(); i++)
+    {
+        laterTownFlips += countedTownFlip(fired[i]) ? 1 : 0;
+    }
     for (int i = 0; i < fired.Size(); i++)
     {
         const ZoneEventRecord& ev = fired[i];
         if (ev.type == ZECaptured)
         {
-            OnTownFlipped(registry, ev.zoneIndex, GarrisonCache::Instance().Tuning().groupSize, ReadWarLevel());
+            laterTownFlips -= countedTownFlip(ev) ? 1 : 0;
+            OnTownFlipped(registry, ev.zoneIndex, GarrisonCache::Instance().Tuning().groupSize, ReadWarLevel(),
+                          laterTownFlips);
         }
         else if (ev.type == ZETownLost)
         {

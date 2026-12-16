@@ -429,6 +429,44 @@ TEST_CASE("CounterAttack - from the second town on every flip is answered", "[ga
     }
 }
 
+TEST_CASE("CounterAttack - towns taken in one zone tick are counted one by one", "[game][guerrilla][counterattack]")
+{
+    // EvaluateTick flips every town of the tick before the events go out, so
+    // the first event must not count the second town as already taken
+    Fixture f;
+    f.Load(ConfigWith("counterAttackFirstTownChance = 0;")); // parses the config, sets the tuning
+    ZoneRegistry& registry = ZoneRegistry::Instance();       // OnZoneEvents reads the engine's registry
+    registry.Clear();
+    registry.LoadFromParams(f.file.FindEntry("CfgGuerrillaZones"), nullptr);
+    registry.GetZoneMutable(f.town)->garrison = 0;
+    registry.GetZoneMutable(f.other)->garrison = 0;
+    registry.GetZoneMutable(f.town)->support = 100;
+    registry.GetZoneMutable(f.other)->support = 100;
+
+    ZoneTickInputs in = f.Inputs(1000.0f, 1300.0f, f.town, 2);
+    in.guerCount[f.other] = 2;
+    AutoArray<ZoneEventRecord> fired;
+    registry.EvaluateTick(in, fired);
+    // both towns rose in this one tick
+    CHECK(CountEvents(fired, ZECaptured, f.town) == 1);
+    CHECK(CountEvents(fired, ZECaptured, f.other) == 1);
+    CHECK(CounterAttack::HeldTowns(registry) == 2);
+
+    f.ca.OnZoneEvents(fired);
+    CHECK(f.ca.TownsTaken() == 2);
+    // Town was the first (chance 0, no answer), Other the second (answered)
+    CHECK(f.ca.FindByTarget("Town") < 0);
+    const CounterAttack::Record* r = f.ca.Get(f.ca.FindByTarget("Other"));
+    CHECK(r != nullptr);
+    if (r)
+    {
+        CHECK(r->townsBefore == 1);
+    }
+
+    // scrub the process-wide state other tests expect to be empty
+    registry.Clear();
+}
+
 TEST_CASE("CounterAttack - the war level scales the force up, capped at one group", "[game][guerrilla][counterattack]")
 {
     Fixture f;
