@@ -3,6 +3,7 @@
 
 #include <Poseidon/Core/SaveVersion.hpp> // WorldSerializeVersion
 #include <Poseidon/Game/Guerrilla/FactionTwins.hpp>
+#include <Poseidon/Game/Guerrilla/GarrisonCache.hpp> // StepRecover (issue #198)
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp> // ExtParsMission (load-pass config rebuild)
@@ -1452,6 +1453,8 @@ TEST_CASE("ZoneRegistry - town defender state survives save/load (issue #79)", "
         t.Z(t.town).garrison = 1;            // a bled town garrison
         t.Z(t.hamlet).garrisonExempt = true; // the start-town exemption
         t.Z(t.hamlet).garrison = 0;
+        // a fractional reserve an older save may carry (issue #198)
+        t.Z(t.post).garrison = 5.5f;
         t.Z(t.held).flipDay = 3; // the counter-attack seam
         t.Z(t.held).flipMinute = 615;
         t.f.registry.SetEventHandler(ZETownLost, "hTownLost");
@@ -1474,6 +1477,8 @@ TEST_CASE("ZoneRegistry - town defender state survives save/load (issue #79)", "
     REQUIRE(town != nullptr);
     REQUIRE(hamlet != nullptr);
     REQUIRE(held != nullptr);
+    const ZoneRecord* post = loaded.GetZone(loaded.FindZoneIndex("Post"));
+    REQUIRE(post != nullptr);
     CHECK(town->garrison == Approx(1.0f)); // the saved reserve, not the config 4
     CHECK(town->garrisonMax == Approx(4.0f));
     CHECK(hamlet->garrisonExempt);
@@ -1483,6 +1488,7 @@ TEST_CASE("ZoneRegistry - town defender state survives save/load (issue #79)", "
     CHECK(held->flipMinute == 615);
     CHECK(Str(held->owner) == "GUER");
     CHECK(held->garrison == Approx(0.0f));
+    CHECK(post->garrison == 5.0f); // whole bodies (issue #198)
     CHECK(Str(loaded.GetEventHandler(ZETownLost)) == "hTownLost");
     ExtParsMission.Clear();
     std::filesystem::remove(archivePath);
@@ -1520,6 +1526,57 @@ TEST_CASE("ZoneRegistry - off-screen contract config keys (issue #71)", "[game][
         REQUIRE(f.registry.GetZone(0)->garrison == Approx(4.0f));
         REQUIRE(f.registry.GetZone(0)->garrisonMax == Approx(10.0f));
     }
+}
+
+// issue #198: the cache recovers, spawns and writes back whole soldiers, so a
+// reserve of 6 under a ceiling of 6.5 used to recover to 7
+TEST_CASE("ZoneRegistry - authored reserves are whole bodies (issue #198)", "[game][guerrilla]")
+{
+    const char* config = "class CfgGuerrillaZones\n"
+                         "{\n"
+                         "    class Zones\n"
+                         "    {\n"
+                         "        class Split { name=\"Split\"; type=\"OUTPOST\"; owner=\"EAST\"; "
+                         "garrison=6; garrisonMax=6.5; position[]={1000.0, 1000.0, 0.0}; };\n"
+                         "        class Part { name=\"Part\"; type=\"OUTPOST\"; owner=\"EAST\"; "
+                         "garrison=3.75; position[]={2000.0, 1000.0, 0.0}; };\n"
+                         "        class Minus { name=\"Minus\"; type=\"OUTPOST\"; owner=\"EAST\"; "
+                         "garrison=-2; garrisonMax=-0.5; position[]={3000.0, 1000.0, 0.0}; };\n"
+                         "        class Town { name=\"Town\"; type=\"CITY\"; owner=\"EAST\"; "
+                         "garrison=4; garrisonMax=5.5; position[]={4000.0, 1000.0, 0.0}; };\n"
+                         "        class Whole { name=\"Whole\"; type=\"OUTPOST\"; owner=\"EAST\"; "
+                         "garrison=4; garrisonMax=10; position[]={5000.0, 1000.0, 0.0}; };\n"
+                         "    };\n"
+                         "};\n";
+    RegistryFixture f;
+    f.Load(config);
+    auto zone = [&f](const char* name) -> const ZoneRecord&
+    {
+        const ZoneRecord* z = f.registry.GetZone(f.registry.FindZoneIndex(name));
+        REQUIRE(z != nullptr);
+        return *z;
+    };
+    CHECK(zone("Split").garrison == 6.0f);
+    CHECK(zone("Split").garrisonMax == 6.0f);
+    CHECK(zone("Part").garrison == 3.0f);
+    CHECK(zone("Part").garrisonMax == 3.0f); // defaults to the repaired reserve
+    CHECK(zone("Minus").garrison == 0.0f);
+    CHECK(zone("Minus").garrisonMax == 0.0f);
+    CHECK(zone("Town").garrison == 4.0f);
+    CHECK(zone("Town").garrisonMax == 5.0f);
+    CHECK(zone("Whole").garrison == 4.0f);
+    CHECK(zone("Whole").garrisonMax == 10.0f);
+
+    // the issue's case end to end: at strength, so nothing is recovered
+    GarrisonRecoverInput in;
+    in.occupierOwned = true;
+    in.reserve = zone("Split").garrison;
+    in.reserveMax = zone("Split").garrisonMax;
+    in.playerValid = true;
+    in.playerDistSq = 3000.0f * 3000.0f;
+    in.alertGreen = true;
+    float clock = 0;
+    CHECK(GarrisonCache::StepRecover(in, 600.0f, 600.0f, 800.0f, GarrisonCache::DespawnHysteresis, clock) == 0);
 }
 
 TEST_CASE("SimBudgetBreaches - live bodies and per-side groups (issue #71)", "[game][guerrilla]")

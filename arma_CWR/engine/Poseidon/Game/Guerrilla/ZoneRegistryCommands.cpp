@@ -16,6 +16,7 @@
 #include <Poseidon/Foundation/platform.hpp>
 
 #include <initializer_list>
+#include <math.h> // floorf (WholeBodies)
 
 using namespace Poseidon;
 using namespace Poseidon::Guerrilla;
@@ -85,7 +86,16 @@ static GameValue GmZoneIndex(const GameState* /*state*/, GameValuePar oper1)
     return (float)ZoneRegistry::Instance().FindZoneIndex(name);
 }
 
-// gmZoneSet [index, "field", value]; unknown field -> no-op
+// a scripted garrison / garrisonMax is a count of whole soldiers, floored,
+// never below 0 (issue #198)
+static float WholeBodies(float value)
+{
+    const float bodies = floorf(value);
+    return bodies > 0 ? bodies : 0.0f;
+}
+
+// gmZoneSet [index, "field", value]; unknown field -> no-op.  garrison and
+// garrisonMax are floored to whole bodies (at least 0).
 static GameValue GmZoneSet(const GameState* state, GameValuePar oper1)
 {
     const GameArrayType& array = oper1;
@@ -122,7 +132,7 @@ static GameValue GmZoneSet(const GameState* state, GameValuePar oper1)
     }
     else if (stricmp(field, "garrison") == 0)
     {
-        z->garrison = (float)array[2];
+        z->garrison = WholeBodies((float)array[2]);
     }
     else if (stricmp(field, "support") == 0)
     {
@@ -151,7 +161,7 @@ static GameValue GmZoneSet(const GameState* state, GameValuePar oper1)
     }
     else if (stricmp(field, "garrisonMax") == 0)
     {
-        z->garrisonMax = (float)array[2];
+        z->garrisonMax = WholeBodies((float)array[2]);
     }
     else if (stricmp(field, "recoverClock") == 0)
     {
