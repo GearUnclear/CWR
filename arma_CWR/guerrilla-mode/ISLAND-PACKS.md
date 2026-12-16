@@ -167,7 +167,9 @@ still clears 1500 m, which puts it on the rim of the settled area rather than
 on the far edge of the map; OUTPOSTs go 150 to 400 m off a road, within 2500 m
 of a town, at least 800 m apart. Towns use the engine's own numbers (300 m
 dedup, 3 house-sized buildings within 300 m) so the scaffolded CITY set and the
-runtime classifier agree.
+runtime classifier agree. If the map already has a town called Camp or Outpost1,
+the town keeps its name and the generated zone takes the next free number
+(`Camp 2`, `Outpost 2`).
 
 Two real limits:
 

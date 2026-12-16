@@ -405,6 +405,33 @@ RString UniqueClassName(const std::vector<ScaffoldZone>& zones, RString candidat
     return RString(tryName.c_str());
 }
 
+// Names a generated zone (the camp, an outpost) around every zone in `taken`,
+// the towns included. A town brings its own class and display name from the
+// world's Names block, and nothing stops a map from calling one Camp or
+// Outpost1. Both strings have to be free: a repeated class is dropped by the
+// config parser, and a repeated display name breaks the name-keyed zone lookup
+// and savegame matching in ZoneRegistry. number 0 means "unnumbered if free".
+void NameGeneratedZone(const std::vector<ScaffoldZone>& taken, const char* base, int number, ScaffoldZone& zone)
+{
+    for (;; number = std::max(number + 1, 2))
+    {
+        std::string className = number > 0 ? Fmt("%s%d", base, number) : std::string(base);
+        std::string name = number > 0 ? Fmt("%s %d", base, number) : std::string(base);
+        bool clash = false;
+        for (const ScaffoldZone& z : taken)
+        {
+            clash = clash || stricmp((const char*)z.className, className.c_str()) == 0 ||
+                    stricmp((const char*)z.name, name.c_str()) == 0;
+        }
+        if (!clash)
+        {
+            zone.className = RString(className.c_str());
+            zone.name = RString(name.c_str());
+            return;
+        }
+    }
+}
+
 struct Candidate
 {
     float x = 0, z = 0, y = 0;
@@ -715,8 +742,7 @@ bool BuildZones(const ScaffoldInputs& in, const ScaffoldOptions& opt, ScaffoldRe
     const Candidate& camp = candidates[bestIdx];
     {
         ScaffoldZone zone;
-        zone.className = "Camp";
-        zone.name = "Camp";
+        NameGeneratedZone(towns, "Camp", 0, zone);
         zone.type = "CAMP";
         zone.owner = "RESISTANCE";
         zone.x = camp.x;
@@ -790,8 +816,7 @@ bool BuildZones(const ScaffoldInputs& in, const ScaffoldOptions& opt, ScaffoldRe
         }
         const Candidate& c = candidates[pick];
         ScaffoldZone zone;
-        zone.className = UniqueClassName(out.zones, RString(Fmt("Outpost%d", n + 1).c_str()));
-        zone.name = RString(Fmt("Outpost %d", n + 1).c_str());
+        NameGeneratedZone(placed, "Outpost", n + 1, zone); // placed = camp, towns and earlier outposts
         zone.type = "OUTPOST";
         zone.owner = "OCCUPIER";
         zone.x = c.x;

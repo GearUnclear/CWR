@@ -374,6 +374,64 @@ TEST_CASE("the generated description.ext parses back with the zones it was given
     REQUIRE(mission->FindEntry("Groups") != nullptr);
 }
 
+TEST_CASE("a town called Camp or Outpost1 does not collide with the generated zones", "[game][guerrilla][scaffold]")
+{
+    // class names that clash (issue #173): one town with no display name, so its
+    // class name doubles as the zone name, and one whose display name is its own
+    const char* classClash = "class Names\n"
+                             "{\n"
+                             "    class Camp { name=\"\"; position[]={700.0, 700.0, 50.0}; };\n"
+                             "    class Outpost1 { name=\"Old Fort\"; position[]={2500.0, 700.0, 50.0}; };\n"
+                             "};\n";
+    // display names that clash while the class names do not
+    const char* nameClash = "class Names\n"
+                            "{\n"
+                            "    class TownA { name=\"camp\"; position[]={700.0, 700.0, 50.0}; };\n"
+                            "    class TownC { name=\"Outpost 2\"; position[]={2500.0, 700.0, 50.0}; };\n"
+                            "};\n";
+    for (const char* text : {classClash, nameClash})
+    {
+        Parsed names(text);
+        std::vector<ScaffoldPoint> roads = StraightRoad();
+        std::vector<ScaffoldPoint> buildings;
+        AddCluster(buildings, 700, 700, 6);
+        AddCluster(buildings, 2500, 700, 5);
+        ScaffoldInputs in = MakeInputs(roads, buildings, names.file.FindEntry("Names"));
+
+        ScaffoldOptions opt;
+        ScaffoldResult out;
+        REQUIRE(BuildZones(in, opt, out));
+        REQUIRE(out.cityCount == 2);
+        REQUIRE(out.outpostCount == 3);
+        REQUIRE(out.zones.size() == 6);
+        for (size_t i = 0; i < out.zones.size(); i++)
+        {
+            for (size_t j = i + 1; j < out.zones.size(); j++)
+            {
+                INFO(Str(out.zones[i].className) << " / " << Str(out.zones[j].className));
+                CHECK(stricmp(out.zones[i].className, out.zones[j].className) != 0);
+                CHECK(stricmp(out.zones[i].name, out.zones[j].name) != 0);
+            }
+        }
+        // the towns keep the map's own names; the generated zones step aside
+        const ParamEntry* namesCfg = names.file.FindEntry("Names");
+        CHECK(Str(out.zones[4].className) == Str(namesCfg->GetEntry(0).GetName()));
+        CHECK(Str(out.zones[5].className) == Str(namesCfg->GetEntry(1).GetName()));
+        CHECK(Str(out.zones[0].name) == "Camp 2");
+
+        // every zone survives the parse and is found under its own name
+        ParsedFile back(RenderDescriptionExt(MakeInfo(), out, opt), "ud_scaffold_clash.ext");
+        ZoneRegistry reg;
+        reg.LoadFromParams(back.file.FindEntry("CfgGuerrillaZones"), back.file.FindEntry("CfgGuerrillaFactions"));
+        REQUIRE(reg.NZones() == (int)out.zones.size());
+        for (size_t i = 0; i < out.zones.size(); i++)
+        {
+            CHECK(reg.FindZoneIndex(out.zones[i].name) == (int)i);
+            CHECK(Str(reg.GetZone((int)i)->type) == Str(out.zones[i].type));
+        }
+    }
+}
+
 TEST_CASE("--keep-zones splices an edited Zones block through a re-run", "[game][guerrilla][scaffold]")
 {
     const std::string edited = "class CfgGuerrillaZones\n"
