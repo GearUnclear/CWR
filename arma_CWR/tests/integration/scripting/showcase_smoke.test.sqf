@@ -77,6 +77,9 @@ SC_QUEUE = SC_QUEUE + [6]
 triSimUntil { SC_LASTDONE == 6 }
 triAssertEq [(SC_RES select 6), "PASS"]
 triAssert [gmUndercover]
+//     the disengage half: zone back to GREEN, scripted QRF stood down (#120)
+triAssertEq [(gmZoneAlert SC_OUT), 0]
+triAssert [!GM_QRF_ACTIVE]
 triAssert [captive player]
 
 // --- 7 capture: garrison wiped in-zone -> native ownership flip ------------
