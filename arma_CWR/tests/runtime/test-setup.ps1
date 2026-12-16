@@ -168,6 +168,40 @@ try {
         $steamBefore[[IO.Path]::GetRelativePath($steam, $file.FullName)] = (Get-FileHash -LiteralPath $file.FullName).Hash
     }
     $steamState = Get-TreeState $steam
+
+    # ---- Retail copy for packages/Game: real files, outside Steam, nothing but the payload (issue #93) ----
+    $retailCopy = Join-Path $repo 'tools/runtime/new-remaster-retail-copy.ps1'
+    $library = Join-Path $scratch 'SteamLibrary/steamapps/common/Game'
+    $package = Join-Path $library 'Remastered'
+    [void][IO.Directory]::CreateDirectory($library)
+    Copy-Item -LiteralPath $steam -Destination $package -Recurse
+    Put (Join-Path $package 'coldwar-remaster.log') 'engine log, not payload'
+    Put (Join-Path $package '@LoBo/bin/config.cpp') 'mod, not payload'
+    $packageState = Get-TreeState $package
+    $retail = Join-Path $scratch 'remaster-retail'
+    Expect-Failure { & $retailCopy -Source $package -Destination (Join-Path $library 'Copy') } 'outside the Steam library'
+    $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+    $alias = Join-Path $scratch 'alias'
+    [void](New-Item -ItemType $linkType -Path $alias -Target $library)
+    Expect-Failure { & $retailCopy -Source $package -Destination (Join-Path $alias 'Copy') } 'link/junction'
+    [IO.Directory]::Delete($alias)
+    & $retailCopy -Source $package -Destination $retail
+    Assert ((Get-TreeState $package) -eq $packageState) 'Retail copy changed the source'
+    Assert ((Get-TreeState $retail) -eq $steamState) 'Retail copy is not exactly the payload'
+    $retailManifest = Get-Content -LiteralPath "$retail.manifest.json" -Raw | ConvertFrom-Json
+    Assert ($retailManifest.remasterVersion -eq 'unknown') 'Retail manifest version missing'
+    Assert ($retailManifest.files.Count -eq $steamBefore.Count) 'Retail manifest file count wrong'
+    foreach ($entry in $retailManifest.files) {
+        $path = Join-Path $retail $entry.path
+        Assert ((Get-Item -LiteralPath $path -Force).Length -eq $entry.size) "Retail manifest size wrong: $($entry.path)"
+        Assert ((Get-FileHash -LiteralPath $path).Hash -eq $entry.sha256) "Retail manifest hash wrong: $($entry.path)"
+    }
+    Expect-Failure { & $retailCopy -Source $package -Destination $retail } 'Already exists'
+    Put (Join-Path $package 'gmcore/init.sqs') 'installed by setup'
+    Expect-Failure { & $retailCopy -Source $package -Destination (Join-Path $scratch 'retail-2') } 'prepared by setup'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $scratch 'retail-2'))) 'Refused retail copy wrote files'
+    Write-Output 'PASS: the retail copy holds exactly the payload with a true manifest, leaves the source alone and refuses Steam, linked, existing and setup-prepared folders.'
+
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor -CheckOnly
     Assert ((Get-TreeState $steam) -eq $steamState) 'Remaster CheckOnly wrote files'
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor

@@ -10,6 +10,27 @@ use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 use tokio::process::{Child, Command};
 
+/// Refuse a data directory that resolves into a Steam library.
+///
+/// The engine writes into its working directory (logs, caches) and the runner
+/// deletes stale caches there, so a Steam install must never be one. Links are
+/// followed first, so an old `packages/` junction is caught as well.
+pub fn refuse_steam_data_dir(data_dir: &Path) -> Result<()> {
+    let resolved = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let in_steam = resolved
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("steamapps"));
+    if in_steam {
+        anyhow::bail!(
+            "refusing data dir '{}': it resolves into a Steam library ({}). Copy the retail data \
+             out with tools/runtime/new-remaster-retail-copy.ps1 and point the junction at the copy",
+            data_dir.display(),
+            resolved.display()
+        );
+    }
+    Ok(())
+}
+
 /// A running game instance with a connected harness client.
 pub struct GameInstance {
     process: Child,
@@ -65,6 +86,7 @@ impl GameInstance {
         let work_dir = data_dir.map_or_else(|| game_dir.clone(), PathBuf::from);
         let work_dir = std::path::absolute(&work_dir)
             .with_context(|| format!("failed to resolve work_dir '{}'", work_dir.display()))?;
+        refuse_steam_data_dir(&work_dir)?;
 
         let mut cmd = Command::new(&binary);
         cmd.arg("--harness").arg(port.to_string()); // port=0 → game auto-assigns
