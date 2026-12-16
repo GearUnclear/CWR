@@ -378,7 +378,7 @@ needs only its world and the player's own addon in `addOns[]` (the engine walks
 the rest at launch), and the `init.sqs` bootstrap is never edited.
 
 Integration coverage: `tests/integration/scripting/guerrilla_sinai_swap.test.*`
-(direct template launch on Sinai: flipped sides, town auto-seed, native
+(direct template launch on Sinai: flipped sides, town list, native
 garrison spawn, marker colors) and
 `tests/integration/ui/guerrilla_new_game_e2e.test.*` (the full menu flow
 above, asserting the `gmSel*` publication and side resolution in-mission).
@@ -392,7 +392,7 @@ island pack: South Lebanon on the @LoBo *Lebanon (80's)* world
 (`Lebanon80`, inside `@LoBo\addons\LoBo_Leb.pbo`), **occupier = IDF (WEST),
 resistance = Hizballah (EAST)**. You spawn as a lone Hizballah rifleman at a
 hill camp north of the Litani, with an IDF checkpoint 500 m east and the
-Marjayoun barracks beyond it. Unlike Sinai it sets `seedCities=0`: the
+Marjayoun barracks beyond it. Like Sinai it sets `seedCities=0`: the
 Lebanon80 `Names` block is a theater map (seas, countries, mountain ranges),
 not a town list, so the towns in play (Tyre, Saida, Ghajar) are explicit
 hand-placed zones instead. Setup is identical to Sinai (install templates,

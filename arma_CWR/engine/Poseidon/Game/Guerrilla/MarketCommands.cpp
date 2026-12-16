@@ -4,7 +4,7 @@
 // StashRegistryCommands.cpp.
 //
 //   gmMarketActive                  -> bool (CfgGuerrillaMarket present + zones active)
-//   gmMarketValue "<key>"           -> scalar (dealerShare | dealerRespawnSeconds | hqMoveCost)
+//   gmMarketValue "<key>"           -> scalar (dealerShare | dealerMax | dealerRespawnSeconds | hqMoveCost)
 //   gmDealerCount                   -> scalar
 //   gmDealer <i>                    -> [zoneName, "WEAPON"|"VEHICLE", [x,y,z], npc, [lotx,loty,lotz]]
 //                                      ([] out of range; npc objNull while dead/unspawned)

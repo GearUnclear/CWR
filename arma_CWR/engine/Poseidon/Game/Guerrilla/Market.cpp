@@ -10,7 +10,9 @@
 #include <Poseidon/World/Terrain/Roads.hpp>     // GRoadNet road avoidance
 #include <Poseidon/World/Entities/Infantry/Person.hpp>
 #include <Poseidon/AI/AI.hpp>
-#include <Poseidon/AI/VehicleAI.hpp> // Rank
+#include <Poseidon/AI/AICore.hpp>              // markersMap
+#include <Poseidon/AI/Path/ArcadeWaypoint.hpp> // ArcadeMarkerInfo
+#include <Poseidon/AI/VehicleAI.hpp>           // Rank
 
 #include <Random/randomGen.hpp>
 
@@ -19,7 +21,9 @@
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Foundation/platform.hpp>
 
+#include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 using namespace Poseidon;
@@ -28,6 +32,7 @@ using namespace Poseidon;
 // of createUnit without the script-value parsing.  Global namespace, same
 // forward-declaration idiom as GarrisonCache.cpp / Traffic.cpp.
 void CreateUnit(AIGroup* group, RString type, Vector3Par position, RString init, float skill, Rank rank);
+void DeleteVehicle(Entity* veh); // likewise the body of deleteVehicle
 
 namespace Poseidon::Guerrilla
 {
@@ -77,6 +82,8 @@ void Market::Clear()
     _seed = 0;
     _accum = 0;
     _pending.Clear();
+    _retired.Clear();
+    _loadedRowMap.Clear();
 }
 
 void Market::InitMission()
@@ -206,6 +213,7 @@ void Market::LoadFromParams(const ParamEntry* marketCfg, const ParamEntry* facti
     }
     _configured = true;
     _tuning.dealerShare = marketCfg->ReadValue("dealerShare", _tuning.dealerShare);
+    _tuning.dealerMax = toInt(marketCfg->ReadValue("dealerMax", (float)_tuning.dealerMax));
     _tuning.dealerRespawnSeconds = marketCfg->ReadValue("dealerRespawnSeconds", _tuning.dealerRespawnSeconds);
     _tuning.hqMoveCost = marketCfg->ReadValue("hqMoveCost", _tuning.hqMoveCost);
     if (_tuning.dealerShare < 0.0f)
@@ -215,6 +223,10 @@ void Market::LoadFromParams(const ParamEntry* marketCfg, const ParamEntry* facti
     if (_tuning.dealerShare > 1.0f)
     {
         _tuning.dealerShare = 1.0f;
+    }
+    if (_tuning.dealerMax < 0)
+    {
+        _tuning.dealerMax = 0;
     }
     if (_tuning.dealerRespawnSeconds < 1.0f)
     {
@@ -406,6 +418,10 @@ float Market::Value(const char* key) const
     {
         return _tuning.dealerShare;
     }
+    if (stricmp(key, "dealerMax") == 0)
+    {
+        return (float)_tuning.dealerMax;
+    }
     if (stricmp(key, "dealerRespawnSeconds") == 0)
     {
         return _tuning.dealerRespawnSeconds;
@@ -486,6 +502,22 @@ int Market::DealerQuota(int nCities, float share)
     return quota;
 }
 
+int Market::DealerCap(int dealerMax, int kind, int nAuthoredWeapon, int nAuthoredVehicle)
+{
+    const int own = kind == DKWeapon ? nAuthoredWeapon : nAuthoredVehicle;
+    const int other = kind == DKWeapon ? nAuthoredVehicle : nAuthoredWeapon;
+    if (dealerMax <= 0 || own > 0)
+    {
+        return INT_MAX;
+    }
+    int cap = dealerMax - other;
+    if (other == 0)
+    {
+        cap = kind == DKWeapon ? (dealerMax + 1) / 2 : dealerMax / 2;
+    }
+    return cap < 1 ? 1 : cap;
+}
+
 static int PosHash(Vector3Par pos)
 {
     int x = toInt(pos.X());
@@ -531,7 +563,7 @@ static int FindCity(const AutoArray<DealerCity>& cities, const char* name)
     return -1;
 }
 
-static void PlanKind(const AutoArray<DealerCity>& cities, int seed, int salt, float share, int kind,
+static void PlanKind(const AutoArray<DealerCity>& cities, int seed, int salt, float share, int cap, int kind,
                      const AutoArray<RString>& authored, AutoArray<DealerRecord>& out)
 {
     AutoArray<int> picks;
@@ -567,6 +599,10 @@ static void PlanKind(const AutoArray<DealerCity>& cities, int seed, int salt, fl
         AutoArray<int> order;
         Market::ShuffleOrder(seed, salt, pos, order);
         int quota = Market::DealerQuota(cities.Size(), share);
+        if (quota > cap)
+        {
+            quota = cap;
+        }
         for (int i = 0; i < quota && i < order.Size(); i++)
         {
             picks.Add(order[i]);
@@ -585,11 +621,36 @@ static void PlanKind(const AutoArray<DealerCity>& cities, int seed, int salt, fl
 
 void Market::PlanDealers(const AutoArray<DealerCity>& cities, int seed, float share,
                          const AutoArray<RString>& authoredWeapon, const AutoArray<RString>& authoredVehicle,
-                         AutoArray<DealerRecord>& out)
+                         AutoArray<DealerRecord>& out, int dealerMax)
 {
     out.Clear();
-    PlanKind(cities, seed, SaltWeapon, share, DKWeapon, authoredWeapon, out);
-    PlanKind(cities, seed, SaltVehicle, share, DKVehicle, authoredVehicle, out);
+    const int weaponCap = DealerCap(dealerMax, DKWeapon, authoredWeapon.Size(), authoredVehicle.Size());
+    const int vehicleCap = DealerCap(dealerMax, DKVehicle, authoredWeapon.Size(), authoredVehicle.Size());
+    PlanKind(cities, seed, SaltWeapon, share, weaponCap, DKWeapon, authoredWeapon, out);
+    PlanKind(cities, seed, SaltVehicle, share, vehicleCap, DKVehicle, authoredVehicle, out);
+}
+
+void Market::RemapDealerMarkers(AutoArray<ArcadeMarkerInfo>& markers, const AutoArray<int>& newRow)
+{
+    for (int i = markers.Size() - 1; i >= 0; i--)
+    {
+        int row = -1;
+        char rest = 0;
+        if (sscanf(markers[i].name, "gmDealer_%d%c", &row, &rest) != 1 || row < 0 || row >= newRow.Size())
+        {
+            continue;
+        }
+        if (newRow[row] < 0)
+        {
+            markers.Delete(i);
+        }
+        else
+        {
+            char name[32];
+            snprintf(name, sizeof(name), "gmDealer_%d", newRow[row]);
+            markers[i].name = name;
+        }
+    }
 }
 
 const char* Market::KindName(int kind)
@@ -625,7 +686,8 @@ int Market::KindFromName(const char* name)
 void Market::AssignForTest(const AutoArray<DealerCity>& cities, int seed)
 {
     _seed = seed;
-    PlanDealers(cities, _seed, _tuning.dealerShare, _authoredDealers[DKWeapon], _authoredDealers[DKVehicle], _rows);
+    PlanDealers(cities, _seed, _tuning.dealerShare, _authoredDealers[DKWeapon], _authoredDealers[DKVehicle], _rows,
+                _tuning.dealerMax);
     _assigned = true;
 }
 
@@ -655,7 +717,8 @@ void Market::Assign()
         // keeps the same towns
         _seed = toInt(GRandGen.RandomValue() * 1073741823.0f) | 1;
     }
-    PlanDealers(cities, _seed, _tuning.dealerShare, _authoredDealers[DKWeapon], _authoredDealers[DKVehicle], _rows);
+    PlanDealers(cities, _seed, _tuning.dealerShare, _authoredDealers[DKWeapon], _authoredDealers[DKVehicle], _rows,
+                _tuning.dealerMax);
     _assigned = true;
     int weapons = 0;
     int vehicles = 0;
@@ -843,6 +906,7 @@ void Market::Simulate(float deltaT)
     {
         return;
     }
+    RetireDroppedDealers();
     _accum += deltaT;
     if (_accum < TickInterval)
     {
@@ -919,30 +983,73 @@ void Market::ApplyPendingLoad()
 {
     const ZoneRegistry& registry = ZoneRegistry::Instance();
     _rows.Clear();
+    _retired.Clear();
+    _loadedRowMap.Clear();
+    int kept[NDealerKinds] = {};
     for (int r = 0; r < _pending.Size(); r++)
     {
         DealerRecord row = _pending[r];
         // rows are matched to the rebuilt zone table by NAME; a row whose
-        // town is no longer a zone is dropped (config changed under the save)
+        // town is no longer a CITY zone or was moved away from the dealer's
+        // spot, or which is over the dealer cap, is dropped (config changed
+        // under the save)
         row.zoneIndex = registry.FindZoneIndex(row.zoneName);
-        if (row.zoneIndex < 0 && registry.IsActive())
+        const ZoneRecord* zone = registry.GetZone(row.zoneIndex);
+        const char* why = nullptr;
+        if (registry.IsActive() && (!zone || stricmp(zone->type, "CITY") != 0))
         {
-            LOG_INFO(Core, "Market: dealer town '{}' is no longer a zone - row dropped", (const char*)row.zoneName);
+            why = "its town is no longer a CITY zone";
+        }
+        else if (zone && Dist2D(row.pos, zone->pos) > registry.Tuning().zoneArea)
+        {
+            why = "its town was moved";
+        }
+        else if (row.kind >= 0 && row.kind < NDealerKinds &&
+                 kept[row.kind] >= DealerCap(_tuning.dealerMax, row.kind, _authoredDealers[DKWeapon].Size(),
+                                             _authoredDealers[DKVehicle].Size()))
+        {
+            why = "over dealerMax";
+        }
+        if (why)
+        {
+            LOG_INFO(Core, "Market: {} dealer in '{}' dropped - {}", KindName(row.kind), (const char*)row.zoneName,
+                     why);
+            _loadedRowMap.Add(-1);
+            _retired.Add(row);
             continue;
         }
+        if (row.kind >= 0 && row.kind < NDealerKinds)
+        {
+            kept[row.kind]++;
+        }
         row.warned = false;
+        _loadedRowMap.Add(_rows.Size());
         _rows.Add(row);
     }
 }
 
+// the world-touching half of a load that dropped rows.  It waits for the
+// first tick: the AI centers and the marker table deserialize after this
+// service's block, so neither may be touched from inside the load.
+void Market::RetireDroppedDealers()
+{
+    if (_retired.Size() > 0)
+    {
+        for (int i = 0; i < _retired.Size(); i++)
+        {
+            if (EntityAI* npc = _retired[i].npc.GetLink())
+            {
+                ::DeleteVehicle(npc);
+            }
+        }
+        RemapDealerMarkers(markersMap, _loadedRowMap);
+    }
+    _retired.Clear();
+    _loadedRowMap.Clear();
+}
+
 LSError Market::Serialize(ParamArchive& ar)
 {
-    if (ar.IsLoading() && ar.GetPass() == ParamArchive::PassFirst)
-    {
-        // a load never reruns InitMission; the mission config was reparsed
-        // during this pass, so the stock + tuning are rebuilt here
-        LoadFromConfig();
-    }
     if (ar.IsSaving())
     {
         _pending = _rows;
@@ -961,7 +1068,11 @@ LSError Market::Serialize(ParamArchive& ar)
     {
         // the ZoneRegistry rebuilt its zone table before this block (its
         // subclass precedes ours in World::Serialize), so rows can be
-        // matched now; NPC/group refs were resolved by this pass's SerializeRef
+        // matched now; NPC/group refs were resolved by this pass's SerializeRef.
+        // A load never reruns InitMission, and the mission config is only
+        // reparsed at the END of the first pass (SetMission), so the stock +
+        // tuning are rebuilt here, before the rows are checked against them
+        LoadFromConfig();
         ApplyPendingLoad();
         _pending.Clear();
         _accum = 0;
