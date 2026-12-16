@@ -4,6 +4,7 @@
 #include <Poseidon/IO/Streams/QStream.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Entities/Infantry/LeanState.hpp>
+#include <Poseidon/World/Entities/Infantry/StanceKeyState.hpp>
 #include <catch2/catch_approx.hpp>
 #include <limits>
 #include <Poseidon/World/Entities/Weapons/Weapons.hpp>
@@ -15,6 +16,39 @@
 #include <sstream>
 
 using namespace Poseidon;
+
+TEST_CASE("A held stance key changes stance once and waits until the soldier can take it", "[Infantry][stance]")
+{
+    StanceKeyState keys;
+    CHECK(keys.Advance(0, 0, 0) == StanceKeyState::None);
+    // Not taken yet (mid reload, say): the press stays requested.
+    CHECK(keys.Advance(1, 0, 0) == StanceKeyState::Up);
+    CHECK(keys.Advance(1, 0, 0) == StanceKeyState::Up);
+    keys.Taken(StanceKeyState::Up);
+    for (int i = 0; i < 100; ++i)
+        CHECK(keys.Advance(1, 0, 0) == StanceKeyState::None);
+    // The other key is independent of the one still held.
+    CHECK(keys.Advance(1, 1, 0) == StanceKeyState::Down);
+    keys.Taken(StanceKeyState::Down);
+    CHECK(keys.Advance(1, 1, 0) == StanceKeyState::None);
+    // Analog noise below the dead zone counts as released.
+    CHECK(keys.Advance(0.05f, 1, 0) == StanceKeyState::None);
+    CHECK(keys.Advance(1, 1, 0) == StanceKeyState::Up);
+    // Forced moves that no key asked for leave the keys alone.
+    keys.Taken(StanceKeyState::None);
+    CHECK(keys.Advance(1, 1, 0) == StanceKeyState::Up);
+}
+
+TEST_CASE("A stance key held across a context or focus change needs a fresh press", "[Infantry][stance]")
+{
+    StanceKeyState keys;
+    CHECK(keys.Advance(1, 0, 1) == StanceKeyState::None);
+    CHECK(keys.Advance(1, 0, 1) == StanceKeyState::None);
+    CHECK(keys.Advance(0, 0, 1) == StanceKeyState::None);
+    CHECK(keys.Advance(1, 0, 1) == StanceKeyState::Up);
+    CHECK(keys.Advance(0, 0, 2) == StanceKeyState::None);
+    CHECK(keys.Advance(0, 1, 2) == StanceKeyState::Down);
+}
 
 TEST_CASE("Lean hold/release and side switching are independent of frame rate", "[Infantry][lean]")
 {

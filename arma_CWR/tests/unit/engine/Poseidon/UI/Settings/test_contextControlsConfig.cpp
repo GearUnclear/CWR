@@ -38,6 +38,63 @@ TEST_CASE("Arma 3 Classic infantry reserves Q/E for lean without changing vehicl
     CHECK(foot.HasBinding(UAReloadMagazine, InputBinding(InputCode::Key(SDL_SCANCODE_E), InputCode::Key(SDL_SCANCODE_LCTRL))));
 }
 
+TEST_CASE("Infantry stance layout: X crouches, Z goes prone and neither X nor C turns the body", "[Settings][stance]")
+{
+    const InputCode x = InputCode::Key(SDL_SCANCODE_X);
+    const InputCode z = InputCode::Key(SDL_SCANCODE_Z);
+    const InputCode c = InputCode::Key(SDL_SCANCODE_C);
+    ContextControlsConfig cfg;
+    cfg.LoadDefaults();
+    auto& foot = cfg.profiles[static_cast<int>(InputContext::Infantry)];
+    const auto& pilot = cfg.profiles[static_cast<int>(InputContext::HeliPilot)];
+    const InputProfile pilotBefore = pilot;
+
+    const auto checkLayout = [&]
+    {
+        for (int a = 0; a < UAN; ++a)
+        {
+            const UserAction action = static_cast<UserAction>(a);
+            CAPTURE(a);
+            CHECK(foot.HasBinding(action, InputBinding(x)) == (action == UAMoveUp));
+            CHECK(foot.HasBinding(action, InputBinding(z)) == (action == UAMoveDown));
+        }
+        REQUIRE(foot.BindingCount(UAMoveUp) > 0);
+        CHECK(foot.GetBindingEntries(UAMoveUp)[0] == InputBinding(x));
+        CHECK(foot.GetBindingEntries(UAMoveDown)[0] == InputBinding(z));
+        CHECK_FALSE(foot.HasBinding(UAMoveLeft, c));
+        CHECK_FALSE(foot.HasBinding(UAMoveRight, c));
+        // Turning stays reachable on the old alternates.
+        CHECK(foot.HasBinding(UAMoveLeft, InputCode::Key(SDL_SCANCODE_DELETE)));
+        CHECK(foot.HasBinding(UAMoveRight, InputCode::Key(SDL_SCANCODE_END)));
+    };
+    checkLayout();
+    CHECK(foot.HasBinding(UAMoveUp, InputCode::Key(SDL_SCANCODE_PAGEUP)));
+    CHECK(foot.HasBinding(UAMoveDown, InputCode::Key(SDL_SCANCODE_PAGEDOWN)));
+
+    // A pre-layout profile with a remapped stance key, a chord on X and an
+    // unrelated action on C.
+    const InputBinding ctrlX(InputCode::Key(SDL_SCANCODE_X), InputCode::Key(SDL_SCANCODE_LCTRL));
+    const InputBinding stick(InputCode::GamepadAx(0), InputCode{}, ActivationMode::OnHold, -1.0f);
+    foot.SetBindingEntries(UAMoveUp, {InputBinding(InputCode::Key(SDL_SCANCODE_H))});
+    foot.SetBindingEntries(UAMoveDown, {InputBinding(InputCode::Key(SDL_SCANCODE_PAGEDOWN)), InputBinding(z)});
+    foot.SetBindingEntries(UAMoveLeft, {InputBinding(x), InputBinding(InputCode::Key(SDL_SCANCODE_DELETE)), stick});
+    foot.SetBindingEntries(UAMoveRight, {InputBinding(c), InputBinding(InputCode::Key(SDL_SCANCODE_END))});
+    foot.SetBindingEntries(UACompass, {InputBinding(c), ctrlX});
+    cfg.ApplyArma3Preset();
+    cfg.ApplyArma3Preset(); // Repeated selection must not duplicate bindings.
+    checkLayout();
+    CHECK(foot.GetBindingEntries(UAMoveUp) ==
+          std::vector<InputBinding>{InputBinding(x), InputBinding(InputCode::Key(SDL_SCANCODE_H))});
+    CHECK(foot.GetBindingEntries(UAMoveDown) ==
+          std::vector<InputBinding>{InputBinding(z), InputBinding(InputCode::Key(SDL_SCANCODE_PAGEDOWN))});
+    CHECK(foot.GetBindingEntries(UAMoveLeft) ==
+          std::vector<InputBinding>{InputBinding(InputCode::Key(SDL_SCANCODE_DELETE)), stick});
+    CHECK(foot.GetBindingEntries(UACompass) == std::vector<InputBinding>{InputBinding(c), ctrlX});
+
+    for (UserAction action : {UAMoveUp, UAMoveDown, UAMoveLeft, UAMoveRight})
+        CHECK(pilot.GetBindingEntries(action) == pilotBefore.GetBindingEntries(action));
+}
+
 namespace
 {
 std::string TmpPath(const char* leaf)
@@ -88,6 +145,32 @@ TEST_CASE("Lean migration reserves bare Q/E once and preserves later remaps and 
     CHECK_FALSE(loaded.migratedOnLoad);
     CHECK(loaded.profiles[static_cast<int>(InputContext::Infantry)].GetBindingEntries(UALeanLeft) == foot.GetBindingEntries(UALeanLeft));
     CHECK(loaded.profiles[static_cast<int>(InputContext::Infantry)].BindingCount(UALeanRight) == 0);
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("Loading a saved profile never moves its stance and turn keys", "[Settings][ContextControlsConfig][stance]")
+{
+    const int version = GENERATE(3, 4, 5);
+    const bool rows = GENERATE(true, false);
+    if (version == 5 && !rows)
+        return; // A version 5 file without rows means cleared, not missing.
+    CAPTURE(version, rows);
+    const std::string path = TmpPath("stance_load.cfg");
+    {
+        std::ofstream out(path);
+        out << "contextControlsVersion=" << version << ";\n";
+        if (rows)
+            out << "ctxInfantryMoveUp[]={" << SDL_SCANCODE_PAGEUP << "};\n"
+                << "ctxInfantryMoveLeft[]={" << SDL_SCANCODE_X << "," << SDL_SCANCODE_DELETE << "};\n"
+                << "ctxInfantryMoveRight[]={" << SDL_SCANCODE_C << "," << SDL_SCANCODE_END << "};\n";
+    }
+    ContextControlsConfig cfg;
+    REQUIRE(cfg.Load(path));
+    const auto& foot = cfg.profiles[static_cast<int>(InputContext::Infantry)];
+    CHECK_FALSE(foot.HasBinding(UAMoveUp, InputCode::Key(SDL_SCANCODE_X)));
+    CHECK(foot.HasBinding(UAMoveUp, InputCode::Key(SDL_SCANCODE_PAGEUP)));
+    CHECK(foot.HasBinding(UAMoveLeft, InputCode::Key(SDL_SCANCODE_X)));
+    CHECK(foot.HasBinding(UAMoveRight, InputCode::Key(SDL_SCANCODE_C)));
     std::filesystem::remove(path);
 }
 

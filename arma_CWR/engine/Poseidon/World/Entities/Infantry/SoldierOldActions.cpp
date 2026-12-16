@@ -108,6 +108,9 @@ void Soldier::KeyboardPilot(float deltaT, SimulationImportance prec)
 {
     AIUnit* unit = Brain();
     auto& input = InputSubsystem::Instance();
+    // Read before the early returns below so that a release is never missed.
+    const StanceKeyState::Request stanceKey =
+        _stanceKeys.Advance(input.GetMoveUp(), input.GetMoveDown(), input.GetGameplayInputEpoch());
     float turnWanted = 0;
     if (!_isDead)
     {
@@ -323,7 +326,7 @@ void Soldier::KeyboardPilot(float deltaT, SimulationImportance prec)
         wantSlow = _walkToggle || GWorld->GetCameraTypeWanted() == CamGunner;
     }
 
-    if (input.GetMoveUp() > 0.1f)
+    if (stanceKey == StanceKeyState::Up)
     {
         selAction = ManActUp;
         forceAction = true;
@@ -340,7 +343,7 @@ void Soldier::KeyboardPilot(float deltaT, SimulationImportance prec)
             }
         }
     }
-    else if (input.GetMoveDown() > 0.1f)
+    else if (stanceKey == StanceKeyState::Down)
     {
         selAction = ManActDown;
         forceAction = true;
@@ -569,6 +572,7 @@ void Soldier::KeyboardPilot(float deltaT, SimulationImportance prec)
             if (forceAction)
             {
                 _forceMove = item;
+                _stanceKeys.Taken(stanceKey);
                 // Only player Up/Down between supported poses may preserve
                 // held lean. Other forced or externally scripted actions keep
                 // the normal interruption/release requirement.

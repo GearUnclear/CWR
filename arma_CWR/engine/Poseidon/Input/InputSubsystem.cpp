@@ -1369,7 +1369,10 @@ void InputSubsystem::ResetCategoryDefaults(ControlsCategory cat)
         }
     }
     if (cat == ControlsCategoryOnFoot)
+    {
         ContextControlsConfig::ApplyInfantryLeanDefaults(GetProfile(InputContext::Infantry));
+        ContextControlsConfig::ApplyInfantryStanceDefaults(GetProfile(InputContext::Infantry));
+    }
 }
 
 UserActionDesc* InputSubsystem::GetUserActionDesc()

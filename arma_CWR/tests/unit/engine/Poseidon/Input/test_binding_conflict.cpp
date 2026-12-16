@@ -159,29 +159,36 @@ TEST_CASE("ResetCategoryDefaults: rewrites every action in the category", "[Inpu
 
     sub.ResetCategoryDefaults(ControlsCategoryOnFoot);
 
+    // Keys the infantry layout moves off their descriptor row: Q/E lean, X is
+    // crouch (an extra first entry on Move up), C no longer turns.
+    const auto movedKey = [](int key, int idx)
+    {
+        if (key == SDL_SCANCODE_Q || key == SDL_SCANCODE_E)
+            return idx != UALeanLeft && idx != UALeanRight;
+        return key == SDL_SCANCODE_X || key == SDL_SCANCODE_C;
+    };
     const UserAction* list = GetControlsCategoryActions(ControlsCategoryOnFoot);
     for (int i = 0; list[i] != UAN; i++)
     {
         int idx = (int)list[i];
         CAPTURE(idx);
-        int expected = 0;
+        const int added = idx == UAMoveUp ? 1 : 0;
+        int expected = added;
         for (int j = 0; j < descs[idx].keys.Size(); j++)
         {
             const int key = descs[idx].keys[j];
-            const bool reservedLeanKey = (key == SDL_SCANCODE_Q || key == SDL_SCANCODE_E) &&
-                                         idx != UALeanLeft && idx != UALeanRight;
-            if (!IsGamepadCode(key) && !reservedLeanKey)
+            if (!IsGamepadCode(key) && !movedKey(key, idx))
                 expected++;
         }
         const auto& bindings = profile.GetBindingEntries(static_cast<UserAction>(idx));
         REQUIRE(static_cast<int>(bindings.size()) == expected);
-        int actual = 0;
+        if (added)
+            CHECK(bindings[0] == InputBinding(InputCode::Key(SDL_SCANCODE_X)));
+        int actual = added;
         for (int j = 0; j < descs[idx].keys.Size(); j++)
         {
             const int key = descs[idx].keys[j];
-            const bool reservedLeanKey = (key == SDL_SCANCODE_Q || key == SDL_SCANCODE_E) &&
-                                         idx != UALeanLeft && idx != UALeanRight;
-            if (IsGamepadCode(key) || reservedLeanKey)
+            if (IsGamepadCode(key) || movedKey(key, idx))
                 continue;
             CHECK(bindings[actual].code == InputCode::FromLegacy(descs[idx].keys[j]));
             CHECK_FALSE(bindings[actual].modifier.valid());
