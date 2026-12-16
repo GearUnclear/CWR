@@ -333,6 +333,13 @@ Queue → consumer map: `gmEvtCaptured`/`gmEvtSupport`/`gmEvtRevealed`/
 `gmEvtLoaded` → `campaign.sqs`; `gmEvtGarSpawned`/`gmEvtGarDespawned` →
 `loot.sqs`.
 
+The `gmEvtTr*` traffic queues are the exception: no manager consumes them.
+They are a short record of recent events that the traffic tests read, so each
+handler caps its own queue. A queue that has reached `GM_TR_EVT_MAX` (32) rows
+is emptied before the next event is appended, which keeps long campaigns and
+their saves from collecting every traffic event ever fired (issue #155). A
+manager that starts to consume one drains it with the swap above.
+
 ### A.5 Faction keys (the naming scheme)
 
 `gmFactionValue` reads any plain (non-array, non-class) key off a faction

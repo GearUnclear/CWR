@@ -211,6 +211,10 @@ gmPlayer = player
 ;    gmEvtAlert      [zoneIndex, zoneName, old, new]     -> qrf.sqs
 ;    gmEvtUcBroken   [reason, zoneName]                  -> undercover.sqs
 ;    gmEvtGarSpawned / gmEvtGarDespawned [idx, name, n]  -> loot.sqs
+;    gmEvtTr*  traffic events: NO manager drains these. They are a short
+;              record of recent events (the traffic tests read them), so
+;              their handlers cap them: a queue that reaches GM_TR_EVT_MAX
+;              rows is emptied before the next event goes in (issue #155).
 ; ===========================================================================
 gmEvtCaptured    = []
 gmEvtSupport     = []
@@ -234,6 +238,7 @@ gmEvtTrParked    = []
 gmEvtTrDeparted  = []
 gmEvtTrBailed    = []
 gmEvtTrPanicked  = []
+GM_TR_EVT_MAX    = 32
 
 ; ===========================================================================
 ;  MARKERS: create one per zone (config zones AND seedCities-seeded towns all
@@ -275,18 +280,19 @@ gmAlertOnEvent ["alertChanged", {gmEvtAlert = gmEvtAlert + [_this]}]
 gmAlertOnEvent ["undercoverBroken", {gmEvtUcBroken = gmEvtUcBroken + [_this]}]
 gmGarrisonOnEvent ["garrisonSpawned", {gmEvtGarSpawned = gmEvtGarSpawned + [_this]}]
 gmGarrisonOnEvent ["garrisonDespawned", {gmEvtGarDespawned = gmEvtGarDespawned + [_this]}]
-; Ambient road traffic (native Traffic service): enqueue-only handlers plus
+; Ambient road traffic (native Traffic service): enqueue-only handlers, each
+; capping its own queue because no manager drains them (see QUEUES above), plus
 ; the driverKilled killed-EH EXPRESSION every civilian driver carries - it
 ; routes a road murder into the same civilians.sqs ledger tuple as a town
 ; civilian (guarded: no CIV layer, no ledger).
-gmTrafficOnEvent ["spawned", {gmEvtTrSpawned = gmEvtTrSpawned + [_this]}]
-gmTrafficOnEvent ["despawned", {gmEvtTrDespawned = gmEvtTrDespawned + [_this]}]
-gmTrafficOnEvent ["commandeered", {gmEvtTrCommandeered = gmEvtTrCommandeered + [_this]}]
-gmTrafficOnEvent ["arrived", {gmEvtTrArrived = gmEvtTrArrived + [_this]}]
-gmTrafficOnEvent ["parked", {gmEvtTrParked = gmEvtTrParked + [_this]}]
-gmTrafficOnEvent ["departed", {gmEvtTrDeparted = gmEvtTrDeparted + [_this]}]
-gmTrafficOnEvent ["bailed", {gmEvtTrBailed = gmEvtTrBailed + [_this]}]
-gmTrafficOnEvent ["panicked", {gmEvtTrPanicked = gmEvtTrPanicked + [_this]}]
+gmTrafficOnEvent ["spawned", {if ((count gmEvtTrSpawned) >= GM_TR_EVT_MAX) then {gmEvtTrSpawned = []}; gmEvtTrSpawned = gmEvtTrSpawned + [_this]}]
+gmTrafficOnEvent ["despawned", {if ((count gmEvtTrDespawned) >= GM_TR_EVT_MAX) then {gmEvtTrDespawned = []}; gmEvtTrDespawned = gmEvtTrDespawned + [_this]}]
+gmTrafficOnEvent ["commandeered", {if ((count gmEvtTrCommandeered) >= GM_TR_EVT_MAX) then {gmEvtTrCommandeered = []}; gmEvtTrCommandeered = gmEvtTrCommandeered + [_this]}]
+gmTrafficOnEvent ["arrived", {if ((count gmEvtTrArrived) >= GM_TR_EVT_MAX) then {gmEvtTrArrived = []}; gmEvtTrArrived = gmEvtTrArrived + [_this]}]
+gmTrafficOnEvent ["parked", {if ((count gmEvtTrParked) >= GM_TR_EVT_MAX) then {gmEvtTrParked = []}; gmEvtTrParked = gmEvtTrParked + [_this]}]
+gmTrafficOnEvent ["departed", {if ((count gmEvtTrDeparted) >= GM_TR_EVT_MAX) then {gmEvtTrDeparted = []}; gmEvtTrDeparted = gmEvtTrDeparted + [_this]}]
+gmTrafficOnEvent ["bailed", {if ((count gmEvtTrBailed) >= GM_TR_EVT_MAX) then {gmEvtTrBailed = []}; gmEvtTrBailed = gmEvtTrBailed + [_this]}]
+gmTrafficOnEvent ["panicked", {if ((count gmEvtTrPanicked) >= GM_TR_EVT_MAX) then {gmEvtTrPanicked = []}; gmEvtTrPanicked = gmEvtTrPanicked + [_this]}]
 gmTrafficOnEvent ["driverKilled", {if (not (isNil "GM_fnCivKilledEH")) then {_this call GM_fnCivKilledEH}}]
 
 ; ===========================================================================
