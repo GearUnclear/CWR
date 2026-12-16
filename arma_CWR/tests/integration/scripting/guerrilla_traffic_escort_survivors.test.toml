@@ -1,0 +1,10 @@
+tags = ["scripting", "guerrilla", "full_cwa", "headless"]
+binary = "PoseidonGame"
+mission = "tests/integration/missions/guerrilla_native.abel"
+# Traffic tick 5 s: the release, two watched passes and the takeover each
+# resolve within a tick or two.
+timeout = 240
+assert_timeout = 90
+# --no-strict: riflemen who dismount a driverless convoy hull trip a known
+# AI_ERROR (issue #78), which strict mode turns into a shutdown.
+extra_args = ["--dev", "--no-strict"]
