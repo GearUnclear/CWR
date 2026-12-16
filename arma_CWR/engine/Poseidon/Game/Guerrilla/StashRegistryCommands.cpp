@@ -37,6 +37,12 @@ static GameValue GmStashRegister(const GameState* /*state*/, GameValuePar oper1)
         return NOTHING;
     }
     veh->SetKeepCargoWhenEmpty(true);
+    // Every VehicleSupply passes the cast, soldiers included, but a type with
+    // no cargo has no ResourceSupply: the flag did not stick, so no stash.
+    if (!veh->GetKeepCargoWhenEmpty())
+    {
+        return NOTHING;
+    }
     StashRegistry::Instance().Register(veh);
     return NOTHING;
 }
