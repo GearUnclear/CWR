@@ -131,7 +131,12 @@ bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundE
         smoothY_ = inY;
     }
 
+    // Must precede the acceleration curve: it is nonlinear, so it has to measure
+    // speed in reference-DPI counts for the same hand movement to give the same
+    // output at any hardware DPI.
     const float dpi = tuning.DpiFactor();
+    inX *= dpi;
+    inY *= dpi;
 
     if (tuning.acceleration && tuning.accelExponent > 1.0f)
     {
@@ -141,8 +146,8 @@ bool MouseState::Update(CursorAccum& cursor, int gameFocusLost, bool lookAroundE
         inY *= mult;
     }
 
-    deltaX = inX * sensitivityX * tuning.baseScale * dpi;
-    deltaY = inY * sensitivityY * tuning.baseScale * dpi;
+    deltaX = inX * sensitivityX * tuning.baseScale;
+    deltaY = inY * sensitivityY * tuning.baseScale;
     deltaZ = bufWheel_;
     bufDeltaX_ = bufDeltaY_ = bufWheel_ = 0;
 

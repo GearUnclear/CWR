@@ -936,6 +936,118 @@ TEST_CASE("MouseState: acceleration amplifies motion, exponent 1 is a no-op", "[
     REQUIRE(accel.deltaX > 10.0f * 1.5f);
 }
 
+// The next cases assert deltaX/deltaY, not cursor/aim: the per-frame travel clamp
+// downstream can hide unequal accelerated values.
+namespace
+{
+// One BufferMotion -> Update pass through a fresh MouseState, smoothing off, sensitivity 1.
+MouseState ProcessMotion(const MouseTuning& tuning, float dx, float dy)
+{
+    MouseState ms;
+    MouseState::CursorAccum cursor;
+    ms.tuning = tuning;
+    ms.BufferMotion(dx, dy);
+    ms.Update(cursor, 0, false, UITime(), nullptr);
+    return ms;
+}
+
+struct Motion
+{
+    float x, y;
+};
+constexpr Motion kMotions[] = {{1, 0}, {0, 1}, {1, -1}, {-1, 0}, {0, -1}, {-3, 4}, {10, 0}, {0, 0}};
+} // namespace
+
+TEST_CASE("MouseState: normalized acceleration gives equal output for equal physical movement at any DPI",
+          "[input][mouse][tuning]")
+{
+    for (const float exponent : {1.0f, 1.5f, 2.0f})
+    {
+        MouseTuning at800;
+        at800.dpiNormalize = true;
+        at800.mouseDpi = 800;
+        at800.acceleration = true;
+        at800.accelExponent = exponent;
+        MouseTuning at1600 = at800;
+        at1600.mouseDpi = 1600;
+
+        for (const Motion& m : kMotions)
+        {
+            CAPTURE(exponent, m.x, m.y);
+            // The same hand movement produces twice the counts at twice the DPI.
+            const MouseState slow = ProcessMotion(at800, m.x, m.y);
+            const MouseState fast = ProcessMotion(at1600, 2.0f * m.x, 2.0f * m.y);
+            CHECK(slow.deltaX == Catch::Approx(fast.deltaX));
+            CHECK(slow.deltaY == Catch::Approx(fast.deltaY));
+
+            // An axis that did not move stays still, and reversing the motion reverses the output.
+            if (m.x == 0.0f)
+                CHECK(slow.deltaX == 0.0f);
+            if (m.y == 0.0f)
+                CHECK(slow.deltaY == 0.0f);
+            const MouseState reversed = ProcessMotion(at800, -m.x, -m.y);
+            CHECK(reversed.deltaX == -slow.deltaX);
+            CHECK(reversed.deltaY == -slow.deltaY);
+
+            // rawDelta stays in hardware counts: neither normalized nor accelerated.
+            CHECK(slow.rawDeltaX == m.x);
+            CHECK(slow.rawDeltaY == m.y);
+            CHECK(fast.rawDeltaX == 2.0f * m.x);
+            CHECK(fast.rawDeltaY == 2.0f * m.y);
+        }
+    }
+
+    // Anchor the curve: 10 counts at 800 DPI are 20 at the 1600 reference, 20 * (1 + 20) * 1.5.
+    MouseTuning t;
+    t.dpiNormalize = true;
+    t.mouseDpi = 800;
+    t.acceleration = true;
+    t.accelExponent = 2.0f;
+    CHECK(ProcessMotion(t, 10.0f, 0.0f).deltaX == Catch::Approx(630.0f));
+    CHECK(ProcessMotion(t, 0.0f, 10.0f).deltaY == Catch::Approx(630.0f));
+}
+
+TEST_CASE("MouseState: default and normalization-only tuning stay linear", "[input][mouse][tuning]")
+{
+    MouseTuning normalized;
+    normalized.dpiNormalize = true;
+    normalized.mouseDpi = 800; // factor 2
+
+    for (const Motion& m : kMotions)
+    {
+        CAPTURE(m.x, m.y);
+        const MouseState plain = ProcessMotion(MouseTuning{}, m.x, m.y);
+        CHECK(plain.deltaX == Catch::Approx(m.x * 1.5f));
+        CHECK(plain.deltaY == Catch::Approx(m.y * 1.5f));
+
+        const MouseState scaled = ProcessMotion(normalized, m.x, m.y);
+        CHECK(scaled.deltaX == Catch::Approx(m.x * 1.5f * 2.0f));
+        CHECK(scaled.deltaY == Catch::Approx(m.y * 1.5f * 2.0f));
+    }
+}
+
+TEST_CASE("MouseState: configured DPI does not affect acceleration while normalization is off",
+          "[input][mouse][tuning]")
+{
+    MouseTuning at800;
+    at800.mouseDpi = 800;
+    at800.acceleration = true;
+    at800.accelExponent = 2.0f;
+    MouseTuning at1600 = at800;
+    at1600.mouseDpi = 1600;
+
+    for (const Motion& m : kMotions)
+    {
+        CAPTURE(m.x, m.y);
+        const MouseState a = ProcessMotion(at800, m.x, m.y);
+        const MouseState b = ProcessMotion(at1600, m.x, m.y);
+        CHECK(a.deltaX == b.deltaX);
+        CHECK(a.deltaY == b.deltaY);
+    }
+    // Raw counts drive the curve: 10 * (1 + 10) * 1.5.
+    CHECK(ProcessMotion(at800, 10.0f, 0.0f).deltaX == Catch::Approx(165.0f));
+}
+
 TEST_CASE("MouseState: menuCursorScale decouples cursor from aim", "[input][mouse][tuning]")
 {
     MouseState ms;
