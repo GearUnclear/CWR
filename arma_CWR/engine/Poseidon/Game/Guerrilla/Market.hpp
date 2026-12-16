@@ -90,7 +90,7 @@ struct DealerRecord
 {
     RString zoneName;
     int kind = DKWeapon;
-    Vector3 pos = VZero;    // the dealer's spot (engine axes)
+    Vector3 pos = VZero;    // the dealer's spot (engine axes); follows the live body
     Vector3 lotPos = VZero; // vehicle delivery spot (== pos for weapon dealers)
     bool placed = false;    // pos/lotPos computed (serialized)
     bool spawned = false;   // the NPC has been created at least once (serialized)
@@ -151,13 +151,18 @@ class Market : public SerializeClass
                             AutoArray<DealerRecord>& out);
     static const char* KindName(int kind);     // "WEAPON" / "VEHICLE"
     static int KindFromName(const char* name); // -1 unknown
+    // moves the record's spot to a body standing at `at`: true when pos moved
+    // (the gap is past DealerPosSlack). A lot that coincides with the spot
+    // moves along; a separate vehicle lot stays where it was sited.
+    static bool FollowBody(DealerRecord& row, Vector3Par at);
     static constexpr int SaltWeapon = 0x5741;
     static constexpr int SaltVehicle = 0x5645;
 
     // tuning constants (engine facts, not island data)
-    static constexpr float TickInterval = 3.0f;  // s between dealer passes
-    static constexpr float RoadClearance = 6.0f; // m, GRoadNet::IsOnRoad probe size
-    static constexpr float LotMinDist = 15.0f;   // m, lot spot away from the dealer
+    static constexpr float TickInterval = 3.0f;   // s between dealer passes
+    static constexpr float RoadClearance = 6.0f;  // m, GRoadNet::IsOnRoad probe size
+    static constexpr float LotMinDist = 15.0f;    // m, lot spot away from the dealer
+    static constexpr float DealerPosSlack = 0.5f; // m, the record follows its body past this
 
     // test aid: run the pure assignment over an injected city list (no
     // world); rows come back unplaced/unspawned, _assigned/_seed set
@@ -178,6 +183,8 @@ class Market : public SerializeClass
     void Assign();              // world: CITY zones -> PlanDealers
     bool ComputeDealerSpot(DealerRecord& row) const;
     void SpawnDealer(DealerRecord& row);
+    // FollowBody on the row's linked NPC; false (untouched) without a body
+    static bool SyncDealerPos(DealerRecord& row);
     AIGroup* DealerGroup(int kind);
     void ApplyPendingLoad();
 
