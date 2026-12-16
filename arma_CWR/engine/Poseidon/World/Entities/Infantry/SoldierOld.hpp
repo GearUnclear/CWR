@@ -14,6 +14,8 @@
 #include <Poseidon/World/Entities/Infantry/LeanState.hpp>
 #include <Poseidon/Graphics/Rendering/Effects/Smokes.hpp>
 
+#include <climits>
+
 namespace Poseidon
 {
 DEFINE_ENUM_BEG(MoveId)
@@ -257,8 +259,12 @@ enum MotionEdgeType
 
 struct MotionEdge
 {
+	// cost is stored in 1/50 units. A signed char was too small: anything above 2.54 wrapped negative (issue #236),
+	// and the stock config uses 10 for its DeadState edges.
+	static constexpr int MaxCost=SHRT_MAX;
+
 	short target;
-	char cost; // <0 means infinity
+	short cost; // <0 means infinity
 	SizedEnum<MotionEdgeType,char> type;
 
 	MotionEdge(){target=-1,cost=-1,type=MEdgeNone;}

@@ -35,7 +35,7 @@ foreach ($f in @('udanim.sqf', 'guard.sqs', 'moveup.sqs')) { Copy-Item -LiteralP
 $config = [IO.File]::ReadAllText((Join-Path $src 'config.cpp'))
 # every move-graph cost must stay at or under 2.54 (see config.cpp)
 foreach ($m in [regex]::Matches($config, '"[A-Za-z0-9]+",\s*([0-9.]+)')) {
-    if ([double]$m.Groups[1].Value -gt 2.54) { throw "move cost $($m.Value) is over 2.54 (wraps negative in the engine)" }
+    if ([double]$m.Groups[1].Value -gt 2.54) { throw "move cost $($m.Value) is over 2.54 (wraps negative in engines without the issue #236 fix)" }
 }
 $clips = [regex]::Matches($config, '\\udanim\\anim\\([A-Za-z0-9_]+\.rtm)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 foreach ($clip in $clips) {
