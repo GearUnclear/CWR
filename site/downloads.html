@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
-<meta name="description" content="Downloads and links for Uslu dur!, the total game overhaul: the free Steam demo, the upstream Poseidon source repository, the community continuation, and the fan webring.">
+<meta name="description" content="Downloads and links for Uslu dur!, the total game overhaul: how to set up Guerrilla Mode, Bohemia's base game and demo on Steam, the upstream Poseidon source repository, the community continuation, and the fan webring.">
 <title>:: UD :: Downloads &amp; Links ::</title>
 <link rel="stylesheet" type="text/css" href="assets/css/style.css">
 <link rel="shortcut icon" href="favicon.ico">
@@ -19,7 +19,7 @@
 	</tr></table>
 </td></tr>
 <tr><td><div class="ticker" id="ticker"><marquee scrollamount="4" behavior="scroll" direction="left"><span>
-	&#9733; DEPOT &#9733; Free Demo on Steam (app 4819000) &nbsp; // &nbsp; Source under GPL-3.0-or-later &nbsp; // &nbsp; Community continuation: ofpisnotdead-com/CWR-CE &nbsp; // &nbsp; Sign the guestbook, soldier &nbsp; &#9733;
+	&#9733; DEPOT &#9733; Guerrilla Mode: build it, set it up, play &nbsp; // &nbsp; Source under GPL-3.0-or-later &nbsp; // &nbsp; Community continuation: ofpisnotdead-com/CWR-CE &nbsp; // &nbsp; Sign the guestbook, soldier &nbsp; &#9733;
 </span></marquee></div></td></tr>
 <tr><td class="navbar">
 	<a href="index.html">HOME</a>
@@ -34,7 +34,8 @@
 <tr><td><table width="100%" cellpadding="0" cellspacing="0"><tr>
 <td class="sidebar">
 	<div class="box"><div class="box-hd">Requisition</div><div class="box-bd"><ul>
-		<li><a href="#demo">The Free Demo</a></li>
+		<li><a href="#guerrilla">Set Up Guerrilla Mode</a></li>
+		<li><a href="#demo">Bohemia's Free Demo</a></li>
 		<li><a href="#source">The Source Code</a></li>
 		<li><a href="#community">Community Build</a></li>
 		<li><a href="#webring">The Webring</a></li>
@@ -49,15 +50,31 @@
 <td class="content">
 	<h2 class="section">Downloads &amp; Links</h2>
 
-	<a name="demo"></a><h3>&#9733; Get the Game: The Free Demo</h3>
-	<div class="briefing"><span class="stamp" style="border-color:#7CFC00;color:#7CFC00;">FREE</span>
-		<p style="margin-top:8px;">A free <b>Demo</b> of the remastered build is on <b>Steam</b> as app id
-		<b>4819000</b>. It installs in minutes and it's the fastest way to play the game the Poseidon
-		source powers, today, for nothing.</p>
+	<a name="guerrilla"></a><h3>&#9733; Set Up Guerrilla Mode</h3>
+	<div class="briefing"><span class="stamp" style="border-color:#c9a24a;color:#c9a24a;">EARLY BUILD</span>
+		<p style="margin-top:8px;">There is no one-click installer yet. You build the engine from source and
+		run a setup script on your own copy of the game. You need:</p>
+		<ul>
+			<li><b>The base game:</b> Bohemia's full <b>Arma: Cold War Assault Remastered</b>
+			(<a href="https://store.steampowered.com/app/65790/">Steam app 65790</a>). It supplies the islands,
+			models and sounds. The free Demo will not work; the setup script refuses it.</li>
+			<li><b>This project's source:</b> the rebuilt engine, the Guerrilla Mode missions and the setup
+			script, all in <a href="https://github.com/GearUnclear/CWR">github.com/GearUnclear/CWR</a>.</li>
+			<li><b>The complete LoBo mod folder:</b> it supplies Sinai and the extra factions. The setup script
+			asks for it, and it is not in our repository.</li>
+		</ul>
+		<p>The setup guide walks through the build, the setup script and the launch.</p>
 		<div class="btn-row">
-			<a class="btn" href="https://store.steampowered.com/app/4819000/">&#9658; Play the Free Demo on Steam</a>
+			<a class="btn" href="https://github.com/GearUnclear/CWR/blob/main/arma_CWR/guerrilla-mode/FRESH-INSTALL.md">&#9658; Read the Setup Guide</a>
+			<a class="btn alt" href="https://store.steampowered.com/app/65790/">Base Game on Steam &raquo;</a>
 		</div>
 	</div>
+
+	<a name="demo"></a><h3>Bohemia's Free Demo (Base Game Only)</h3>
+	<p>Bohemia Interactive has a free <b>Demo</b> of the remastered base game on <b>Steam</b> as app id
+	<b>4819000</b>. It is their separate product: a quick way to try the original game, but it does
+	<b>not</b> include Guerrilla Mode and cannot be used as game data for it.</p>
+	<p class="center"><a href="https://store.steampowered.com/app/4819000/">&raquo; Bohemia's Remastered Demo on Steam</a></p>
 
 	<h3>System Requirements</h3>
 	<table class="data">
