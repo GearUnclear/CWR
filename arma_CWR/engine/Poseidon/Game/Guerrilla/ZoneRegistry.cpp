@@ -1949,9 +1949,13 @@ void ZoneRegistry::FactionSquad(const char* side, float warLevel, int count, Aut
         {
             out.Add(specials[nextSpecial]);
             nextSpecial++;
-            if (out.Size() < count && nextSpecial < specials.Size())
+            // breathing room between specialists, but only from slots the
+            // remaining specialists do not need (11 men field 6 specials, one
+            // slot short of spacing them all)
+            int specialsLeft = specials.Size() - nextSpecial;
+            if (specialsLeft > 0 && count - out.Size() > specialsLeft)
             {
-                out.Add(rifleman); // breathing room between specialists
+                out.Add(rifleman);
             }
         }
         else
