@@ -159,6 +159,10 @@
       "traffic_patrol",
       "traffic_convoy"
     ],
+    "../engine/Poseidon/Game/Guerrilla/RoadRoute.cpp": [
+      "traffic_patrol",
+      "traffic_convoy"
+    ],
     "../engine/Poseidon/Game/Guerrilla/TrafficEncounter.cpp": [
       "traffic_commandeer"
     ],
