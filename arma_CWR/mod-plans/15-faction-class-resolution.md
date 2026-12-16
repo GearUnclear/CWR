@@ -90,7 +90,8 @@ logged with `RptF("GM faction '%s': key '%s' class '%s' unresolved -> '%s'")`):
 | `holdClass`/`recruit*`/`companionClass` | itself | resolved resistance `tiers[0]` | side fallback | "" |
 | `vehicles[i]` | itself | **dropped** (ladder + thresholds compacted) | — | empty ladder is legal (qrf.sqs tolerates "") |
 | `baseWeapon`/`loot*Weapon` | itself | resolved `baseWeapon` | "" | |
-| `*Mag` keys | itself | resolved matching weapon key (OFP self-magazine convention) | "" | |
+| `*Mag` keys | itself | a shipped magazine the matching weapon loads (its own name if it is its own magazine, else the first in its muzzles' `magazines[]`) | the base weapon + magazine pair, replacing both keys | "" |
+| `*Mag` whose `*Weapon` is missing | the base weapon + magazine pair, replacing both keys | "" | | |
 | `civClass<N>` | itself | another resolved `civClass<M>` | side fallback (CIV) | "" (managers already no-op on empty CIV) |
 
 **Side fallback probe lists** (engine built-ins, probed in order; a

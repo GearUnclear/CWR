@@ -74,6 +74,8 @@ class RecordingClassProbe final : public ClassProbe
     // like a plain existence miss so Misses() names a shapeless class the
     // same way it names an absent one.
     bool Spawnable(const char* className) const override;
+    // Forwarded, not recorded: it asks for a list, not for a class.
+    bool WeaponMagazines(const char* weaponClass, AutoArray<RString>& magazines) const override;
 
     const std::vector<Query>& Queries() const { return _queries; }
     // Distinct "<bank>/<class>" that came back false, in first-seen order.

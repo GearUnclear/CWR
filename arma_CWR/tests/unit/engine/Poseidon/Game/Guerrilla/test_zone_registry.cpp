@@ -2865,6 +2865,145 @@ TEST_CASE("ZoneRegistry - plan-15 resolution substitutes unknown incoming factio
     }
 }
 
+// ---------------------------------------------------------------------------
+// issue #127: a missing magazine resolves to ammunition the weapon can load
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// A data package given as config text: existence and weapon magazines are both
+// read off CfgWeapons, the way ParsClassProbe reads the merged game config.
+struct ConfigProbe final : ClassProbe
+{
+    ParamFile file;
+
+    explicit ConfigProbe(const char* config)
+    {
+        QIStream in(config, strlen(config));
+        file.Parse(in);
+    }
+    bool Exists(const char* bank, const char* className) const override
+    {
+        const ParamEntry* entry = file.FindEntry(bank);
+        return entry && entry->FindEntry(className) != nullptr;
+    }
+    bool WeaponMagazines(const char* weaponClass, AutoArray<RString>& magazines) const override
+    {
+        CollectWeaponMagazines(file.FindEntry("CfgWeapons"), weaponClass, magazines);
+        return true;
+    }
+};
+
+// Rifle: separate magazine classes, the first one not shipped, the second a
+// weapon-only class (scopeMagazine 0).  SelfGun is its own magazine ("this").
+// Launcher loads only through its second muzzle.  Dry lists nothing shipped.
+const char* kMagazinePackage =
+    "class CfgWeapons\n"
+    "{\n"
+    "    class Default   { scopeMagazine=0; muzzles[]={\"this\"}; magazines[]={}; };\n"
+    "    class GoodMag  : Default { scopeMagazine=2; };\n"
+    "    class SpareMag : Default { scopeMagazine=2; };\n"
+    "    class Grenade  : Default { scopeMagazine=2; };\n"
+    "    class Rifle    : Default { magazines[]={\"NotShipped\",\"Dry\",\"GoodMag\",\"SpareMag\"}; };\n"
+    "    class RifleSD  : Rifle {};\n"
+    "    class SelfGun  : Default { scopeMagazine=2; magazines[]={\"SpareMag\",\"this\"}; };\n"
+    "    class Launcher : Default\n"
+    "    {\n"
+    "        muzzles[]={\"Sight\",\"Tube\"};\n"
+    "        class Sight { magazines[]={}; };\n"
+    "        class Tube  { magazines[]={\"Grenade\"}; };\n"
+    "    };\n"
+    "    class Dry      : Default { magazines[]={\"NotShipped\"}; };\n"
+    "};\n";
+
+std::string MagazineFaction(const char* keys)
+{
+    return std::string("class CfgGuerrillaZones { class Zones { class A { name=\"A\"; }; }; };\n"
+                       "class CfgGuerrillaFactions { class Guer { side=\"GUER\";\n") +
+           keys + "}; };\n";
+}
+
+} // namespace
+
+TEST_CASE("CollectWeaponMagazines lists the shipped magazines a weapon loads", "[game][guerrilla]")
+{
+    ConfigProbe package(kMagazinePackage);
+    auto mags = [&package](const char* weapon)
+    {
+        AutoArray<RString> out;
+        package.WeaponMagazines(weapon, out);
+        std::string joined;
+        for (int i = 0; i < out.Size(); i++)
+        {
+            joined += (i > 0 ? "," : "") + Str(out[i]);
+        }
+        return joined;
+    };
+    REQUIRE(mags("Rifle") == "GoodMag,SpareMag");   // unshipped and scopeMagazine=0 entries skipped
+    REQUIRE(mags("RifleSD") == "GoodMag,SpareMag"); // inherited arrays count
+    REQUIRE(mags("SelfGun") == "SpareMag,SelfGun"); // "this" is the class itself
+    REQUIRE(mags("Launcher") == "Grenade");         // through a named muzzle
+    REQUIRE(mags("Dry").empty());
+    REQUIRE(mags("NoSuchWeapon").empty());
+}
+
+TEST_CASE("ZoneRegistry - a missing magazine resolves to compatible ammunition", "[game][guerrilla]")
+{
+    ConfigProbe package(kMagazinePackage);
+    RegistryFixture f;
+    auto load = [&](const char* keys) { f.Load(MagazineFaction(keys).c_str(), nullptr, nullptr, nullptr, &package); };
+    auto value = [&f](const char* key) { return Str(f.registry.FactionValue("GUER", key)); };
+
+    SECTION("base and role magazines come off the weapon's own list")
+    {
+        load("baseWeapon=\"Rifle\"; baseMagazine=\"MissingMag\";"
+             "lootATMag=\"MissingRocket\"; lootATWeapon=\"Launcher\";");
+        REQUIRE(value("baseWeapon") == "Rifle");
+        REQUIRE(value("baseMagazine") == "GoodMag");
+        REQUIRE(value("lootATWeapon") == "Launcher");
+        REQUIRE(value("lootATMag") == "Grenade");
+    }
+
+    SECTION("a weapon that is its own magazine keeps the self-magazine fallback")
+    {
+        load("baseWeapon=\"SelfGun\"; baseMagazine=\"MissingMag\";");
+        REQUIRE(value("baseMagazine") == "SelfGun");
+    }
+
+    SECTION("a missing weapon takes its magazine with it")
+    {
+        // GoodMag ships, but the base weapon it would now feed is SelfGun
+        load("baseWeapon=\"SelfGun\"; baseMagazine=\"SelfGun\";"
+             "lootSniperWeapon=\"MissingRifle\"; lootSniperMag=\"GoodMag\";");
+        REQUIRE(value("lootSniperWeapon") == "SelfGun");
+        REQUIRE(value("lootSniperMag") == "SelfGun");
+    }
+
+    SECTION("a weapon with nothing to load falls back to the base pair as a whole")
+    {
+        load("lootMGWeapon=\"Dry\"; lootMGMag=\"MissingMag\";"
+             "baseWeapon=\"Rifle\"; baseMagazine=\"SpareMag\";");
+        REQUIRE(value("lootMGWeapon") == "Rifle");
+        REQUIRE(value("lootMGMag") == "SpareMag");
+    }
+
+    SECTION("a base weapon with nothing to load gets no magazine, not its own name")
+    {
+        load("baseWeapon=\"Dry\"; baseMagazine=\"MissingMag\";");
+        REQUIRE(value("baseMagazine").empty());
+    }
+
+    SECTION("a fully shipped kit stays as authored")
+    {
+        load("baseWeapon=\"Rifle\"; baseMagazine=\"SpareMag\";"
+             "lootRiflemanWeapon=\"RifleSD\"; lootRiflemanMag=\"GoodMag\";");
+        REQUIRE(value("baseMagazine") == "SpareMag");
+        REQUIRE(value("lootRiflemanWeapon") == "RifleSD");
+        REQUIRE(value("lootRiflemanMag") == "GoodMag");
+    }
+}
+
 TEST_CASE("ZoneRegistry - plan-15 squad composition", "[game][guerrilla]")
 {
     RegistryFixture f;
