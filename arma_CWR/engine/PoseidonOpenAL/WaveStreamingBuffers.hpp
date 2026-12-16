@@ -69,6 +69,14 @@ class ChunkQueue
     std::deque<DecodedChunk> _chunks;
 };
 
+// One AL buffer queued on the source, with the stream position of the
+// PCM it holds.  Offset 0 marks the first chunk of a pass.
+struct QueuedBuffer
+{
+    unsigned int id = 0;
+    int64_t streamOffset = 0;
+};
+
 // Per-wave streaming state.  Members live alongside WaveOAL but are
 // only touched when the wave is in streaming mode.
 struct StreamingBuffers
@@ -130,6 +138,77 @@ struct StreamingBuffers
     // any other teardown path) so the in-flight decode task notices
     // and bails before touching potentially-freed wave state.
     std::atomic<bool> aborted{false};
+
+    // ---- LastLoop bookkeeping ----
+    // The decoder runs up to kNumBuffers chunks ahead of the listener, so
+    // near the end of a looping clip the ring already holds the start of the
+    // next pass.  LastLoop must end the pass being heard, not the pass being
+    // decoded.  Everything here except `lastLoop` is guarded by the sound
+    // system's _audioMutex.
+
+    // The buffers on the AL source, oldest first.  Same length as
+    // buffersInFlight; the front one is what the listener hears.
+    std::deque<QueuedBuffer> queuedOnSource;
+
+    // LastLoop was requested: no further pass may start.
+    std::atomic<bool> lastLoop{false};
+
+    // At least one chunk has gone to the source since the stream was
+    // (re)started, so the next chunk at offset 0 begins another pass.
+    bool passStarted = false;
+
+    // The final pass is completely on the source.  Any chunk that still
+    // comes out of the decoder belongs to a pass nobody should hear.
+    bool finalPassQueued = false;
+
+    // How many of `queuedOnSource` belong to the pass being heard.  The rest
+    // is lookahead into the next pass.
+    size_t BuffersInAudiblePass() const
+    {
+        for (size_t i = 1; i < queuedOnSource.size(); ++i)
+        {
+            if (queuedOnSource[i].streamOffset == 0)
+            {
+                return i;
+            }
+        }
+        return queuedOnSource.size();
+    }
+
+    // Stop decoding and drop what is decoded but not uploaded.
+    void CloseFinalPass()
+    {
+        finalPassQueued = true;
+        eofReached.store(true, std::memory_order_release);
+        queue.Clear();
+    }
+
+    // Should this decoded chunk go to the source?  False for lookahead past
+    // the final pass.
+    bool AcceptForUpload(const DecodedChunk& chunk)
+    {
+        if (finalPassQueued)
+        {
+            return false;
+        }
+        if (passStarted && chunk.streamOffset == 0 && lastLoop.load(std::memory_order_acquire))
+        {
+            CloseFinalPass();
+            return false;
+        }
+        passStarted = true;
+        return true;
+    }
+
+    // Forget the pass state.  Call when the AL queue has been emptied and the
+    // decode offset rewound.
+    void ResetPassState()
+    {
+        queuedOnSource.clear();
+        lastLoop.store(false, std::memory_order_release);
+        passStarted = false;
+        finalPassQueued = false;
+    }
 };
 
 } // namespace Audio
