@@ -101,6 +101,9 @@ jobs:
           git -C "$VCPKG_ROOT" checkout "$baseline"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
+      - name: ImGui test discovery keeps arguments whole
+        run: python3 arma_CWR/tests/ci/test_imgui_test_discovery.py -v
+
       - name: Configure
         working-directory: arma_CWR
         run: cmake --preset "$PRESET"
