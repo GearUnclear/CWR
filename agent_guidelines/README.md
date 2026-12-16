@@ -8,6 +8,7 @@ main guide.
 | File | Topic |
 | --- | --- |
 | [flashing-main-menu.md](flashing-main-menu.md) | The main menu flickers during a `tri` mission run: the test mission never booted. How to find the reason and avoid it. |
+| [vehicle-asl-heights.md](vehicle-asl-heights.md) | `getPosASL` on a vehicle reads 1.5 to 3.3 m above its wheels, because it is the model centre. How to get the wheel height. |
 
 When you add a file: one finding per file, the date it was verified, code cited
 as `path:line`, and a clear line between what was observed and what was

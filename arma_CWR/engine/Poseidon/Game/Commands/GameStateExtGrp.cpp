@@ -1640,6 +1640,9 @@ GameValue ObjGetPos(const GameState* state, GameValuePar oper1)
     return value;
 }
 
+// The object's own position. For a vehicle that is the centre of the model's bounding
+// box, a few metres above the wheels, not the land contact that getPos measures from.
+// setPosASL writes the same point. See agent_guidelines/vehicle-asl-heights.md (issue #224).
 GameValue ObjGetPosASL(const GameState* state, GameValuePar oper1)
 {
     Object* obj = GetObject(oper1);
