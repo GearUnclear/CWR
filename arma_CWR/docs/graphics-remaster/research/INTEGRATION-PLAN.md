@@ -1179,7 +1179,8 @@ graphics-remaster worktree, gitignored).**
   blocks (the drawn triangles, exact), and builds a wedge only when an object asks for it, for the
   exact eye of the frame (0.86 ms of CPU per frame at sunrise_ridge for 8,887 tested objects, 1.07
   ms while walking 0.5 m a frame with 43 wedges built per frame). `CullGovernor` is the adaptive
-  rule (idle after 30 frames under 200 tested or 10% hidden, one probe every 30 frames). The UBO
+  rule (idle after 30 frames under 200 tested or 10% hidden, one probe every 30 frames; since #225
+  a probe that leaves it idle hides nothing, so a held view keeps its draw count). The UBO
   mirrors are `Graphics/Core/UboMirror.hpp` behind `UploadLitSlots` and a VS twin, deduping only
   with `drawGrouping` on; the VS world slots are ignored while `WorldInstances` exists (no shader
   reads them). `PerfCounters` rides in `triPerfStats` after ` || `; `triSceneStats` gained

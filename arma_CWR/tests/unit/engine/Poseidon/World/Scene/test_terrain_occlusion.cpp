@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <Poseidon/Dev/Diag/SceneSettle.hpp>
 #include <Poseidon/World/Scene/TerrainOcclusion.hpp>
 
 #include <algorithm>
@@ -392,4 +393,60 @@ TEST_CASE("TerrainOcclusion: the governor idles on views the cull does not pay f
         sparse.Report(150, 150);
     }
     CHECK(sparse.Idle());
+}
+
+// #225: the probe frames of an idle cull used to hide what they found, so the
+// draw count of a held view dipped once per kWindow frames, and triSettleScene
+// (whose window is as long) never called such a view settled.
+TEST_CASE("TerrainOcclusion: a held view hides the same objects every frame", "[scene][occlusion]")
+{
+    constexpr int kDraws = 5000; // what the view draws with nothing hidden
+    // One frame of Scene::DrawObjectsAndShadowsPass1: the draws it issues.
+    auto frame = [](CullGovernor& g, int tested, int hidden)
+    {
+        if (!g.ShouldRun())
+            return kDraws;
+        g.Report(tested, hidden);
+        return g.Hides() ? kDraws - hidden : kDraws;
+    };
+
+    struct View
+    {
+        int tested, hidden;
+        bool culls; // the state a held view ends in
+    };
+    for (const View v : {View{7000, 600, false}, // crowded, under kMinShare
+                         View{7000, 699, false}, // just under it
+                         View{7000, 700, true},  // exactly at it
+                         View{7000, 4000, true}, // a ridge in view
+                         View{150, 150, false},  // too few objects
+                         View{800, 0, false}})   // nothing hidden
+    {
+        CAPTURE(v.tested, v.hidden);
+        for (const bool fromIdle : {false, true})
+        {
+            CAPTURE(fromIdle);
+            CullGovernor g;
+            if (fromIdle)
+            {
+                for (int i = 0; i < CullGovernor::kWindow; ++i)
+                    frame(g, 800, 0);
+                REQUIRE(g.Idle());
+            }
+            // The governor makes up its mind within one window (the last of
+            // its frames, or the probe).
+            for (int i = 0; i < CullGovernor::kWindow; ++i)
+                frame(g, v.tested, v.hidden);
+            CHECK(g.Idle() == !v.culls);
+
+            // triSettleScene [300, 30, 0]: not one draw of difference.
+            Poseidon::Dev::SceneSettle settle(30, 0.0f);
+            while (settle.Frames() < 300 && !settle.Settled())
+                settle.Add(frame(g, v.tested, v.hidden), 0.01f, false);
+            CHECK(settle.Settled());
+            CHECK(settle.Frames() == 30);
+            for (int i = 0; i < 10 * CullGovernor::kWindow; ++i)
+                REQUIRE(frame(g, v.tested, v.hidden) == (v.culls ? kDraws - v.hidden : kDraws));
+        }
+    }
 }

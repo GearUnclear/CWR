@@ -31,10 +31,10 @@ struct FrameCounters
     int runObjects = 0;    // objects drawn in those runs
     int litObjects = 0;    // objects kept out of runs because their own light list is not empty
     // Hill culling (TerrainOcclusion.hpp)
-    int hillRan = 0;          // 1 when the cull ran this frame
+    int hillRan = 0;          // 1 when the cull tested this frame
     int hillIdle = 0;         // 1 when the governor held it idle
     int hillTested = 0;       // objects far enough to test
-    int hillHidden = 0;       // of those, hidden behind the terrain
+    int hillHidden = 0;       // of those, found behind the terrain (a probe counts them and draws them)
     int hillBuilds = 0;       // horizon tables started (the eye moved)
     int hillWedges = 0;       // wedges built on demand
     float hillMs = 0.0f;      // CPU: table and tests
