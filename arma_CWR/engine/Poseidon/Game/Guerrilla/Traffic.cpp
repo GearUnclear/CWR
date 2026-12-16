@@ -643,6 +643,24 @@ static float DayTrapezoid(float dayFraction, const TrafficTuning& tuning)
     return tuning.civNightScale + (1.0f - tuning.civNightScale) * s;
 }
 
+bool Traffic::CurfewInForce(float warLevel, float nightEffect, const TrafficTuning& tuning)
+{
+    // Darkness is NightEffect, not the wall clock, so curfew and the AI
+    // headlights agree on what "night" is.
+    return warLevel >= tuning.curfewWarLevel && nightEffect > CurfewNightEffect;
+}
+
+float Traffic::CurrentNightEffect() const
+{
+    if (GScene && GScene->MainLight())
+    {
+        return GScene->MainLight()->NightEffect();
+    }
+    // no scene (dedicated server): night is the wall clock outside the day window
+    float dayFraction = Glob.clock.GetTimeOfDay();
+    return dayFraction <= _tuning.dayStart || dayFraction >= _tuning.dayEnd ? 1.0f : 0.0f;
+}
+
 void Traffic::ModulationFactors(const TrafficModulationInput& in, const TrafficTuning& tuning, float& civScale,
                                 float& patrolScale)
 {
@@ -664,10 +682,8 @@ void Traffic::ModulationFactors(const TrafficModulationInput& in, const TrafficT
         patrolScale *= 1.0f + tuning.alertPatrolBoost;
     }
 
-    // curfew: an occupied origin, after dark, late in the war.  Darkness is
-    // NightEffect, not the wall clock, so curfew and the AI headlights agree
-    // on what "night" is.
-    if (in.warLevel >= tuning.curfewWarLevel && in.nightEffect > CurfewNightEffect && in.originOccupied)
+    // curfew: an occupied origin, after dark, late in the war
+    if (in.originOccupied && CurfewInForce(in.warLevel, in.nightEffect, tuning))
     {
         civScale = 0;
         patrolScale *= tuning.curfewPatrolBoost;
@@ -3997,16 +4013,7 @@ void Traffic::Simulate(float deltaT)
 
         TrafficModulationInput mod;
         mod.dayFraction = Glob.clock.GetTimeOfDay();
-        if (GScene && GScene->MainLight())
-        {
-            mod.nightEffect = GScene->MainLight()->NightEffect();
-        }
-        else
-        {
-            // no scene (dedicated server): night is the wall clock outside
-            // the day window
-            mod.nightEffect = (mod.dayFraction <= _tuning.dayStart || mod.dayFraction >= _tuning.dayEnd) ? 1.0f : 0.0f;
-        }
+        mod.nightEffect = CurrentNightEffect();
         if (GLandscape)
         {
             mod.rain = GLandscape->GetRainDensity();

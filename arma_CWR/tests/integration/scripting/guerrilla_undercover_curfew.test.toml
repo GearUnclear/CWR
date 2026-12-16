@@ -1,0 +1,12 @@
+# Curfew in the undercover perception (issue #35, plan 14 System 2). Runs on the
+# Remaster lane: data_dir is a gitignored junction to a setup-prepared shadow
+# (guerrilla-mode/FRESH-INSTALL.md, "Development tests"), whose gmcore must be
+# current. Without the junction the test reports spawn failed.
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+mission = "tests/integration/missions/guerrilla_native.abel"
+data_dir = "packages/RemasterUD"
+# headless LOS visibility warms up slowly for a freshly spawned observer (~65 s)
+timeout = 480
+assert_timeout = 180
+extra_args = ["--dev"]

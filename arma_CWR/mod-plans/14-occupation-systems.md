@@ -76,6 +76,8 @@ A per-zone **control grade** (LOW / MEDIUM / HIGH / CLOSED, driven by Heat + War
 All of it is triggers, timers, and multipliers on numbers plan 13 already tracks.
 
 > **Update (2026-07-16):** plan 13's undercover is now a native per-observer perception system, which gives these sketches a natural engine hook instead of a script-multiplier hack: curfew and control grades can scale the engine's war-level detection boost, and pass laws map directly onto `undercoverForgetSeconds` (compromise decay) plus the per-observer evaluation already running near garrisons. Curfew, pass laws, and flying checkpoints themselves remain future work.
+>
+> **Update (2026-12-16):** the curfew is in. It uses the rule the ambient traffic already had (war level 3 and darkness, not fixed hours) and makes anyone outside a town a suspect; it does not speed up identification. Control grades, pass laws and flying checkpoints remain future work.
 
 ## System 3 — The population-control playbook: the occupier plays your economy
 

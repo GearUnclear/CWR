@@ -40,6 +40,7 @@ carries:
   undercoverIdentifyAccuracy=1.5; undercoverMinVisibility=0.02;
   undercoverWarDetectScale=0.5; undercoverForgetSeconds=0;
   undercoverHeatWitness=8; undercoverBoardWitnessSeconds=10;
+  undercoverCurfew=1; undercoverCurfewTownRadius=300;
   trafficAmbushWindow=120; trafficAmbushRadius=1500; trafficAmbushHeat=4`), the `class Zones` seed (each zone may carry its own
   `captureRate` override; `captureRate=100` restores the legacy instant flip),
   and the town auto-seed (`seedCities=1; seedCitySupport=20`: CITY zones
@@ -118,6 +119,12 @@ sees the target's back (`cosFacing < undercoverBackArcCos`, boost x1.4);
 front-on beyond 20 m the rifle stays hidden behind the torso. **Unarmed**
 reads civilian unless THIS group is already compromised. Suspicion
 (`TSideUnknown`) fades with side accuracy (~4 min); compromise does not.
+**Curfew** (issue #35, plan 14 System 2): while the curfew that already
+empties the roads is in force (`trafficCurfewWarLevel`, 3, and darkness), a
+subject more than `undercoverCurfewTownRadius` from every CITY centre reads
+suspect to whoever sees him, unarmed or in a civilian car. It never exposes
+him by itself, a stolen army vehicle at range is not affected, and any town
+shelters him whoever holds it. `undercoverCurfew=0` switches it off.
 In vehicles: a **civilian vehicle** is anonymous, the vehicular equivalent
 of walking unarmed; a **stolen occupier military vehicle** reads friendly at
 range (the theft IS the disguise), suspect at observation accuracy >= 1.35
@@ -174,8 +181,10 @@ any source.
 Undercover: `gmUndercoverStatus` (nular scalar: 0 clean / 1 suspected, an
 occupier group holds a `TSideUnknown` record of the player / 2 compromised),
 `gmUndercoverWitnesses` (nular scalar: count of occupier groups holding a
-compromised record), `gmUndercoverForget` (clears every compromised record
-plus the campaign latch; test aid + future disguise-swap hook), and
+compromised record), `gmUndercoverCurfew` (nular scalar: 0 no curfew / 1 in
+force, player in a town / 2 in force, player abroad), `gmUndercoverForget`
+(clears every compromised record plus the campaign latch; test aid + future
+disguise-swap hook), and
 `gmBreakUndercover "<reason>"`, whose semantics changed with the
 per-observer rework: it marks every occupier group that currently knows the
 player as compromised; with zero witnesses it latches silently (no event,
@@ -717,7 +726,7 @@ state is native and needs nothing.
 | `lib.sqs`         | `GM_fn*`, `GM_LIB_READY`, `GM_tmp*`                       | none |
 | `capture.sqs`     | consumes `gmEvtCaptured`/`gmEvtSupport`/`gmEvtRevealed`/`gmEvtCapStart`/`gmEvtContested`/`gmEvtCapLost`; `GM_HOLD_*`, `GM_TT_*` | `gmZone`, faction hold keys |
 | `qrf.sqs`         | consumes `gmEvtAlert`; `GM_QRF_*` (QRF group/vehicle transient) | `gmZoneAlert`, `gmZoneLastKnown`, `gmGarrison*`, `gmWarLevel`, occupier faction keys |
-| `undercover.sqs`  | `gmUndercover`, consumes `gmEvtUcBroken`, player fired-EH | `gmUndercoverWitnesses` (advisory hint only) |
+| `undercover.sqs`  | `gmUndercover`, consumes `gmEvtUcBroken`, player fired-EH | `gmUndercoverWitnesses`, `gmUndercoverCurfew` (advisory hints only) |
 | `campaign.sqs`    | consumes `gmEvtLoaded`; `GM_pSaveAct`; reconciles `GM_COMP_OBJ` nulls, `GM_PLAYER_GROUPS` reseed | companion rows |
 | `economy.sqs`     | zone income via atomic `GM_fnResourcesAdd`, `gmManpower`, `GM_ECON_*`          | `gmZone` tuples, `gmResistanceSide` |
 | `civilian_interaction*.sqs` | `GM_CI_*`, `gmCi*`, one pending action request; credits through `GM_fnResourcesAdd`, support nudges through `GM_fnSupportAdd` | ambient group roster, native zones, CIV descriptor, panic/shakedown state; emits synchronous result/resistance callbacks |

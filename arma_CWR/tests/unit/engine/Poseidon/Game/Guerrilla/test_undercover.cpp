@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
+#include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
 
@@ -26,6 +27,8 @@ const char* kUndercoverConfig = "class CfgGuerrillaZones\n"
                                 "    undercoverWarDetectScale = 1.0;\n"
                                 "    undercoverForgetSeconds = 120;\n"
                                 "    undercoverBoardWitnessSeconds = 25;\n"
+                                "    undercoverCurfew = 0;\n"
+                                "    undercoverCurfewTownRadius = 450;\n"
                                 "    class Zones { class A { name=\"A\"; }; };\n"
                                 "};\n";
 
@@ -94,6 +97,8 @@ TEST_CASE("Undercover - tuning defaults match the design constants", "[game][gue
     REQUIRE(t.undercoverWarDetectScale == Approx(0.5f));
     REQUIRE(t.undercoverForgetSeconds == Approx(0.0f)); // permanent per group
     REQUIRE(t.undercoverBoardWitnessSeconds == Approx(10.0f));
+    REQUIRE(t.undercoverCurfew);
+    REQUIRE(t.undercoverCurfewTownRadius == Approx(300.0f));
 }
 
 TEST_CASE("Undercover - config keys override the defaults", "[game][guerrilla]")
@@ -111,6 +116,8 @@ TEST_CASE("Undercover - config keys override the defaults", "[game][guerrilla]")
     REQUIRE(t.undercoverWarDetectScale == Approx(1.0f));
     REQUIRE(t.undercoverForgetSeconds == Approx(120.0f));
     REQUIRE(t.undercoverBoardWitnessSeconds == Approx(25.0f));
+    REQUIRE_FALSE(t.undercoverCurfew);
+    REQUIRE(t.undercoverCurfewTownRadius == Approx(450.0f));
 
     // a fresh LoadFromParams(null) resets back to the defaults
     f.system.LoadFromParams(nullptr);
@@ -532,4 +539,90 @@ TEST_CASE("Undercover - vehicle rule boundaries", "[game][guerrilla]")
                                                          0.4f),
                                               tuning, out) == UCExposed);
     }
+}
+
+// ---------------------------------------------------------------------------
+// curfew (plan 14 System 2, issue #35)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Undercover - curfew makes a person abroad a suspect", "[game][guerrilla]")
+{
+    UndercoverTuning tuning;
+    float out = 0;
+    UCObservation obs = MakeObs(UCWNone, 3600.0f, 0.8f, 0.5f, 1.2f);
+    REQUIRE(EvaluateUndercoverRule(obs, tuning, out) == UCCivil);
+    obs.curfewAbroad = true;
+
+    SECTION("unarmed: suspected, never exposed, however sure the look")
+    {
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCSuspect);
+        CHECK(out == Approx(1.2f)); // the curfew adds no identification of its own
+        obs.dist2 = 25.0f;
+        obs.sideAccuracy = 4.0f;
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCSuspect);
+    }
+    SECTION("a slung rifle hidden behind the torso does not clear him")
+    {
+        obs.weapon = UCWSlung;
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCSuspect);
+    }
+    SECTION("unseen stays unseen")
+    {
+        obs.visibility = 0.01f;
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCCivil);
+    }
+    SECTION("a compromise or a shown weapon still exposes")
+    {
+        obs.alreadyCompromised = true;
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCExposed);
+        obs.alreadyCompromised = false;
+        obs.weapon = UCWInHands;
+        CHECK(EvaluateUndercoverRule(obs, tuning, out) == UCExposed);
+    }
+}
+
+TEST_CASE("Undercover - curfew covers civilian cars, not the stolen army one", "[game][guerrilla]")
+{
+    UndercoverTuning tuning;
+    float out = 0;
+    UCVehicleObservation car = MakeVehObs(UCVCivilian, false, false, false, 3600.0f, 0.5f, 1.2f);
+    REQUIRE(EvaluateUndercoverVehicleRule(car, tuning, out) == UCCivil);
+    car.curfewAbroad = true;
+    CHECK(EvaluateUndercoverVehicleRule(car, tuning, out) == UCSuspect);
+    car.visibility = 0.01f;
+    CHECK(EvaluateUndercoverVehicleRule(car, tuning, out) == UCCivil);
+
+    // at range an army vehicle has every right to be on the road at night
+    UCVehicleObservation army = MakeVehObs(UCVOccupierMilitary, false, false, false, 3600.0f, 0.5f, 1.2f);
+    army.curfewAbroad = true;
+    CHECK(EvaluateUndercoverVehicleRule(army, tuning, out) == UCCivil);
+}
+
+TEST_CASE("Undercover - curfew shelters a subject in town only", "[game][guerrilla]")
+{
+    const char* config = "class CfgGuerrillaZones\n"
+                         "{\n"
+                         "    class Zones\n"
+                         "    {\n"
+                         "        class Town { name=\"Town\"; type=\"CITY\"; owner=\"NEUTRAL\"; "
+                         "position[]={1000.0, 1000.0, 0.0}; };\n"
+                         "        class Post { name=\"Post\"; type=\"OUTPOST\"; owner=\"OCCUPIER\"; "
+                         "position[]={3000.0, 1000.0, 0.0}; };\n"
+                         "    };\n"
+                         "};\n";
+    ParamFile file;
+    QIStream in(config, strlen(config));
+    file.Parse(in);
+    ZoneRegistry registry;
+    registry.LoadFromParams(file.FindEntry("CfgGuerrillaZones"), nullptr);
+    REQUIRE(registry.NZones() == 2);
+
+    UndercoverTuning tuning;
+    CHECK(EvaluateUndercoverCurfew(true, registry, 1299.0f, 1000.0f, tuning) == UCCurfewInTown);
+    CHECK(EvaluateUndercoverCurfew(true, registry, 1301.0f, 1000.0f, tuning) == UCCurfewAbroad);
+    CHECK(EvaluateUndercoverCurfew(true, registry, 3000.0f, 1000.0f, tuning) == UCCurfewAbroad); // a post is no town
+
+    CHECK(EvaluateUndercoverCurfew(false, registry, 3000.0f, 1000.0f, tuning) == UCCurfewNone);
+    tuning.undercoverCurfew = false;
+    CHECK(EvaluateUndercoverCurfew(true, registry, 3000.0f, 1000.0f, tuning) == UCCurfewNone);
 }

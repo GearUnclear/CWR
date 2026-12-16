@@ -126,7 +126,11 @@ const ManualTopic kManual[] = {
       "|~rBLOWN|identified; the journal counts the patrols who know you", "#Cover returns when",
       "- You walk away from every group that identified you.", "- The weapon is stowed and no witness is left.",
       "#Cover also fails when", "- A stolen occupier vehicle is seen close up.",
-      "- A getaway is witnessed: that car is marked for those witnesses.", nullptr}},
+      "- A getaway is witnessed: that car is marked for those witnesses.",
+      "#Curfew",
+      "Late in the war nobody may be out after dark. Outside a town you are SUSPECTED on sight, unarmed or in a "
+      "civilian car.",
+      nullptr}},
     {"GM_MAN_SAVE",
      "Keeping the record",
      "saving and the record",

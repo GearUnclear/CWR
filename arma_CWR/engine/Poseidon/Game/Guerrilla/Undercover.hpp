@@ -41,6 +41,8 @@ struct Target;
 namespace Guerrilla
 {
 
+class ZoneRegistry;
+
 // Tunables; config keys of the same names live in CfgGuerrillaZones (the
 // AlertTuning naming pattern).  undercoverHeatWitness is the one undercover*
 // key NOT here - the AlertMachine is its only consumer, so it lives in
@@ -66,6 +68,20 @@ struct UndercoverTuning
     // getaway rule: a compromised person record seen this recently marks the
     // vehicle he boarded (the witnesses watched the getaway)
     float undercoverBoardWitnessSeconds = 10.0f;
+    // curfew (plan 14 System 2): while the Traffic curfew is in force
+    // (trafficCurfewWarLevel, after dark) anyone abroad outside a town is a
+    // suspect, armed or not.  0 switches it off for perception only
+    bool undercoverCurfew = true;
+    // "in town" = this close to a CITY zone centre
+    float undercoverCurfewTownRadius = 300.0f;
+};
+
+// The subject under the curfew.
+enum UCCurfew
+{
+    UCCurfewNone = 0,   // not in force: daylight, or early in the war
+    UCCurfewInTown = 1, // in force, but he is in a town
+    UCCurfewAbroad = 2  // in force and he is out in the open: suspicious
 };
 
 // How the subject's weapon reads to an observer this tick.
@@ -95,6 +111,7 @@ struct UCObservation
     float sideAccuracy = 0; // this tick's sensor side accuracy (pre-boost)
     bool alreadyCompromised = false; // this group's record is compromised
     float warDetect = 0;             // gmWarLevel / 10
+    bool curfewAbroad = false;       // UCCurfewAbroad
 };
 
 // The person rule.  Returns the verdict and writes the (possibly boosted)
@@ -127,12 +144,19 @@ struct UCVehicleObservation
     float dist2 = 0;
     float visibility = 0;
     float sideAccuracy = 0;
+    bool curfewAbroad = false; // UCCurfewAbroad
 };
 
 // The vehicle rule ("Vehicle policy" priority list).  UCExposed tells the
 // caller to mark the vehicle record compromised.  Pure and world-free.
 UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const UndercoverTuning& tuning,
                                         float& outBoostedAccuracy);
+
+// Where the curfew puts a subject at (x, z).  inForce is
+// Traffic::CurfewInForce; any CITY zone shelters him, whoever holds it.
+// World-free.
+UCCurfew EvaluateUndercoverCurfew(bool inForce, const ZoneRegistry& registry, float x, float z,
+                                  const UndercoverTuning& tuning);
 
 // One queued witness notification: a group's record of the subject (or his
 // vehicle) flipped false->true compromised.  Drained by the AlertMachine
@@ -164,7 +188,7 @@ class UndercoverSystem
 
     // cache sync (called from AlertMachine::Simulate every frame) ------------
     // refreshes _active / subject / subject vehicle / occupier side /
-    // warDetect; self-disables without a real captive undercover player
+    // warDetect / curfew; self-disables without a real captive undercover player
     void SyncCaches();
 
     // world-facing adapter (EntityAI::TrackTargets) --------------------------
@@ -196,6 +220,8 @@ class UndercoverSystem
     // 0 clean / 1 suspected (an occupier group holds a known TSideUnknown
     // record of the subject) / 2 compromised (a live compromised record)
     int Status() const;
+    // the subject under the curfew; UCCurfewNone while the layer is inactive
+    UCCurfew Curfew() const { return _curfew; }
     // count of occupier groups holding a compromised record
     int WitnessCount() const;
     // WitnessCount restricted to groups with at least one ALIVE member: the
@@ -224,6 +250,7 @@ class UndercoverSystem
     LLink<EntityAI> _subjectVehicle; // vehicle the subject is aboard (null on foot)
     int _occupierSide = -1;      // TargetSide of ZoneRegistry::_occupierSide; -1 unresolved
     float _warDetect = 0;        // gmWarLevel / 10
+    UCCurfew _curfew = UCCurfewNone;
     bool _everCompromised = false;    // campaign ever had a compromise (serialized)
     AutoArray<UCCompromise> _pending; // queued witness notifications (serialized)
 };
