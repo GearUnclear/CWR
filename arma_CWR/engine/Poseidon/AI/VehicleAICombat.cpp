@@ -886,7 +886,7 @@ void EntityAI::SimulateWeaponActivity(float deltaT, SimulationImportance prec)
 
     if (_forceFireWeapon >= 0 && !_isDead)
     {
-        if (_forceFireWeapon == SelectedWeapon())
+        if (ForceFireOwnsAim())
         {
             bool aimed = AimWeaponForceFire(_currentWeapon);
             if (GetWeaponLoaded(_currentWeapon) && (GetWeaponDirection(_currentWeapon).Y() >= 0.7 || aimed))
