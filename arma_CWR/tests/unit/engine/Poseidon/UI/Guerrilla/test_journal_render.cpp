@@ -757,6 +757,80 @@ TEST_CASE("Journal render - a head and the row it introduces land on the same pa
     }
 }
 
+TEST_CASE("Journal render - a roster fighter's name, details and group label are never parted by a page cut",
+          "[game][guerrilla][journal][render]")
+{
+    // three fighters with the player, four holding a zone: two parts (5 + 2)
+    JournalPageInputs in;
+    for (int i = 0; i < 7; i++)
+    {
+        char text[32];
+        JournalRosterRow r;
+        snprintf(text, sizeof(text), "Fighter %d", i);
+        r.name = text;
+        snprintf(text, sizeof(text), "Role %d", i);
+        r.role = text;
+        r.primary = "AK-74";
+        r.withPlayer = i < 3;
+        r.zone = r.withPlayer ? "" : "Outpost";
+        in.roster.Add(r);
+    }
+    const Journal journal;
+    const JournalDocument whole = ComposeJournal(journal, in);
+    JournalDocument doc; // the roster chain alone
+    for (int i = 0; i < whole.pages.Size(); i++)
+    {
+        if (S(whole.pages[i].baseName) == "GM_ROSTER")
+        {
+            doc.pages.Add(whole.pages[i]);
+        }
+    }
+    REQUIRE(doc.pages.Size() == 2);
+
+    SECTION("only the second fighter's name fits: the whole fighter moves to the next page")
+    {
+        // rows: title 1.45, subtitle 1.1, group label 1, then two rows a
+        // fighter; footer block 4.  Title .. second name is 6.55, so a budget
+        // of 11 (page 14.5) cuts naively between that name and its details
+        JournalPageHtml html;
+        html.pageHeight = 14.5f * html.GetPHeight();
+        RenderJournal(&html, doc, in);
+        CHECK(SectionOfText(html, "Fighter 0") == html.FindSection("GM_ROSTER"));
+        CHECK(SectionOfText(html, "Role 0, AK-74.") == html.FindSection("GM_ROSTER"));
+        REQUIRE(html.FindSection("GM_ROSTER_2") >= 0);
+        CHECK(SectionOfText(html, "Fighter 1") == html.FindSection("GM_ROSTER_2"));
+        CHECK(SectionOfText(html, "Role 1, AK-74.") == html.FindSection("GM_ROSTER_2"));
+    }
+
+    SECTION("at every page height that holds one fighter under the title")
+    {
+        for (int half = 27; half <= 60; half++)
+        {
+            JournalPageHtml html;
+            html.pageHeight = 0.5f * (float)half * html.GetPHeight();
+            CAPTURE(half);
+            RenderJournal(&html, doc, in);
+            for (int i = 0; i < 7; i++)
+            {
+                char name[32];
+                char detail[32];
+                snprintf(name, sizeof(name), "Fighter %d", i);
+                snprintf(detail, sizeof(detail), "Role %d, AK-74.", i);
+                CAPTURE(i);
+                REQUIRE(SectionOfText(html, name) >= 0);
+                CHECK(SectionOfText(html, name) == SectionOfText(html, detail));
+            }
+            // a label goes with the first fighter it introduces
+            CHECK(SectionOfText(html, "With me") == SectionOfText(html, "Fighter 0"));
+            CHECK(SectionOfText(html, "Holding Outpost") == SectionOfText(html, "Fighter 3"));
+            for (int s = 0; s < html.NSections(); s++)
+            {
+                CHECK(RowSum(html.GetSection(s)) <= html.GetPageHeight());
+            }
+        }
+    }
+}
+
 // ===========================================================================
 // 2. aliases after the format (design D0)
 // ===========================================================================

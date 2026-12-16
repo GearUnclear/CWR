@@ -497,7 +497,8 @@ void ComposeRoster(JournalDocument& doc, const ComposeContext& ctx)
     // "<role>, <arms>[, WIA n%]." line with the WIA part in red.  A group
     // label ("With me" / "Holding <zone>") precedes the first fighter of a
     // group and is repeated at the top of a continuation page; labels do not
-    // count toward the five
+    // count toward the five.  The label and the name row are kept with the
+    // block after them, so a page cut never parts a fighter from the details
     RString lastGroup;
     int lastPart = 0;
     for (int i = 0; i < in.roster.Size(); i++)
@@ -514,13 +515,16 @@ void ComposeRoster(JournalDocument& doc, const ComposeContext& ctx)
         const RString group = r.withPlayer ? RString("With me") : RString("Holding ") + r.zone;
         if (stricmp(group, lastGroup) != 0)
         {
-            pen.Line(group, VoiceType, InkPencil);
+            PencilRun(pen, group);
+            pen.KeepWithNext();
+            pen.EndBlock();
             lastGroup = group;
         }
         // row 1: name, rank or count
         TypeRun(pen, r.name, InkStock, 0, r.isPlayer);
         TypeRun(pen, RString(" "));
         PencilRun(pen, r.count > 1 ? Fmt("x%d", r.count) : RankShort(r.rank));
+        pen.KeepWithNext();
         pen.EndBlock();
         // row 2: role, arms, condition
         RString arms = r.primary;
