@@ -54,6 +54,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: LoBo runtime wrapper picks the Remaster shadow (stand-in runner)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./arma_CWR/tests/runtime/test-lobo-run-local.ps1
       - name: Synthetic fresh-install and repeat-install checks
         shell: pwsh
         run: ./arma_CWR/tests/runtime/test-setup.ps1
