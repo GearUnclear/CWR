@@ -16,6 +16,8 @@
 //   * ARCHITECTURE.md A.6 names every manifest script (doc and tree in sync,
 //     same idiom as test_mission_world_names.cpp against WORLD-NAMES.md);
 //   * no mission template or guerrilla_* test mission carries a scripts/ dir;
+//   * every mission family the mode ships (kMissionFamilies) still has at
+//     least one mission that boots the core the way that family promises;
 //   * every full-core mission's init.sqs is the two-line bootstrap;
 //   * every `exec`/`addAction` target that names the core resolves to a file
 //     that actually exists in core/scripts;
@@ -32,8 +34,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <regex>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -74,6 +78,32 @@ const std::vector<std::string> kCoreScripts = {
 // The line every full-core mission's init.sqs must carry, and nothing else
 // but ';' comments and blanks.
 const char* const kBootstrapLine = R"([] exec "\gmcore\init.sqs")";
+
+// THE MISSION FAMILIES. Each one is a separate promise: the walks below only
+// look at directories that exist, so a family that disappears would otherwise
+// go unchecked while the others keep the total count up.
+struct MissionFamily
+{
+    const char* parent;   // relative to the repo root
+    const char* prefix;   // mission directory name prefix
+    const char* bootLine; // the init.sqs line that makes it a member
+};
+
+const std::vector<MissionFamily> kMissionFamilies = {
+    // these boot the WHOLE core through the two-line bootstrap
+    {"guerrilla-mode/mission", "Guerrilla.", kBootstrapLine},
+    {"guerrilla-mode/mission", "Showcase.", kBootstrapLine},
+    {"tests/integration/missions", "guerrilla_", kBootstrapLine},
+    // the reference slices run their own bootstrap and exec one policy script
+    {"guerrilla-mode/mission", "Qrf.", R"([] exec "\gmcore\scripts\qrf.sqs")"},
+    {"guerrilla-mode/mission", "Market.", R"([] exec "\gmcore\scripts\market.sqs")"},
+    {"guerrilla-mode/mission", "Undercover.", R"([] exec "\gmcore\scripts\undercover.sqs")"},
+};
+
+bool IsFullCore(const MissionFamily& family)
+{
+    return family.bootLine == kBootstrapLine;
+}
 
 fs::path CoreDir(const fs::path& repo)
 {
@@ -127,41 +157,34 @@ std::vector<fs::path> MissionDirsMatching(const fs::path& parent, const std::str
     return dirs;
 }
 
-// every mission template + test mission, whatever its prefix
+// every mission template + test mission, whatever its family
 std::vector<fs::path> AllGuerrillaMissions(const fs::path& repo)
 {
     std::vector<fs::path> all;
-    const fs::path templates = repo / "guerrilla-mode" / "mission";
-    for (const char* prefix : {"Guerrilla.", "Showcase.", "Qrf.", "Market.", "Undercover."})
+    for (const MissionFamily& family : kMissionFamilies)
     {
-        for (const fs::path& dir : MissionDirsMatching(templates, prefix))
+        for (const fs::path& dir : MissionDirsMatching(repo / family.parent, family.prefix))
         {
             all.push_back(dir);
         }
     }
-    for (const fs::path& dir : MissionDirsMatching(repo / "tests" / "integration" / "missions", "guerrilla_"))
-    {
-        all.push_back(dir);
-    }
     return all;
 }
 
-// the missions that boot the WHOLE core through the two-line bootstrap (the
-// reference slices Qrf./Market./Undercover. run their own bootstrap instead)
+// the missions that boot the WHOLE core through the two-line bootstrap
 std::vector<fs::path> FullCoreMissions(const fs::path& repo)
 {
     std::vector<fs::path> missions;
-    const fs::path templates = repo / "guerrilla-mode" / "mission";
-    for (const char* prefix : {"Guerrilla.", "Showcase."})
+    for (const MissionFamily& family : kMissionFamilies)
     {
-        for (const fs::path& dir : MissionDirsMatching(templates, prefix))
+        if (!IsFullCore(family))
+        {
+            continue;
+        }
+        for (const fs::path& dir : MissionDirsMatching(repo / family.parent, family.prefix))
         {
             missions.push_back(dir);
         }
-    }
-    for (const fs::path& dir : MissionDirsMatching(repo / "tests" / "integration" / "missions", "guerrilla_"))
-    {
-        missions.push_back(dir);
     }
     return missions;
 }
@@ -212,6 +235,63 @@ std::vector<std::string> CodeLines(const std::string& text)
     return code;
 }
 
+// prefixes of the families with no valid mission left. Valid means a
+// mission.sqm plus an init.sqs that really runs the family's boot line, so an
+// empty or gutted directory does not stand in for the family.
+std::vector<std::string> FamiliesWithoutMission(const fs::path& repo)
+{
+    std::vector<std::string> missing;
+    for (const MissionFamily& family : kMissionFamilies)
+    {
+        const std::vector<fs::path> dirs = MissionDirsMatching(repo / family.parent, family.prefix);
+        const bool found = std::any_of(dirs.begin(), dirs.end(),
+                                       [&family](const fs::path& dir)
+                                       {
+                                           return fs::exists(dir / "mission.sqm") && fs::exists(dir / "init.sqs") &&
+                                                  Contains(CodeLines(ReadText(dir / "init.sqs")), family.bootLine);
+                                       });
+        if (!found)
+        {
+            missing.push_back(family.prefix);
+        }
+    }
+    return missing;
+}
+
+// a throwaway repo root for the omission cases
+struct ScratchRepo
+{
+    fs::path root;
+
+    ScratchRepo() : root(fs::temp_directory_path() / ("ud_mission_families_" + std::to_string(std::random_device{}())))
+    {
+        fs::create_directories(root);
+    }
+    ~ScratchRepo()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    ScratchRepo(const ScratchRepo&) = delete;
+    ScratchRepo& operator=(const ScratchRepo&) = delete;
+
+    fs::path AddMission(const MissionFamily& family, const std::string& suffix) const
+    {
+        const fs::path dir = root / family.parent / (family.prefix + suffix);
+        fs::create_directories(dir);
+        WriteText(dir / "mission.sqm", "version=11;\n");
+        WriteText(dir / "init.sqs", std::string("; bootstrap\n") + family.bootLine + "\n");
+        return dir;
+    }
+
+    static void WriteText(const fs::path& p, const std::string& text)
+    {
+        std::ofstream out(p, std::ios::binary);
+        out << text;
+        REQUIRE(out.good());
+    }
+};
+
 } // namespace
 
 TEST_CASE("The Guerrilla script core is one directory holding exactly the manifest", "[guerrilla][missions]")
@@ -258,12 +338,58 @@ TEST_CASE("ARCHITECTURE.md A.6 names every core script", "[guerrilla][missions]"
     REQUIRE(section.find(R"(\gmcore)") != std::string::npos);
 }
 
+TEST_CASE("Every Guerrilla mission family still has a mission", "[guerrilla][missions]")
+{
+    REQUIRE(FamiliesWithoutMission(RepoRoot()) == std::vector<std::string>{});
+}
+
+TEST_CASE("A lost mission family is reported however many other missions remain", "[guerrilla][missions]")
+{
+    for (const MissionFamily& omitted : kMissionFamilies)
+    {
+        INFO("family: " << omitted.prefix);
+        const std::vector<std::string> justOmitted = {omitted.prefix};
+
+        // eight missions in every family: losing one whole family leaves the
+        // total far above any aggregate minimum
+        const ScratchRepo repo;
+        std::vector<fs::path> omittedDirs;
+        for (const MissionFamily& family : kMissionFamilies)
+        {
+            for (int i = 0; i < 8; ++i)
+            {
+                const fs::path dir = repo.AddMission(family, "World" + std::to_string(i));
+                if (&family == &omitted)
+                {
+                    omittedDirs.push_back(dir);
+                }
+            }
+        }
+        REQUIRE(FamiliesWithoutMission(repo.root).empty());
+
+        // directories that no longer boot the family's script do not count,
+        // and neither does the boot line inside a comment
+        for (const fs::path& dir : omittedDirs)
+        {
+            ScratchRepo::WriteText(dir / "init.sqs", std::string("; ") + omitted.bootLine + "\n");
+        }
+        REQUIRE(FamiliesWithoutMission(repo.root) == justOmitted);
+
+        for (const fs::path& dir : omittedDirs)
+        {
+            fs::remove_all(dir);
+        }
+        REQUIRE(AllGuerrillaMissions(repo.root).size() >= 8);
+        REQUIRE(FamiliesWithoutMission(repo.root) == justOmitted);
+    }
+}
+
 TEST_CASE("No Guerrilla mission carries its own copy of the script core", "[guerrilla][missions]")
 {
     const fs::path repo = RepoRoot();
     const std::vector<fs::path> missions = AllGuerrillaMissions(repo);
-    // the four campaign templates, the showcase, three reference slices and
-    // three integration missions at minimum
+    // a floor on the total only; which families must be present is pinned by
+    // "Every Guerrilla mission family still has a mission"
     REQUIRE(missions.size() >= 8);
 
     for (const fs::path& mission : missions)
@@ -279,8 +405,7 @@ TEST_CASE("Full-core missions boot through the two-line bootstrap", "[guerrilla]
 {
     const fs::path repo = RepoRoot();
     const std::vector<fs::path> missions = FullCoreMissions(repo);
-    // Guerrilla.{Abel,Demo,Lebanon80,Sinai} + Showcase.Abel + the three
-    // guerrilla_* integration missions
+    // a floor on the Guerrilla.* + Showcase.* + guerrilla_* total
     REQUIRE(missions.size() >= 8);
 
     for (const fs::path& mission : missions)
