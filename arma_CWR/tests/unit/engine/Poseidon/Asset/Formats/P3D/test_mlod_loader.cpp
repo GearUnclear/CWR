@@ -5,6 +5,8 @@
 #include <Poseidon/Asset/Formats/P3D/MLODLoader.hpp>
 #include <Poseidon/World/Model/Model.hpp>
 #include "../../../test_fixtures.hpp"
+#include <algorithm>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -215,4 +217,144 @@ TEST_CASE("MLODLoader: Resolution values", "[mlod][loader]")
 
     // LOD 0 should have highest resolution (lowest numeric value for view distance)
     REQUIRE(model.lodLevels[0].resolution >= 0.0f);
+}
+
+namespace
+{
+
+struct TestFace
+{
+    std::string texture;
+    int32_t vertexCount = 3;
+};
+
+// Minimal in-memory MLOD: one LOD, four points, one normal and the given faces.
+std::vector<char> buildMlodWithFaces(const std::vector<TestFace>& faces)
+{
+    std::vector<char> buf;
+    auto putBytes = [&](const void* src, size_t size)
+    {
+        const char* bytes = static_cast<const char*>(src);
+        buf.insert(buf.end(), bytes, bytes + size);
+    };
+    auto putInt = [&](int32_t v) { putBytes(&v, sizeof(v)); };
+    auto putFloat = [&](float v) { putBytes(&v, sizeof(v)); };
+    auto putFixedString = [&](const std::string& text, size_t width)
+    {
+        std::vector<char> field(width, '\0');
+        std::copy_n(text.begin(), std::min(text.size(), width), field.begin());
+        putBytes(field.data(), field.size());
+    };
+
+    putBytes("MLOD", 4);
+    putBytes("\x01\x01\x00\x00", 4); // version 1.1 + padding
+    putInt(1);                       // lodCount
+
+    putBytes("SP3X", 4);
+    putInt(28); // headSize
+    putInt(0);  // version
+    putInt(4);  // nPos
+    putInt(1);  // nNorm
+    putInt(static_cast<int32_t>(faces.size()));
+    putInt(0); // flags
+
+    const float points[4][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    for (const auto& point : points)
+    {
+        for (float coord : point)
+            putFloat(coord);
+        putInt(0); // point flags
+    }
+    for (float coord : {0.0f, 0.0f, 1.0f})
+        putFloat(coord);
+
+    for (const TestFace& face : faces)
+    {
+        putFixedString(face.texture, 32);
+        putInt(face.vertexCount);
+        for (int32_t i = 0; i < 4; ++i)
+        {
+            putInt(i < face.vertexCount ? i : 0); // point
+            putInt(0);                            // normal
+            putFloat(0.0f);
+            putFloat(0.0f);
+        }
+        putInt(0); // face flags
+    }
+
+    putBytes("TAGG", 4);
+    putFixedString("#EndOfFile#", 64);
+    putInt(0);
+    putFloat(1.0f); // resolution
+    return buf;
+}
+
+Mesh loadMeshWithFaces(const std::vector<TestFace>& faces)
+{
+    const std::vector<char> buf = buildMlodWithFaces(faces);
+    auto model =
+        Poseidon::Asset::Formats::MLODLoader::loadFromBuffer(buf.data(), static_cast<int>(buf.size()), "synthetic");
+    REQUIRE(model.lodLevels.size() == 1);
+    return model.lodLevels[0].mesh;
+}
+
+void requireMaterial(const Mesh& mesh, uint32_t materialIndex, const std::string& name, const std::string& texturePath)
+{
+    REQUIRE(materialIndex < mesh.materials.size());
+    CHECK(mesh.materials[materialIndex].name == name);
+    CHECK(mesh.materials[materialIndex].texturePath == texturePath);
+}
+
+} // namespace
+
+// Issue #101: a blank face used to take material 0, which is the first texture
+// whenever a textured face comes first. The result must not depend on face order.
+TEST_CASE("MLODLoader: untextured faces use the default material in any face order", "[mlod][loader][material]")
+{
+    const std::string texture = "data\\wall.paa";
+
+    SECTION("triangles, textured first")
+    {
+        const Mesh mesh = loadMeshWithFaces({{texture, 3}, {"", 3}});
+        REQUIRE(mesh.triangles.size() == 2);
+        REQUIRE(mesh.materials.size() == 2);
+        requireMaterial(mesh, mesh.triangles[0].materialIndex, texture, texture);
+        requireMaterial(mesh, mesh.triangles[1].materialIndex, "#default#", "");
+    }
+
+    SECTION("triangles, blank first")
+    {
+        const Mesh mesh = loadMeshWithFaces({{"", 3}, {texture, 3}});
+        REQUIRE(mesh.triangles.size() == 2);
+        REQUIRE(mesh.materials.size() == 2);
+        requireMaterial(mesh, mesh.triangles[0].materialIndex, "#default#", "");
+        requireMaterial(mesh, mesh.triangles[1].materialIndex, texture, texture);
+    }
+
+    SECTION("quads, textured first")
+    {
+        const Mesh mesh = loadMeshWithFaces({{texture, 4}, {"", 4}});
+        REQUIRE(mesh.quads.size() == 2);
+        REQUIRE(mesh.materials.size() == 2);
+        requireMaterial(mesh, mesh.quads[0].materialIndex, texture, texture);
+        requireMaterial(mesh, mesh.quads[1].materialIndex, "#default#", "");
+    }
+
+    SECTION("quads, blank first")
+    {
+        const Mesh mesh = loadMeshWithFaces({{"", 4}, {texture, 4}});
+        REQUIRE(mesh.quads.size() == 2);
+        REQUIRE(mesh.materials.size() == 2);
+        requireMaterial(mesh, mesh.quads[0].materialIndex, "#default#", "");
+        requireMaterial(mesh, mesh.quads[1].materialIndex, texture, texture);
+    }
+
+    SECTION("textured triangle, then blank quad")
+    {
+        const Mesh mesh = loadMeshWithFaces({{texture, 3}, {"", 4}});
+        REQUIRE(mesh.triangles.size() == 1);
+        REQUIRE(mesh.quads.size() == 1);
+        requireMaterial(mesh, mesh.triangles[0].materialIndex, texture, texture);
+        requireMaterial(mesh, mesh.quads[0].materialIndex, "#default#", "");
+    }
 }
