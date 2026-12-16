@@ -109,11 +109,17 @@ class CameraVehicle: public CameraHolder
 
 	Foundation::Time _timeCommitted;
 
+	// pan started by camSetDir / camSetDive, runs from _oldTargetTime to _targetTime
+	bool _anglePan;
+	Vector3 _panFrom,_panTo; // view directions
+
 	mutable float _lastFov;
 	mutable Vector3 _lastTgtPos;
 
 	bool _inertia; // manual camera simulation 
 	bool _crossHairs;
+
+	Vector3 ViewDirection() const; // where the camera looks right now
 
 	public:
 	Vector3 GetTarget() const;
