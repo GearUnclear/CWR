@@ -452,7 +452,8 @@ uniform sampler2DArray decalLayers;        // unit 16
 uniform float decalLayerMode;
 // The surfaces' per-draw class (SurfaceLight.hpp; EngineGL33::ApplySurfaceClass
 // sets it on the bound program): x SurfaceClass, y DrawKind, z 1 = a blending
-// texture (glass, a canvas window, a sign).
+// texture (glass, a canvas window, a sign), w SurfaceWrite (1 a cover, 2 a
+// decal lying on the land: a road, a track).
 uniform vec4 surfClass;
 
 in vec4 vColor;
@@ -481,9 +482,12 @@ float g_surfAlbedo = 0.0;
 // fragments: 0.5 the occlusion as set (surfAo), 1 static architecture
 // (kSurfaceStaticAoBoost times it). A blending texture (glass, a window) is a
 // cover: it writes no share at all, opaquely where it is not empty, so the
-// post pass never darkens what is seen through it.
+// post pass never darkens what is seen through it. A decal lying on the land
+// (a road, whose verge blends into the grass) is no cover: it is the ground,
+// and its share goes over the land's by its alpha.
 float g_surfAoCode = 0.5;
 bool g_surfCover = false;
+bool g_surfDecal = false;
 const float kSurfInteriorShare = 0.9;
 
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
@@ -1051,8 +1055,11 @@ vec3 shadeRemastered(vec3 albedo, bool terrain, out float ambientShare) {
         float pit = clamp(1.0 + kSurfCavityGain * g_surfCavity, 0.5, 1.25);
         direct *= pit;
         ambient *= clamp(pit, 0.7, 1.0);
-        // A blending texture covers what is behind it (surfClass.z).
-        g_surfCover = !terrain && surfClass.z > 0.5;
+        // A blending texture covers what is behind it, a decal is the ground
+        // it lies on (surfClass.w, SurfaceLight.hpp SurfaceWrite).
+        int write = int(surfClass.w + 0.5);
+        g_surfCover = !terrain && write == 1;
+        g_surfDecal = !terrain && write == 2;
         int cls = int(surfClass.x + 0.5);
         g_surfAoCode = (!terrain && (int(surfClass.y + 0.5) == 3 || cls == 7 || cls == 8 || cls == 9 || cls == 13))
                            ? 1.0 : 0.5;
@@ -1369,6 +1376,8 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
         fragSurf = vec4(0.0, g_surfAlbedo, 0.0, r0.a > 0.02 ? 1.0 : 0.0);
     else if (interiorPre)
         fragSurf = vec4(kSurfInteriorShare, sqrt(clamp(dot(toLinear(r0.rgb), kLuma), 0.0, 1.0)), 0.0, 0.5);
+    else if (g_surfDecal && litFrag && litFlags.x < 0.5) // blended: the target keeps the land's strength code
+        fragSurf = vec4(g_surfShare * fogKeep, g_surfAlbedo, g_surfSun * fogKeep, r0.a);
     else
         fragSurf = litFrag ? vec4(g_surfShare * fogKeep, g_surfAlbedo, g_surfSun * fogKeep, g_surfAoCode)
                            : vec4(0.0, 0.0, 0.0, r0.a);

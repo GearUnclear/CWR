@@ -185,6 +185,28 @@ TEST_CASE("Surfaces: the shaders read the slots and the class table the C++ writ
     CHECK(std::string(gl::PostShaderName(gl::PostShader::Gtao)) == "psPostGtao");
 }
 
+// #238: a road's texture blends into the grass at its verge, so the road was
+// taken for a cover (glass) and wrote no share: no occlusion and no contact
+// shadow on any road, and a vehicle in the shade read as floating above it.
+TEST_CASE("Surfaces: a road takes the occlusion, glass does not", "[SurfaceLight][Shaders]")
+{
+    // A road or a track, whatever its texture's alpha, is the ground.
+    CHECK(SurfaceWriteFor(true, true) == SurfaceWrite::Decal);
+    CHECK(SurfaceWriteFor(false, true) == SurfaceWrite::Decal);
+    // Glass and other blending textures off the ground cover what is behind them.
+    CHECK(SurfaceWriteFor(true, false) == SurfaceWrite::Cover);
+    CHECK(SurfaceWriteFor(false, false) == SurfaceWrite::Surface);
+
+    // The shader reads the decision, not the texture's alpha class, and lays a
+    // decal's share over the land's by its alpha.
+    const std::string common = gl::RemasterFragmentCommon();
+    const auto has = [&](const std::string& s) { return common.find(s) != std::string::npos; };
+    CHECK(has("int write = int(surfClass.w + 0.5);"));
+    CHECK(has("g_surfCover = !terrain && write == " + std::to_string(static_cast<int>(SurfaceWrite::Cover)) + ";"));
+    CHECK(has("g_surfDecal = !terrain && write == " + std::to_string(static_cast<int>(SurfaceWrite::Decal)) + ";"));
+    CHECK(has("fragSurf = vec4(g_surfShare * fogKeep, g_surfAlbedo, g_surfSun * fogKeep, r0.a);"));
+}
+
 TEST_CASE("Surfaces: the gate holds off once the sky is dark and no lamp is lit", "[SurfaceLight][FeatureGates]")
 {
     const LightingTuning t = TuningForMode(LightingMode::Remastered);

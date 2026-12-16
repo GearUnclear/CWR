@@ -163,6 +163,27 @@ constexpr float kSurfLowSunGrain = 0.3f;
 // The share of a pre-lit interior fragment's light the occlusion may darken
 // (the classic vertex light of a crew compartment is mostly fill).
 constexpr float kSurfaceInteriorShare = 0.9f;
+// How a lit object draw writes the surface target (the shader's surfClass.w).
+enum class SurfaceWrite
+{
+    Surface = 0, // its own share, opaquely
+    // A blending texture (glass, a canvas window, a net): no share at all, so
+    // the occlusion never darkens what is seen through it.
+    Cover = 1,
+    // A decal lying on the land (a road, a tyre track): it is the ground, so
+    // its share goes over the land's by its alpha. Taking a road for a cover
+    // because its verge blends into the grass left every road without
+    // occlusion or contact shadows: a vehicle in the shade seemed to float
+    // above the asphalt (#238).
+    Decal = 2,
+};
+constexpr SurfaceWrite SurfaceWriteFor(bool blendingTexture, bool onSurface)
+{
+    if (onSurface)
+        return SurfaceWrite::Decal;
+    return blendingTexture ? SurfaceWrite::Cover : SurfaceWrite::Surface;
+}
+
 // ---- Surface classes -----------------------------------------------------------
 //
 // The per-draw class comes from SurfaceMaterials.hpp (the texture's name and

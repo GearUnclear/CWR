@@ -44,7 +44,7 @@ namespace
 struct SurfClassProgram
 {
     int loc = -2;
-    float v[3] = {-1.0f, -1.0f, -1.0f};
+    float v[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
 };
 std::vector<SurfClassProgram> s_surfClassPrograms;
 } // namespace
@@ -197,15 +197,16 @@ void EngineGL33::ApplySurfaceClass(TextureGL33* tex, const Poseidon::render::Ren
     const rm::SurfaceClass cls = tex ? tex->SurfaceClassFor(_surfaceTable, _surfaceTableGen, d.objectKind, onSurface)
                                      : rm::KindDefaultClass(d.objectKind, onSurface);
     const bool blend = tex && tex->GetAlphaClass() == Poseidon::AlphaStats::Blend;
-    const float v[3] = {static_cast<float>(cls), static_cast<float>(d.objectKind), blend ? 1.0f : 0.0f};
+    const float v[4] = {static_cast<float>(cls), static_cast<float>(d.objectKind), blend ? 1.0f : 0.0f,
+                        static_cast<float>(rm::SurfaceWriteFor(blend, onSurface))};
     if (_surfBoundProgram >= s_surfClassPrograms.size())
         s_surfClassPrograms.resize(_surfBoundProgram + 64);
     SurfClassProgram& sp = s_surfClassPrograms[_surfBoundProgram];
     if (sp.loc == -2)
         sp.loc = glGetUniformLocation(_surfBoundProgram, "surfClass");
-    if (sp.loc < 0 || (v[0] == sp.v[0] && v[1] == sp.v[1] && v[2] == sp.v[2]))
+    if (sp.loc < 0 || (v[0] == sp.v[0] && v[1] == sp.v[1] && v[2] == sp.v[2] && v[3] == sp.v[3]))
         return;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         sp.v[i] = v[i];
-    glUniform4f(sp.loc, v[0], v[1], v[2], 0.0f);
+    glUniform4f(sp.loc, v[0], v[1], v[2], v[3]);
 }
