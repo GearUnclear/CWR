@@ -6,6 +6,8 @@
 // Rect2DFloat/RString, so the rules are unit-testable without a renderer.
 //
 // Rules (CStaticMap::ReserveMarkerLabels / DrawName apply them in this order):
+//   0. a marker whose icon is outside the map control takes no part: DrawSign
+//      draws neither its icon nor its label (SignInView);
 //   1. every icon marker's label rectangle is claimed first, in markersMap
 //      order; a label that intersects one already claimed is hidden for the
 //      frame (thinning, mirroring the distance thinning Names already get);
@@ -20,6 +22,8 @@
 #include <Poseidon/Foundation/Containers/Array.hpp>
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
+
+#include <cmath>
 
 namespace Poseidon
 {
@@ -38,6 +42,22 @@ class MapLabelLayout
     {
         // open intervals: labels that merely touch do not collide
         return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    }
+
+    // would CStaticMap::DrawSign draw a w x h sign centred on (cx, cy) in the
+    // map control's rectangle?  A rotated sign is judged by its bounding
+    // circle.  DrawSign and the label reservation both ask here, so a sign
+    // that is not drawn never reserves label space.
+    static bool SignInView(const Rect2DFloat& view, float cx, float cy, float w, float h, float azimut)
+    {
+        float halfW = 0.5f * w;
+        float halfH = 0.5f * h;
+        if (azimut != 0)
+        {
+            halfW = halfH = std::sqrt(halfW * halfW + halfH * halfH);
+        }
+        return cx + halfW >= view.x && cy + halfH >= view.y && cx - halfW <= view.x + view.w &&
+               cy - halfH <= view.y + view.h;
     }
 
     // index of the first claimed label r intersects, -1 when r is free
