@@ -308,6 +308,60 @@ class CfgGuerrillaFactions
         // nickname tone bank is picked by campaign allegiance, not here.
         namePool = "balkans";
     };
+    // ---- ready-made rebel presets (issue #237) ------------------------------
+    // A preset is an ordinary descriptor: pick it in the RESISTANCE cycler and
+    // it fills every resistance role, with no engine or script special case.
+    // Presets go after the stock rosters so the cyclers keep opening order.
+    class WhiteShirtRebellion // farmers and workers with surplus rifles
+    {
+        side = "GUER";
+        displayName = "White Shirt Rebellion";
+        irregular = 1;
+        // Every body is a UDWhiteShirt* class (guerrilla-hq.hpp): the stock
+        // pale work shirt and dark trousers, told apart by what they carry.
+        // Two rungs like GUER: the vz. 58 first, then captured FALs.
+        tiers[] = {"UDWhiteShirtFighter", "UDWhiteShirtVeteran"};
+        tierThresholds[] = {4};
+        tiersMG[]     = {"UDWhiteShirtMG", "UDWhiteShirtMG"};
+        tiersAT[]     = {"UDWhiteShirtAT", "UDWhiteShirtAT"};
+        tiersMedic[]  = {"UDWhiteShirtMedic", "UDWhiteShirtMedic"};
+        tiersSniper[] = {"", ""}; // no marksman, same as GUER
+        // part-time fighters bring the hunting gun from home
+        civTier[] = {"UDWhiteShirtHunter", "UDWhiteShirtFighter"};
+        // GUER's irregular motor pool; see the BMP note there
+        vehicles[] = {"GJeep", "TruckV3SG", "BMP", "T55G"};
+        vehicleThresholds[] = {4, 7, 9};
+        officer = "UDWhiteShirtLeader";
+
+        holdClass = "UDWhiteShirtFighter";
+        holdCount = 3;
+        recruitFighter = "UDWhiteShirtFighter";
+        recruitSpecialist = "UDWhiteShirtMG";
+        companionClass = "UDWhiteShirtFighter";
+
+        // No playerClassCiv and no *Civ twins on purpose: the fighters already
+        // wear civilian clothes, so a WARRIOR/CIVILIAN choice would offer the
+        // same man twice. Without the key the menu offers no outfit pair.
+        playerClassWarrior = "UDWhiteShirtFighter";
+
+        baseWeapon = "AK47";
+        baseMagazine = "AK47";
+        lootRiflemanWeapon = "AK47";
+        lootRiflemanMag = "AK47";
+        lootMedicWeapon = "AK47";
+        lootMedicMag = "AK47";
+        lootMGWeapon = "PK";
+        lootMGMag = "PK";
+        lootATWeapon = "RPGLauncher";
+        lootATMag = "RPGLauncher";
+        lootSniperWeapon = "SVDDragunov";
+        lootSniperMag = "SVDDragunov";
+
+        // Placeholder until the rebellion has an emblem of its own. Not
+        // bis_white.jpg, tempting as it is: that is the NEUTRAL town's flag.
+        flag = "\flags\fia.jpg";
+        namePool = "balkans";
+    };
 };
 
 // ---------------------------------------------------------------------------
