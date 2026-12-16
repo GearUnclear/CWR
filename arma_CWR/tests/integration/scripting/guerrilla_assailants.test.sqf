@@ -79,7 +79,18 @@ asU setPos asPos
 asIndex = [asU, asZone] call GM_CI_fnProfile
 GM_CI_PROFILES set [asIndex, [asU, "Village", 100, 100, 80, time, 0, false]]
 asSupport = (gmZone asZone) select GM_Z_SUPPORT
+// At the cap the preflight rejects first: no outcome roll, no resistance hook.
+asRolls = 0
+asHooks = 0
+asOldRoll = GM_CI_ROLL
+asOldHook = GM_CI_ON_RESIST
+GM_CI_ROLL = {asRolls = asRolls + 1; 0.99}
+GM_CI_ON_RESIST = {asHooks = asHooks + 1; false}
 triAssertEq [([asU, player, "EXTORT"] call GM_CI_fnInteract) select 0, "ASSAILANT_UNAVAILABLE"]
+triAssertEq [asRolls, 0]
+triAssertEq [asHooks, 0]
+GM_CI_ROLL = asOldRoll
+GM_CI_ON_RESIST = asOldHook
 triAssertEq [gmResources, asMoney]
 triAssertEq [((gmZone asZone) select GM_Z_SUPPORT), asSupport]
 triAssertEq [([asU, player] call GM_CI_fnInspect) select 0, "READY"]
