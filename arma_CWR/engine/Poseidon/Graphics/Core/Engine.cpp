@@ -7,6 +7,7 @@
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 
 #include <stdarg.h>
+#include <algorithm>
 #include <Poseidon/Foundation/Common/FltOpts.hpp>
 #include <Poseidon/Foundation/Containers/Array.hpp>
 #include <Poseidon/Foundation/Framework/AppFrame.hpp>
@@ -83,6 +84,14 @@ DWORD Engine::GetAvgFrameDuration(int nFrames) const
         sum += _frameDurations[i];
     }
     return sum / nFrames;
+}
+
+DWORD Engine::GetMedianFrameDuration() const
+{
+    DWORD sorted[NFrameDurations];
+    std::copy(_frameDurations, _frameDurations + NFrameDurations, sorted);
+    std::nth_element(sorted, sorted + NFrameDurations / 2, sorted + NFrameDurations);
+    return sorted[NFrameDurations / 2];
 }
 
 void Engine::SetMultitexturing(bool set)

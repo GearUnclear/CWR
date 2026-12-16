@@ -111,7 +111,9 @@ Scene::Scene()
 
     LoadConfig();
 
-    _lodInvWidth = (_minLodInvWidth + _maxLodInvWidth) * 0.5;
+    // Start at full detail: AdjustComplexity lowers it gradually if the machine
+    // needs that, while a coarse start would visibly sharpen over the first seconds.
+    _lodInvWidth = _minLodInvWidth;
 
 #if _PIII
     PoseidonAssert(((int)this & 0xf) == 0);

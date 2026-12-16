@@ -323,6 +323,8 @@ class Engine : public IGraphicsEngine
 
     DWORD GetLastFrameDuration() const { return _lastFrameDuration; }
     DWORD GetAvgFrameDuration(int nFrames = 8) const;
+    // Median of the recent frame durations: a few slow frames do not move it.
+    DWORD GetMedianFrameDuration() const;
     DWORD GetTimeStartGame() const { return _startGame; }
     void SetTimeStartGame(DWORD time) { _startGame = time; }
     void ResetFrameDuration();
