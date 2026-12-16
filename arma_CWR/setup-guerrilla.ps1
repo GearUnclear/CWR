@@ -13,7 +13,8 @@
               shards and the fonts they already ship. Setup adds only UD's
               own files beside them (bin/ud-mainmenu.hpp, font credits,
               a STRINGTABLE_UD.utf8.csv shard holding just the keys Bohemia's
-              shards lack, missions, gmcore, faction library). The ONLY
+              shards lack, the data/ural_svetlomet.pac lamp lens, missions,
+              gmcore, faction library). The ONLY
               change to a Bohemia file is appended #include lines: one in
               bin/resource-extra.cpp (by this script) and two in
               bin/config-extra.cpp (by install-missions.ps1). Each is
@@ -40,6 +41,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'tools/runtime/InstallTree.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'tools/runtime/LampLens.psm1') -Force
 
 function Resolve-Child {
     param([string]$Parent, [string]$Name)
@@ -201,6 +203,15 @@ if ($mode -eq 'Remaster') {
     }
 }
 
+# Remaster: the engine prefers a plain data\<name> file over the same name inside
+# DTA/Data.pbo, so one loose file replaces the lamp lens on every stock model.
+$lampLens = $null
+if ($mode -eq 'Remaster') {
+    $lampLens = Resolve-Relative $GameDir 'data/ural_svetlomet.pac'
+    Assert-PlainPath $lampLens
+    if (Test-Path -LiteralPath $lampLens -PathType Container) { throw "Expected a file: $lampLens" }
+}
+
 $loboConfig = Resolve-Relative $LoBoDir 'bin/config.cpp'
 Assert-PlainPath $loboConfig
 if (Test-Path -LiteralPath $loboConfig) {
@@ -231,17 +242,17 @@ if ($mode -eq 'Remaster') {
     $snapshot = @{}
     # UD-owned paths (earlier runs' output, which a rerun may legitimately update)
     # are not package files: LoBo, backups, gmcore, the mission templates, and the
-    # bin/ and fonts/ files only UD writes.
+    # bin/, fonts/ and data/ files only UD writes.
     $skipRoots = @([IO.Path]::GetFullPath($LoBoDir).TrimEnd('\','/'), (Join-Path $GameDir '.ud-backups'),
         (Resolve-Child $GameDir 'gmcore'))
     $missionsDir = Resolve-Child $GameDir 'Missions'
     foreach ($template in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'guerrilla-mode/mission') -Directory) {
         $skipRoots += Resolve-Child $missionsDir $template.Name
     }
-    $udBinFiles = @($plan | Where-Object Policy -EQ 'install' | ForEach-Object Target) +
-        @($udStrings, (Resolve-Relative $GameDir $noticeEntry.destination),
+    $udFiles = @($plan | Where-Object Policy -EQ 'install' | ForEach-Object Target) +
+        @($udStrings, $lampLens, (Resolve-Relative $GameDir $noticeEntry.destination),
           (Resolve-Child $bin 'guerrilla-factions.hpp'), (Resolve-Child $bin 'guerrilla-hq.hpp'))
-    $skipRoots += $udBinFiles
+    $skipRoots += $udFiles
     $skipRoots = @($skipRoots | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\','/') })
     $pending = [Collections.Generic.Stack[string]]::new()
     $pending.Push($GameDir)
@@ -295,6 +306,14 @@ if ($mode -eq 'Remaster') {
         Save-Existing $udStrings $GameDir
         [IO.File]::Delete($udStrings)
         Write-Output "Removed (now covered by Bohemia's shards): $udStrings"
+    }
+    $lensBytes = Get-LampLensPac
+    $lensSha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($lensBytes))
+    if (-not (Test-Path -LiteralPath $lampLens) -or (Get-FileSha $lampLens) -ine $lensSha) {
+        Save-Existing $lampLens $GameDir
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($lampLens))
+        [IO.File]::WriteAllBytes($lampLens, $lensBytes)
+        Write-Output "Installed: $lampLens"
     }
     # The one edit to a Bohemia file: append the UD menu include, once.
     $menuText = [IO.File]::ReadAllText($resourceExtra)
