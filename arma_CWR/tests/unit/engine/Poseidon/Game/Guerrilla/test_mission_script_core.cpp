@@ -342,3 +342,19 @@ TEST_CASE("Every core-script reference resolves to a file in the core", "[guerri
     // execs 13 managers)
     REQUIRE(seen >= 13);
 }
+
+TEST_CASE("The first-recruit objective points at the headquarters the recruit menu follows", "[guerrilla][missions]")
+{
+    // issue #205: the menu mounts around gmHqPos, which a START TOWN or an HQ
+    // move takes away from the Camp, so the objective must not say "Camp".
+    const std::string text = ReadText(CoreDir(RepoRoot()) / "scripts" / "recruit.sqs");
+    REQUIRE(text.find("gmCampPos = gmHqPos") != std::string::npos);
+
+    const std::regex objective(R"re(gmJournalObjective \["firstRecruit", "([^"]+)", "ACTIVE"\])re");
+    std::smatch match;
+    REQUIRE(std::regex_search(text, match, objective));
+    const std::string instruction = match[1].str();
+    INFO("objective text: " << instruction);
+    CHECK(instruction.find("headquarters") != std::string::npos);
+    CHECK(instruction.find("Camp") == std::string::npos);
+}

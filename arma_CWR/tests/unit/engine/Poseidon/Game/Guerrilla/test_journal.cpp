@@ -511,7 +511,7 @@ TEST_CASE("Journal pages - every page renders from inputs and reads as a dossier
     journal.AddEntry("Day 1 08:00", "Reached the Camp alone.", "Camp", JKPlain);
     journal.AddEntry("Day 1 16:22", "Liberated. Garrison gone; holding squad in place.", "Outpost", JKGood);
     journal.AddEntry("Day 3 14:02", "Went RED. QRF moving on last known position.", "Airfield", JKDanger);
-    journal.SetObjective("firstRecruit", "Take a first recruit at the Camp (1 HR)", JODone);
+    journal.SetObjective("firstRecruit", "Take a first recruit at the headquarters (1 HR)", JODone);
     journal.SetObjective("hqEstablish", "Set up a headquarters in a town or at the Camp", JOActive);
     journal.SetStatus("Companions", "Petra (CORPORAL)");
     journal.SetStatus("Standard issue", "AK-74, PK");
@@ -683,7 +683,7 @@ TEST_CASE("Journal pages - every page renders from inputs and reads as a dossier
     CHECK(objectives.find("Hold every base. 1 of 3.") != std::string::npos);
     CHECK(objectives.find("Raise every town. 1 of 5.") != std::string::npos);
     CHECK(objectives.find("Set up a headquarters in a town or at the Camp.") != std::string::npos);
-    CHECK(objectives.find("Done Take a first recruit at the Camp (1 HR).") != std::string::npos);
+    CHECK(objectives.find("Done Take a first recruit at the headquarters (1 HR).") != std::string::npos);
     CHECK(Before(objectives, "Open", "Hold every base"));
     CHECK(Before(objectives, "Set up a headquarters", "Done"));
 
@@ -703,13 +703,13 @@ TEST_CASE("Journal pages - every page renders from inputs and reads as a dossier
                        "2.4 km NE.") != std::string::npos);
     CHECK(actions.find("Target Seaport. Garrison 6, alert YELLOW. 2.1 km NE.") != std::string::npos);
     CHECK(actions.find("Target Airfield") == std::string::npos); // a base being secured is not a fresh target
-    CHECK(actions.find("Recruit at the Camp. 11 HR in reserve, 1 HR a fighter.") != std::string::npos);
+    CHECK(actions.find("Recruit at the headquarters. 11 HR in reserve, 1 HR a fighter.") != std::string::npos);
     CHECK(Before(actions, "Break contact", "Go dark"));
     CHECK(Before(actions, "Go dark", "Outpost, heat 55"));
     CHECK(Before(actions, "Outpost, heat 55", "Raise Chapoi"));
     CHECK(Before(actions, "Raise Chapoi", "Finish securing Airfield"));
     CHECK(Before(actions, "Finish securing Airfield", "Target Seaport"));
-    CHECK(Before(actions, "Target Seaport", "Recruit at the Camp"));
+    CHECK(Before(actions, "Target Seaport", "Recruit at the headquarters"));
     CHECK(actions.find("URGENT") == std::string::npos);    // no tags: order and ink carry the priority
     CHECK(actions.find("Sweep due") == std::string::npos); // no claims the game cannot make
     {

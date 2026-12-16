@@ -142,7 +142,7 @@ triScreenshot "journal_actions"
 gjActions = "GM_ACTIONS" call gjReadChain
 triAssertIncludes [gjActions, "Suggested actions"]
 triAssertExcludes [gjActions, "0 moves"]
-triAssertIncludes [gjActions, "Recruit at the Camp"]
+triAssertIncludes [gjActions, "Recruit at the headquarters"]
 triAssertIncludes [gjActions, "Set up a headquarters"]
 // footer: Suggested actions hangs off the Operations hub
 triAssertIncludes [gjActions, "Operations"]
