@@ -11,8 +11,11 @@
 //   gmHqBuilding / gmHqCache   -> object (objNull while unestablished / gone)
 //   gmHqMoveCount              -> scalar
 //   gmHqIndoors                -> bool
+//   gmHqGuards                 -> group of the HQ guard (grpNull while none)
+//   gmHqGuardsAlive            -> scalar, living guards
 //   gmHqValue "<key>"          -> scalar tuning (hqMinPos | garageRadius |
-//                                  garageInvulnerable), 0 unknown
+//                                  garageInvulnerable | hqGuardCount |
+//                                  hqGuardInterval), 0 unknown
 //   gmGarageLock [veh, bool]   -> bool  (lock / unlock; beep-beep on lock)
 //   gmGarageCount              -> scalar
 //   gmGarageVehicle <i>        -> object
@@ -149,6 +152,18 @@ static GameValue GmHqIndoors(const GameState* /*state*/)
     return GuerrillaBase::Instance().IsIndoors();
 }
 
+// gmHqGuards -> group
+static GameValue GmHqGuards(const GameState* /*state*/)
+{
+    return GameValueExt(GuerrillaBase::Instance().Guards().Group());
+}
+
+// gmHqGuardsAlive -> scalar
+static GameValue GmHqGuardsAlive(const GameState* /*state*/)
+{
+    return (float)GuerrillaBase::Instance().Guards().CountAlive();
+}
+
 // gmHqValue "<key>" -> scalar
 static GameValue GmHqValue(const GameState* /*state*/, GameValuePar oper1)
 {
@@ -165,6 +180,15 @@ static GameValue GmHqValue(const GameState* /*state*/, GameValuePar oper1)
     if (stricmp(key, "garageInvulnerable") == 0)
     {
         return t.garageInvulnerable ? 1.0f : 0.0f;
+    }
+    const HqGuardTuning& g = GuerrillaBase::Instance().Guards().Tuning();
+    if (stricmp(key, "hqGuardCount") == 0)
+    {
+        return (float)g.count;
+    }
+    if (stricmp(key, "hqGuardInterval") == 0)
+    {
+        return g.interval;
     }
     return 0.0f;
 }
@@ -237,6 +261,8 @@ INIT_MODULE(GuerrillaBase, 3)
     GGameState.NewNularOp(GameNular(GameObject, "gmHqProp", GmHqProp));
     GGameState.NewNularOp(GameNular(GameScalar, "gmHqMoveCount", GmHqMoveCount));
     GGameState.NewNularOp(GameNular(GameBool, "gmHqIndoors", GmHqIndoors));
+    GGameState.NewNularOp(GameNular(GameGroup, "gmHqGuards", GmHqGuards));
+    GGameState.NewNularOp(GameNular(GameScalar, "gmHqGuardsAlive", GmHqGuardsAlive));
     GGameState.NewFunction(GameFunction(GameScalar, "gmHqValue", GmHqValue, GameString));
     GGameState.NewFunction(GameFunction(GameBool, "gmGarageLock", GmGarageLock, GameArray));
     GGameState.NewNularOp(GameNular(GameScalar, "gmGarageCount", GmGarageCount));

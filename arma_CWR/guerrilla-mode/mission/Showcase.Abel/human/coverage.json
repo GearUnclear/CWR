@@ -132,6 +132,9 @@
       "hq",
       "garage"
     ],
+    "../engine/Poseidon/Game/Guerrilla/HqGuards.cpp": [
+      "hq"
+    ],
     "../engine/Poseidon/Game/Guerrilla/Market.cpp": [
       "market_arms",
       "market_vehicle"

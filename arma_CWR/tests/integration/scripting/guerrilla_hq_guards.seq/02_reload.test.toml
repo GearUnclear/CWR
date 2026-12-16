@@ -1,0 +1,10 @@
+# The headquarters guard (issue #16 M2). data_dir "packages/RemasterUD" is a
+# gitignored junction to a setup-prepared Remaster shadow (see
+# guerrilla_town_defenders.test.toml).
+mission = "tests/integration/missions/guerrilla_native.abel"
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+timeout = 180
+assert_timeout = 60
+extra_args = ["--dev"]
