@@ -162,6 +162,9 @@
     "../engine/Poseidon/Game/Guerrilla/TrafficEncounter.cpp": [
       "traffic_commandeer"
     ],
+    "../engine/Poseidon/Game/Guerrilla/TownPosts.cpp": [
+      "garrison"
+    ],
     "../engine/Poseidon/Game/Guerrilla/TownFlags.cpp": [
       "zones",
       "town_support"

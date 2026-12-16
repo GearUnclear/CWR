@@ -4,6 +4,7 @@
 
 #include <Poseidon/Game/Guerrilla/GarrisonCache.hpp>
 
+#include <Poseidon/AI/AI.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
 #include <Poseidon/Foundation/Common/FltOpts.hpp> // toInt
@@ -55,6 +56,62 @@ static GameValue GmGarrisonGroups(const GameState* state, GameValuePar oper1)
     return value;
 }
 
+// gmGarrisonResponders <zoneIndex> -> array of GROUP values: the garrison
+// groups that go and look at a suspicion.  Everything gmGarrisonGroups
+// returns, less the fixed guards of a town (issue #72)
+static GameValue GmGarrisonResponders(const GameState* state, GameValuePar oper1)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+
+    GarrisonCache& cache = GarrisonCache::Instance();
+    int index = toInt((float)oper1);
+    int n = cache.NGroups(index);
+    for (int i = 0; i < n; i++)
+    {
+        AIGroup* grp = cache.GetGroup(index, i);
+        if (grp && !cache.IsGuardGroup(index, grp))
+        {
+            array.Add(GameValueExt(grp));
+        }
+    }
+    return value;
+}
+
+// gmGarrisonPosts <zoneIndex> -> array of [GROUP, [x, y, 0]] per living guard
+// group of a town: who holds which approach (issue #72).  Empty for a post, a
+// despawned town and a town without a usable approach.
+static GameValue GmGarrisonPosts(const GameState* state, GameValuePar oper1)
+{
+    GameValue value = state->CreateGameValue(GameArray);
+    GameArrayType& array = value;
+
+    GarrisonCache& cache = GarrisonCache::Instance();
+    int index = toInt((float)oper1);
+    int n = cache.NGroups(index);
+    for (int i = 0; i < n; i++)
+    {
+        AIGroup* grp = cache.GetGroup(index, i);
+        // waypoint 0 is the engine's start point, 1 the group's HOLD order
+        if (!grp || !cache.IsGuardGroup(index, grp) || grp->NWaypoints() < 2)
+        {
+            continue;
+        }
+        const Vector3 post = grp->GetWaypoint(1).position;
+        GameValue posValue = state->CreateGameValue(GameArray);
+        GameArrayType& pos = posValue;
+        pos.Add(post.X());
+        pos.Add(post.Z());
+        pos.Add(0.0f);
+        GameValue rowValue = state->CreateGameValue(GameArray);
+        GameArrayType& row = rowValue;
+        row.Add(GameValueExt(grp));
+        row.Add(posValue);
+        array.Add(rowValue);
+    }
+    return value;
+}
+
 // gmGarrisonOnEvent ["garrisonSpawned"|"garrisonDespawned", handler]
 // handler may be a STRING or a CODE value (GameDataCode's GetString returns
 // the source, so the plain string coercion covers both)
@@ -94,6 +151,8 @@ INIT_MODULE(GuerrillaGarrisonCache, 3)
     GGameState.NewFunction(GameFunction(GameBool, "gmGarrisonSpawned", GmGarrisonSpawned, GameScalar));
     GGameState.NewFunction(GameFunction(GameScalar, "gmGarrisonLive", GmGarrisonLive, GameScalar));
     GGameState.NewFunction(GameFunction(GameArray, "gmGarrisonGroups", GmGarrisonGroups, GameScalar));
+    GGameState.NewFunction(GameFunction(GameArray, "gmGarrisonResponders", GmGarrisonResponders, GameScalar));
+    GGameState.NewFunction(GameFunction(GameArray, "gmGarrisonPosts", GmGarrisonPosts, GameScalar));
     GGameState.NewFunction(GameFunction(GameNothing, "gmGarrisonOnEvent", GmGarrisonOnEvent, GameArray));
     GGameState.NewFunction(GameFunction(GameNothing, "gmGarrisonForceDespawn", GmGarrisonForceDespawn, GameScalar));
 }
