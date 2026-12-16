@@ -154,12 +154,13 @@ if ($hasLoBo -and -not $NoLoBoFixup -and ($resolved -notcontains [System.IO.Path
 }
 
 # The engine takes ONE --mod option whose value is a ';'-separated list; it is
-# a scalar option, so a repeated flag would not accumulate. Start-Process does
-# not quote array elements, so a value containing a space needs its own quotes.
-$modValue = $resolved -join ';'
-if ($modValue -match '\s') { $modValue = '"' + $modValue + '"' }
-$modsDirValue = [System.IO.Path]::GetFullPath($ModsDir)
-if ($modsDirValue -match '\s') { $modsDirValue = '"' + $modsDirValue + '"' }
+# a scalar option, so a repeated flag would not accumulate. run-game.ps1 passes
+# -ExtraArgs through verbatim, so both values are quoted here. A plain pair of
+# quotes is not enough: GetFullPath keeps a trailing "\", which would escape the
+# closing quote and swallow the options after it (#146).
+Import-Module (Join-Path $RepoRoot 'tools\runtime\NativeArgument.psm1') -Force
+$modValue = ConvertTo-NativeArgument ($resolved -join ';')
+$modsDirValue = ConvertTo-NativeArgument ([System.IO.Path]::GetFullPath($ModsDir))
 
 Write-Host "Mods (mount order, later shadows earlier):"
 $resolved | ForEach-Object { Write-Host "  $_" }
