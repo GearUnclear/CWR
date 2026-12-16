@@ -228,7 +228,6 @@ if(MSVC OR (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEN
         $<$<CONFIG:Debug>:/Od>
         $<$<CONFIG:Debug>:/Ob1>
         $<$<CONFIG:Debug>:/MDd>
-        /permissive
         /wd4291 /wd5030 /wd4799 /wd4068 /wd4996
         /wd4244 /wd4146 /wd4018 /wd4101 /wd4305 /wd4838
         $<$<CXX_COMPILER_ID:Clang>:-Wno-error=non-pod-varargs>
@@ -328,12 +327,11 @@ find_package(imgui CONFIG REQUIRED)
 target_link_libraries(Poseidon PUBLIC imgui::imgui)
 
 # ============================================================
-# C++ Standard
+# Language Standard
 # ============================================================
 
+# C++20 comes from the root CMAKE_CXX_STANDARD; do not set CXX_STANDARD here (#88).
 set_target_properties(Poseidon PROPERTIES
-    CXX_STANDARD 17
-    CXX_STANDARD_REQUIRED ON
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
 )
