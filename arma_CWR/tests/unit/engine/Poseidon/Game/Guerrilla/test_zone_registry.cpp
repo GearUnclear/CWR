@@ -2922,6 +2922,38 @@ TEST_CASE("ZoneRegistry - plan-15 squad composition", "[game][guerrilla]")
         REQUIRE(sniper == 1);
     }
 
+    SECTION("every size from 9 to 12 fields all the specialists its gates select")
+    {
+        struct Expected
+        {
+            int count, mg, at, medic, sniper;
+        };
+        // 11 is the tight one: 6 specialists leave fewer slots than the
+        // riflemen that would otherwise space them out
+        const Expected table[] = {{9, 2, 1, 1, 0}, {10, 2, 1, 1, 1}, {11, 2, 2, 1, 1}, {12, 2, 2, 1, 1}};
+        for (const Expected& want : table)
+        {
+            AutoArray<RString> squad;
+            f.registry.FactionSquad("EAST", 10, want.count, squad);
+            int mg = 0, at = 0, medic = 0, sniper = 0;
+            for (int i = 0; i < squad.Size(); i++)
+            {
+                const std::string cls = Str(squad[i]);
+                mg += cls == "SoldierEMG";
+                at += cls == "SoldierELAW";
+                medic += cls == "SoldierEMedic";
+                sniper += cls == "SoldierESniper";
+            }
+            INFO("squad size " << want.count);
+            REQUIRE(squad.Size() == want.count);
+            REQUIRE(Str(squad[0]) == "SoldierECrew"); // leader slot is never given to a specialist
+            REQUIRE(mg == want.mg);
+            REQUIRE(at == want.at);
+            REQUIRE(medic == want.medic);
+            REQUIRE(sniper == want.sniper);
+        }
+    }
+
     SECTION("small groups stay mixed but gated")
     {
         AutoArray<RString> three;
