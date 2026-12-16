@@ -145,7 +145,9 @@ liveOccupiers|capture|garrisonMax|recoverClock|heatRaise|heatDecay`;
 `capture` clamps 0..100; an `owner` write resets the capture meter:
 ownership discontinuity), `gmZoneSim <i>` (issue #71: `[inBubble, guer,
 occ, seenDay, seenMinute, contested, lastRemote, garrisonMax,
-recoverClock]` as of the last zone tick), `gmSimDiag` / `gmSimDiagLog`
+recoverClock]` as of the last zone tick), `gmZoneSecuring <i>` (→ bool: the
+capture meter climbed on the last zone tick; a positive `capture` alone may be
+fading or frozen), `gmSimDiag` / `gmSimDiagLog`
 (the live-entity and timing sample behind the `[gmsim]` log line; layout in
 [OFFSCREEN-CONTRACT.md](OFFSCREEN-CONTRACT.md) section 6),
 `gmZoneOnEvent ["<event>", handler]`

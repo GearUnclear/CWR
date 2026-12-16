@@ -638,6 +638,86 @@ TEST_CASE("ZoneRegistry - military capture rules", "[game][guerrilla]")
     }
 }
 
+// Issue #125: a positive meter is progress on record, not progress being made.
+TEST_CASE("ZoneRegistry - only a climbing capture meter is called securing", "[game][guerrilla]")
+{
+    RegistryFixture f;
+    f.Load(kDemoConfig);
+    const int outpost = f.registry.FindZoneIndex("Outpost");
+    REQUIRE(outpost >= 0);
+    ZoneRecord& z = *f.registry.GetZoneMutable(outpost);
+    z.garrison = 0;
+    z.capture = 40;
+    AutoArray<ZoneEventRecord> fired;
+
+    SECTION("securing: fighters hold the zone alone")
+    {
+        f.registry.EvaluateTick(MakeInputs(f.registry, outpost, outpost), fired);
+        REQUIRE(z.capture == Approx(46.0f));
+        CHECK(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - securing 50%");
+    }
+
+    SECTION("abandoned: the fading meter reads as plain capture progress")
+    {
+        f.registry.EvaluateTick(MakeInputs(f.registry, outpost, outpost), fired);
+        f.registry.EvaluateTick(MakeInputs(f.registry, outpost, -1), fired);
+        REQUIRE(z.capture == Approx(44.0f));
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - capture 40%");
+    }
+
+    SECTION("defended: live occupiers alone in the zone")
+    {
+        ZoneTickInputs defended = MakeInputs(f.registry, outpost, -1);
+        defended.occCount[outpost] = 1;
+        f.registry.EvaluateTick(defended, fired);
+        REQUIRE(z.capture == Approx(30.0f));
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - capture 30%");
+    }
+
+    SECTION("defended past a straggler: the outnumber override decays too")
+    {
+        ZoneTickInputs swarmed = MakeInputs(f.registry, outpost, outpost);
+        swarmed.occCount[outpost] = 4;
+        f.registry.EvaluateTick(swarmed, fired);
+        REQUIRE(z.capture == Approx(30.0f));
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - capture 30%");
+    }
+
+    SECTION("contested keeps its own label")
+    {
+        ZoneTickInputs contested = MakeInputs(f.registry, outpost, outpost);
+        contested.occCount[outpost] = 1;
+        f.registry.EvaluateTick(contested, fired);
+        REQUIRE(z.capture == Approx(40.0f));
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - CONTESTED");
+    }
+
+    SECTION("a dead player freezes the meter, so nothing is being secured")
+    {
+        f.registry.EvaluateTick(MakeInputs(f.registry, outpost, outpost), fired);
+        ZoneTickInputs dead = MakeInputs(f.registry, outpost, outpost);
+        dead.playerValid = false;
+        f.registry.EvaluateTick(dead, fired);
+        REQUIRE(z.capture == Approx(46.0f));
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost - capture 50%");
+    }
+
+    SECTION("the flip ends it")
+    {
+        z.capture = 96;
+        f.registry.EvaluateTick(MakeInputs(f.registry, outpost, outpost), fired);
+        REQUIRE(Str(z.owner) == "GUER");
+        CHECK_FALSE(z.securingLastTick);
+        CHECK(Str(f.registry.MarkerLabel(z)) == "Outpost");
+    }
+}
+
 TEST_CASE("ZoneRegistry - capture pacing tunables", "[game][guerrilla]")
 {
     SECTION("new tuning keys parse with sane defaults")

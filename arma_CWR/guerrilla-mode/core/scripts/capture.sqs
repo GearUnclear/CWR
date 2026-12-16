@@ -183,6 +183,8 @@ GM_cI = 0
 ? GM_cI >= gmZoneCount : goto "loop"
 GM_cRec = gmZone GM_cI
 ? ((GM_cRec select GM_Z_TYPE) == "CITY") or ((GM_cRec select GM_Z_CAPTURE) <= 0) : goto "ttnext"
+; a positive meter may be fading or frozen; only a climbing one is "Securing"
+? not (gmZoneSecuring GM_cI) : goto "ttnext"
 ? ((getPos aP) distance (GM_cRec select GM_Z_POS)) > GM_TT_RANGE : goto "ttnext"
 titleText [format ["Securing %1: %2%3", GM_cRec select GM_Z_NAME, (GM_cRec select GM_Z_CAPTURE) - ((GM_cRec select GM_Z_CAPTURE) mod 1), "%"], "PLAIN DOWN"]
 GM_cNextTT = time + GM_TT_EVERY

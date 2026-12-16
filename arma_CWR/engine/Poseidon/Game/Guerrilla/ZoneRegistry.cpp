@@ -1680,6 +1680,7 @@ bool ZoneRegistry::RevertTown(int index, AutoArray<ZoneEventRecord>& fired)
     z->capture = 0;
     z->recoverClock = 0;
     z->contestedLastTick = false;
+    z->securingLastTick = false;
     z->supportReadyNotified = z->support >= _tuning.supportFlip;
     LOG_INFO(Core, "Guerrilla: town {} retaken by the occupier (support {}, garrison refilled to {})",
              (const char*)z->name, z->support, z->garrison);
@@ -2229,6 +2230,7 @@ void ZoneRegistry::EvaluateTick(const ZoneTickInputs& in, AutoArray<ZoneEventRec
         z.lastGarrisonLive = i < in.garrisonLive.Size() ? in.garrisonLive[i] : 0;
         z.lastInBubble = false;
         z.lastRemote = false;
+        z.securingLastTick = false;
     }
 
     // nothing ticks while the player is dead (the SQS-era gate)
@@ -2329,6 +2331,7 @@ void ZoneRegistry::EvaluateTick(const ZoneTickInputs& in, AutoArray<ZoneEventRec
             if (attackers && !defenders)
             {
                 // SECURING: rate scales with crew up to the cap
+                z.securingLastTick = true;
                 float rate = z.captureRateOverride > 0 ? z.captureRateOverride : _tuning.captureRate;
                 float crew = (float)guer;
                 if (crew > _tuning.captureCrewCap)
@@ -2505,6 +2508,7 @@ void ZoneRegistry::EvaluateTick(const ZoneTickInputs& in, AutoArray<ZoneEventRec
         }
         z.capture = 0;
         z.contestedLastTick = false;
+        z.securingLastTick = false;
         // the occupier presence is gone either way; only military zones open
         // the income tap (CITY income stays with the economy script)
         z.garrison = 0;
@@ -2825,6 +2829,55 @@ static const char* MarkerColorOrStock(const char* preferred, const char* stock)
     return colors && colors->FindEntry(preferred) ? preferred : stock;
 }
 
+RString ZoneRegistry::MarkerLabel(const ZoneRecord& z) const
+{
+    // progress feedback on the map label; capture % quantized to 10s
+    // so a full solo capture rewrites the text ~10 times, not 17
+    bool isCity = stricmp(z.type, "CITY") == 0;
+    char label[256];
+    if (z.contestedLastTick)
+    {
+        snprintf(label, sizeof(label), "%s - CONTESTED", (const char*)z.name);
+        return RString(label);
+    }
+    else if (!isCity && z.capture > 0 && stricmp(z.owner, _occupierSide) == 0)
+    {
+        // 10%-quantized, clamped away from the lying edges: never
+        // "0%" on a moving meter, never "100%" before the flip
+        int pct = (int)((z.capture + 5.0f) / 10.0f) * 10;
+        if (pct < 10)
+        {
+            pct = 10;
+        }
+        if (pct > 90)
+        {
+            pct = 90;
+        }
+        // a positive meter is only "securing" while it climbs; defended or
+        // abandoned it is fading and reads as plain progress (issue #125)
+        snprintf(label, sizeof(label), z.securingLastTick ? "%s - securing %d%%" : "%s - capture %d%%",
+                 (const char*)z.name, pct);
+        return RString(label);
+    }
+    else if (isCity && (stricmp(z.owner, "NEUTRAL") == 0 || stricmp(z.owner, _occupierSide) == 0) &&
+             z.support >= _tuning.supportFlip)
+    {
+        snprintf(label, sizeof(label), "%s - READY", (const char*)z.name);
+        return RString(label);
+    }
+    else if (isCity && (stricmp(z.owner, "NEUTRAL") == 0 || stricmp(z.owner, _occupierSide) == 0) &&
+             z.support > _tuning.seedCitySupport)
+    {
+        snprintf(label, sizeof(label), "%s - support %d/%d", (const char*)z.name, (int)z.support,
+                 (int)_tuning.supportFlip);
+        return RString(label);
+    }
+    else
+    {
+        return z.name;
+    }
+}
+
 void ZoneRegistry::UpdateMarkers()
 {
     // mimics setMarkerColor / setMarkerText (GameStateExtWorld.cpp:569,
@@ -2864,48 +2917,7 @@ void ZoneRegistry::UpdateMarkers()
                 color = MarkerColorOrStock("ColorGmNeutral", "ColorYellow");
             }
 
-            // progress feedback on the map label; capture % quantized to 10s
-            // so a full solo capture rewrites the text ~10 times, not 17
-            bool isCity = stricmp(z.type, "CITY") == 0;
-            char label[256];
-            if (z.contestedLastTick)
-            {
-                snprintf(label, sizeof(label), "%s - CONTESTED", (const char*)z.name);
-                text = label;
-            }
-            else if (!isCity && z.capture > 0 && stricmp(z.owner, _occupierSide) == 0)
-            {
-                // 10%-quantized, clamped away from the lying edges: never
-                // "0%" on a moving meter, never "100%" before the flip
-                int pct = (int)((z.capture + 5.0f) / 10.0f) * 10;
-                if (pct < 10)
-                {
-                    pct = 10;
-                }
-                if (pct > 90)
-                {
-                    pct = 90;
-                }
-                snprintf(label, sizeof(label), "%s - securing %d%%", (const char*)z.name, pct);
-                text = label;
-            }
-            else if (isCity && (stricmp(z.owner, "NEUTRAL") == 0 || stricmp(z.owner, _occupierSide) == 0) &&
-                     z.support >= _tuning.supportFlip)
-            {
-                snprintf(label, sizeof(label), "%s - READY", (const char*)z.name);
-                text = label;
-            }
-            else if (isCity && (stricmp(z.owner, "NEUTRAL") == 0 || stricmp(z.owner, _occupierSide) == 0) &&
-                     z.support > _tuning.seedCitySupport)
-            {
-                snprintf(label, sizeof(label), "%s - support %d/%d", (const char*)z.name, (int)z.support,
-                         (int)_tuning.supportFlip);
-                text = label;
-            }
-            else
-            {
-                text = z.name;
-            }
+            text = MarkerLabel(z);
         }
 
         for (int m = 0; m < markersMap.Size(); m++)

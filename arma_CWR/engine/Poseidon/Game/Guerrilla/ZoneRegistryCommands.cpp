@@ -119,6 +119,7 @@ static GameValue GmZoneSet(const GameState* state, GameValuePar oper1)
         // (frozen once ineligible) and hands it to a future re-occupier
         z->capture = 0;
         z->contestedLastTick = false;
+        z->securingLastTick = false;
     }
     else if (stricmp(field, "garrison") == 0)
     {
@@ -199,6 +200,15 @@ static GameValue GmZoneSim(const GameState* state, GameValuePar oper1)
     array[11] = (float)z->flipDay;
     array[12] = (float)z->flipMinute;
     return value;
+}
+
+// gmZoneSecuring <index> -> true while the zone's capture meter is climbing
+// (the last zone tick took the SECURING branch).  A positive capture field
+// alone may be fading or frozen.  False out of range
+static GameValue GmZoneSecuring(const GameState* state, GameValuePar oper1)
+{
+    const ZoneRecord* z = ZoneRegistry::Instance().GetZone(toInt((float)oper1));
+    return z && z->securingLastTick;
 }
 
 // gmPlayerPresence -> the D1 player-presence rule (issue #79) sampled now:
@@ -504,6 +514,7 @@ INIT_MODULE(GuerrillaZoneRegistry, 3)
 
     GGameState.NewFunction(GameFunction(GameArray, "gmZone", GmZone, GameScalar));
     GGameState.NewFunction(GameFunction(GameArray, "gmZoneSim", GmZoneSim, GameScalar));
+    GGameState.NewFunction(GameFunction(GameBool, "gmZoneSecuring", GmZoneSecuring, GameScalar));
     GGameState.NewNularOp(GameNular(GameArray, "gmPlayerPresence", GmPlayerPresence));
     GGameState.NewNularOp(GameNular(GameArray, "gmSimDiag", GmSimDiag));
     GGameState.NewNularOp(GameNular(GameScalar, "gmSimDiagLog", GmSimDiagLog));

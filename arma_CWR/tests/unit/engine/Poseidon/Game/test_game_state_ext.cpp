@@ -480,6 +480,7 @@ TEST_CASE("Guerrilla zone-registry commands are registered in GGameState", "[gam
     REQUIRE(ContainsName(functions, "gmZoneOnEvent"));
     // off-screen contract diagnostics (issue #71)
     REQUIRE(ContainsName(functions, "gmZoneSim"));
+    REQUIRE(ContainsName(functions, "gmZoneSecuring"));
     REQUIRE(ContainsName(nulars, "gmSimDiag"));
     REQUIRE(ContainsName(nulars, "gmSimDiagLog"));
     // town defenders / D1 player presence (issue #79)
@@ -487,6 +488,9 @@ TEST_CASE("Guerrilla zone-registry commands are registered in GGameState", "[gam
     REQUIRE(ContainsName(functions, "gmFactionTierClass"));
     REQUIRE(ContainsName(functions, "gmFactionValue"));
     REQUIRE(ContainsName(functions, "gmFactionVehicle"));
+
+    // the capture.sqs ticker guard reads a plain boolean, false out of range
+    REQUIRE(GGameState.EvaluateBool("not (gmZoneSecuring -1)"));
 }
 
 TEST_CASE("Guerrilla stash-registry commands are registered in GGameState", "[game][gameStateExt][guerrilla]")
