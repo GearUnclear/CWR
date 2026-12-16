@@ -450,6 +450,8 @@ void EngineGL33::SurfaceCanopyConstants(float out[4]) const
 
 void EngineGL33::BindCanopy()
 {
+    // The heightfield too: the fog apply borrows its unit (kFogApplyRingUnit).
+    BindUnit(kCanopyUnit, s_canopy.fieldTex ? s_canopy.fieldTex : s_canopy.fieldStandIn);
     BindUnit(kCanopyVisUnit, s_canopy.built.valid && s_canopy.sunTex ? s_canopy.sunTex : s_canopy.sunStandIn);
 }
 

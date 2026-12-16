@@ -357,6 +357,13 @@ float FogGreySky(float skyThrough);
 // top's elevation (3.4 degrees). It is drawn in the classic fog colour, not
 // the sky's, so under a grey sky the apply replaces it with the air.
 constexpr float kFogHorizonFillTop = 0.06f;
+// How much the fog has hidden land at transmittance `landT`: 0 while it is
+// in sight (its fog under kFogHiddenLandFrom), 1 from kFogHiddenLandFull.
+// Under a grey sky the deck over hidden land sinks into the air's colour from
+// the land's top, which can stand far over the fill's (issue #240).
+constexpr float kFogHiddenLandFrom = 0.5f;
+constexpr float kFogHiddenLandFull = 0.8f;
+float FogHiddenLand(float landT);
 // An optic overlay over the fogged world: the apply lays the overlay's
 // darkening back as (after + eps) / (before + eps) per channel (FogSnapRatio,
 // GLSL kSnapRatioEps), so a channel the overlay left alone keeps the fogged
