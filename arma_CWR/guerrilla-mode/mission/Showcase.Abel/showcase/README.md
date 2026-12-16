@@ -103,9 +103,13 @@ load, changing the id).
 ## Test integration
 
 `tests/integration/scripting/showcase_smoke.test.sqf` sets `SC_AUTO = true`,
-pushes each chapter index into `SC_QUEUE`, waits for `SC_LASTDONE`, and
-asserts the ledger entry is `PASS` plus system-level postconditions (treasury
-delta, unlock set, rank, zone owner...). Chapter order matters: **alert runs
+pushes every manifest row into `SC_QUEUE` in order, one at a time, waits for
+`SC_LASTDONE`, and at the end requires `PASS` in every ledger row: a `FAIL`, a
+`SKIP` or a row that never ran fails the test. A new chapter needs no edit
+there. The original chapters also have a section keyed by chapter id with
+system-level postconditions (treasury delta, unlock set, rank, zone owner...);
+add one for a new chapter only if it has an effect worth checking from
+outside. Chapter order matters: **alert runs
 before capture** so the FSM climbs against a live garrison; the alert chapter
 ends by force-despawning the garrison (perception sources vanish → zone calms
 → qrf.sqs stands the QRF down), leaving the world quiet for capture.
