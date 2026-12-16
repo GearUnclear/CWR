@@ -615,19 +615,6 @@ void SeaGullAuto::ResetAutopilot()
     _state = AutopilotNear;
 }
 
-bool SeaGullAuto::IsVirtualX(CameraType camType) const
-{
-    if (GetManual())
-    {
-        if (InputSubsystem::Instance().IsLookAroundEnabled())
-        {
-            return true;
-        }
-        return camType != CamInternal && camType != CamExternal;
-    }
-    return true;
-}
-
 void SeaGullAuto::AimDriver(Vector3Val val)
 {
     // mouse piloting
@@ -655,7 +642,8 @@ void SeaGullAuto::KeyboardPilot(AIUnit* unit, float deltaT)
     _pilotSpeed[0] = 0; // no side slip
 
     // Mouse steering removed — keys only (the seagull is the between-lives
-    // camera; same policy as every other piloted vehicle).
+    // camera; same policy as every other piloted vehicle). The mouse turns the
+    // view instead: Object::IsVirtualX stays true here, manual or not (#149).
     {
         Vector3Val direction = Direction();
         float turn = (input.GetTurnRight() - input.GetTurnLeft()) * 2;
