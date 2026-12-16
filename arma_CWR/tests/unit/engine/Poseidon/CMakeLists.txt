@@ -459,6 +459,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     World/Entities/Vehicles/test_car.cpp
     World/Entities/Vehicles/test_motorcycle.cpp
     World/Entities/Vehicles/test_house.cpp
+    World/Entities/Vehicles/test_seagull.cpp
     World/Entities/Vehicles/Air/test_airplane.cpp
     World/Entities/Vehicles/Air/test_helicopter.cpp
 
