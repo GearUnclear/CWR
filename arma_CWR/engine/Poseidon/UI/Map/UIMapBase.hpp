@@ -4,6 +4,7 @@
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/UI/Map/MapLabelLayout.hpp>
+#include <Poseidon/UI/Map/MapZoomHold.hpp>
 #include <Poseidon/World/World.hpp>
 
 #include <Poseidon/AI/ArcadeTemplate.hpp>
@@ -163,8 +164,7 @@ public:
 
 	Poseidon::Foundation::UITime _moveStart;
 	Poseidon::Foundation::UITime _moveLast;
-	Poseidon::Foundation::UITime _zoomStart;
-	Poseidon::Foundation::UITime _zoomLast;
+	MapZoomHold _zoomHold;
 	unsigned _moveKey;
 	unsigned _mouseKey;
 
