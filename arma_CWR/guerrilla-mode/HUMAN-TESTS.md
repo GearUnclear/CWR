@@ -1,6 +1,6 @@
 # Human gameplay acceptance suite
 
-The **HUMAN TESTS** action in Showcase opens 43 guided cases (105 steps). These are player-operated acceptance tests of the actual Guerrilla implementation.
+The **HUMAN TESTS** action in Showcase opens 43 guided cases (107 steps). These are player-operated acceptance tests of the actual Guerrilla implementation.
 
 ## Launch
 
