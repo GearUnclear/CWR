@@ -177,6 +177,10 @@ struct ZoneRecord
     // transient tick bookkeeping, never serialized
     bool contestedLastTick = false;    // edge detection for the contested event/marker
     bool supportReadyNotified = false; // supportThreshold fired for the current crossing
+    // the last tick raised the capture meter: resistance in the zone and no
+    // defender.  A positive meter alone does not say so; it may be fading
+    // (defended or abandoned) or frozen (contested)
+    bool securingLastTick = false;
     // last zone tick's presence and bubble state (gmZoneSim, D2 eligibility)
     int lastGuer = 0;
     int lastOcc = 0;
@@ -572,6 +576,8 @@ class ZoneRegistry : public SerializeClass
     void Simulate(float deltaT);
     // pure tick logic: mutates zone state, appends fired events (no world access)
     void EvaluateTick(const ZoneTickInputs& in, AutoArray<ZoneEventRecord>& fired);
+    // map label text of a revealed zone: its name plus capture/support progress
+    RString MarkerLabel(const ZoneRecord& z) const;
     // the last EvaluateTick's bubble census (gmSimDiag)
     int LastTickInBubble() const { return _lastTickInBubble; }
     int LastTickRemote() const { return _lastTickRemote; }
