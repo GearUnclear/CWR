@@ -4071,6 +4071,17 @@ void Traffic::Simulate(float deltaT)
     DispatchEvents(fired);
 }
 
+bool Traffic::PickForcedRoute(int kind, const AutoArray<TrafficZoneCandidate>& zones, float playerX, float playerZ,
+                              float roll, int& originIndex, int& destIndex, int zoneIndex)
+{
+    if (PickRoute(kind, zones, playerX, playerZ, _tuning, roll, originIndex, destIndex, zoneIndex))
+    {
+        return true;
+    }
+    RecordSpawnFailure(kind, TSFNoRoute, "gmTrafficForceSpawn");
+    return false;
+}
+
 Transport* Traffic::ForceSpawn(int kind, int zoneIndex)
 {
     if (!GWorld || kind < 0 || kind >= NTrafficKinds || !ZoneRegistry::Instance().IsActive())
@@ -4082,7 +4093,7 @@ Transport* Traffic::ForceSpawn(int kind, int zoneIndex)
     AutoArray<TrafficZoneCandidate> zones;
     BuildZoneCandidates(zones);
     int o, d;
-    if (!PickRoute(kind, zones, playerPos.X(), playerPos.Z(), _tuning, GRandGen.RandomValue(), o, d, zoneIndex))
+    if (!PickForcedRoute(kind, zones, playerPos.X(), playerPos.Z(), GRandGen.RandomValue(), o, d, zoneIndex))
     {
         return nullptr;
     }

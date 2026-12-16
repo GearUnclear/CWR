@@ -16,6 +16,15 @@ gtVil = gmZoneIndex "Village"
 triAssertGe [gtOut, 0]
 triAssertGe [gtCamp, 0]
 triAssertGe [gtVil, 0]
+
+// -- one occupier zone = no route: the forced spawn refuses and gmTrafficDiag says
+//    why (issue #179).  One line, so no traffic pass lands between the two ------
+gtNull = gmTrafficForceSpawn ["patrol", gtOut]; gtDiag = gmTrafficDiag
+triAssertEq [(format ["%1", isNull gtNull]), "true"]
+triAssertEq [gtDiag select 9, "patrol"]
+triAssertEq [gtDiag select 10, "noRoute"]
+triAssertEq [gtDiag select 11, "gmTrafficForceSpawn"]
+
 gmZoneSet [gtCamp, "owner", gmOccupierSide]
 triAssertEq [(gmZone gtCamp) select 2, gmOccupierSide]
 

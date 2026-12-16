@@ -2219,3 +2219,58 @@ TEST_CASE("Traffic - the coroner's names and the diag block", "[game][guerrilla]
         REQUIRE(t.NFleeing() == 0);
     }
 }
+
+TEST_CASE("Traffic - a forced spawn without a route leaves a noRoute verdict", "[game][guerrilla]")
+{
+    Traffic t;
+    const TrafficDiag& diag = t.Diag();
+    AutoArray<TrafficZoneCandidate> zones;
+    zones.Add(Zone(0, 1000, 1000, true, false)); // CITY A (near the player)
+    zones.Add(Zone(1, 2500, 1000, true, false)); // CITY B
+    zones.Add(Zone(3, 1200, 1400, false, true)); // the only occupier zone
+    int o = -1, d = -1;
+
+    SECTION("pinned origin that is eligible but has nowhere to go")
+    {
+        REQUIRE_FALSE(t.PickForcedRoute(TKPatrol, zones, 1000, 1000, 0.0f, o, d, 3));
+        REQUIRE(diag.failed == 1);
+        REQUIRE(diag.lastFailKind == TKPatrol);
+        REQUIRE(diag.lastFail == TSFNoRoute);
+        REQUIRE(Str(diag.lastFailDetail) == "gmTrafficForceSpawn");
+    }
+
+    SECTION("pinned origin of the wrong kind")
+    {
+        REQUIRE_FALSE(t.PickForcedRoute(TKCiv, zones, 1000, 1000, 0.0f, o, d, 3));
+        REQUIRE(diag.failed == 1);
+        REQUIRE(diag.lastFailKind == TKCiv);
+        REQUIRE(diag.lastFail == TSFNoRoute);
+    }
+
+    SECTION("unpinned origin with no zone in range")
+    {
+        REQUIRE_FALSE(t.PickForcedRoute(TKCiv, zones, 20000, 20000, 0.0f, o, d, -1));
+        REQUIRE(diag.failed == 1);
+        REQUIRE(diag.lastFailKind == TKCiv);
+        REQUIRE(diag.lastFail == TSFNoRoute);
+    }
+
+    SECTION("every failed call counts, the latest kind wins")
+    {
+        REQUIRE_FALSE(t.PickForcedRoute(TKPatrol, zones, 1000, 1000, 0.0f, o, d, 3));
+        REQUIRE_FALSE(t.PickForcedRoute(TKPatrol, zones, 1000, 1000, 0.0f, o, d, 3));
+        REQUIRE_FALSE(t.PickForcedRoute(TKConvoy, zones, 1000, 1000, 0.0f, o, d, 3));
+        REQUIRE(diag.failed == 3);
+        REQUIRE(diag.lastFailKind == TKConvoy);
+    }
+
+    SECTION("a route that exists records nothing")
+    {
+        REQUIRE(t.PickForcedRoute(TKCiv, zones, 1000, 1000, 0.0f, o, d, 0));
+        REQUIRE(o == 0);
+        REQUIRE(d == 1);
+        REQUIRE(diag.failed == 0);
+        REQUIRE(diag.lastFailKind == -1);
+        REQUIRE(diag.lastFail == TSFNone);
+    }
+}
