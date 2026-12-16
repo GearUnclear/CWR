@@ -1,0 +1,9 @@
+; ============================================================================
+;  challenge_action.sqs  -  thin addAction dispatcher for pseudogang.sqs (#2).
+; ----------------------------------------------------------------------------
+;  Enqueues the request only; pseudogang.sqs picks the patrol and answers on
+;  its next tick, so it stays the single writer of the GM_PG_* state.
+; ============================================================================
+
+GM_PG_ASK = true
+exit

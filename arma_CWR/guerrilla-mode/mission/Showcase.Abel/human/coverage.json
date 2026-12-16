@@ -86,6 +86,12 @@
       "shakedown",
       "reprisal"
     ],
+    "core/scripts/pseudogang.sqs": [
+      "pseudo_gang"
+    ],
+    "core/scripts/challenge_action.sqs": [
+      "pseudo_gang"
+    ],
     "core/scripts/assailants.sqs": [
       "assailant_rogue",
       "assailant_resist"
@@ -114,6 +120,9 @@
     "../engine/Poseidon/Game/Guerrilla/CounterAttack.cpp": [
       "town_support",
       "garrison"
+    ],
+    "../engine/Poseidon/Game/Guerrilla/PseudoGang.cpp": [
+      "pseudo_gang"
     ],
     "../engine/Poseidon/Game/Guerrilla/CounterAttackCommands.cpp": [
       "town_support"

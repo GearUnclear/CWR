@@ -434,6 +434,12 @@ class CounterAttack : public SerializeClass
     int FindByTarget(const char* town) const;
     static const char* PhaseName(int phase);
 
+    // the live world's view (player, garrisons, budget census), and the
+    // player-perception gate refreshed from it.  Shared with the other
+    // spawners that must not be seen (PseudoGang).
+    static void CaptureView(CounterAttackView& view);
+    static const CounterAttackGate& PlayerGate(const CounterAttackView& view);
+
     // engine hook: per frame, throttled to TickInterval
     void Simulate(float deltaT);
 

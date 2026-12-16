@@ -3696,11 +3696,13 @@ bool PerceptionCamera::LosBlocked(Vector3Par pos, float targetHeight) const
         return false;
     }
     Vector3 dirN = delta * (1.0f / dist);
-    // the canonical LOS idiom (InGameUIMenuSim): a ground hit before the
-    // target means the terrain hides it
-    Vector3 hit;
-    float isect = GLandscape->IntersectWithGroundOrSea(&hit, camPos, dirN, 0, dist * 1.1f);
-    return isect <= dist;
+    // a ground hit before the target means the terrain hides it.  Measure to
+    // the hit point: the returned number is the position inside the last grid
+    // step (0 to 1) whenever the ray hits ground, not a distance, so a target
+    // seen from above, with ground just behind it, read as hidden
+    Vector3 hit = tgt;
+    GLandscape->IntersectWithGroundOrSea(&hit, camPos, dirN, 0, dist * 1.1f);
+    return hit.Distance2(camPos) < dist * dist;
 }
 
 void Traffic::RefreshPerception()

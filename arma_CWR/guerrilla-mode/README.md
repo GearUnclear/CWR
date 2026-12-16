@@ -224,6 +224,8 @@ core/                 THE shared script core (installed to <GameDir>\gmcore)
     civilians.sqs     town population cache + kill queue + panic FSM
     civilian_interaction*.sqs  solicit/extort actions + visit-local opinion/fear
     shakedown.sqs     occupier street theatre + resentment ticker
+    pseudogang.sqs    occupier teams in resistance clothes from war level 4,
+                      the challenge (+ challenge_action.sqs dispatcher)
 
 config/               THE global faction library (installed to <GameDir>\bin)
   guerrilla-factions.hpp  CfgGuerrillaFactions: the vanilla WEST/EAST/GUER
@@ -407,7 +409,7 @@ marker colors).
 
 ## Tests
 
-The [human gameplay test suite](HUMAN-TESTS.md) provides 43 guided cases in
+The [human gameplay test suite](HUMAN-TESTS.md) provides 44 guided cases in
 Showcase, using the same runtime core and Abel configuration as Guerrilla.
 It includes civilian interactions, occupation incidents, assailants, traffic,
 logistics, soldier/AI behavior and campaign persistence. Select **HUMAN TESTS**

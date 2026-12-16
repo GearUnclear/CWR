@@ -505,7 +505,7 @@ per-mission copy path and it now resolves to nothing. So:
 - `#include` and `preprocessFile` do NOT strip a leading backslash. The core
   uses neither.
 
-**Manifest (`guerrilla-mode/core/scripts/`, 18 files).** This list is the
+**Manifest (`guerrilla-mode/core/scripts/`, 21 files).** This list is the
 contract: `tests/unit/.../test_mission_script_core.cpp` asserts the directory
 holds exactly these names and that this section names them all, so a script
 added or retired without a doc edit fails the unit lane.
@@ -530,6 +530,8 @@ added or retired without a doc edit fails the unit lane.
 | `companions.sqs` | XP/rank/permadeath (unchanged model; `companionClass` from faction key; live `setRank` on promotion). Every player-visible NAME comes from `gmLegendName i`, never from `GM_COMP_NAMES`; `GM_fnCompSpawn` calls `gmLegendBind` on the new body; the promotion and death diary lines are written natively by the Legend registry (A.8) and no longer here |
 | `civilians.sqs` | town population cache + kill-queue consumer + panic FSM |
 | `shakedown.sqs` | occupier street-theatre director + resentment ticker |
+| `pseudogang.sqs` | occupier teams in resistance clothes from war level 4 (issue #2): the HQ warning, the owed-until-fielded spawn over the native `gmPseudoSite [zone, bodies]` (`PseudoGang.cpp`: the shared live-body and group budgets, then a 400 to 800 m point the player cannot see, else the reason), hold fire / go loud, the companion's tell, the challenge and the day's countersign. Sole writer of `GM_PSEUDO_GROUPS` |
+| `challenge_action.sqs` | thin `addAction` dispatcher (`GM_PG_ASK`) |
 
 *(journal writes)* every manager above also feeds the native Journal
 (`gmJournalLog` / `gmJournalObjective` / `gmJournalStatus`; A.3): capture =
@@ -725,6 +727,7 @@ state is native and needs nothing.
 | `loot.sqs`        | `GM_GEAR_*` (via `GM_fnBumpGear`), consumes `gmEvtGar*`   | `gmGarrisonSpawned/Groups`, resistance loot keys |
 | `recruit.sqs`     | `GM_PLAYER_GROUPS`, `gmAct*`/`gmReq*` (consumer), `gmResources`/`gmManpower` (−) | `gmZone` (CAMP anchor), faction recruit keys |
 | `market.sqs`      | `gmMkt*` / `GM_MKT_*` (menus, request queue consumer, markers), `gmResources` (−: purchases + HQ moves; the second debit writer next to recruit.sqs), the HQ election / garage lock / cache stash CALLS (`gmHqEstablish`, `gmGarageLock`, cargo moves), `hqEstablish` objective | `gmHq*` / `gmGarage*` (GuerrillaBase), `gmMarket*` / `gmDealer*` (Market), the player's weapons / magazines |
+| `pseudogang.sqs`  | `GM_PSEUDO_GROUPS`, `GM_PG_*` (team rows, intro/owed flags, challenge action) | `gmPseudoSite`, `gmZone` owners, `gmWarLevel`, `gmDayCount`, `gmUndercoverStatus`, resistance squad keys |
 | `companions.sqs`  | `GM_COMP_XP/RANK/SKILL/ALIVE/OBJ`, `GM_fnComp*`           | `GM_COMP_NAMES/LOADOUT`, companionClass key |
 
 Heat raising is native-only now (capture, alert edges, undercover

@@ -382,6 +382,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     Game/Guerrilla/test_zone_registry.cpp
     Game/Guerrilla/test_campaign_end.cpp
     Game/Guerrilla/test_counter_attack.cpp
+    Game/Guerrilla/test_pseudo_gang.cpp
     Game/Guerrilla/test_garrison_cache.cpp
     Game/Guerrilla/test_alert_machine.cpp
     Game/Guerrilla/test_assailants.cpp

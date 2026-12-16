@@ -48,12 +48,15 @@ namespace Poseidon::Guerrilla
 
 // Defined in CounterAttackCommands.cpp (keeps the command TU in the link).
 void EnsureCounterAttackCommandsLinked();
+// Defined in PseudoGang.cpp (its command uses this service's spawn gate).
+void EnsurePseudoGangLinked();
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wexit-time-destructors"
 CounterAttack& CounterAttack::Instance()
 {
     EnsureCounterAttackCommandsLinked();
+    EnsurePseudoGangLinked();
     static CounterAttack instance;
     return instance;
 }
@@ -1898,29 +1901,15 @@ void CounterAttack::OnZoneEvents(const AutoArray<ZoneEventRecord>& fired)
     }
 }
 
-void CounterAttack::Simulate(float deltaT)
+void CounterAttack::CaptureView(CounterAttackView& view)
 {
-    ZoneRegistry& registry = ZoneRegistry::Instance();
-    if (!registry.IsActive() || _records.Size() == 0)
-    {
-        _accum = 0;
-        return;
-    }
-    _accum += deltaT;
-    if (_accum < TickInterval)
+    view = CounterAttackView();
+    if (!GWorld)
     {
         return;
     }
-    const float elapsed = _accum;
-    _accum = 0;
-    World* world = GWorld;
-    if (!world)
-    {
-        return;
-    }
-
-    CounterAttackView view;
-    Person* player = world->GetRealPlayer();
+    const ZoneRegistry& registry = ZoneRegistry::Instance();
+    Person* player = GWorld->GetRealPlayer();
     if (player && !player->IsDammageDestroyed())
     {
         view.playerValid = true;
@@ -1937,6 +1926,36 @@ void CounterAttack::Simulate(float deltaT)
     GatherSimDiag(diag);
     view.liveBodies = diag.liveTotal;
     view.occGroups = diag.grpOcc;
+}
+
+const CounterAttackGate& CounterAttack::PlayerGate(const CounterAttackView& view)
+{
+    Ops().Refresh(view);
+    return Ops();
+}
+
+void CounterAttack::Simulate(float deltaT)
+{
+    ZoneRegistry& registry = ZoneRegistry::Instance();
+    if (!registry.IsActive() || _records.Size() == 0)
+    {
+        _accum = 0;
+        return;
+    }
+    _accum += deltaT;
+    if (_accum < TickInterval)
+    {
+        return;
+    }
+    const float elapsed = _accum;
+    _accum = 0;
+    if (!GWorld)
+    {
+        return;
+    }
+
+    CounterAttackView view;
+    CaptureView(view);
 
     AutoArray<ZoneEventRecord> fired;
     Ops().Refresh(view);
