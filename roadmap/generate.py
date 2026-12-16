@@ -85,7 +85,11 @@ def git_facts():
 
 
 def fetch_issues():
-    """Live gh query with cache fallback. Returns (issues, source)."""
+    """Live gh query with cache fallback. Returns (issues, source).
+
+    issues is None when neither source could be read. That is not the same as an
+    empty list: with no data, issue coverage is unknown rather than complete.
+    """
     out = run(
         ["gh", "issue", "list", "-R", GH_REPO, "--state", "all", "--limit", "200",
          "--json", "number,title,state,url,closedAt"],
@@ -106,12 +110,17 @@ def fetch_issues():
             return payload.get("issues", []), "cache (%s)" % payload.get("fetched_at", "?")
         except json.JSONDecodeError:
             pass
-    return [], "unavailable"
+    return None, "unavailable"
 
 
 # ---------------------------------------------------------------- validation
 
 def validate(items, issues, git):
+    """Returns (warnings, unlinked issues).
+
+    When issues is None (issue data unavailable) the graph checks still run, but
+    the issue checks are skipped and unlinked is None, meaning "not checked".
+    """
     warnings = []
     ids = [it["id"] for it in items]
     dupes = {i for i in ids if ids.count(i) > 1}
@@ -155,6 +164,9 @@ def validate(items, issues, git):
             for dep in it.get("depends_on", []):
                 if dep in by_id and by_id[dep].get("status") != "done":
                     warnings.append(f"{it['id']} is done but depends on {dep} which is {by_id[dep].get('status')}")
+
+    if issues is None:
+        return warnings, None
 
     # GH issue sync: every issue must be linked from at least one roadmap item
     linked = set()
@@ -351,7 +363,7 @@ def issue_links(numbers, issues_by_no):
 
 
 def render_html(data, items, git, issues, issue_source, warnings, unlinked, ready):
-    issues_by_no = {int(i["number"]): i for i in issues}
+    issues_by_no = {int(i["number"]): i for i in issues or []}
     counts = {s: 0 for s in STATUSES}
     for it in items:
         counts[it.get("status", "planned")] = counts.get(it.get("status", "planned"), 0) + 1
@@ -391,9 +403,16 @@ def render_html(data, items, git, issues, issue_source, warnings, unlinked, read
         for w in warnings:
             out.append(f"<li>{esc(w)}</li>")
         out.append("</ul></div>")
-    else:
+    elif unlinked is not None:
         out.append("<div class='okbox'>Roadmap is consistent: dependency graph is acyclic and "
                    "every GitHub issue is linked to a roadmap item.</div>")
+    else:
+        out.append("<div class='okbox'>Local roadmap checks passed: dependency graph is "
+                   "acyclic.</div>")
+    if unlinked is None:
+        out.append("<div class='warnbox'><h2>Issue coverage not checked</h2>GitHub issue data was "
+                   "unavailable (gh failed and there is no usable cache), so it is unknown "
+                   "whether every GitHub issue is linked to a roadmap item.</div>")
 
     # what to work on next
     out.append("<h2>Work on next</h2>")
@@ -496,8 +515,10 @@ def render_html(data, items, git, issues, issue_source, warnings, unlinked, read
                        f"<td>{esc(iss['state'])}</td><td>{esc(iss['title'])}</td>"
                        f"<td>{cell}</td></tr>")
         out.append("</table>")
-    else:
+    elif issues is None:
         out.append("<p class='sub'>gh unavailable and no cache; issue sync skipped this run.</p>")
+    else:
+        out.append("<p class='sub'>No issues.</p>")
 
     out.append("<footer>Machine-readable versions: <code>roadmap/roadmap.yaml</code> "
                "(source of truth, edit this) and <code>roadmap/status.json</code> (generated). "
@@ -534,7 +555,8 @@ def main():
         "total_items": len(items),
         "in_progress": [it["id"] for it in items if it.get("status") == "in-progress"],
         "ready_next": [it["id"] for it in ready],
-        "unlinked_gh_issues": [int(i["number"]) for i in unlinked],
+        # null means "not checked" (issue data unavailable); [] means "checked, none unlinked"
+        "unlinked_gh_issues": None if unlinked is None else [int(i["number"]) for i in unlinked],
         "warnings": warnings,
         "issue_source": issue_source,
     }, indent=2), encoding="utf-8")
@@ -542,7 +564,8 @@ def main():
     for w in warnings:
         print(f"roadmap warning: {w}", file=sys.stderr)
     print(f"roadmap: {len(items)} items ({counts['done']} done, "
-          f"{counts['in-progress']} in progress), {len(warnings)} warnings "
+          f"{counts['in-progress']} in progress), {len(warnings)} warnings"
+          f"{', issue coverage not checked' if unlinked is None else ''} "
           f"-> {HTML_PATH.relative_to(ROOT)}")
     return 0
 
