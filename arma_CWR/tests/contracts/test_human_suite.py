@@ -35,6 +35,17 @@ def observer_violations(text):
     return bad
 
 
+def case_ids():
+    return re.findall(r'^HT_CASES = HT_CASES \+ \[\["([a-z_]+)"', (HUMAN / "cases.sqs").read_text(), re.M)
+
+
+def case_steps(case_id):
+    """Return one manifest row's (instruction, CHECK predicate) pairs."""
+    row = next(line for line in (HUMAN / "cases.sqs").read_text().splitlines()
+               if line.startswith(f'HT_CASES = HT_CASES + [["{case_id}"'))
+    return re.findall(r'\["([^"]*)", "[A-Z +]*CHECK: [^"]*", \{(.*?)\}\]', row)
+
+
 class HumanSuiteContract(unittest.TestCase):
     def test_actual_campaign_bootstrap_and_data(self):
         active = [line for line in (MISSION / "init.sqs").read_text().splitlines()
@@ -64,6 +75,25 @@ class HumanSuiteContract(unittest.TestCase):
         self.assertTrue(all(excluded.values()))
         self.assertFalse(listed & set(excluded))
         self.assertEqual({p.name for p in native.glob("*.cpp")}, listed | set(excluded))
+
+    def test_guide_counts_match_the_manifest(self):
+        rows = [case_steps(i) for i in case_ids()]
+        guide = (MODE / "HUMAN-TESTS.md").read_text(encoding="utf-8")
+        self.assertIn(f"opens {len(rows)} guided cases ({sum(map(len, rows))} steps)", guide)
+
+    def test_check_predicates_match_the_instructed_final_state(self):
+        """CHECK is pressed after the whole instruction, so its end state must pass (#184)."""
+        limits = case_steps("recruit_limits")
+        self.assertEqual([p for _, p in limits[1:3]], ["not gmRecruitActive", "gmRecruitActive"])
+        self.assertTrue(limits[1][0].endswith("CHECK while still outside."))
+        self.assertNotIn("return", limits[1][0].lower())
+        self.assertTrue(limits[2][0].endswith("CHECK at Camp."))
+
+        cars = case_steps("traffic_commandeer")
+        self.assertEqual([p for _, p in cars[2:]], ["(vehicle aP) != aP", "(vehicle aP) == aP"])
+        self.assertTrue(cars[2][0].endswith("CHECK from inside the car."))
+        self.assertNotIn("abandon", cars[2][0].lower())
+        self.assertTrue(cars[3][0].endswith("CHECK on foot."))
 
     def test_observers_cannot_drive_or_recreate_gameplay_state(self):
         for path in HUMAN.glob("*.sqs"):

@@ -79,6 +79,36 @@ triSimUntil { (count units (group player)) >= ((count HT_units) + 2) }
 triSimUntil { not HT_ACTIVE }
 triAssertEq [HT_RESULTS select htI, "PASS (HUMAN)"]
 
+// Issue #184: each CHECK passes in the state its instruction ends in.
+// Recruit limits: outside range (menu gone), then back at Camp (menu back).
+player setPos gmCampPos
+triSimUntil { gmRecruitActive }
+htI = 0
+while { ((HT_CASES select htI) select 0) != "recruit_limits" } do { htI = htI + 1 }
+HT_INDEX = htI
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_ACTIVE }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 1 }
+// Still at Camp: the "walk outside" step must not pass.
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimFrames 60
+triAssertEq [HT_STEP, 1]
+player setPos [(gmCampPos select 0) + 60, gmCampPos select 1, 0]
+triSimUntil { not gmRecruitActive }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 2 }
+// Still outside: the "return to Camp" step must not pass.
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimFrames 60
+triAssertEq [HT_STEP, 2]
+player setPos gmCampPos
+triSimUntil { gmRecruitActive }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 3 }
+[player, player, HT_ACTIONS select 4] exec "human/action.sqs"
+triSimUntil { not HT_ACTIVE }
+
 // Staged requests are rejected even if an external harness queues one.
 SC_QUEUE = [1]
 triSimUntil { (count SC_QUEUE) == 0 }
