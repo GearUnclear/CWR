@@ -1,0 +1,8 @@
+# Pins what getPosASL means for vehicles (issue #224). Stock data only. data_dir
+# is the gitignored junction to a setup-prepared Remaster shadow
+# (guerrilla-mode/FRESH-INSTALL.md, "Development tests").
+binary = "PoseidonGame"
+mission = "tests/integration/missions/cam_set_dir.Abel"
+data_dir = "packages/RemasterUD"
+timeout = 60
+tags = ["scripting", "headless", "remaster_ud"]
