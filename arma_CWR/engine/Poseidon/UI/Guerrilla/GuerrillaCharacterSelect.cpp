@@ -84,6 +84,47 @@ void AddColor(ParamClass* cls, const char* name, float r, float g, float b, floa
     color->AddValue(b);
     color->AddValue(a);
 }
+
+// The roster list. A side header under the mouse is inert: holding the button
+// reselects the row under the cursor every frame, and the header skip in
+// OnLBSelChanged (meant for the arrow keys) would send each of those to a
+// different neighbour, while a double-click would confirm whichever body was
+// already selected (issue #143).
+class CharacterListBox : public CListBox
+{
+  public:
+    using CListBox::CListBox;
+
+    void OnMouseHold(float x, float y, bool active) override
+    {
+        // a locked scrollbar is a thumb drag: it owns the mouse wherever the
+        // cursor wanders
+        if (_scrollbar.IsLocked() || !IsHeaderAt(x, y))
+        {
+            CListBox::OnMouseHold(x, y, active);
+        }
+    }
+
+    void OnLButtonDblClick(float x, float y) override
+    {
+        if (!IsHeaderAt(x, y))
+        {
+            CListBox::OnLButtonDblClick(x, y);
+        }
+    }
+
+  private:
+    bool IsHeaderAt(float x, float y)
+    {
+        if (_scrollbar.IsEnabled() && _scrollbar.IsInside(x, y))
+        {
+            return false;
+        }
+        // the row CListBox::OnMouseHold would select
+        const float index = (y - _y) / _rowHeight;
+        return index >= 0 && index < _showStrings && GetValue(toIntFloor(_topString + index)) == kRowSideHeader;
+    }
+};
 } // namespace
 
 bool GuerrillaCharacterSelect::CanBuild()
@@ -264,7 +305,7 @@ Control* GuerrillaCharacterSelect::OnCreateCtrl(int type, int idc, const ParamEn
         // GuerrillaBodyRowLabel). The roster is already emitted WEST, EAST,
         // GUER, CIV with config scan order inside a side, so one linear walk
         // groups it.
-        CListBox* list = new CListBox(this, idc, cls);
+        CListBox* list = new CharacterListBox(this, idc, cls);
         int openRow = list->AddString(kMatchOutfitRow);
         list->SetValue(openRow, kRowMatchOutfit);
         const PackedColor headerColor(Color(0.5f, 0.5f, 0.5f, 1.0f));
@@ -335,7 +376,8 @@ void GuerrillaCharacterSelect::OnLBSelChanged(int idc, int curSel)
     {
         return;
     }
-    // Header rows are not picks: keep moving in the travel direction
+    // Header rows are not picks (the arrow keys get here; the mouse never
+    // selects one, see CharacterListBox): keep moving in the travel direction
     // (inferred from the last landed row, forward by default) until a
     // selectable row turns up; bounce back the other way from the landing
     // row when the walk runs off the list. Row 0 is always the selectable
