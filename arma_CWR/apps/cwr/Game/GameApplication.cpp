@@ -19,6 +19,7 @@
 #include <Poseidon/Core/Progress.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Mission/MissionPathLoader.hpp>
+#include <Poseidon/Game/Mission/TestMissionStage.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/FontSystem.hpp>
 #include <Poseidon/World/Scene/ScenePreloader.hpp>
@@ -142,67 +143,9 @@ using Poseidon::GWorld;
 
 namespace
 {
-// Isolated test-mission staging: --test-mission copies the mission into
-// TempDir/mission-smoke/<key>/Missions/<name>/ and loads it from there, so the
-// game never writes a Missions/ tree into the (shared/read-only) game dir. The
-// staged copy is removed on clean exit (RunMainLoop).
-//
-// <key> is a DETERMINISTIC hash of the absolute source path, not a random
-// token: a savegame embeds the staged mission directory (World::Serialize
-// "directory"), and cross-process save/load tests (tri .seq phases sharing one
-// POSEIDON_TEMP_DIR) reload that save from a FRESH boot of the same mission -
-// the re-staged copy must land on the exact path the save references or the
-// load's ParseMission finds nothing. Instance isolation is unaffected under
-// the tri runner because each non-seq test gets its own TempDir.
-std::filesystem::path s_testMissionStageRoot;
+// The --test-mission copy this process runs from; removed on clean exit (RunMainLoop).
+TestMissionStage s_testMissionStage;
 
-std::filesystem::path BuildIsolatedMissionStageRoot(const std::filesystem::path& srcPath)
-{
-    namespace fs = std::filesystem;
-    fs::path tempRoot = fs::path(GamePaths::Instance().TempDir()) / "mission-smoke";
-    std::error_code ec;
-    fs::create_directories(tempRoot, ec);
-    // FNV-1a over the normalized absolute source path (stable across boots)
-    std::error_code absEc;
-    fs::path abs = fs::absolute(srcPath, absEc);
-    std::string keySource = (absEc ? srcPath : abs).lexically_normal().generic_string();
-    unsigned long long h = 1469598103934665603ULL;
-    for (unsigned char c : keySource)
-    {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
-    char suffix[17];
-    snprintf(suffix, sizeof(suffix), "%016llx", h);
-    return tempRoot / suffix;
-}
-
-// Copy the --test-mission input into isolated temp storage and return the staged
-// path for ResolveMissionFile. On any failure returns the input unchanged so the
-// caller's resolve step reports the error rather than this masking it.
-std::string StageTestMissionForGame(const std::string& testMission)
-{
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::path srcPath(testMission);
-    if (!fs::exists(srcPath, ec) || ec)
-        return testMission;
-
-    fs::path stageRoot = BuildIsolatedMissionStageRoot(srcPath);
-    fs::path missionsDir = stageRoot / GameDirs::Missions;
-    fs::create_directories(missionsDir, ec);
-
-    const fs::path dest = missionsDir / srcPath.filename();
-    if (fs::is_directory(srcPath, ec))
-        fs::copy(srcPath, dest, fs::copy_options::overwrite_existing | fs::copy_options::recursive, ec);
-    else
-        fs::copy_file(srcPath, dest, fs::copy_options::overwrite_existing, ec);
-    if (ec)
-        return testMission;
-
-    s_testMissionStageRoot = stageRoot;
-    return dest.string();
-}
 // DisplayConfig::Environment impl backed by the live IGraphicsEngine.
 // Mirrors LiveAudioEnv in SoundSystemOAL.cpp.
 struct LiveDisplayEnv : DisplayConfig::Environment
@@ -1461,15 +1404,7 @@ void GameApplication::RunMainLoop()
     // Remove the isolated test-mission staging now that DDTerm has released any
     // open handles on the mission assets (on Windows, open sound/*.ogg handles
     // block remove_all and would leak the staged copy).
-    if (!s_testMissionStageRoot.empty())
-    {
-        std::error_code ec;
-        std::filesystem::remove_all(s_testMissionStageRoot, ec);
-        if (ec)
-            LOG_ERROR(Core, "Failed to clean up test-mission staging '{}': {}", s_testMissionStageRoot.string(),
-                      ec.message());
-        s_testMissionStageRoot.clear();
-    }
+    s_testMissionStage.Cleanup();
 
     LOG_INFO(Core, "Shutdown complete");
 }
@@ -1729,7 +1664,8 @@ void GameApplication::StartGameMode()
         const std::string& testMission = AppConfig::Instance().GetTestMissionPath();
         if (!testMission.empty())
         {
-            const std::string staged = StageTestMissionForGame(testMission);
+            const std::string staged =
+                s_testMissionStage.Stage(testMission, GamePaths::Instance().TempDir(), GamePaths::Instance().UserDir());
             const auto loadPath = MissionPathLoader::Loader::ResolveMissionFile(staged);
             if (!loadPath)
             {
