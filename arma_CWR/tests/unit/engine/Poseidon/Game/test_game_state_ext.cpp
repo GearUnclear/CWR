@@ -60,6 +60,7 @@ GameValue ClassOpen(const GameState* state, GameValuePar oper1, GameValuePar ope
 GameValue ClassAdd(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ValueGet(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ValueAdd(const GameState* state, GameValuePar oper1, GameValuePar oper2);
+GameValue PosDistance(const GameState* state, GameValuePar oper1, GameValuePar oper2);
 GameValue ObjGetWeaponCargo(const GameState* state, GameValuePar oper1);
 GameValue ObjGetMagazineCargo(const GameState* state, GameValuePar oper1);
 GameValue ObjRemoveWeaponCargo(const GameState* state, GameValuePar oper1, GameValuePar oper2);
@@ -543,6 +544,38 @@ TEST_CASE("cargo getters return empty arrays and removers no-op on non-objects",
     GameValue r2 = ObjRemoveMagazineCargo(&GGameState, nullObj, GameValue("M16"));
     REQUIRE(r1.GetNil());
     REQUIRE(r2.GetNil());
+}
+
+TEST_CASE("distance from a null object to a position is very far, not a script error", "[game][gameStateExt]")
+{
+    GGameState.Reset();
+    Poseidon::Foundation::InitModules();
+
+    const GameValue nullObj = GameValueExt((Object*)nullptr);
+    GameArrayType coords;
+    coords.Add(GameValue(100.0f));
+    coords.Add(GameValue(200.0f));
+    coords.Add(GameValue(0.0f));
+    const GameValue pos(coords);
+
+    // same answer as objNull distance <object>, in both operand orders
+    GGameState.SetError(EvalOK);
+    const GameValue fromNull = PosDistance(&GGameState, nullObj, pos);
+    CHECK(GGameState.GetLastError() == EvalOK);
+    CHECK((float)fromNull == 1e10f);
+
+    GGameState.SetError(EvalOK);
+    const GameValue toNull = PosDistance(&GGameState, pos, nullObj);
+    CHECK(GGameState.GetLastError() == EvalOK);
+    CHECK((float)toNull == 1e10f);
+
+    // a malformed position is still reported
+    GameArrayType tooShort;
+    tooShort.Add(GameValue(100.0f));
+    GGameState.SetError(EvalOK);
+    PosDistance(&GGameState, GameValue(tooShort), GameValue(tooShort));
+    CHECK(GGameState.GetLastError() == EvalDim);
+    GGameState.SetError(EvalOK);
 }
 
 TEST_CASE("ObjectScriptVars stores per-object script variables", "[game][gameStateExt][guerrilla]")
