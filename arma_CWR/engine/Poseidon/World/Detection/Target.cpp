@@ -108,6 +108,7 @@ void Target::Init()
     subjectiveCost = 0;
     ucCompromised = false;
     ucCompromisedTime = TIME_MIN;
+    ucSuspectTime = TIME_MIN;
 }
 
 bool Target::IsKnownBy(AIUnit* unit) const
@@ -314,10 +315,11 @@ LSError Target::Serialize(ParamArchive& ar)
     PARAM_CHECK(ar.Serialize("dammagePerMinute", dammagePerMinute, 1, 0.0));
     PARAM_CHECK(ar.Serialize("subjectiveCost", subjectiveCost, 1, 0.0));
 
-    // Guerrilla undercover per-group compromise; defaulted, so saves from
-    // before the field existed load unchanged
+    // Guerrilla undercover per-group compromise and suspicion; defaulted, so
+    // saves from before the fields existed load unchanged
     PARAM_CHECK(ar.Serialize("ucCompromised", ucCompromised, 1, false));
     PARAM_CHECK(ar.Serialize("ucCompromisedTime", ucCompromisedTime, 1, TIME_MIN));
+    PARAM_CHECK(ar.Serialize("ucSuspectTime", ucSuspectTime, 1, TIME_MIN));
 
     return LSOK;
 }

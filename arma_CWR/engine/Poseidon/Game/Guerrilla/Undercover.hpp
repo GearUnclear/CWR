@@ -66,6 +66,10 @@ struct UndercoverTuning
     // getaway rule: a compromised person record seen this recently marks the
     // vehicle he boarded (the witnesses watched the getaway)
     float undercoverBoardWitnessSeconds = 10.0f;
+    // minimum dwell of a group's suspicion in seconds after its last
+    // suspicious look; 0 = none.  Longer than the 5 s TrackTargets period of
+    // an observer without an enemy nearby, or it would span no tick at all
+    float undercoverSuspectSeconds = 10.0f;
 };
 
 // How the subject's weapon reads to an observer this tick.
@@ -100,6 +104,15 @@ struct UCObservation
 // The person rule.  Returns the verdict and writes the (possibly boosted)
 // side accuracy the caller should record.  Pure and world-free.
 UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTuning& tuning, float& outBoostedAccuracy);
+
+// Hysteresis over either rule's verdict.  The rules judge one observer's one
+// look, while the record is shared by the whole group, so a subject near a
+// threshold (or between two observers) would flip civilian/suspect on every
+// processed tick.  A UCSuspect verdict stamps suspectTime; a UCCivil one stays
+// UCSuspect until undercoverSuspectSeconds have passed since that stamp.  A
+// held verdict does not renew the stamp.  Pure and world-free.
+UCVerdict HoldUndercoverSuspicion(UCVerdict verdict, Foundation::Time now, Foundation::Time& suspectTime,
+                                  const UndercoverTuning& tuning);
 
 // The weapon-show classifier behind UCWeaponShow: a ManPos partition - every
 // raised-weapon pose reads in-hands, the patrol walk / binocular poses and
@@ -187,8 +200,9 @@ class UndercoverSystem
     // record compromised in every occupier group currently holding a known
     // one; each newly marked group queues a notification
     void MarkAllWitnessesCompromised(RString reason);
-    // clear every ucCompromised record world-wide plus the campaign
-    // first-compromise latch (gmUndercoverForget; future disguise-swap hook)
+    // clear every ucCompromised record and held suspicion world-wide plus the
+    // campaign first-compromise latch (gmUndercoverForget; future
+    // disguise-swap hook)
     void ForgetAll();
     bool EverCompromised() const { return _everCompromised; }
 
@@ -211,7 +225,8 @@ class UndercoverSystem
   private:
     void ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai, Target* target,
                                      float sensorSideAccuracy, float dist2, float visibility);
-    // shared verdict writer; queues the notification on the compromise edge
+    // shared verdict writer; holds a recent suspicion and queues the
+    // notification on the compromise edge
     void ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai, Target* target,
                       const char* reason);
     void QueueCompromise(Vector3Par witnessPos, RString reason);

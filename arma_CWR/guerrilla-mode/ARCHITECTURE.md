@@ -40,6 +40,7 @@ carries:
   undercoverIdentifyAccuracy=1.5; undercoverMinVisibility=0.02;
   undercoverWarDetectScale=0.5; undercoverForgetSeconds=0;
   undercoverHeatWitness=8; undercoverBoardWitnessSeconds=10;
+  undercoverSuspectSeconds=10;
   trafficAmbushWindow=120; trafficAmbushRadius=1500; trafficAmbushHeat=4`), the `class Zones` seed (each zone may carry its own
   `captureRate` override; `captureRate=100` restores the legacy instant flip),
   and the town auto-seed (`seedCities=1; seedCitySupport=20`: CITY zones
@@ -118,6 +119,10 @@ sees the target's back (`cosFacing < undercoverBackArcCos`, boost x1.4);
 front-on beyond 20 m the rifle stays hidden behind the torso. **Unarmed**
 reads civilian unless THIS group is already compromised. Suspicion
 (`TSideUnknown`) fades with side accuracy (~4 min); compromise does not.
+A group stays suspicious for at least `undercoverSuspectSeconds` (10 s) after
+its last suspicious look, on foot and in vehicles, so a subject near a
+threshold or between two soldiers of one group does not flip between civilian
+and suspect on every look.
 In vehicles: a **civilian vehicle** is anonymous, the vehicular equivalent
 of walking unarmed; a **stolen occupier military vehicle** reads friendly at
 range (the theft IS the disguise), suspect at observation accuracy >= 1.35
