@@ -415,6 +415,7 @@ list(APPEND POSEIDON_TEST_SOURCES
     Game/test_oper_map.cpp
     Game/test_editor.cpp
     Game/test_titeffects_split.cpp
+    Game/test_tri_frame_pump.cpp
     Game/test_tri_generic_asserts.cpp
     Game/test_tri_value_getters.cpp
     Dev/Debug/test_dev_mode_gates.cpp
