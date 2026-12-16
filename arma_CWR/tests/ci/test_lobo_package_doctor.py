@@ -117,6 +117,15 @@ switch ($Case) {
         try { Assert-DoctorFixTarget $inside } catch { $aboveInput = $true }
         ConvertTo-Json -InputObject ([pscustomobject]@{ Refused = $refused; InsideAccepted = $okInside; AboveInputRefused = $aboveInput }) -Compress
     }
+    'split' {
+        $changed = @('LoBo_FAB.pbo', '73Eastings.pbo', 'LoBo_Leb.pbo')
+        $out = [pscustomobject]@{
+            Merged = Split-SwitchChanges $changed @('LoBo_FAB.pbo', 'LoBo_Leb.pbo')
+            InSource = Split-SwitchChanges $changed @('LoBo_FAB.pbo', 'LoBo_Leb.pbo', '73eastings.pbo')
+            Empty = Split-SwitchChanges @() @('LoBo_FAB.pbo')
+        }
+        ConvertTo-Json -InputObject $out -Depth 5 -Compress
+    }
     'fix' {
         $deps = @(Invoke-StagedDoctorFix -ModDir (Join-Path $script:StageRoot '@LoBo_Deps') -Label '@LoBo_Deps')
         $extras = @(Invoke-StagedDoctorFix -ModDir (Join-Path $script:StageRoot '@LoBo_Extras') -Label '@LoBo_Extras')
@@ -187,6 +196,16 @@ class PackagerDoctorTests(unittest.TestCase):
         self.assertEqual(result["Refused"], [True, True, True, True, True])
         self.assertTrue(result["InsideAccepted"])
         self.assertTrue(result["AboveInputRefused"])
+
+    def test_switch_split_accepts_a_merged_archive_repaired_in_the_stage(self):
+        result = self.run_case("split")
+        self.assertEqual({"Profile": ["LoBo_FAB.pbo"], "Merged": ["73Eastings.pbo"], "Unexpected": ["LoBo_Leb.pbo"]},
+                         result["Merged"])
+        # Once the source @LoBo holds it, its preflight check already required
+        # the repair, so a rewrite in the stage is unexpected again.
+        self.assertEqual({"Profile": ["LoBo_FAB.pbo"], "Merged": [], "Unexpected": ["73Eastings.pbo", "LoBo_Leb.pbo"]},
+                         result["InSource"])
+        self.assertEqual({"Profile": [], "Merged": [], "Unexpected": []}, result["Empty"])
 
     def test_staged_fix_patches_moves_backups_out_and_passes_the_gate(self):
         tools = poseidon_tools()

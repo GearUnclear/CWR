@@ -14,8 +14,9 @@ import uuid
 from repair.pbo import Archive, normalize
 
 REPAIR_MODULES=('ammo','scripts','models','followups','loops','mines','clusters','numbers','effects',
-                'identifiers','content','weapons','textures','tailgun','references','repoints','wounds','restore')
-REPAIR_VERSION='2026-10-11.4'
+                'identifiers','content','weapons','textures','tailgun','references','repoints','wounds','restore',
+                'latitude')
+REPAIR_VERSION='2026-10-11.5'
 
 def rule_fingerprint():
     base=Path(__file__).resolve().parent
@@ -73,6 +74,9 @@ def plan(mod,tool,compatibility='ud',asset_source=None):
     paths={p.stem.lower():p for p in (mod/'addons').glob('*.pbo')}
     missing=wanted-paths.keys()
     if missing:raise ValueError(f'Required addons missing: {sorted(missing)}')
+    # Addons a module repairs when the mod carries them (latitude: 73 Eastings,
+    # which only the packaged @LoBo is sure to have).
+    wanted|=set().union(*(set(getattr(m,'OPTIONAL_ADDONS',())) for m in rules))&paths.keys()
     if {k.split('/',1)[0] for k in added_keys}-wanted:raise ValueError('Added members outside the repaired addons')
     for name,keys in (('Required',required_keys),('Source',source_keys)):
         if any('/' not in k or normalize(k)!=k for k in keys):raise ValueError(f'{name} members must be normalized addon/member keys')
