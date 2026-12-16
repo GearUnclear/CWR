@@ -712,7 +712,7 @@ void HelicopterAuto::Autopilot(float deltaT, Vector3Par target, Vector3Par tgtSp
             // Vector3 tgtPos=DirectionWorldToModel(estTgt-estPos);
             Vector3 tgtPos = DirectionWorldToModel(estTgt - estPosA);
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
             if (CHECK_DIAG(DEPath))
             {
                 Vector3Val estPos = Position() + _speed * estT; //+0.5*estT*estT*_acceleration;

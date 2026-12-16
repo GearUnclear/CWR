@@ -1508,7 +1508,7 @@ void World::Simulate(float deltaT, bool& enableDraw)
                                 if (obj == camInsideVehicle)
                                 {
                                     _scene.ObjectForDrawing(obj, obj->InsideLOD(_camType), clip);
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
                                     if (DiagMode)
                                     {
                                         obj->DrawDiags();
@@ -1518,7 +1518,7 @@ void World::Simulate(float deltaT, bool& enableDraw)
                                 else
                                 {
                                     _scene.ObjectForDrawing(obj, -1, clip);
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
                                     if (DiagMode)
                                     {
                                         obj->DrawDiags();

@@ -40,6 +40,7 @@
 #include <Poseidon/Graphics/Rendering/Draw/FontMapping.hpp>
 #include <Poseidon/UI/Locale/MissionLanguageDetector.hpp>
 #include <Poseidon/UI/Locale/Stringtable/Stringtable.hpp>
+#include <Poseidon/Dev/Diag/DiagModes.hpp>
 #include <Poseidon/Dev/Diag/FrameProfiler.hpp>
 #include <Poseidon/UI/Settings/GameSettingsConfig.hpp>
 #include <Poseidon/UI/Settings/AspectRatio.hpp>
@@ -1602,6 +1603,71 @@ void DrawMouseTab()
         ImGui::SetTooltip("Persist sensitivity + tuning to mouse.cfg (also written for old builds).");
 }
 
+// AI Diag tab: checkboxes for the engine's AI debug draws, the same state the
+// diag_enable / diag_toggle / diag_drawmode script commands change.  Integer
+// writes only, so no Defer needed.
+void DrawAiDiagTab()
+{
+#if _ENABLE_DIAGS
+    struct Layer
+    {
+        DiagEnable bit;
+        const char* tooltip;
+    };
+    // Only the AI layers: the other DiagEnable names have draws that are still
+    // compiled out with _ENABLE_CHEATS.
+    static const Layer layers[] = {
+        {DEPath, "Steering and turn arrows, formation slots, cover, destinations and the planned path."},
+        {DECombat, "Weapon, wanted weapon and eye direction, attack positions, collision avoidance,\n"
+                   "plus AI state, visibility and target knowledge as text under the cursor."},
+        {DECostMap, "Path cost grid within 50 m of the unit the camera is on.  Slow."},
+        {DELockMap, "Cells locked by vehicles and soldiers within 50 m of the unit the camera is on.  Slow."},
+    };
+
+    ImGui::TextUnformatted("AI layers");
+    ImGui::Separator();
+    int allBits = 0;
+    for (const Layer& layer : layers)
+    {
+        const int bit = 1 << layer.bit;
+        allBits |= bit;
+        bool on = (DiagMode & bit) != 0;
+        const RStringB name = Foundation::FindEnumName(layer.bit);
+        if (ImGui::Checkbox(name.Data(), &on))
+            SetDiagBits(bit, on);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", layer.tooltip);
+    }
+    if (ImGui::Button("All on"))
+        SetDiagBits(allBits, true);
+    ImGui::SameLine();
+    if (ImGui::Button("All off"))
+        SetDiagBits(~0, false); // also clears layers set by script
+    ImGui::TextDisabled("DiagMode = 0x%03X", static_cast<unsigned>(DiagMode));
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Model geometry");
+    ImGui::Separator();
+    const RStringB current = Foundation::FindEnumName(DiagDrawModeState);
+    if (ImGui::BeginCombo("Draw mode", current.Data()))
+    {
+        for (int i = 0; i < NDiagDrawMode; ++i)
+        {
+            const DiagDrawMode mode = static_cast<DiagDrawMode>(i);
+            const RStringB name = Foundation::FindEnumName(mode);
+            if (ImGui::Selectable(name.Data(), mode == DiagDrawModeState))
+                SetDiagDrawMode(mode);
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw models as their collision, view, fire, roadway or path geometry.\n"
+                          "Models without that geometry draw as usual.");
+#else
+    ImGui::TextDisabled("Built without diagnostics (CMake option POSEIDON_ENABLE_DIAGS).");
+#endif
+}
+
 void DrawMainWindow()
 {
     ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
@@ -1632,6 +1698,11 @@ void DrawMainWindow()
         if (ImGui::BeginTabItem("Console"))
         {
             DrawConsoleTab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("AI Diag"))
+        {
+            DrawAiDiagTab();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Profile"))

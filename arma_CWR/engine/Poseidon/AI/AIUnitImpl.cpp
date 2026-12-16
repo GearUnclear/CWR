@@ -49,8 +49,9 @@ ActionContextBase* CreateGetInActionContext(Transport* veh, UIActionType pos);
 
 namespace Poseidon
 {
+float HowMuchInteresting(AIUnit* unit, const Target* tgt);
 void AddDeadIdentity(RString);
-}
+} // namespace Poseidon
 
 using Poseidon::Foundation::Time;
 
@@ -1110,7 +1111,7 @@ void AIUnit::SetWatchTarget(Target* tgt)
     _watchTgt = tgt, _watchMode = WMTgt;
 }
 
-float HowMuchInteresting(AIUnit* unit, const Target* tgt)
+float Poseidon::HowMuchInteresting(AIUnit* unit, const Target* tgt)
 {
     EntityAI* veh = unit->GetVehicle();
     Vector3Val unitDir = veh->Direction();

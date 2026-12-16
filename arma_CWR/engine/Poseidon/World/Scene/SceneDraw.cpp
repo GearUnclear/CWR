@@ -466,88 +466,69 @@ NameStatistics Opaque;
 NameStatistics Shadow;
 #endif
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
 
 // advances diagnostics - via scripting
 #include <Evaluator/express.hpp>
+#include <Poseidon/Foundation/Modules/Modules.hpp>
+#include <Poseidon/Foundation/Platform/AppConfig.hpp>
+
+using namespace Poseidon::Dev;
 
 #define NOTHING GameValue()
 
-#define DIAG_DRAW_MODE_ENUM(type, prefix, XX) \
-    XX(type, prefix, Normal)                  \
-    XX(type, prefix, Roadway)                 \
-    XX(type, prefix, Geometry)                \
-    XX(type, prefix, ViewGeometry)            \
-    XX(type, prefix, FireGeometry)            \
-    XX(type, prefix, Paths)
-
-DECLARE_DEFINE_ENUM(DiagDrawMode, DDM, DIAG_DRAW_MODE_ENUM)
-
-namespace Poseidon::Dev
-{
-DEFINE_ENUM(DiagEnable, DE, DIAG_ENABLE_ENUM)
-}
-
-DiagDrawMode DiagDrawModeState = DDMNormal;
-namespace Poseidon::Dev
-{
-int DiagMode;
-}
-
-static GameValue SetDiagDrawMode(const GameState* state, GameValuePar oper)
+static GameValue DiagDrawModeCommand(const GameState* state, GameValuePar oper)
 {
     const char* modeStr = (RString)oper;
-    DiagDrawMode mode = GetEnumValue<DiagDrawMode>(modeStr);
+    DiagDrawMode mode = Poseidon::Foundation::GetEnumValue<DiagDrawMode>(modeStr);
     if ((int)mode == -1)
         return NOTHING;
-    DiagDrawModeState = mode;
+    SetDiagDrawMode(mode);
     return NOTHING;
 }
 
-static GameValue SetDiagEnable(const GameState* state, GameValuePar oper1, GameValuePar oper2)
+static GameValue DiagEnableCommand(const GameState* state, GameValuePar oper1, GameValuePar oper2)
 {
     const char* modeStr = (RString)oper1;
     bool onOff = oper2;
     int modeMask = ~0;
     if (strcmpi(modeStr, "all"))
     {
-        DiagEnable mode = GetEnumValue<DiagEnable>(modeStr);
+        DiagEnable mode = Poseidon::Foundation::GetEnumValue<DiagEnable>(modeStr);
         if ((int)mode == -1)
             return NOTHING;
         modeMask = 1 << mode;
     }
 
-    if (onOff)
-        DiagMode |= modeMask;
-    else
-        DiagMode &= ~modeMask;
+    SetDiagBits(modeMask, onOff);
     return NOTHING;
 }
 
-static GameValue SetDiagToggle(const GameState* state, GameValuePar oper1)
+static GameValue DiagToggleCommand(const GameState* state, GameValuePar oper1)
 {
     const char* modeStr = (RString)oper1;
-    DiagEnable mode = GetEnumValue<DiagEnable>(modeStr);
+    DiagEnable mode = Poseidon::Foundation::GetEnumValue<DiagEnable>(modeStr);
     if ((int)mode == -1)
         return NOTHING;
-    int modeMask = 1 << mode;
 
-    DiagMode ^= modeMask;
+    SetDiagBits(1 << mode, !CHECK_DIAG(mode));
     return NOTHING;
 }
 
-#include <Poseidon/Foundation/Modules/Modules.hpp>
-
 static const GameFunction ObjUnary[] = {
-    GameFunction(GameNothing, "diag_drawmode", SetDiagDrawMode, GameString),
-    GameFunction(GameNothing, "diag_toggle", SetDiagToggle, GameString),
+    GameFunction(GameNothing, "diag_drawmode", DiagDrawModeCommand, GameString),
+    GameFunction(GameNothing, "diag_toggle", DiagToggleCommand, GameString),
 };
 static const GameOperator ObjBinary[] = {
-    GameOperator(GameNothing, "diag_enable", function, SetDiagEnable, GameString, GameBool),
+    GameOperator(GameNothing, "diag_enable", function, DiagEnableCommand, GameString, GameBool),
 };
 
 INIT_MODULE(GameStateObj, 3)
 {
+    // A normal launch does not know these commands, same as a build without them.
+    if (!Poseidon::Foundation::AppConfig::Instance().DevMode())
+        return;
+
     GGameState.NewOperators(ObjBinary, sizeof(ObjBinary) / sizeof(*ObjBinary));
     GGameState.NewFunctions(ObjUnary, sizeof(ObjUnary) / sizeof(*ObjUnary));
 };
@@ -577,7 +558,7 @@ int Scene::AdjustComplexity(SortObjectList& objs)
                 LevelFromDistance2(shape, oi->distance2, obj->Scale(), obj->Direction(), _camera->Direction());
             if (drawLevel != LOD_INVISIBLE)
             {
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
                 if (DiagDrawModeState != DDMNormal)
                 {
                     int geom = -1;

@@ -45,9 +45,11 @@ namespace Poseidon
 using namespace Foundation;
 using Foundation::EnumName;
 
+extern RefArray<Object> MapDiags; // grid quads reused between frames, in VehicleAICombat.cpp
+
 void EntityAI::DrawDiags()
 {
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     AIUnit* unit = CommanderUnit();
     if (!unit)
     {
