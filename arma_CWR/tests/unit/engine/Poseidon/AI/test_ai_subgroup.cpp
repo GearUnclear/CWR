@@ -37,6 +37,15 @@ class TestAISubgroup : public AISubgroup
         _stack[2]._fsm = CreateFSM(Command::NoCommand);
     }
 
+    void SeedCommand(Command::Message message, Command::Context context)
+    {
+        _stack.Resize(1);
+        _stack[0]._task = CreateCommand(NetworkId(1, 1));
+        _stack[0]._task->_message = message;
+        _stack[0]._task->_context = context;
+        _stack[0]._fsm = CreateFSM(Command::NoCommand);
+    }
+
     NetworkId CurrentCommandId() const { return GetCurrent()->_task->GetNetworkId(); }
 
     void OnTaskDeleted(int, Command&) override {}
@@ -48,6 +57,17 @@ class TestAISubgroup : public AISubgroup
         command->SetNetworkId(id);
         command->SetLocal(false);
         return command;
+    }
+};
+
+class TestAIGroup : public AIGroup
+{
+  public:
+    explicit TestAIGroup(AISubgroup* main)
+    {
+        SetLocal(false);
+        AddSubgroup(main);
+        _mainSubgroup = main;
     }
 };
 } // namespace
@@ -162,4 +182,29 @@ TEST_CASE("remote command deletion removes only the matched stack task", "[ai][n
         REQUIRE(subgroup.StackSize() == 3);
         CHECK(subgroup.CurrentCommandId() == currentId);
     }
+}
+
+TEST_CASE("a group's speed mode reaches the men out on a scripted move", "[ai][speedmode]")
+{
+    // issue #222: setSpeedMode reached only the main subgroup, so men split off by a
+    // doMove jogged on at SpeedNormal
+    Ref<TestAISubgroup> main = new TestAISubgroup();
+    Ref<TestAISubgroup> scripted = new TestAISubgroup();
+    Ref<TestAISubgroup> playerOrdered = new TestAISubgroup();
+    Ref<TestAISubgroup> automatic = new TestAISubgroup();
+    scripted->SeedCommand(Command::Move, Command::CtxMission);
+    playerOrdered->SeedCommand(Command::Move, Command::CtxUI);
+    automatic->SeedCommand(Command::Attack, Command::CtxAuto);
+
+    Ref<TestAIGroup> group = new TestAIGroup(main);
+    group->AddSubgroup(scripted);
+    group->AddSubgroup(playerOrdered);
+    group->AddSubgroup(automatic);
+
+    group->SetSpeedMode(SpeedLimited);
+
+    CHECK(main->GetSpeedMode() == SpeedLimited);
+    CHECK(scripted->GetSpeedMode() == SpeedLimited);
+    CHECK(playerOrdered->GetSpeedMode() == SpeedNormal);
+    CHECK(automatic->GetSpeedMode() == SpeedNormal);
 }

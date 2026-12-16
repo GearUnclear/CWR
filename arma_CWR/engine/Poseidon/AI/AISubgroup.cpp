@@ -828,7 +828,7 @@ void AISubgroup::DestroyObject()
                 _units.Delete(0);
             }
         }
-        if (!main->Leader())
+        if (!main->HasSelectedLeader())
         {
             main->SelectLeader();
         }
@@ -1536,8 +1536,9 @@ bool AISubgroup::Think(ThinkImportance prec)
     AI_ERROR(GetGroup());
     AI_ERROR(Leader());
 
-    // BUG:
-    if (!Leader())
+    // Leader() falls back to any live unit, but GoPlanned and the others steer only the
+    // selected leader, so select one before thinking on.
+    if (!HasSelectedLeader())
     {
         SelectLeader();
     }

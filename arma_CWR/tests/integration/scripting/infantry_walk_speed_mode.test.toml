@@ -1,0 +1,11 @@
+# Issue #222: group `move`, waypoints and doMove at speed mode LIMITED walk the
+# whole group, for mission.sqm groups and for createGroup/createUnit groups.
+# data_dir "packages/RemasterUD" is the junction to a setup-prepared Remaster
+# shadow (guerrilla-mode/FRESH-INSTALL.md, "Development tests").
+mission = "tests/integration/missions/infantry_walk.Abel"
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+tags = ["scripting", "ai", "remaster_ud", "headless"]
+timeout = 180
+assert_timeout = 60
+extra_args = ["--dev"]
