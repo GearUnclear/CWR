@@ -104,6 +104,9 @@ class GarrisonCache : public SerializeClass
     int LiveCount(int zoneIndex) const; // alive bodies; 0 when despawned
     int NGroups(int zoneIndex) const;
     AIGroup* GetGroup(int zoneIndex, int i) const; // may be null (dead link)
+    // the zone whose live garrison holds the group, wherever the group
+    // stands right now; -1 when no zone's cache owns it
+    int HomeZoneOf(const AIGroup* grp) const;
 
     // events ----------------------------------------------------------------
     void SetEventHandler(GarrisonEventType type, RString handler);

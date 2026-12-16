@@ -163,6 +163,26 @@ AIGroup* GarrisonCache::GetGroup(int zoneIndex, int i) const
     return state.groups[i];
 }
 
+int GarrisonCache::HomeZoneOf(const AIGroup* grp) const
+{
+    if (!grp)
+    {
+        return -1;
+    }
+    for (int i = 0; i < _states.Size(); i++)
+    {
+        const GarrisonState& state = _states[i];
+        for (int g = 0; g < state.groups.Size(); g++)
+        {
+            if (state.groups[g].GetLink() == grp)
+            {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 int GarrisonCache::CountAlive(const GarrisonState& state) const
 {
     int alive = 0;
