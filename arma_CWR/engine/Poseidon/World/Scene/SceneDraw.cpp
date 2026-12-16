@@ -775,9 +775,23 @@ static bool FarEnoughForOcclusion(const SortObject* oi)
 
 #if !DENSITY_LOD
 
+// AdjustComplexity: the most _lodInvWidth may change per second (a factor), so the
+// full range of 16 takes about four seconds, and the longest frame counted for it.
+static constexpr float MaxLodChangePerSecond = 2.0f;
+static constexpr float MaxLodStepTime = 0.25f;
+
 void Scene::AdjustComplexity()
 {
     float oldLodInvWidth = _lodInvWidth;
+
+    // The width applies to the whole scene, so a jump in it switches the LOD of
+    // every object in the same frame. Let it move by a limited factor per second.
+    float sinceLast = Glob.uiTime - _lastLodAdjustTime;
+    saturate(sinceLast, 0.0f, MaxLodStepTime);
+    _lastLodAdjustTime = Glob.uiTime;
+    const float maxStep = powf(MaxLodChangePerSecond, sinceLast);
+    const float finestWidth = floatMax(_minLodInvWidth, oldLodInvWidth / maxStep);
+    const float coarsestWidth = floatMin(_maxLodInvWidth, oldLodInvWidth * maxStep);
 
     // adjust lodInvWidth so we are on the line given by points
     // (MinTargetFrameDuration, minLodInvWidth), (MaxTargetFrameDuration, maxLodInvWidth):
@@ -813,7 +827,9 @@ void Scene::AdjustComplexity()
         // include landscape complexity
         complexity += toLargeInt(Square(ENGINE_CONFIG.horizontZ * (1.0f / 50)));
 
-        float frameDuration = GEngine->GetAvgFrameDuration(4);
+        // median, not average: one long frame (a camera cut, a save, a setDate)
+        // says nothing about what this machine can draw
+        float frameDuration = GEngine->GetMedianFrameDuration();
 
         // estimate duration of this frame
         float avgComplexity = 0;
@@ -852,7 +868,7 @@ void Scene::AdjustComplexity()
 
         if (tDiff > treshold)
         {
-            if (_lodInvWidth >= _maxLodInvWidth)
+            if (_lodInvWidth >= coarsestWidth)
             {
                 break; // fast path - min reached
             }
@@ -861,10 +877,10 @@ void Scene::AdjustComplexity()
             float change = tDiff * -0.005f; // change is negative
             saturate(change, -0.2f, +0.2f);
             _lodInvWidth /= Square(1 + change);
-            if (_lodInvWidth > _maxLodInvWidth)
+            if (_lodInvWidth > coarsestWidth)
             {
                 // extreme reached - limit
-                _lodInvWidth = _maxLodInvWidth;
+                _lodInvWidth = coarsestWidth;
                 complexity = AdjustComplexity(_drawObjects);
                 complexity += AdjustShadowComplexity(_drawObjects);
                 complexity += toLargeInt(Square(ENGINE_CONFIG.horizontZ * (1.0f / 50)));
@@ -873,7 +889,7 @@ void Scene::AdjustComplexity()
         }
         else if (tDiff < -treshold)
         {
-            if (_lodInvWidth <= _minLodInvWidth)
+            if (_lodInvWidth <= finestWidth)
             {
                 break; // fast path - max reached
             }
@@ -884,10 +900,10 @@ void Scene::AdjustComplexity()
 
             _lodInvWidth /= Square(1 + change);
 
-            if (_lodInvWidth < _minLodInvWidth)
+            if (_lodInvWidth < finestWidth)
             {
                 // extreme reached - limit
-                _lodInvWidth = _minLodInvWidth;
+                _lodInvWidth = finestWidth;
                 complexity = AdjustComplexity(_drawObjects);
                 complexity += AdjustShadowComplexity(_drawObjects);
                 complexity += toLargeInt(Square(ENGINE_CONFIG.horizontZ * (1.0f / 50)));

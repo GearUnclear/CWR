@@ -199,6 +199,7 @@ class Scene
 
     mutable Foundation::UITime _lastScaleBetterTime; // avoid oscillation
     mutable Foundation::UITime _lastScaleWorseTime;
+    Foundation::UITime _lastLodAdjustTime = Foundation::UITime(0); // limits how fast _lodInvWidth moves
     mutable float _maxTargetFrameDuration;
     mutable float _minTargetFrameDuration;
 
@@ -210,7 +211,7 @@ class Scene
         NStoreComplexities = 4
     };
 
-    mutable int _lastComplexity[NStoreComplexities]; // complexity history
+    mutable int _lastComplexity[NStoreComplexities] = {}; // complexity history
 
     mutable SortObjectList _drawObjects;
     mutable SortObjectList _drawMergers;
