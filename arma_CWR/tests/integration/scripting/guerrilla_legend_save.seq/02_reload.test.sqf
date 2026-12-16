@@ -2,9 +2,12 @@
 //
 // This instance boots its own fresh campaign first, which draws its own seed,
 // generates its own history and pre-rolls its own three enemy Legends. The
-// load then has to replace all of it: if anything here still matches the fresh
-// campaign, the block was not read; if anything fails to match the captured
-// values, something regenerated on load. Both are the same bug class.
+// load then has to replace all of it: anything that fails to match the captured
+// values was either not read or regenerated on load. Both are the same bug class.
+//
+// Two campaigns are told apart by their SEED and by the award latch, never by
+// their prose or their names: those are picked from small pools, so two
+// different seeds can honestly draw the same opening page (issue #189).
 
 triSimUntil { GM_LIB_READY }
 triSimUntil { gmLegendCount >= 3 }
@@ -12,8 +15,8 @@ triSimUntil { not (isNull (GM_COMP_OBJ select 0)) }
 triSimUntil { (gmLegendId 0) != "" }
 
 // the fresh campaign: no award has fired, and nothing from the save is here yet
-gmLegFreshName = gmLegendName 0
-gmLegFreshHist = (gmLegendHistory) select 2
+gmLegFreshSeed = (gmLegendHistory) select 1
+triAssertNe [gmLegFreshSeed, 0]
 triAssertEq [((gmLegendInfo 0) select 7), 0]
 triAssert [not ((gmLegendInfo 0) select 6)]
 triAssert [(isNil "gmLegSaveName")]
@@ -21,6 +24,11 @@ triAssert [(isNil "gmLegSaveName")]
 triAssertEq [(triLoadGame "legend_names"), "OK"]
 triSimFrames 3
 triAssert [not (isNil "gmLegSaveName")]
+
+// precondition, not a check on the load: the save and this instance's own boot
+// are two different campaigns. If this line fails the run drew the same seed
+// twice and proves nothing either way; run it again.
+triAssertNe [gmLegSaveSeed, gmLegFreshSeed]
 
 // every captured value, identical
 triAssertEq [(gmLegendName 0), gmLegSaveName]
@@ -31,12 +39,10 @@ triAssertEq [((gmLegendHistory) select 1), gmLegSaveSeed]
 triAssertEq [((gmLegendHistory) select 2), gmLegSaveHist]
 triAssertEq [((gmLegendHistory) select 3), gmLegSaveHist2]
 triAssertEq [((gmLegendHistoryEvent 1) select 1), gmLegSaveEvent]
-// the award latch rode the save: both bits, still a Legend
+// the award latch rode the save: both bits, still a Legend. The fresh campaign
+// read 0 and false above, so this is also the saved row and not the fresh one
 triAssertEq [((gmLegendInfo 0) select 7), 3]
 triAssert [((gmLegendInfo 0) select 6)]
-// and it is the SAVED campaign, not the fresh one this instance booted
-triAssertNe [(gmLegendName 0), gmLegFreshName]
-triAssertNe [((gmLegendHistory) select 2), gmLegFreshHist]
 
 // the three enemy Legends came back in the same rows, in the same order
 gmLegI = 0
