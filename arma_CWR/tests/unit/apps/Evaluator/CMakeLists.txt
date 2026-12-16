@@ -11,6 +11,7 @@ set(EVALUATOR_TEST_SOURCES
     test_integration.cpp
     test_host_api.cpp
     test_parity_fixtures.cpp
+    test_market_buy_menu.cpp
 )
 
 add_executable(PoseidonEvaluatorTests ${EVALUATOR_TEST_SOURCES})
@@ -23,6 +24,11 @@ target_link_libraries(PoseidonEvaluatorTests PRIVATE
 target_include_directories(PoseidonEvaluatorTests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine
     ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# test_market_buy_menu.cpp runs the shipped guerrilla-mode script
+target_compile_definitions(PoseidonEvaluatorTests PRIVATE
+    TESTS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests"
 )
 
 set_target_properties(PoseidonEvaluatorTests PROPERTIES

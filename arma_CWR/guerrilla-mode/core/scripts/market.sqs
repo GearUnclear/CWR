@@ -145,6 +145,9 @@ gmMktGarStale = (isNull gmMktVeh) or (gmMktVeh != gmMktGarVeh) or (gmMktVehLocke
 ; ---- dealers: next to a live dealer NPC, on foot ------------------------------
 gmMktD = -1
 ? gmMarketActive and gmMktOnFoot : gmMktD = [] call GM_MKT_fnNearDealer
+; a menu mounted before the first HQ (set up from the action menu or by the
+; start-town election) has no delivery row yet: remount it
+? gmMktBuyActive and gmHqEstablished and (gmMktDelivAct < 0) : gmMktBuyDirty = true
 ? gmMktBuyActive and ((gmMktD < 0) or (gmMktD != gmMktDealer) or gmMktBuyDirty) : goto "delBuy"
 #buyDel
 ? (gmMktD >= 0) and (not gmMktBuyActive) : goto "addBuy"
