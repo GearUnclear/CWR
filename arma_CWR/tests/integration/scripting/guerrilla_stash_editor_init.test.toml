@@ -1,0 +1,10 @@
+# Stash registered from an editor init field (issue #132). data_dir
+# "packages/RemasterUD" is the gitignored junction to a setup-prepared Remaster
+# shadow (see guerrilla-mode/FRESH-INSTALL.md); without it the test reports
+# spawn failed, which is not a regression.
+tags = ["scripting", "guerrilla", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+mission = "tests/integration/missions/stash_editor_init.Abel"
+data_dir = "packages/RemasterUD"
+timeout = 120
+extra_args = ["--dev"]

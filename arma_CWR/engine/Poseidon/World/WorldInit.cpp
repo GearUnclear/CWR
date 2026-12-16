@@ -600,6 +600,11 @@ bool World::InitVehicles(GameMode gameMode, ArcadeTemplate& t)
     _guerrilaCenter.Free();
     _logicCenter.Free();
 
+    // Drop the previous mission's stash rows before anything is created: object
+    // init fields and config "init" event handlers run below and may call
+    // gmStashRegister, so a later reset would erase their rows (issue #132).
+    Guerrilla::StashRegistry::Instance().InitMission();
+
     DWORD tCenters = GetTickCount();
     _eastCenter = ::CreateCenter(t, TEast, mode);
     ProgressRefresh();
@@ -675,8 +680,6 @@ bool World::InitVehicles(GameMode gameMode, ArcadeTemplate& t)
     // optional CfgGuerrillaZones traffic* keys.
     Guerrilla::Traffic::Instance().InitMission();
     Guerrilla::AssailantSystem::Instance().InitMission();
-    // Stash registry likewise resets per mission (no config of its own).
-    Guerrilla::StashRegistry::Instance().InitMission();
     // Field journal (diary / objectives / status lines behind the map's
     // Notes and Plan pages) resets per mission; scripts fill it via
     // gmJournal*.

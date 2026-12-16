@@ -1,0 +1,60 @@
+// Fixture for scripting/guerrilla_stash_editor_init.test.sqf (issue #132): an
+// ordinary mission (no CfgGuerrillaZones, no init.sqs) whose WeaponHolder
+// registers itself as a stash from its own editor init field.
+version=11;
+class Mission
+{
+	randomSeed=13200101;
+	class Intel
+	{
+		viewDistance=600;
+		month=7;
+		day=5;
+		hour=12;
+		minute=0;
+	};
+	class Groups
+	{
+		items=1;
+		class Item0
+		{
+			side="WEST";
+			class Vehicles
+			{
+				items=1;
+				class Item0
+				{
+					position[]={7515.000000,20.000000,5790.000000};
+					id=0;
+					side="WEST";
+					vehicle="SoldierWB";
+					player="PLAYER COMMANDER";
+					leader=1;
+					skill=0.600000;
+				};
+			};
+		};
+	};
+	class Vehicles
+	{
+		items=1;
+		class Item0
+		{
+			position[]={7520.000000,20.000000,5795.000000};
+			id=1;
+			side="EMPTY";
+			vehicle="WeaponHolder";
+			skill=0.600000;
+			init="stashInitObj = this; this addWeaponCargo [""M16"",1]; gmStashRegister this; stashInitCount = gmStashCount";
+		};
+	};
+};
+class Intro
+{
+};
+class OutroWin
+{
+};
+class OutroLoose
+{
+};
