@@ -4,6 +4,7 @@
 #include <Poseidon/UI/Locale/SupportedLanguages.hpp>
 #include <Poseidon/Game/Mission/MissionTemplateCatalog.hpp>
 #include <Poseidon/Core/ModSystem.hpp>
+#include <Poseidon/IO/Filesystem/Utf8Paths.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/UI/Locale/Stringtable/Stringtable.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -15,6 +16,10 @@
 #include <optional>
 #include <string>
 #include <Poseidon/Foundation/Strings/RString.hpp>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace Poseidon;
 
@@ -182,6 +187,77 @@ TEST_CASE("mission language detector finds differently cased loose sound files",
     CHECK(FlagsFor(info, "English").voice);
     CHECK(FlagsFor(info, "Czech").voice);
 }
+
+// Engine paths and CfgSounds names are UTF-8. On Windows with a non-UTF-8 ANSI codepage the loose file
+// index must not read or store them through the native narrow encoding. The escapes keep the bytes
+// independent of the source charset; literals are split where the next letter is a hex digit.
+TEST_CASE("mission language detector finds voice through UTF-8 mission and sound names", "[ui][missions][languages]")
+{
+    const std::string unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string tempRoot = FilesystemPathToUtf8(std::filesystem::temp_directory_path());
+
+    std::string missionName;
+    std::string soundName;
+    SECTION("ASCII directory, Czech sound name")
+    {
+        missionName = "cwr-voice-utf8-" + unique + ".Eden";
+        soundName = "hl\xC3\xA1\xC5\xA1ka"; // hlaska with accents
+    }
+    SECTION("Czech directory, ASCII sound name")
+    {
+        missionName = "cwr-voice-utf8-" + unique +
+                      "-\xC5\xBD\xC3\xA1"
+                      "ba.Eden"; // Zaba with accents
+        soundName = "line";
+    }
+    SECTION("ASCII directory, Cyrillic sound name")
+    {
+        missionName = "cwr-voice-utf8-" + unique + ".Eden";
+        soundName = "\xD0\xB3\xD0\xBE\xD0\xBB\xD0\xBE\xD1\x81"; // golos
+    }
+
+    const std::string rootUtf8 = tempRoot + "/" + missionName;
+    const std::filesystem::path root = FilesystemPathFromUtf8(rootUtf8);
+    std::filesystem::create_directories(root / "sound");
+    std::ofstream(root / "description.ext")
+        << "class CfgSounds { class Line { sound[] = {\"" << soundName << ".ogg\", 1, 1}; }; };";
+    std::ofstream(root / "sound" / FilesystemPathFromUtf8(soundName + ".ogg")) << "dummy";
+    std::ofstream(root / "sound" / FilesystemPathFromUtf8(soundName + ".Czech.ogg")) << "dummy";
+
+    std::optional<MissionLanguageDetector::MissionLanguageInfo> info;
+    CHECK_NOTHROW(info = MissionLanguageDetector::Detect(rootUtf8.c_str()));
+    std::filesystem::remove_all(root);
+
+    REQUIRE(info.has_value());
+    CHECK(FlagsFor(*info, "English").voice);
+    CHECK(FlagsFor(*info, "Czech").voice);
+    CHECK_FALSE(FlagsFor(*info, "German").voice);
+}
+
+#ifdef _WIN32
+// Older missions store description.ext in the ANSI codepage. The engine's UTF-8 path helpers fall back to
+// that codepage for bytes that are not valid UTF-8, so the index has to accept such names as well.
+TEST_CASE("mission language detector finds voice through ANSI sound names", "[ui][missions][languages]")
+{
+    if (GetACP() != 1250 && GetACP() != 1252)
+        SKIP("needs a codepage where byte E1 is a-acute");
+
+    const auto root =
+        std::filesystem::temp_directory_path() /
+        ("cwr-voice-ansi-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".Eden");
+    std::filesystem::create_directories(root / "sound");
+    std::ofstream(root / "description.ext")
+        << "class CfgSounds { class Line { sound[] = {\"hl\xE1s.ogg\", 1, 1}; }; };";
+    std::ofstream(root / "sound" / L"hl\u00E1s.ogg") << "dummy";
+    std::ofstream(root / "sound" / L"hl\u00E1s.Czech.ogg") << "dummy";
+
+    const auto info = MissionLanguageDetector::Detect(FilesystemPathToUtf8(root).c_str());
+    std::filesystem::remove_all(root);
+
+    CHECK(FlagsFor(info, "English").voice);
+    CHECK(FlagsFor(info, "Czech").voice);
+}
+#endif
 
 // The TXT/VO/VD localization-status block is a debug overlay;
 // players saw raw "$STR_"-style availability strings when it was always shown.
