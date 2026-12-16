@@ -104,14 +104,22 @@ etest\logserdicts.txt`.
 
 Known faults, not fixed:
 
-- Killed among Morton's houses, the body is thrown 2 to 31 m and ends 2 to
-  12 m up (4 of 4 runs). Open ground and the shore are fine. Suspect: the
-  per-bone collision boxes meeting houses.
 - The Hound cannot wade out of 11 m of water.
 - Ground light pops: whole fields flick when the furnace light changes.
 - The death fall is rigid, the feet read as slabs, he walks through the
   church wreck, and the dead ribs still read orange by day.
 - Never done by anyone: hearing the sound in game, and playing it by hand.
+
+Fixed since: the body that was thrown and left propped when he died among
+houses (GitHub #218). `settle.sqs` sank the body past the ground test in one
+long frame, the engine put it in free fall, and in free fall the per-bone
+collision boxes were pushed out of the houses. `death.sqs` now sets the trait
+`bodyRest` at the fall, `settle.sqs` is off by default, and `kj_kill` checks
+where the body rests. Alive he is not affected: `kj_walk` walks him about
+390 m through Morton's houses and watches every frame. On 2026-12-15, one
+pass each, Dedushka and the Hound felled 8 buildings and Garagon 9, with no
+jump and never more than 0.3 m off the ground. Morton stands on level ground,
+so this says nothing about a village on a slope.
 
 Chupacabra open items: the slow gaits never play under AI (doMove subgroups
 ignore `setSpeedMode`), native pursuit steering is missing, and the film has
