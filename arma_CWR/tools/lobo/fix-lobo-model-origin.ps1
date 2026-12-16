@@ -1,25 +1,36 @@
 <#
 .SYNOPSIS
     Repairs @LoBo ODOL models whose whole mesh sits below their own origin, so
-    they spawn underground.
+    the authored seat puts them underground.
 
 .DESCRIPTION
     `LoBo_M60A1_wreck` and `LoBo_M60A1_wreck2` build, texture and draw perfectly,
-    but `createVehicle [x, y, 0]` buries them: the M60A1 wreck's roof ends up
-    0.45 m under the sand and its belly 3.39 m under, and the second variant is
-    0.92 m / 3.19 m. Every other wreck in LoBoWreck.pbo seats correctly.
+    but their authored seat buries them: after `createVehicle [x, y, 0]` the M60A1
+    wreck's roof ended up 0.45 m under the sand and its belly 3.39 m under, and
+    the second variant was at 0.92 m / 3.19 m. Every other wreck in LoBoWreck.pbo
+    seats correctly.
 
     WHAT ACTUALLY SEATS A STATIC PROP. All ten LoBoWreck classes derive from
     Camp -> Strategic -> Building -> Static, simulation "house", so the engine
-    builds them as `Building` with `_static = true`. `Entity::PlaceOnSurface`
-    (World/Simulation/Simul.cpp, Static branch) then takes
+    builds them as `Building` with `_static = true`. The static path of
+    `Entity::PlaceOnSurface` (engine/Poseidon/World/Simulation/Simul.cpp) seats
+    them in two steps:
 
-        pos += newTransform.Orientation() * GetShape()->BoundingCenter();
+      1. It rotates the shape's BoundingCenter() by the object's orientation and
+         uses the result as the placement offset. Its Y is the lift that puts the
+         model's AUTHORED ORIGIN on the ground, the seat every sound model keeps.
+      2. It passes that lift through `StaticSeatOffsetY`
+         (engine/Poseidon/World/Entities/Vehicles/Vehicle.hpp). If the top of
+         the mesh would still be at or below the ground (lift + mesh top <= 0),
+         the engine logs a WARN and puts the lowest vertex on the ground instead.
 
-    i.e. the object is placed at terrainSurfaceY + boundingCenter.Y, which puts
-    the model's AUTHORED ORIGIN on the ground. This is not a missing LandContact
-    LOD: no LoBoWreck model has one, including the eight that seat correctly. It
-    is the model's vertical origin.
+    Step 2 is a safety net for models this script has not repaired. The buried
+    depths quoted above come from step 1 alone, before that net existed. The
+    repair below fixes the cause, so a repaired model seats correctly in step 1
+    and logs no WARN.
+
+    The cause is not a missing LandContact LOD: no LoBoWreck model has one,
+    including the eight that seat correctly. It is the model's vertical origin.
 
     THE REPAIR NOW LIVES IN THE ENGINE. This script is a thin wrapper around
 
