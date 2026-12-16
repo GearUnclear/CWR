@@ -2,7 +2,9 @@
 
 Audit date: 2026-09-24. Source requirement: [Naming System: Friendly and Enemy Legends](https://github.com/GearUnclear/CWR/issues/57).
 
-**Status: source tests verified; local runtime acceptance failed on 2026-10-05.**
+**Status: source tests verified. The commander displacement that failed local
+acceptance on 2026-10-05 is [fixed](#commander-displacement-fix-2026-12-16);
+LoBo runs and the human observations are still open.**
 [PR #61](https://github.com/GearUnclear/CWR/pull/61) merged the original registry, dossier and enemy commander implementation.
 The audit fixes are in [draft PR #64](https://github.com/GearUnclear/CWR/pull/64).
 This audit checks that implementation against the original issue rather than
@@ -20,7 +22,7 @@ treating the merge or the older design notes as proof of completion.
 | Names recur in game and persist after death in records/memorials | `BindRow` sets the live body's name; journal gathering and the persisted companion status line read the same registry display name. Registry tests cover awards, death, retained deeds, reload and correction of a stale startup roster without another character event; journal compose tests cover rosters, memorials and records keyed by character id. The naming integration lane now checks the real memorial and fallen dossier. | Classic content assertions passed; visual acceptance is blocked by the rendering defects recorded below. |
 | Three dangerous enemy Legends each playthrough | Three distinct identities; sniper, elite commander and tank commander where faction assets permit. Skill is 0.9, with guards/crew. Placement now recovers a feasible triple when preferred stands block the other two. Failed creations with no surviving actors retry after 30 ticks at their original stand. Tests cover roles, feasible placement, pending spawn persistence and no duplicate defeat. | Run `scripting/guerrilla_legends_place` for supported Classic/LoBo campaigns; exercise temporary group exhaustion. |
 | Enemy personal names come from the supplied modern Western male bank; hostile nicknames | Enemy rows use the attachment's `western_evil` regions: western, british or israeli. Other faction regions fall back to western, which now also carries the appended Cold War names. All-pools tests verify enemy personal-name and hostile-word membership. | None for selection; observe final labels in game. |
-| Fixed positions, separate from reinforcement/QRF, identifiable and killable | Named bosses and tank crew have movement disabled while retaining targeting/fire. Their own groups are not registered with garrison or QRF state. Existing integration lanes check displacement under fire, group isolation, combat and defeat; source tests cover placement, persistent positions and defeat latches. | Classic placement and save/load passed; defeat lane failed the commander displacement check. LoBo remains pending. |
+| Fixed positions, separate from reinforcement/QRF, identifiable and killable | Named bosses and tank crew have movement disabled while retaining targeting/fire. Their own groups are not registered with garrison or QRF state. Existing integration lanes check displacement under fire, group isolation, combat and defeat; source tests cover placement, persistent positions and defeat latches. | Placement and save/load passed on Classic. The defeat lane and the save/load sequence pass on Remaster data after the [displacement fix](#commander-displacement-fix-2026-12-16). LoBo remains pending. |
 | Names and roles remain visible on the campaign map | Live labels contain name and role; defeated labels now retain both plus `(defeated)`. The marker regression exercises the actual defeat repaint and persisted identity/role. Integration expectations were updated. | Inspect live and defeated map markers before and after full game reload. |
 
 ## Name bank additions
@@ -171,13 +173,37 @@ Evidence is under `tmp/render-diagnosis-20261005/`: `repair/full-build.log`,
 The pre-repair patch, file hashes, executable and stale objects are retained
 under `repair/`. Normal user saves, settings and caches were untouched.
 
+## Commander displacement fix, 2026-12-16
+
+The displacement reproduced on Remaster data: the unchanged defeat lane failed
+at 4.60 m. A trace of every physics step showed the cause. The AI flag held
+throughout. Dropping prone moves the commander about 0.9 m, and one grenade he
+survives then slides him about 4.5 m (impulse 986 on a 90 kg body, one second
+of free fall). A pinned man cannot walk, so he never came back. Two of the four
+traced runs had such a grenade, so the old lane passed or failed by luck.
+
+Pinned commanders, and the crew of a commander's tank, now keep their spot when
+a blast or a hit would throw them. The damage still lands, and a blast that
+kills him still throws the body. Other soldiers are unchanged.
+
+`guerrilla_legends_defeat` now sets off one grenade between the commander and an
+ordinary soldier of his side: the soldier has to move more than 2 m and the
+commander less than 1 m. Before the fix the commander moved 5.28 m.
+`guerrilla_legends_save_reload` repeats the blast after the load.
+
+With the fix the defeat lane passed five of seven runs without retries, and the
+commander held his spot in all seven. Both failures were about his bodyguards,
+in checks the old lane rarely reached. One run had no guard left alive to ask
+for his AI flag; the lane now asks before the firefight. In the other a guard
+ended 63.8 m from the stand against a limit of 60 m. That limit is unchanged and
+can still fail a run.
+
 ## Remaining runtime gate
 
 The original Linux audit had no Classic 1.99 or LoBo game-data installation;
 the Windows results above now supply partial runtime evidence. Acceptance
-still requires resolving and rerunning the commander displacement failure
-and exercising the naming lanes on supported LoBo campaigns. Rendering is
-repaired and visually verified above. Both nickname notices still need captures
+still requires exercising the naming lanes on supported LoBo campaigns.
+Rendering is repaired and visually verified above. Both nickname notices still need captures
 at normal gameplay speed. Recheck roster, memorial and all three enemy labels
 at 800x600 and 1440x1080 with the repaired build.
 

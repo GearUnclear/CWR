@@ -62,13 +62,17 @@ glPinObj allowDammage false
 // shielded, so afterwards only the survivors can be asked where they are
 glGuardN0 = count (units (group glPinObj))
 triAssertGt [glGuardN0, 1]
-// where each of them stands before the shooting starts, so the after picture has
-// something to be compared against. Index-matched with glGuardObj.
 glGuardObj = []
-glGuardAt = []
 glI = 0
-while {glI < glGuardN0} do {glG = (units (group glPinObj)) select glI; if (glG != glPinObj) then {glGuardObj = glGuardObj + [glG]; glGuardAt = glGuardAt + [getPos glG]}; glI = glI + 1}
+while {glI < glGuardN0} do {glG = (units (group glPinObj)) select glI; if (glG != glPinObj) then {glGuardObj = glGuardObj + [glG]}; glI = glI + 1}
 triAssertGt [(count glGuardObj), 0]
+// A bodyguard carries no disabled-AI flag at all (the boss alone is DAMove
+// pinned, and PinBossActors gates the crew loop on row.crewed). This is what
+// would silently break if the pin were ever widened back over guards[], and it
+// is why the near-him check after the firefight means something. Asked here
+// because the firefight sometimes kills all of them.
+glGuardNamed = glGuardObj select 0
+triAssertEq [(triUnitAIDisabled "glGuardNamed"), 0]
 // 45 m from him, on the line back to the zone he watches: the stand is dry and
 // so is the zone, so this lands the fire team on land whichever bearing the
 // picker chose. A fixed offset can drop them in the sea on a coastal ring.
@@ -113,21 +117,36 @@ glI = 0
 while {glI < (count glGuards)} do {glG = glGuards select glI; if (alive glG) then {glGp = getPos glG; glGd = sqrt ((((glGp select 0) - (glPinStand select 0)) * ((glGp select 0) - (glPinStand select 0))) + (((glGp select 1) - (glPinStand select 1)) * ((glGp select 1) - (glPinStand select 1)))); if (glGd > 60) then {glBad = glBad + (format ["[%1]%2m ", glI, glGd])}}; glI = glI + 1}
 triAssertEq [glBad, ""]
 
-// ... and that near-him assertion means something only because they COULD have
-// left. A bodyguard carries no disabled-AI flag at all (the boss alone is
-// DAMove pinned, and PinBossActors gates the crew loop on row.crewed), which is
-// the mirror of the boss assertion above and the thing that would silently
-// break if the pin were ever widened back over guards[]. glGuardMoved is the
-// same statement measured rather than declared, reported but not asserted: a
-// guard is free to decide his own ground is the best cover on the field.
-glGuardNamed = objNull
-glGuardMoved = 0
-glI = 0
-while {glI < (count glGuardObj)} do {glG = glGuardObj select glI; if (alive glG) then {if (isNull glGuardNamed) then {glGuardNamed = glG}; glGp = getPos glG; glG0 = glGuardAt select glI; glGd = sqrt ((((glGp select 0) - (glG0 select 0)) * ((glGp select 0) - (glG0 select 0))) + (((glGp select 1) - (glG0 select 1)) * ((glGp select 1) - (glG0 select 1)))); if (glGd > glGuardMoved) then {glGuardMoved = glGd}}; glI = glI + 1}
-triAssert [(not (isNull glGuardNamed))]
-triAssertEq [(triUnitAIDisabled "glGuardNamed"), 0]
-
 {deleteVehicle _x} forEach (units glFoe)
+
+// ===========================================================================
+//  THE PIN, UNDER A BLAST (issue #57)
+//  The firefight above only throws him when a grenade happens to land close, so
+//  it passed or failed by luck. Here one grenade goes off halfway between him
+//  and an ordinary soldier of his own side. The soldier is the control: he has
+//  to be thrown, or the blast proved nothing. Both are damage-shielded.
+// ===========================================================================
+glPinAt = getPos glPinObj
+glCtlG = [gmOccupierSide call GM_fnSideFromString, gmFactionTierClass [gmOccupierSide, 1], 1, [(glPinAt select 0) + 6, glPinAt select 1, 0]] call GM_fnSpawnGroup
+glCtl = leader glCtlG
+glCtl allowDammage false
+glCtl disableAI "MOVE"
+glCtl setPos [(glPinAt select 0) + 6, glPinAt select 1, 0]
+glT0 = time
+triSimUntil { time > glT0 + 4 }
+glPinAt = getPos glPinObj
+glCtlAt = getPos glCtl
+glBlast = "Grenade" camCreate [((glPinAt select 0) + (glCtlAt select 0)) / 2, ((glPinAt select 1) + (glCtlAt select 1)) / 2, 2]
+glBlast setVelocity [0, 0, -40]
+glT0 = time
+triSimUntil { time > glT0 + 4 }
+glPinNow = getPos glPinObj
+glCtlNow = getPos glCtl
+glCtlMoved = sqrt ((((glCtlNow select 0) - (glCtlAt select 0)) * ((glCtlNow select 0) - (glCtlAt select 0))) + (((glCtlNow select 1) - (glCtlAt select 1)) * ((glCtlNow select 1) - (glCtlAt select 1))))
+glPinMoved = sqrt ((((glPinNow select 0) - (glPinAt select 0)) * ((glPinNow select 0) - (glPinAt select 0))) + (((glPinNow select 1) - (glPinAt select 1)) * ((glPinNow select 1) - (glPinAt select 1))))
+triAssertGt [glCtlMoved, 2]
+triAssertLt [glPinMoved, 1]
+deleteVehicle glCtl
 glPinObj allowDammage true
 
 // ===========================================================================

@@ -109,6 +109,22 @@ triAssertEq [(gmLegendDefeated (glBoss select 1)), false]
 triAssertEq [(gmLegendDefeated (glBoss select 2)), false]
 triAssertEq [((gmLegendMarker (glBoss select 0)) select 2), "ColorGreen"]
 
+// -- a blast still cannot throw him after the load. That half of the pin is not
+//    in the save, so only the load pass can have put it back (issue #57; the
+//    blast itself is proved against a control in guerrilla_legends_defeat). He is
+//    the wounded commander, shielded by part one, on foot by role. --------------
+glHurtObj = gmLegendBody (glBoss select 1)
+glHurtObj allowDammage false
+triAssertEq [((vehicle glHurtObj) == glHurtObj), true]
+glHurtAt = getPos glHurtObj
+glBlast = "Grenade" camCreate [(glHurtAt select 0) + 3, glHurtAt select 1, 2]
+glBlast setVelocity [0, 0, -40]
+glT0 = time
+triSimUntil { time > glT0 + 4 }
+glHurtNow = getPos glHurtObj
+glHurtMoved = sqrt ((((glHurtNow select 0) - (glHurtAt select 0)) * ((glHurtNow select 0) - (glHurtAt select 0))) + (((glHurtNow select 1) - (glHurtAt select 1)) * ((glHurtNow select 1) - (glHurtAt select 1))))
+triAssertLt [glHurtMoved, 1]
+
 // -- the dossier reads the same row after the load ---------------------------
 triAssertEq [(triOpenMap), "OK"]
 triSendKey 16
