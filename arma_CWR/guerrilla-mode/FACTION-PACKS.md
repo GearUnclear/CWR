@@ -169,8 +169,8 @@ misspelled known key is silently inert.
 | `playerClassWarrior`, `playerClassCiv` | CfgVehicles | Character-select outfit bodies. Section 7. |
 | `recruitFighterCiv`, `recruitSpecialistCiv`, `companionClassCiv`, `holdClassCiv` | CfgVehicles | Civilian-outfit twins of the four keys above. |
 | `fallbackClass` | CfgVehicles | Your own last-resort body, tried before the built-in per-side list. |
-| `baseWeapon`, `baseMagazine` | CfgWeapons / CfgMagazines | Always-available fallback kit. |
-| `loot<Role>Weapon`, `loot<Role>Mag` | CfgWeapons / CfgMagazines | Role loadouts, `<Role>` in `Rifleman`, `Medic`, `MG`, `AT`, `Sniper`. |
+| `baseWeapon`, `baseMagazine` | CfgWeapons (both) | Always-available fallback kit. |
+| `loot<Role>Weapon`, `loot<Role>Mag` | CfgWeapons (both) | Role loadouts, `<Role>` in `Rifleman`, `Medic`, `MG`, `AT`, `Sniper`. |
 | `flag` | texture path | Town flagpole texture, looked up by the resolved **side** string. |
 | `vehicleThreshold` | numeric | Legacy single-gate 2-step ladder. Prefer `vehicleThresholds[]`. |
 | `civClassCount`, `civClass1..N` | int / CfgVehicles | **CIV only.** Numbered keys, not an array, because `gmFactionValue` skips array entries. |
@@ -179,6 +179,11 @@ misspelled known key is silently inert.
 (`CfgWeapons AK47` has `scopeMagazine=2`), so `baseMagazine` and the `loot*Mag`
 keys legitimately reuse the weapon classname. There is no `AK47Mag` in the 1.99
 data set.
+
+**Magazine classes live in `CfgWeapons` too.** The engine loads every magazine
+from `CfgWeapons` (`MagazineType::Init`), so a pack that ships a separate
+magazine class must declare it there. A class found only in `CfgMagazines`
+counts as missing, and the key falls back as described in section 5.
 
 The resolution pass probes each key against the **right bank**: `vehicles[]`
 against `CfgVehicles`, `loot*`/`base*` against `CfgWeapons`. That is why the
