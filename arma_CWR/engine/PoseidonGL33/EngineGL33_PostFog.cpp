@@ -440,28 +440,35 @@ void EngineGL33::DestroyFogResources()
     s_fogFailedW = s_fogFailedH = 0;
 }
 
+void EngineGL33::BuildFogPrograms()
+{
+    // Not while its targets failed at this frame size: UpdateFogMedium clears
+    // that at another size, and only while the programs are unbuilt.
+    if (_fog.programsTried || _fog.unavailable)
+        return;
+    _fog.programsTried = true;
+    GLuint vs =
+        CompileFogShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    _fog.progInject = LinkFogProgram(vs, PostShader::FogInject);
+    _fog.progIntegrate = LinkFogProgram(vs, PostShader::FogIntegrate);
+    _fog.progNear = LinkFogProgram(vs, PostShader::FogNear);
+    _fog.progApply = LinkFogProgram(vs, PostShader::FogApply);
+    _fog.progRing = LinkFogProgram(vs, PostShader::FogRing);
+    _fog.progGlow = LinkFogProgram(vs, PostShader::FogGlow);
+    if (vs)
+        glDeleteShader(vs);
+    if (!_fog.progInject || !_fog.progIntegrate || !_fog.progNear || !_fog.progApply || !_fog.progRing ||
+        !_fog.progGlow)
+    {
+        LOG_ERROR(Graphics, "GL33 fog: programs failed to build; the classic distance fog stays");
+        _fog.unavailable = true;
+    }
+    NoteProgramsBuilt("fog");
+}
+
 bool EngineGL33::EnsureFogResources(int w, int h, const rm::FogGrid& grid)
 {
-    if (!_fog.programsTried)
-    {
-        _fog.programsTried = true;
-        GLuint vs = CompileFogShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                     PostShaderName(PostShader::Vertex));
-        _fog.progInject = LinkFogProgram(vs, PostShader::FogInject);
-        _fog.progIntegrate = LinkFogProgram(vs, PostShader::FogIntegrate);
-        _fog.progNear = LinkFogProgram(vs, PostShader::FogNear);
-        _fog.progApply = LinkFogProgram(vs, PostShader::FogApply);
-        _fog.progRing = LinkFogProgram(vs, PostShader::FogRing);
-        _fog.progGlow = LinkFogProgram(vs, PostShader::FogGlow);
-        if (vs)
-            glDeleteShader(vs);
-        if (!_fog.progInject || !_fog.progIntegrate || !_fog.progNear || !_fog.progApply || !_fog.progRing ||
-            !_fog.progGlow)
-        {
-            LOG_ERROR(Graphics, "GL33 fog: programs failed to build; the classic distance fog stays");
-            _fog.unavailable = true;
-        }
-    }
+    BuildFogPrograms();
     if (_fog.unavailable || grid.slices <= 0)
         return false;
 

@@ -217,6 +217,27 @@ void EngineGL33::DeinitShoreRibbons()
     s_rib.unavailable = false;
 }
 
+void EngineGL33::BuildShoreRibbonProgram()
+{
+    if (s_rib.programTried)
+        return;
+    s_rib.programTried = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    s_rib.prog = LinkRibbonProgram();
+    if (!s_rib.prog)
+    {
+        LOG_ERROR(Graphics, "GL33 shore ribbons: no program; no ribbons");
+        s_rib.unavailable = true;
+        return;
+    }
+    s_rib.locTime = glGetUniformLocation(s_rib.prog, "ribbonTime");
+    s_rib.locGrid = glGetUniformLocation(s_rib.prog, "ribbonGrid");
+    glGenVertexArrays(1, &s_rib.vao);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    LOG_INFO(Graphics, "GL33: shore ribbons: program built in {:.1f} ms", ms);
+    NoteProgramsBuilt("shore ribbons");
+}
+
 void EngineGL33::DrawShoreRibbons()
 {
     if ((_shoreWaterParts & 2) == 0 || !_surfRibbons || s_rib.unavailable || !_remasterPrograms || !GScene)
@@ -246,23 +267,9 @@ void EngineGL33::DrawShoreRibbons()
     }
     if (s_rib.set.Empty())
         return;
-    if (!s_rib.programTried)
-    {
-        s_rib.programTried = true;
-        const auto t0 = std::chrono::steady_clock::now();
-        s_rib.prog = LinkRibbonProgram();
-        if (!s_rib.prog)
-        {
-            LOG_ERROR(Graphics, "GL33 shore ribbons: no program; no ribbons");
-            s_rib.unavailable = true;
-            return;
-        }
-        s_rib.locTime = glGetUniformLocation(s_rib.prog, "ribbonTime");
-        s_rib.locGrid = glGetUniformLocation(s_rib.prog, "ribbonGrid");
-        glGenVertexArrays(1, &s_rib.vao);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        LOG_INFO(Graphics, "GL33: shore ribbons: program built in {:.1f} ms", ms);
-    }
+    BuildShoreRibbonProgram();
+    if (!s_rib.prog)
+        return;
     if (!s_rib.uploaded)
     {
         const int points = s_rib.set.Points();

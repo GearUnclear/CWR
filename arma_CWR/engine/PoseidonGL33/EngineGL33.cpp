@@ -504,6 +504,9 @@ void EngineGL33::SetLookOptions(const Poseidon::remaster::LookOptions& options)
                  "ground cover {}, surf {}",
                  parts, night.lampShadows ? "on" : "off", night.bounceGain, tier, glare, cover ? "on" : "off",
                  ribbons ? "ribbons" : "painted");
+    // The graphics settings end here, at boot before the first world: the
+    // programs they ask for are built now, not inside the first world frame.
+    PrebuildRemasterPrograms();
 }
 
 void EngineGL33::ApplyShadowTier(int tier)

@@ -383,20 +383,28 @@ void EngineGL33::BindSkyTable()
     GL33Bind::Tex2D(kSkyLutUnit, s_sky.built && s_sky.lutTex ? s_sky.lutTex : s_sky.standIn);
 }
 
+void EngineGL33::BuildSkyPrograms()
+{
+    if (s_sky.programsTried)
+        return;
+    s_sky.programsTried = true;
+    GLuint vs =
+        CompileSkyShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    s_sky.progView = LinkSkyProgram(vs, PostShader::SkyView);
+    s_sky.progMean = LinkSkyProgram(vs, PostShader::SkyViewMean);
+    if (vs)
+        glDeleteShader(vs);
+    NoteProgramsBuilt("sky table");
+}
+
 bool EngineGL33::BuildSkyViewTableGpu(float sunElevationRad)
 {
     if (s_sky.unavailable || !SkyTablesReady())
         return false;
     constexpr int n = rm::kSkyViewSize;
-    if (!s_sky.programsTried)
+    BuildSkyPrograms();
+    if (!s_sky.lutTex)
     {
-        s_sky.programsTried = true;
-        GLuint vs = CompileSkyShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                     PostShaderName(PostShader::Vertex));
-        s_sky.progView = LinkSkyProgram(vs, PostShader::SkyView);
-        s_sky.progMean = LinkSkyProgram(vs, PostShader::SkyViewMean);
-        if (vs)
-            glDeleteShader(vs);
         glGenVertexArrays(1, &s_sky.vao);
         GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
         s_sky.scratchTex = MakeFloatTexture(GL_RGBA32F, GL_RGBA, 2 * n, n, nullptr, false);

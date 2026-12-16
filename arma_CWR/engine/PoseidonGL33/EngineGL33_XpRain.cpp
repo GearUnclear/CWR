@@ -448,18 +448,23 @@ void EngineGL33::NoteRainCover(float x, float y, float sx, float sy, float opaci
     _xpRain.cover.Add(x, y, sx, sy, static_cast<float>(_w), static_cast<float>(_h), opacity, depthM);
 }
 
+void EngineGL33::BuildXpRainProgram()
+{
+    if (_xpRain.tried || rm::RainXpModeFromEnv() != rm::RainXpMode::World)
+        return;
+    _xpRain.tried = true;
+    _xpRain.prog = CompileXpRain();
+    LOG_INFO(Graphics, "GL33 xp rain: world-space rain program {}", _xpRain.prog ? "built" : "FAILED");
+    NoteProgramsBuilt("rain");
+}
+
 void EngineGL33::PostXpRain(const PostFrame& f, bool nightLights)
 {
     const std::uint32_t frame = GetFrameCounter();
     const rm::RainXpFrame& rain = _xpRain.scene;
     if (!f.camera || _xpRain.lightFrame != frame || _worldDepthCleared || rain.density < 0.01f || !GScene)
         return;
-    if (!_xpRain.tried)
-    {
-        _xpRain.tried = true;
-        _xpRain.prog = CompileXpRain();
-        LOG_INFO(Graphics, "GL33 xp rain: world-space rain program {}", _xpRain.prog ? "built" : "FAILED");
-    }
+    BuildXpRainProgram();
     const GLuint prog = _xpRain.prog;
     if (!prog)
         return;

@@ -253,75 +253,81 @@ void EngineGL33::DestroyPostPrograms()
     DestroyXpRain();
 }
 
+void EngineGL33::BuildPostPrograms()
+{
+    PostTargets& p = _post;
+    if (p.programsTried)
+        return;
+    p.programsTried = true;
+    using Poseidon::gl33lighting::PostShader;
+    using Poseidon::gl33lighting::PostShaderName;
+    using Poseidon::gl33lighting::PostShaderSource;
+    GLuint vs =
+        CompilePostShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    auto link = [vs](PostShader s) { return LinkPostProgram(vs, PostShaderSource(s), PostShaderName(s)); };
+    p.progAo = link(PostShader::Ao);
+    p.progAoBlur = link(PostShader::AoBlur);
+    p.progBloomDown = link(PostShader::BloomDown);
+    p.progBloomUp = link(PostShader::BloomUp);
+    p.progShafts = link(PostShader::Shafts);
+    p.progComposite = link(PostShader::Composite);
+    p.progLinearDepth = link(PostShader::LinearDepth);
+    p.progDebugDepth = link(PostShader::DebugDepth);
+    p.progTaa = link(PostShader::Taa);
+    p.progTaaSharpen = link(PostShader::TaaSharpen);
+    p.progLumaSharpen = link(PostShader::LumaSharpen);
+    // The air pass is optional: if its programs fail, it never runs and
+    // the rest of the post pass does.
+    p.progAirMarch = link(PostShader::AirMarch);
+    p.progAirBlur = link(PostShader::AirBlur);
+    p.progAirMean = link(PostShader::AirMean);
+    p.progAirApply = link(PostShader::AirApply);
+    // The surfaces switch's horizon occlusion; without it the Ao stage keeps
+    // the stock occlusion.
+    p.progGtao = link(PostShader::Gtao);
+    p.progGtaoAccum = link(PostShader::GtaoAccum);
+    p.progMeter = link(PostShader::Meter);
+    // EX9-WEAK (Q-4): the upsampling resolve, used while the world draws
+    // below the window (Render Scale under 100%); built always, so the row
+    // can change in a running game. Without it the history stays at the
+    // frame target's size.
+    p.progTaaUp = link(PostShader::TaaUp);
+    if (!p.progTaaUp)
+        LOG_ERROR(Graphics, "GL33 post: the TAA upsample failed to build; the window blit stretches the frame");
+    if (vs)
+        glDeleteShader(vs);
+    // The march and the apply read the rig (LitConstants, binding 3).
+    for (GLuint prog : {p.progAirMarch, p.progAirApply})
+    {
+        const GLuint block = prog ? glGetUniformBlockIndex(prog, "LitConstants") : GL_INVALID_INDEX;
+        if (block != GL_INVALID_INDEX)
+            glUniformBlockBinding(prog, block, Poseidon::gl33lighting::kLitBinding);
+    }
+    if (!p.progAirMarch || !p.progAirBlur || !p.progAirMean || !p.progAirApply)
+    {
+        LOG_ERROR(Graphics, "GL33 post: air pass programs failed to build; the air pass is off");
+        p.airUnavailable = true;
+    }
+    glGenVertexArrays(1, &p.vao);
+    if (!p.progAo || !p.progAoBlur || !p.progBloomDown || !p.progBloomUp || !p.progShafts || !p.progComposite ||
+        !p.progLinearDepth || !p.progDebugDepth || !p.progTaa || !p.progTaaSharpen || !p.progLumaSharpen ||
+        !p.progMeter)
+    {
+        LOG_ERROR(Graphics, "GL33 post: programs failed to build; remastered post effects disabled");
+        p.programsFailed = true;
+        p.unavailable = true;
+    }
+    if (!p.progGtao)
+        LOG_ERROR(Graphics, "GL33 post: the horizon occlusion failed to build; the stock occlusion stands in");
+    if (!p.progGtaoAccum)
+        LOG_ERROR(Graphics, "GL33 post: the occlusion accumulation failed to build; each frame's stands alone");
+    NoteProgramsBuilt("post");
+}
+
 bool EngineGL33::EnsurePostResources(int w, int h)
 {
     PostTargets& p = _post;
-    if (!p.programsTried)
-    {
-        p.programsTried = true;
-        using Poseidon::gl33lighting::PostShader;
-        using Poseidon::gl33lighting::PostShaderName;
-        using Poseidon::gl33lighting::PostShaderSource;
-        GLuint vs = CompilePostShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                      PostShaderName(PostShader::Vertex));
-        auto link = [vs](PostShader s) { return LinkPostProgram(vs, PostShaderSource(s), PostShaderName(s)); };
-        p.progAo = link(PostShader::Ao);
-        p.progAoBlur = link(PostShader::AoBlur);
-        p.progBloomDown = link(PostShader::BloomDown);
-        p.progBloomUp = link(PostShader::BloomUp);
-        p.progShafts = link(PostShader::Shafts);
-        p.progComposite = link(PostShader::Composite);
-        p.progLinearDepth = link(PostShader::LinearDepth);
-        p.progDebugDepth = link(PostShader::DebugDepth);
-        p.progTaa = link(PostShader::Taa);
-        p.progTaaSharpen = link(PostShader::TaaSharpen);
-        p.progLumaSharpen = link(PostShader::LumaSharpen);
-        // The air pass is optional: if its programs fail, it never runs and
-        // the rest of the post pass does.
-        p.progAirMarch = link(PostShader::AirMarch);
-        p.progAirBlur = link(PostShader::AirBlur);
-        p.progAirMean = link(PostShader::AirMean);
-        p.progAirApply = link(PostShader::AirApply);
-        // The surfaces switch's horizon occlusion; without it the Ao stage keeps
-        // the stock occlusion.
-        p.progGtao = link(PostShader::Gtao);
-        p.progGtaoAccum = link(PostShader::GtaoAccum);
-        p.progMeter = link(PostShader::Meter);
-        // EX9-WEAK (Q-4): the upsampling resolve, used while the world draws
-        // below the window (Render Scale under 100%); built always, so the row
-        // can change in a running game. Without it the history stays at the
-        // frame target's size.
-        p.progTaaUp = link(PostShader::TaaUp);
-        if (!p.progTaaUp)
-            LOG_ERROR(Graphics, "GL33 post: the TAA upsample failed to build; the window blit stretches the frame");
-        if (vs)
-            glDeleteShader(vs);
-        // The march and the apply read the rig (LitConstants, binding 3).
-        for (GLuint prog : {p.progAirMarch, p.progAirApply})
-        {
-            const GLuint block = prog ? glGetUniformBlockIndex(prog, "LitConstants") : GL_INVALID_INDEX;
-            if (block != GL_INVALID_INDEX)
-                glUniformBlockBinding(prog, block, Poseidon::gl33lighting::kLitBinding);
-        }
-        if (!p.progAirMarch || !p.progAirBlur || !p.progAirMean || !p.progAirApply)
-        {
-            LOG_ERROR(Graphics, "GL33 post: air pass programs failed to build; the air pass is off");
-            p.airUnavailable = true;
-        }
-        glGenVertexArrays(1, &p.vao);
-        if (!p.progAo || !p.progAoBlur || !p.progBloomDown || !p.progBloomUp || !p.progShafts || !p.progComposite ||
-            !p.progLinearDepth || !p.progDebugDepth || !p.progTaa || !p.progTaaSharpen || !p.progLumaSharpen ||
-            !p.progMeter)
-        {
-            LOG_ERROR(Graphics, "GL33 post: programs failed to build; remastered post effects disabled");
-            p.programsFailed = true;
-            p.unavailable = true;
-        }
-        if (!p.progGtao)
-            LOG_ERROR(Graphics, "GL33 post: the horizon occlusion failed to build; the stock occlusion stands in");
-        if (!p.progGtaoAccum)
-            LOG_ERROR(Graphics, "GL33 post: the occlusion accumulation failed to build; each frame's stands alone");
-    }
+    BuildPostPrograms();
     if (p.programsFailed)
         return false;
     // EX9-WEAK (Q-4): the TAA history at the display's size when the world

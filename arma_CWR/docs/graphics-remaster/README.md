@@ -108,11 +108,13 @@ through the engine's own shaders.
 
 ## Known issues
 
-- **Cost (issue #216).** The long views (the dawn valley, the Eden long view)
-  run at 27 to 34 ms per frame on an RTX 4060 Ti, against a target of 60 fps
-  at 1080p on an RTX 3060 class card. Most of the extra cost is CPU time per
-  draw call in the new draw path, and it shows with every feature switched
-  off. About 30 post shader programs also compile on the first world frame.
+- **Cost (issue #216).** The long views ran at 27 to 34 ms per frame on an RTX
+  4060 Ti; wave 1 of the perf work brought them to about 13 ms (`ITERATIONS.md`,
+  "Wave 1, batch 1"). Nothing has been measured on an RTX 3060. The sky, shadow,
+  fog and post programs are built when the graphics settings are applied and
+  after a reset (`EngineGL33::PrebuildRemasterPrograms`), not on the first world
+  frame. The log line "programs built on first use, inside a frame" marks a group
+  the prebuild left out.
 
 ## More
 

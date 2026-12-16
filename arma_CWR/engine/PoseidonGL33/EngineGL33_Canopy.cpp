@@ -297,16 +297,24 @@ void EngineGL33::UploadCanopyField()
     s_canopy.uploadedVersion = f->version;
 }
 
+void EngineGL33::BuildCanopyProgram()
+{
+    if (s_canopy.programTried)
+        return;
+    s_canopy.programTried = true;
+    s_canopy.prog = LinkCanopyProgram();
+    NoteProgramsBuilt("canopy");
+}
+
 bool EngineGL33::BuildCanopySunGpu(const Vector3& toSun, float originX, float originZ, float texel)
 {
     const rm::CanopyField* f = s_canopy.field.get();
     if (s_canopy.unavailable || !f || !s_canopy.fieldTex || !_terrainMap || !_terrainMap->Valid() || !_terrainHeightTex)
         return false;
     constexpr int n = rm::kCanopySunSize;
-    if (!s_canopy.programTried)
+    BuildCanopyProgram();
+    if (!s_canopy.sunTex)
     {
-        s_canopy.programTried = true;
-        s_canopy.prog = LinkCanopyProgram();
         glGenVertexArrays(1, &s_canopy.vao);
         GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
         s_canopy.sunTex = MakeTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, n, n, nullptr, true);
