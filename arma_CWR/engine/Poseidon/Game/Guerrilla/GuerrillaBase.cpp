@@ -2,6 +2,7 @@
 #include <Poseidon/Game/Guerrilla/StashRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/GarrisonCache.hpp> // start-town garrison exemption (issue #79)
+#include <Poseidon/Game/Guerrilla/Traffic.hpp>       // ClaimHull (garaged hulls leave traffic cleanup)
 
 #include <Poseidon/IO/ParamFileExt.hpp> // Pars / ExtParsMission
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
@@ -830,6 +831,10 @@ void GuerrillaBase::AssertRow(GarageRow& row)
         return;
     }
     t->SetLock(LSLocked);
+    // a garaged hull is the player's: traffic must not clear it away as an
+    // abandoned car.  Re-asserted every tick like the lock, which also covers
+    // a hull traffic lets go of only after it was locked (issue #158)
+    Traffic::Instance().ClaimHull(t);
     if (_tuning.garageInvulnerable)
     {
         v->SetAllowDammage(false);

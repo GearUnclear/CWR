@@ -270,7 +270,8 @@ the prop is the indoor map desk or outdoor open tent),
 `gmHqMoveCount`, `gmHqIndoors`, and `gmHqValue "hqMinPos"|"garageRadius"|
 "garageInvulnerable"`. Garage: `gmGarageLock [veh, bool]` (-> bool; lock
 refuses a non-Transport, a hull outside the ring or one carrying the real
-player; lock = beep-beep), `gmGarageCount`, `gmGarageVehicle <i>`,
+player; lock = beep-beep; a garaged hull leaves traffic's abandoned-car
+cleanup for good, issue #158), `gmGarageCount`, `gmGarageVehicle <i>`,
 `gmGarageHas <veh>`, `gmGarageInRange [x,y,z]`.
 
 Market: `gmMarketActive` (nular; CfgGuerrillaMarket present + zones active),

@@ -1775,6 +1775,7 @@ TEST_CASE("Traffic - queries are safe on an empty service", "[game][guerrilla]")
     REQUIRE_FALSE(t.FindEntry(nullptr, k, o, d, s));
     REQUIRE_FALSE(t.IsTrafficGroup(nullptr));
     REQUIRE_FALSE(t.Release(nullptr));
+    REQUIRE_FALSE(t.ClaimHull(nullptr));
     // inactive without a registry: the per-frame hook is a no-op
     ZoneRegistry::Instance().Clear();
     REQUIRE_FALSE(t.IsActive());

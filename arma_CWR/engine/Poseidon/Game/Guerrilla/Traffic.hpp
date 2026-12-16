@@ -766,6 +766,12 @@ class Traffic : public SerializeClass
     // registry half of a commandeer: the entry leaves the live table and
     // the hull becomes a released world object.  False when not tracked.
     bool Release(Transport* veh);
+    // the player took this hull without sitting in it (the garage lock,
+    // issue #158): its released row is marked taken, so the next cleanup pass
+    // forgets the row instead of deleting the hull.  A parked live entry with
+    // its driver on foot is released first; a hull somebody else is driving
+    // is left alone.  False when traffic holds no released row for it.
+    bool ClaimHull(Transport* veh);
     // test aid: a bookkeeping-only entry (no world objects) so the
     // save/load rows are unit-testable
     void MarkEntryForTest(TrafficKind kind, const char* originZone, const char* destZone, int legs);
@@ -845,7 +851,8 @@ class Traffic : public SerializeClass
 
     // a hull that left the live table: commandeered, driver killed, or
     // destroyed.  Deleted when the player is beyond the despawn edge unless
-    // somebody boarded it (then it is the player's - an ordinary object).
+    // somebody boarded it or the garage claimed it (ClaimHull): then it is
+    // the player's - an ordinary object.
     struct ReleasedEntry
     {
         LLink<Transport> vehicle;

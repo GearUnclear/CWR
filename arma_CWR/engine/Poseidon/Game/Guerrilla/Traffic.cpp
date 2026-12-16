@@ -3415,6 +3415,42 @@ bool Traffic::Release(Transport* veh)
     return false;
 }
 
+bool Traffic::ClaimHull(Transport* veh)
+{
+    if (!veh)
+    {
+        return false;
+    }
+    for (int i = 0; i < _entries.Size(); i++)
+    {
+        const TrafficEntry& e = _entries[i];
+        if (e.vehicle.GetLink() != veh)
+        {
+            continue;
+        }
+        // only a car parked with its living driver on foot: a dead driver goes
+        // through the entry's own crewDead release (bodies and group with it),
+        // and a seated one still owns the trip
+        Person* d = e.driver;
+        bool parked = e.state == TSParking || e.state == TSDwelling || e.state == TSDeparting;
+        if (parked && d && !d->IsDammageDestroyed() && !veh->Driver())
+        {
+            Release(veh);
+        }
+        break;
+    }
+    bool claimed = false;
+    for (int i = 0; i < _released.Size(); i++)
+    {
+        if (_released[i].vehicle.GetLink() == veh)
+        {
+            _released[i].boarded = true;
+            claimed = true;
+        }
+    }
+    return claimed;
+}
+
 // the register of names (issue #55): a group whose every unit is dead still
 // holds its slot in the side's center (dead units stay group members until
 // their bodies are deleted, and MaxGroups counts them), and that register is
