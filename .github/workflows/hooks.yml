@@ -1,0 +1,37 @@
+# The tracked Git hooks on a fresh Unix clone (issue #118): the documented
+# one-time setup (git config core.hooksPath .githooks) must be enough for a
+# commit to regenerate the roadmap. No build, no game data.
+name: hooks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".githooks/**"
+      - ".gitattributes"
+      - "roadmap/generate.py"
+      - "arma_CWR/tests/ci/test_git_hooks.py"
+      - ".github/workflows/hooks.yml"
+  pull_request:
+    paths:
+      - ".githooks/**"
+      - ".gitattributes"
+      - "roadmap/generate.py"
+      - "arma_CWR/tests/ci/test_git_hooks.py"
+      - ".github/workflows/hooks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-clone:
+    name: Hooks run on a fresh Unix clone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PyYAML (needed by roadmap/generate.py)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Executable bits and the documented setup
+        run: /usr/bin/python3 arma_CWR/tests/ci/test_git_hooks.py -v
