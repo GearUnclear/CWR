@@ -8,9 +8,11 @@
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <string.h>
 #include <string>
+#include <vector>
 
 using namespace Poseidon;
 using namespace Poseidon::Guerrilla;
@@ -129,6 +131,73 @@ TEST_CASE("TownFlags - flag spot selection", "[game][guerrilla]")
         samples.Add(MakeSample(50, 10));
         samples.Add(MakeSample(50, 10));
         CHECK(TownFlags::PickFlagSpot(samples) == 0);
+    }
+}
+
+namespace
+{
+
+// Stands in for the world's free-position search: candidates inside the
+// scenery are refused, the rest are nudged by a fixed offset.
+struct FakeGround
+{
+    std::vector<float> blockedX; // sample x values with no free ground
+    float nudge = 0;
+    std::vector<float> asked; // candidates offered, in order
+};
+
+bool ResolveOnFakeGround(Vector3& pos, void* context)
+{
+    FakeGround& ground = *static_cast<FakeGround*>(context);
+    const float x = pos.X();
+    ground.asked.push_back(x);
+    // a failed search still scribbles on its position, like the engine's does
+    pos = Vector3(x + ground.nudge, pos.Y(), pos.Z());
+    return std::find(ground.blockedX.begin(), ground.blockedX.end(), x) == ground.blockedX.end();
+}
+
+} // namespace
+
+TEST_CASE("TownFlags - an obstructed candidate is rejected, never restored", "[game][guerrilla]")
+{
+    AutoArray<FlagSpotSample> samples;
+    samples.Add(MakeSample(10, 10));
+    samples.Add(MakeSample(110, 30)); // best
+    samples.Add(MakeSample(60, 20));  // second
+    samples.Add(MakeSample(90, 90, true));
+    samples.Add(MakeSample(95, 95, false, true));
+    FakeGround ground;
+    const Vector3 untouched(-1, -1, -1);
+    Vector3 spot = untouched;
+
+    SECTION("a free best candidate wins on the first try")
+    {
+        REQUIRE(TownFlags::ChooseFreeSpot(samples, ResolveOnFakeGround, &ground, spot));
+        CHECK(spot.X() == Approx(110));
+        CHECK(ground.asked == std::vector<float>{110});
+    }
+
+    SECTION("the pole stands where the search moved it, not on the raw sample")
+    {
+        ground.nudge = 3;
+        REQUIRE(TownFlags::ChooseFreeSpot(samples, ResolveOnFakeGround, &ground, spot));
+        CHECK(spot.X() == Approx(113));
+    }
+
+    SECTION("an obstructed best candidate falls through to the next best")
+    {
+        ground.blockedX = {110};
+        REQUIRE(TownFlags::ChooseFreeSpot(samples, ResolveOnFakeGround, &ground, spot));
+        CHECK(spot.X() == Approx(60));
+        CHECK(ground.asked == std::vector<float>{110, 60});
+    }
+
+    SECTION("nothing free: no spot, each dry off-road candidate asked once")
+    {
+        ground.blockedX = {110, 60, 10};
+        CHECK_FALSE(TownFlags::ChooseFreeSpot(samples, ResolveOnFakeGround, &ground, spot));
+        CHECK(ground.asked == std::vector<float>{110, 60, 10});
+        CHECK(spot.X() == untouched.X());
     }
 }
 
