@@ -721,6 +721,13 @@ bool RenderCascadeArray(void* glContext, const float* lightVPs, int numCascades,
 }
 } // namespace
 
+void EngineGL33::BuildShadowDepthPrograms()
+{
+    EnsureProgram();
+    EnsureAlphaProgram();
+    EnsureDissolveProgram();
+}
+
 bool EngineGL33::ShadowDepthProbe(const float* lightVP16, const float* triXYZ, int vertCount, int res, float* outDepth)
 {
     if (!outDepth)

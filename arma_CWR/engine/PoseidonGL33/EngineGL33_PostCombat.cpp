@@ -481,6 +481,27 @@ void EngineGL33::UploadCombatFrame()
     c.uploadedValid = true;
 }
 
+void EngineGL33::BuildCombatPrograms()
+{
+    CombatState& c = _combat;
+    if (c.programsTried)
+        return;
+    c.programsTried = true;
+    GLuint vs =
+        CompileCombatShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    c.progMask = LinkCombatProgram(vs, PostShader::CombatMask);
+    c.progBlur = LinkCombatProgram(vs, PostShader::CombatMaskBlur);
+    if (vs)
+        glDeleteShader(vs);
+    glGenVertexArrays(1, &c.vao);
+    if (!c.progMask || !c.progBlur)
+    {
+        LOG_ERROR(Graphics, "GL33 combat mask: programs failed to build; combat light casts no shadow");
+        c.unavailable = true;
+    }
+    NoteProgramsBuilt("combat light");
+}
+
 void EngineGL33::UpdateCombatMask()
 {
     CombatState& c = _combat;
@@ -502,23 +523,9 @@ void EngineGL33::UpdateCombatMask()
     const int hw = fl::CombatMaskSize(c.depthCamera.targetW), hh = fl::CombatMaskSize(c.depthCamera.targetH);
     if (hw <= 0 || hh <= 0 || hw != (_post.w + 1) / 2 || hh != (_post.h + 1) / 2)
         return;
-    if (!c.programsTried)
-    {
-        c.programsTried = true;
-        GLuint vs = CompileCombatShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                        PostShaderName(PostShader::Vertex));
-        c.progMask = LinkCombatProgram(vs, PostShader::CombatMask);
-        c.progBlur = LinkCombatProgram(vs, PostShader::CombatMaskBlur);
-        if (vs)
-            glDeleteShader(vs);
-        glGenVertexArrays(1, &c.vao);
-        if (!c.progMask || !c.progBlur)
-        {
-            LOG_ERROR(Graphics, "GL33 combat mask: programs failed to build; combat light casts no shadow");
-            c.unavailable = true;
-            return;
-        }
-    }
+    BuildCombatPrograms();
+    if (c.unavailable)
+        return;
     if (c.maskW != hw || c.maskH != hh)
     {
         for (int i = 0; i < 2; ++i)

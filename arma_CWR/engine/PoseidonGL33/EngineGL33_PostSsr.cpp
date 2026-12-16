@@ -194,30 +194,36 @@ void EngineGL33::DestroySsrPrograms()
     s.unavailable = false;
 }
 
+void EngineGL33::BuildSsrPrograms()
+{
+    SsrTargets& s = _ssr;
+    if (s.programsTried)
+        return;
+    s.programsTried = true;
+    GLuint vs =
+        CompileSsrShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    s.progTag = LinkSsrProgram(vs, PostShader::SsrTag);
+    s.progShare = LinkSsrProgram(vs, PostShader::SsrShare);
+    // XP sea mirror: the trace that reads the sea's own wave slope.
+    s.progTrace = LinkSsrProgram(vs, PostShader::SsrTrace,
+                                 rm::SeaMirrorXpOn() ? Poseidon::gl33lighting::SeaMirrorTraceSourceXp() : nullptr);
+    s.progBlur = LinkSsrProgram(vs, PostShader::SsrBlur);
+    s.progComposite = LinkSsrProgram(vs, PostShader::SsrComposite);
+    if (vs)
+        glDeleteShader(vs);
+    if (!s.progTag || !s.progShare || !s.progTrace || !s.progBlur || !s.progComposite)
+    {
+        LOG_ERROR(Graphics, "GL33 reflections: programs failed to build; screen-space reflections disabled");
+        s.unavailable = true;
+    }
+    NoteProgramsBuilt("reflections");
+}
+
 bool EngineGL33::EnsureSsrResources(int w, int h)
 {
     SsrTargets& s = _ssr;
     const PostTargets& p = _post;
-    if (!s.programsTried)
-    {
-        s.programsTried = true;
-        GLuint vs = CompileSsrShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                     PostShaderName(PostShader::Vertex));
-        s.progTag = LinkSsrProgram(vs, PostShader::SsrTag);
-        s.progShare = LinkSsrProgram(vs, PostShader::SsrShare);
-        // XP sea mirror: the trace that reads the sea's own wave slope.
-        s.progTrace = LinkSsrProgram(vs, PostShader::SsrTrace,
-                                     rm::SeaMirrorXpOn() ? Poseidon::gl33lighting::SeaMirrorTraceSourceXp() : nullptr);
-        s.progBlur = LinkSsrProgram(vs, PostShader::SsrBlur);
-        s.progComposite = LinkSsrProgram(vs, PostShader::SsrComposite);
-        if (vs)
-            glDeleteShader(vs);
-        if (!s.progTag || !s.progShare || !s.progTrace || !s.progBlur || !s.progComposite)
-        {
-            LOG_ERROR(Graphics, "GL33 reflections: programs failed to build; screen-space reflections disabled");
-            s.unavailable = true;
-        }
-    }
+    BuildSsrPrograms();
     if (s.unavailable || !p.depthTex)
         return false;
     if (s.w == w && s.h == h && s.tagTex)

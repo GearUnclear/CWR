@@ -867,6 +867,27 @@ class EngineGL33 : public Engine
     // picks _shaderProgramRemaster.
     bool _lightingActive = false;
     bool _lightingProgramsBuilt = false;
+    // The remastered sky, shadow, fog and post programs, built when the
+    // graphics settings are applied (at boot, before the first world), when
+    // the lighting turns remastered and after a reset, so the first world
+    // frame compiles none of them. Each Build call does nothing once its group
+    // was tried; the passes call theirs too, for a group the prebuild left out
+    // (post effects or an option turned on later). NoteProgramsBuilt logs a
+    // group built there, inside a frame: the hitch the prebuild exists to avoid.
+    void PrebuildRemasterPrograms();
+    void NoteProgramsBuilt(const char* group) const;
+    bool _prebuildingPrograms = false;
+    void BuildShadowDepthPrograms();
+    void BuildSkyPrograms();
+    void BuildXpCloudPrograms();
+    void BuildCanopyProgram();
+    void BuildShoreRibbonProgram();
+    void BuildPostPrograms();
+    void BuildSsrPrograms();
+    void BuildFogPrograms();
+    void BuildPreFogPrograms();
+    void BuildCombatPrograms();
+    void BuildXpRainProgram();
     // A world 3D pass began since InitDraw (EndWorldScene runs the post pass
     // only then) and the terrain/cloud lookups are valid for the draws in it
     // (not a portrait capture or a 3D preview drawn inside a dialog).

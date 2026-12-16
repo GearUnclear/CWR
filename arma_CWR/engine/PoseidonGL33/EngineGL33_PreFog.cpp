@@ -167,6 +167,29 @@ struct WorldGlState
 
 } // namespace
 
+void EngineGL33::BuildPreFogPrograms()
+{
+    if (_preFog.progCopyBack || _preFog.failed)
+        return;
+    const GLuint vs =
+        CompilePreFogShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), PostShaderName(PostShader::Vertex));
+    _preFog.progCopyBack = LinkPreFogProgram(vs, PostShader::FogCopyBack);
+    _preFog.progFogTrans = LinkPreFogProgram(vs, PostShader::FogTrans);
+    if (vs)
+        glDeleteShader(vs);
+    if (!_preFog.progCopyBack)
+    {
+        LOG_ERROR(Graphics, "GL33 pre-fog: the copy-back failed to build; the fog stays at the end of the frame");
+        _preFog.failed = true;
+    }
+    else if (!_preFog.progFogTrans)
+    {
+        LOG_ERROR(Graphics, "GL33 pre-fog: the translucent fog volume failed to build; translucent draws take no "
+                            "volumetric fog");
+    }
+    NoteProgramsBuilt("fog before translucents");
+}
+
 void EngineGL33::FogBeforeTranslucents()
 {
     const std::uint32_t frame = GetFrameCounter();
@@ -234,25 +257,7 @@ void EngineGL33::FogBeforeTranslucents()
                      (_airParts.haze || _airParts.valleyMist || _airParts.beams);
     if (!fog && !air)
         return;
-    if (!_preFog.progCopyBack && !_preFog.failed)
-    {
-        const GLuint vs = CompilePreFogShader(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex),
-                                              PostShaderName(PostShader::Vertex));
-        _preFog.progCopyBack = LinkPreFogProgram(vs, PostShader::FogCopyBack);
-        _preFog.progFogTrans = LinkPreFogProgram(vs, PostShader::FogTrans);
-        if (vs)
-            glDeleteShader(vs);
-        if (!_preFog.progCopyBack)
-        {
-            LOG_ERROR(Graphics, "GL33 pre-fog: the copy-back failed to build; the fog stays at the end of the frame");
-            _preFog.failed = true;
-        }
-        else if (!_preFog.progFogTrans)
-        {
-            LOG_ERROR(Graphics, "GL33 pre-fog: the translucent fog volume failed to build; translucent draws take no "
-                                "volumetric fog");
-        }
-    }
+    BuildPreFogPrograms();
     if (!_preFog.progCopyBack)
         return;
 

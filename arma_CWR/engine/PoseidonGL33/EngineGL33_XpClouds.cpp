@@ -558,6 +558,65 @@ void EngineGL33::BindXpClouds(bool on)
                shadow ? XpEnvFloat("POSEIDON_XP_CLOUDS_BASE", kBase) : 0.0f, 0.0f);
 }
 
+void EngineGL33::BuildXpCloudPrograms()
+{
+    if (s_xp.tried || !XpCloudsEnvOn())
+        return;
+    s_xp.tried = true;
+    GLuint vs = CompileXp(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), "vsPost");
+    GLuint fm = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(0), "psXpCloudsMarch");
+    GLuint fr = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(1), "psXpCloudsResolve");
+    GLuint fs = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(2), "psXpCloudsShadow");
+    s_xp.progMarch = LinkXp(vs, fm, "psXpCloudsMarch");
+    s_xp.progResolve = LinkXp(vs, fr, "psXpCloudsResolve");
+    s_xp.progShadow = LinkXp(vs, fs, "psXpCloudsShadow");
+    for (GLuint s : {vs, fm, fr, fs})
+        if (s)
+            glDeleteShader(s);
+    glGenVertexArrays(1, &s_xp.vao);
+    // The noise, once (about 0.1 s on the main thread).
+    const std::vector<std::uint8_t> noise = BuildXpNoise(kNoiseSize);
+    GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
+    glGenTextures(1, &s_xp.noiseTex);
+    glBindTexture(GL_TEXTURE_3D, s_xp.noiseTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RG8, kNoiseSize, kNoiseSize, kNoiseSize, 0, GL_RG, GL_UNSIGNED_BYTE,
+                 noise.data());
+    glGenerateMipmap(GL_TEXTURE_3D);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    GL33Bind::Invalidate();
+    GL33Bind::ActiveUnit(0);
+    {
+        double sum[2] = {0.0, 0.0};
+        int lo[2] = {255, 255}, hi[2] = {0, 0};
+        for (size_t i = 0; i < noise.size(); ++i)
+        {
+            const int c = static_cast<int>(i & 1u);
+            sum[c] += noise[i];
+            lo[c] = std::min<int>(lo[c], noise[i]);
+            hi[c] = std::max<int>(hi[c], noise[i]);
+        }
+        const double n = static_cast<double>(noise.size() / 2);
+        LOG_INFO(Graphics, "GL33 xp clouds: noise r mean {:.1f} range {}..{}, g mean {:.1f} range {}..{}", sum[0] / n,
+                 lo[0], hi[0], sum[1] / n, lo[1], hi[1]);
+    }
+    if (!s_xp.progShadow)
+        LOG_ERROR(Graphics, "GL33 xp clouds: shadow program failed; today's cloud shadows stay");
+    if (!s_xp.progMarch || !s_xp.progResolve)
+    {
+        LOG_ERROR(Graphics, "GL33 xp clouds: programs failed; the painted clouds stay");
+        s_xp.failed = true;
+        return;
+    }
+    LOG_INFO(Graphics, "GL33 xp clouds: on (steps {}, noise {}^3)", kSteps, kNoiseSize);
+    NoteProgramsBuilt("clouds");
+}
+
 void EngineGL33::RunXpClouds(bool domeTable)
 {
     if (!XpCloudsEnvOn())
@@ -576,61 +635,9 @@ void EngineGL33::RunXpClouds(bool domeTable)
         s_xp.history = false;
         return;
     }
-    if (!s_xp.tried)
-    {
-        s_xp.tried = true;
-        GLuint vs = CompileXp(GL_VERTEX_SHADER, PostShaderSource(PostShader::Vertex), "vsPost");
-        GLuint fm = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(0), "psXpCloudsMarch");
-        GLuint fr = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(1), "psXpCloudsResolve");
-        GLuint fs = CompileXp(GL_FRAGMENT_SHADER, XpCloudsShaderSource(2), "psXpCloudsShadow");
-        s_xp.progMarch = LinkXp(vs, fm, "psXpCloudsMarch");
-        s_xp.progResolve = LinkXp(vs, fr, "psXpCloudsResolve");
-        s_xp.progShadow = LinkXp(vs, fs, "psXpCloudsShadow");
-        for (GLuint s : {vs, fm, fr, fs})
-            if (s)
-                glDeleteShader(s);
-        glGenVertexArrays(1, &s_xp.vao);
-        // The noise, once (about 0.1 s on the main thread at the first frame).
-        const std::vector<std::uint8_t> noise = BuildXpNoise(kNoiseSize);
-        GL33Bind::ActiveUnit(kUploadUnit - GL_TEXTURE0);
-        glGenTextures(1, &s_xp.noiseTex);
-        glBindTexture(GL_TEXTURE_3D, s_xp.noiseTex);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage3D(GL_TEXTURE_3D, 0, GL_RG8, kNoiseSize, kNoiseSize, kNoiseSize, 0, GL_RG, GL_UNSIGNED_BYTE,
-                     noise.data());
-        glGenerateMipmap(GL_TEXTURE_3D);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_REPEAT);
-        glBindTexture(GL_TEXTURE_3D, 0);
-        GL33Bind::Invalidate();
-        GL33Bind::ActiveUnit(0);
-        {
-            double sum[2] = {0.0, 0.0};
-            int lo[2] = {255, 255}, hi[2] = {0, 0};
-            for (size_t i = 0; i < noise.size(); ++i)
-            {
-                const int c = static_cast<int>(i & 1u);
-                sum[c] += noise[i];
-                lo[c] = std::min<int>(lo[c], noise[i]);
-                hi[c] = std::max<int>(hi[c], noise[i]);
-            }
-            const double n = static_cast<double>(noise.size() / 2);
-            LOG_INFO(Graphics, "GL33 xp clouds: noise r mean {:.1f} range {}..{}, g mean {:.1f} range {}..{}",
-                     sum[0] / n, lo[0], hi[0], sum[1] / n, lo[1], hi[1]);
-        }
-        if (!s_xp.progShadow)
-            LOG_ERROR(Graphics, "GL33 xp clouds: shadow program failed; today's cloud shadows stay");
-        if (!s_xp.progMarch || !s_xp.progResolve)
-        {
-            LOG_ERROR(Graphics, "GL33 xp clouds: programs failed; the painted clouds stay");
-            s_xp.failed = true;
-            return;
-        }
-        LOG_INFO(Graphics, "GL33 xp clouds: on (steps {}, noise {}^3)", kSteps, kNoiseSize);
-    }
+    BuildXpCloudPrograms();
+    if (s_xp.failed)
+        return;
 
     // The 3D viewport the dome draws into, at half its width and height.
     GLint viewport[4] = {0, 0, 0, 0};

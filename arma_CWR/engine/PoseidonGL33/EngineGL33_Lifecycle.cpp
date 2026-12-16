@@ -534,6 +534,7 @@ bool EngineGL33::Reset()
     glViewport(0, 0, viewportW, viewportH);
 
     PostReset();
+    PrebuildRemasterPrograms();
     if (inScene)
         InitDraw();
     return true;
@@ -572,6 +573,7 @@ bool EngineGL33::ResetHard()
     InitGL();
 
     PostReset();
+    PrebuildRemasterPrograms();
     if (inScene)
         InitDraw();
     return true;

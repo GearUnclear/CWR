@@ -534,7 +534,47 @@ void EngineGL33::SetLightingTuning(const rm::LightingTuning& tuning)
         _litAdditive = false;
         UpdateRemasterPrograms();
         LOG_INFO(Graphics, "GL33: lighting {}", _lightingActive ? "remastered" : "classic");
+        PrebuildRemasterPrograms();
     }
+}
+
+void EngineGL33::NoteProgramsBuilt(const char* group) const
+{
+    if (!_prebuildingPrograms)
+        LOG_INFO(Graphics, "GL33: {} programs built on first use, inside a frame", group);
+}
+
+void EngineGL33::PrebuildRemasterPrograms()
+{
+    if (!_glContext || !_lightingActive)
+        return;
+    const auto start = std::chrono::steady_clock::now();
+    _prebuildingPrograms = true;
+    // Setting a new program's samplers binds it: the caller's goes back.
+    GLint program = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    BuildShadowDepthPrograms();
+    BuildSkyPrograms();
+    BuildXpCloudPrograms();
+    BuildCanopyProgram();
+    if ((_shoreWaterParts & 2) != 0 && _surfRibbons)
+        BuildShoreRibbonProgram();
+    if (_lighting.postEffects)
+    {
+        BuildPostPrograms();
+        BuildSsrPrograms();
+        BuildFogPrograms();
+        BuildPreFogPrograms();
+        BuildCombatPrograms();
+        BuildXpRainProgram();
+    }
+    glUseProgram(static_cast<GLuint>(program));
+    _prebuildingPrograms = false;
+    const auto ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    // A repeated call finds everything built and takes no time.
+    if (ms > 0)
+        LOG_INFO(Graphics, "GL33: remastered sky, shadow and post programs built ahead of the first frame, {} ms", ms);
 }
 
 void EngineGL33::UpdateRemasterPrograms()
