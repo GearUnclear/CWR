@@ -265,6 +265,13 @@ A parked tank is a catalogue entry. What reads as a photograph:
   spends a main-gun shell on a civilian-classified target, so the gunner works
   it with the coax: level, continuous, and incapable of destroying the target
   out from under the scene.
+  For one **main-gun** shot, crew the tank, wait until
+  `tank muzzleReloadTime "Gun120"` is 0, and only then `fire`: a loaded gun
+  shoots on the same order, before the barrel has had time to rise. A freshly
+  spawned tank needs a few seconds to load. Check that `tank ammo "Gun120"`
+  dropped before taking the frame (see shot 03 in `vanilla_malden_stories`).
+  The shell is real and damages whatever stands downrange. If later scenes look at
+  the same place, `setDammage 0` on the wrecked house puts it back.
 
 ## Getting vanilla civilians to stand up
 
