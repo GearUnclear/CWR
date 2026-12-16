@@ -98,6 +98,20 @@ std::string getUserDataDir(const char* appName)
 #endif
 }
 
+std::string getPreviousUserDataDir(const char* appName)
+{
+#ifdef __APPLE__
+    (void)appName;
+    return {};
+#else
+    if (const char* xdg = getenv("XDG_DATA_HOME"); xdg && xdg[0] != '\0')
+        return std::string(xdg) + "/" + appName;
+    if (const char* home = getenv("HOME"); home && home[0] != '\0')
+        return std::string(home) + "/.local/share/" + appName;
+    return {};
+#endif
+}
+
 std::string getUserCacheDir(const char* appName)
 {
 #ifdef __APPLE__
