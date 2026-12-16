@@ -763,6 +763,11 @@ class Traffic : public SerializeClass
     // script/test aid: spawn one entry of a kind from a zone, bypassing the
     // chance roll and the caps (NOT the road placement).  Null on failure.
     Transport* ForceSpawn(int kind, int zoneIndex);
+    // ForceSpawn's route step: PickRoute with the origin pinned to zoneIndex
+    // (< 0 = any origin in range).  A failed pick records TSFNoRoute, so
+    // gmTrafficDiag explains the null the caller gets back (issue #179)
+    bool PickForcedRoute(int kind, const AutoArray<TrafficZoneCandidate>& zones, float playerX, float playerZ,
+                         float roll, int& originIndex, int& destIndex, int zoneIndex);
     // registry half of a commandeer: the entry leaves the live table and
     // the hull becomes a released world object.  False when not tracked.
     bool Release(Transport* veh);
