@@ -270,6 +270,7 @@ LSError AIGroup::Serialize(ParamArchive& ar)
 
     // targets
     PARAM_CHECK(ar.Serialize("targetList", _targetList, 1))
+    PARAM_CHECK(_undercoverMemory.Serialize(ar))
 
     // assigned vehicles
     PARAM_CHECK(ar.SerializeRefs("Vehicles", _vehicles, 1))

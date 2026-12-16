@@ -702,6 +702,14 @@ bool AIGroup::CreateTargetList(bool initialize, bool report)
     return someTarget;
 }
 
+Target* AIGroup::NewTarget(EntityAI* object)
+{
+    Target* target = new Target(this);
+    target->idExact = object;
+    _undercoverMemory.Recall(*target);
+    return target;
+}
+
 Target* AIGroup::AddTarget(EntityAI* object, float accuracy, float sideAccuracy, float delay, const Vector3* pos,
                            AIUnit* sensor, float sensorDelay)
 {
@@ -720,9 +728,8 @@ Target* AIGroup::AddTarget(EntityAI* object, float accuracy, float sideAccuracy,
 
     if (!target)
     {
-        target = new Target(this);
+        target = NewTarget(object);
         _targetList.Add(target);
-        target->idExact = object;
         target->side = TSideUnknown;
         target->sideChecked = false;
         target->type = GWorld->Preloaded(VTypeAllVehicles);

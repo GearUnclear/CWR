@@ -1,4 +1,5 @@
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
+#include <Poseidon/Game/Guerrilla/UndercoverMemory.hpp>
 
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp> // FindSideCenter / occupier side
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
@@ -546,6 +547,7 @@ void UndercoverSystem::ForgetAll()
             {
                 continue;
             }
+            grp->GetUndercoverMemory().Clear(); // verdicts of evicted records
             const TargetList& list = grp->GetTargetList();
             for (int i = 0; i < list.Size(); i++)
             {
@@ -687,6 +689,81 @@ int UndercoverSystem::WitnessCount() const
         }
     }
     return count;
+}
+
+// ---------------------------------------------------------------------------
+// per-group memory of evicted records
+// ---------------------------------------------------------------------------
+
+void UndercoverMemory::DropDeadRows()
+{
+    for (int i = _rows.Size() - 1; i >= 0; i--)
+    {
+        if (!_rows[i].entity.GetLink())
+        {
+            _rows.Delete(i);
+        }
+    }
+}
+
+void UndercoverMemory::Remember(const Target& target)
+{
+    EntityAI* entity = target.idExact;
+    if (!target.ucCompromised || !entity || target.destroyed)
+    {
+        return;
+    }
+    // bounds the list: at most one row per entity that still exists
+    DropDeadRows();
+    Row row;
+    row.entity = entity;
+    row.compromisedTime = target.ucCompromisedTime;
+    for (int i = 0; i < _rows.Size(); i++)
+    {
+        if (_rows[i].entity.GetLink() == entity)
+        {
+            _rows[i] = row;
+            return;
+        }
+    }
+    _rows.Add(row);
+}
+
+void UndercoverMemory::Recall(Target& target)
+{
+    EntityAI* entity = target.idExact;
+    if (!entity)
+    {
+        return;
+    }
+    for (int i = 0; i < _rows.Size(); i++)
+    {
+        if (_rows[i].entity.GetLink() == entity)
+        {
+            target.ucCompromised = true;
+            target.ucCompromisedTime = _rows[i].compromisedTime;
+            _rows.Delete(i);
+            return;
+        }
+    }
+}
+
+LSError UndercoverMemory::Row::Serialize(ParamArchive& ar)
+{
+    // resolves on the second load pass, like Target::idExact
+    PARAM_CHECK(ar.SerializeRef("entity", entity, 1))
+    PARAM_CHECK(ar.Serialize("compromisedTime", compromisedTime, 1, TIME_MIN))
+    return LSOK;
+}
+
+LSError UndercoverMemory::Serialize(ParamArchive& ar)
+{
+    if (ar.IsSaving())
+    {
+        DropDeadRows();
+    }
+    PARAM_CHECK(ar.Serialize("undercoverMemory", _rows, 1))
+    return LSOK;
 }
 
 // ---------------------------------------------------------------------------

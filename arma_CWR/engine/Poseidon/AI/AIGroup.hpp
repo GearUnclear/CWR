@@ -5,6 +5,7 @@
 
 #include <Poseidon/AI/Path/ArcadeWaypoint.hpp>
 #include <Poseidon/AI/AIUnit.hpp>
+#include <Poseidon/Game/Guerrilla/UndercoverMemory.hpp>
 #include <Poseidon/Game/Scripting/Scripts.hpp>
 namespace Poseidon::Dev::DebugCommands { class Command; }
 
@@ -406,6 +407,8 @@ protected:
 	Foundation::Time _lastSendTargetTime;
 
 	TargetList _targetList;
+	// undercover verdicts of target records evicted from _targetList
+	Guerrilla::UndercoverMemory _undercoverMemory;
 	OLinkArray<Transport> _vehicles;
 
 	TargetId _overlookTarget;
@@ -510,6 +513,11 @@ public:
 	int NFreeManCargo() const;
 	AIGroupType GetType() const {return GTMilitary;}
 	const TargetList &GetTargetList() const {return _targetList;}
+	Guerrilla::UndercoverMemory &GetUndercoverMemory() {return _undercoverMemory;}
+	// blank target record of this group for the given entity (not added to any
+	// list); every new record comes from here, so that an undercover
+	// compromise the group remembers is carried over to it
+	Target *NewTarget(EntityAI *object);
 	// savegame repair: drop target records whose vehicle class the loaded
 	// data package does not carry (type == null after load); returns the count
 	int DropTargetsWithoutType();
