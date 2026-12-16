@@ -19,11 +19,14 @@
 //                           to this device (so KbmPage shows keyboard
 //                           bindings only, not the gamepad bits in the
 //                           same userKeys[] slot)
+//   - EmptySlotCode()     : placeholder code for a cleared slot of this
+//                           device; DeviceFilter must accept it
 //   - MakeCaptureModal()  : factory returning the Press*Page subclass
 
 #include <Poseidon/UI/Options/ScrollListPage.hpp>
 
 #include <Poseidon/Input/ControlsCategory.hpp>
+#include <Poseidon/Input/InputCode.hpp>
 
 #include <array>
 #include <functional>
@@ -47,6 +50,9 @@ class BindingsPage : public ScrollListPage
     // Per-device hooks.
     virtual const char* DeviceNoun() const = 0;
     virtual bool DeviceFilter(int packedCode) const = 0;
+    // Placeholder that holds a cleared slot in place. DeviceFilter must accept
+    // it, or the slots after it shift up by one.
+    virtual InputCode EmptySlotCode() const { return InputCode{}; }
     virtual bool IsActionVisible(UserAction action, ControlsCategory category) const;
     virtual const char* ActionLabelOverride(UserAction action, ControlsCategory category) const;
     virtual const char* BindingDisplayOverride(UserAction action, ControlsCategory category, int slot) const;
