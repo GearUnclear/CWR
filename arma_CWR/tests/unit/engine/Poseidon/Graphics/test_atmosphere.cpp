@@ -364,6 +364,43 @@ TEST_CASE("Sky table: the haze's phase has the sun's aureole and conserves the l
     }
 }
 
+TEST_CASE("Sky table: the twilight afterglow has no column over a sun on the horizon", "[remaster][atmosphere]")
+{
+    // The camera's look carries the horizon's light up over a low sun. With the
+    // haze's phase taken at the horizon, the aureole of a sun on the horizon
+    // went up with it: a column a few degrees wide over the sun to the top of
+    // the frame (issue #248). The camera's haze (camHaze) is the case seen.
+    const float deg = static_cast<float>(kPi / 180.0);
+    const AtmosphereTables tables = BuildAtmosphereTables(LightingTuning{}.camHaze);
+    for (float sunEl : {-2.0f, 0.0f, 1.5f, 3.0f})
+    {
+        SkyViewTable view;
+        BuildSkyViewTable(tables, sunEl * deg, view);
+        auto cosToSun = [&](float el, float az)
+        {
+            return std::sin(sunEl * deg) * std::sin(el * deg) +
+                   std::cos(sunEl * deg) * std::cos(el * deg) * std::cos(az * deg);
+        };
+        auto sky = [&](float el, float az)
+        {
+            return Luminance(SampleSkyView(view, el * deg, az * deg, cosToSun(el, az)) +
+                             SkyAfterglow(view, el * deg, az * deg));
+        };
+        for (float el = 10.0f; el <= 40.0f; el += 5.0f)
+        {
+            CAPTURE(sunEl, el);
+            // Along a row the sky falls off gently from the sun's bearing (the
+            // column was 2 to 5 times the sky 5 degrees beside it).
+            CHECK(sky(el, 0.0f) < 1.3f * sky(el, 5.0f));
+            CHECK(sky(el, 5.0f) < 1.6f * sky(el, 12.0f));
+            // It is still there: warm light over the sun, more than away from it.
+            CHECK(Luminance(SkyAfterglow(view, el * deg, 0.0f)) >
+                  2.0f * Luminance(SkyAfterglow(view, el * deg, 60.0f * deg)));
+        }
+    }
+    CHECK(Luminance(SkyAfterglow(TableAt(4.0f), -5.0f * deg, 0.0f)) == 0.0f);
+}
+
 TEST_CASE("Sky table: rebuilt when the sun moves 0.02 degrees or the haze changes", "[remaster][atmosphere]")
 {
     const float deg = static_cast<float>(kPi / 180.0);

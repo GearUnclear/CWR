@@ -107,9 +107,10 @@ float skyRowV(float l) {
     return 0.5 + 0.5 * sign(l) * sqrt(abs(l) / (0.5 * kSkyPi));
 }
 
-// Unscaled sky radiance along the unit direction d, and its elevation row's
-// mean: rgb radiance, a the original dome's sun-glow weight.
-vec3 skyRadiance(vec3 d, out vec4 mean) {
+// Unscaled sky radiance along the unit direction d with the haze's phase at the
+// cosine c to the sun, and its elevation row's mean: rgb radiance, a the
+// original dome's sun-glow weight.
+vec3 skyRadianceAt(vec3 d, float c, out vec4 mean) {
     float l = asin(clamp(d.y, -1.0, 1.0));
     vec2 sh = skySunDir().xz;
     float sl = length(sh);
@@ -122,7 +123,11 @@ vec3 skyRadiance(vec3 d, out vec4 mean) {
     vec3 r = texture(skyLut, vec2(u / 3.0, v)).rgb;
     vec3 m = texture(skyLut, vec2((1.0 + u) / 3.0, v)).rgb;
     mean = texture(skyLut, vec2(2.5 / 3.0, v));
-    return r + m * skyMiePhase(dot(d, skySunDir()));
+    return r + m * skyMiePhase(c);
+}
+
+vec3 skyRadiance(vec3 d, out vec4 mean) {
+    return skyRadianceAt(d, dot(d, skySunDir()), mean);
 }
 
 // The clear sky along d at the original sky's brightness. The original sky of
@@ -254,10 +259,14 @@ vec3 camSkyLook(vec3 a, vec3 d) {
         a *= 1.0 + belt * (1.1 * az - 0.45);
         // The afterglow spreads upward: the warm horizon light of this
         // azimuth carried up over about 12 degrees, so the table's thin
-        // orange band grades into the lilac instead of ending in an edge.
+        // orange band grades into the lilac instead of ending in an edge. The
+        // haze's phase is this pixel's own angle to the sun: the horizon's
+        // would carry the aureole of a sun on the horizon up too, a bright
+        // column over the sun to the top of the frame (Atmosphere.hpp
+        // SkyAfterglow).
         if (tw > 0.0 && e > 0.0) {
             vec4 mh;
-            vec3 hc = skyRadiance(normalize(vec3(d.x, 0.012, d.z)), mh);
+            vec3 hc = skyRadianceAt(normalize(vec3(d.x, 0.012, d.z)), dot(d, skySunDir()), mh);
             a += hc * (0.4 * tw * exp(-e / 0.2) * smoothstep(0.0, 0.04, e) * (0.5 + 0.5 * az));
         }
         a = mix(a, a * vec3(1.15, 0.95, 0.8), belt * az * 0.5);
