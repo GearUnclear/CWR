@@ -82,7 +82,7 @@ struct MouseState
     // activity timestamps.  `dtSec` is the real wall-clock frame delta (from a monotonic
     // clock) that meters the FPS-independent smoothing low-pass; pass a monotonic-clock
     // measurement.  Out-of-band values (<= 0 first-frame sentinel, or > kSmoothDtMax after
-    // a hitch) fall back to the raw per-frame retention.  The per-frame crosshair-travel
+    // a hitch) are smoothed as one 60 FPS reference frame.  The per-frame crosshair-travel
     // safety clamp is dt-free and always applied.
     // cursorAspectRatio scales the 2D cursor (its coordinates are relative to
     // the HUD region); aimAspectRatio scales the 3D aim (uses the full window).
@@ -137,7 +137,7 @@ struct MouseState
     // FPS-independent input smoothing (the deadzone-0 jitter absorber).  tuning.smoothing
     // is the fraction retained per reference frame; kSmoothingRefFps re-bases it onto the
     // real frame dt so the filter time constant is identical at 60 or 240 FPS.  An
-    // out-of-band dt (a hitch, or the first-frame sentinel) uses the raw per-frame retain.
+    // out-of-band dt (a hitch, or the first-frame sentinel) counts as one reference frame.
     static constexpr float kSmoothingRefFps = 60.0f;
     static constexpr float kSmoothDtMax = 0.25f;
     static constexpr float kWheelToCursorScale = 0.01f;
@@ -162,7 +162,7 @@ struct MouseState
     bool buttonPressTracked_[N_MOUSE_BUTTONS] = {};
     float bufDeltaX_ = 0, bufDeltaY_ = 0;
     float bufWheel_ = 0;
-    // Smoothing low-pass state (only used when tuning.smoothing > 0).
-    float smoothX_ = 0, smoothY_ = 0;
+    // Smoothing low-pass state in counts per second (only used when tuning.smoothing > 0).
+    float smoothRateX_ = 0, smoothRateY_ = 0;
 };
 } // namespace Poseidon
