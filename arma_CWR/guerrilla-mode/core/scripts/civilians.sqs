@@ -264,12 +264,16 @@ goto "cache"
 
 ; ---------- 6) wander pass -------------------------------------------------------
 ; Every GM_CIV_WANDER s each live non-panicked group gets a doMove around its
-; town centre (SAFE wander). PER-UNIT, not leader-only: a shakedown victim is
-; doStop'ed during its scene, and only a direct doMove un-sticks a stopped
-; non-leader (doFollow is not a registered command in this engine).
+; town centre (SAFE wander). PER-UNIT, not leader-only: only a direct doMove
+; un-sticks a doStop'ed non-leader, such as a former shakedown victim
+; (doFollow is not a registered command in this engine).
+; The live scene's victim (GM_SHK_VICTIM, objNull outside a scene) is skipped:
+; a wander order would walk it away from the halted pair, and the killing lands
+; without a distance check. shakedown.sqs's release gives it its own doMove.
 ? time < gmCvWanderAt : goto "wanderdone"
 gmCvWanderAt = time + GM_CIV_WANDER
-gmCvJ = 0; while {gmCvJ < (count GM_CIV_GROUPS)} do {if (not ((GM_CIV_GROUP_ZONE select gmCvJ) in GM_PANIC_ZONES)) then {GM_cvWz = gmZoneIndex (GM_CIV_GROUP_ZONE select gmCvJ); if (GM_cvWz >= 0) then {GM_cvWp = [((gmZone GM_cvWz) select GM_Z_POS), GM_CIV_WANDER_R] call GM_fnRandPosNear; {_x doMove GM_cvWp} forEach (units (GM_CIV_GROUPS select gmCvJ))}}; gmCvJ = gmCvJ + 1}
+gmCvHold = objNull; if (not (isNil "GM_SHK_VICTIM")) then {gmCvHold = GM_SHK_VICTIM}
+gmCvJ = 0; while {gmCvJ < (count GM_CIV_GROUPS)} do {if (not ((GM_CIV_GROUP_ZONE select gmCvJ) in GM_PANIC_ZONES)) then {GM_cvWz = gmZoneIndex (GM_CIV_GROUP_ZONE select gmCvJ); if (GM_cvWz >= 0) then {GM_cvWp = [((gmZone GM_cvWz) select GM_Z_POS), GM_CIV_WANDER_R] call GM_fnRandPosNear; {if (not (_x == gmCvHold)) then {_x doMove GM_cvWp}} forEach (units (GM_CIV_GROUPS select gmCvJ))}}; gmCvJ = gmCvJ + 1}
 #wanderdone
 
 goto "loop"
