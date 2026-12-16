@@ -34,6 +34,7 @@
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Foundation/platform.hpp>
 
+#include <math.h> // floorf (whole-body reserves)
 #include <stdio.h>
 #include <string.h>
 
@@ -669,6 +670,25 @@ static int ReadTownGarrison(float value, const char* key, const char* where)
     return bodies;
 }
 
+// A reserve is a count of whole soldiers (issue #198): the garrison cache
+// recovers and spawns one body at a time.  An authored garrison / garrisonMax
+// that is fractional or negative is floored to whole bodies (at least 0),
+// with one WARN naming the key and the zone.
+static float ReadWholeBodies(float value, const char* key, const char* where)
+{
+    float bodies = floorf(value);
+    if (bodies < 0)
+    {
+        bodies = 0;
+    }
+    if (bodies != value)
+    {
+        LOG_WARN(Core, "ZoneRegistry: {} = {} in '{}' repaired to {} (whole bodies, floored, at least 0)", key,
+                 (double)value, where, (double)bodies);
+    }
+    return bodies;
+}
+
 void ZoneRegistry::LoadZones(const ParamEntry& cfg)
 {
     _tuning.tickInterval = cfg.ReadValue("tickInterval", _tuning.tickInterval);
@@ -742,14 +762,14 @@ void ZoneRegistry::LoadZones(const ParamEntry& cfg)
             const float strength = e.FindEntry("garrison") ? (float)ReadTownGarrison(e.ReadValue("garrison", 0.0f),
                                                                                      "garrison", (const char*)z.name)
                                                            : (float)_tuning.cityGarrison;
-            z.garrisonMax = e.ReadValue("garrisonMax", strength);
+            z.garrisonMax = ReadWholeBodies(e.ReadValue("garrisonMax", strength), "garrisonMax", (const char*)z.name);
             z.garrison = IsAdministeredTown(z) ? strength : 0.0f;
         }
         else
         {
-            z.garrison = e.ReadValue("garrison", 0.0f);
+            z.garrison = ReadWholeBodies(e.ReadValue("garrison", 0.0f), "garrison", (const char*)z.name);
             // D2 recovery ceiling: the authored strength unless stated
-            z.garrisonMax = e.ReadValue("garrisonMax", z.garrison);
+            z.garrisonMax = ReadWholeBodies(e.ReadValue("garrisonMax", z.garrison), "garrisonMax", (const char*)z.name);
         }
         z.support = e.ReadValue("support", 0.0f);
         z.income = e.ReadValue("income", 0.0f);
@@ -3018,7 +3038,8 @@ void ZoneRegistry::ApplyPendingLoad()
         }
         ZoneRecord& z = _zones[index];
         z.owner = row.owner;
-        z.garrison = row.garrison;
+        // whole bodies: an older save may carry a fractional reserve
+        z.garrison = row.garrison > 0 ? floorf(row.garrison) : 0.0f;
         z.support = row.support;
         z.income = row.income;
         z.heat = row.heat;

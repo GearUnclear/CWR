@@ -199,8 +199,8 @@ zones out of `class Zones`.
 | `name` | the class name | Display name, and the **savegame key**. Must be unique. |
 | `type` | `"OUTPOST"` | `CAMP`, `OUTPOST`, `CITY`, `AIRFIELD`, `SEAPORT`. See below. |
 | `owner` | `"NEUTRAL"` | `"OCCUPIER"` / `"RESISTANCE"` (generic tokens, resolved per campaign) or a literal side string. The raw value is kept and re-resolved, so the token survives a faction swap. |
-| `garrison` | 0 | Reserve garrison strength the GarrisonCache spawns from. |
-| `garrisonMax` | `garrison` | Ceiling for off-screen reserve recovery (issue #71 D2: a distant, calm post regains 1 body per `garrisonRecoverInterval`). |
+| `garrison` | 0 | Reserve garrison strength the GarrisonCache spawns from. Whole soldiers: a fraction is floored and a negative value becomes 0, with a log warning. |
+| `garrisonMax` | `garrison` | Ceiling for off-screen reserve recovery (issue #71 D2: a distant, calm post regains 1 body per `garrisonRecoverInterval`). Whole soldiers, repaired like `garrison`. |
 | `support` | 0 | Starting population support (CITY zones). |
 | `income` | 0 | Resources per tick when resistance-held. |
 | `heat` | 0 | Starting heat. |

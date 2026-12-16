@@ -142,7 +142,8 @@ Zone registry: `gmZoneCount` (nular→scalar), `gmZone <i>` (→ 10-tuple
 capture]`, the `GM_Z_*` indices 0..9), `gmZoneIndex "<name>"` (→ index or −1),
 `gmZoneSet [i, "field", v]` (fields `owner|garrison|support|income|
 liveOccupiers|capture|garrisonMax|recoverClock|heatRaise|heatDecay`;
-`capture` clamps 0..100; an `owner` write resets the capture meter:
+`capture` clamps 0..100; `garrison` and `garrisonMax` floor to whole
+soldiers, at least 0; an `owner` write resets the capture meter:
 ownership discontinuity), `gmZoneSim <i>` (issue #71: `[inBubble, guer,
 occ, seenDay, seenMinute, contested, lastRemote, garrisonMax,
 recoverClock]` as of the last zone tick), `gmSimDiag` / `gmSimDiagLog`

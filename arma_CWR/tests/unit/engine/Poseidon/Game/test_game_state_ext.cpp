@@ -5,6 +5,8 @@
 #include <Poseidon/Foundation/Enums/EnumNames.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
+#include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
+#include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/World/Scene/ObjectScriptVars.hpp>
 #include <Poseidon/Foundation/Modules/Modules.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
@@ -487,6 +489,38 @@ TEST_CASE("Guerrilla zone-registry commands are registered in GGameState", "[gam
     REQUIRE(ContainsName(functions, "gmFactionTierClass"));
     REQUIRE(ContainsName(functions, "gmFactionValue"));
     REQUIRE(ContainsName(functions, "gmFactionVehicle"));
+}
+
+// issue #198: a scripted reserve is a count of whole soldiers, like an authored one
+TEST_CASE("gmZoneSet floors garrison and garrisonMax to whole bodies", "[game][gameStateExt][guerrilla]")
+{
+    GGameState.Reset();
+    Poseidon::Foundation::InitModules();
+
+    const char* config = "class CfgGuerrillaZones { class Zones { class Post { name=\"Post\"; type=\"OUTPOST\"; "
+                         "owner=\"EAST\"; garrison=2; position[]={1000.0, 1000.0, 0.0}; }; }; };\n";
+    ParamFile file;
+    QIStream in(config, strlen(config));
+    file.Parse(in);
+    Guerrilla::ZoneRegistry& registry = Guerrilla::ZoneRegistry::Instance();
+    registry.Clear();
+    registry.LoadFromParams(file.FindEntry("CfgGuerrillaZones"), nullptr);
+    REQUIRE(registry.NZones() == 1);
+
+    GGameState.Execute("gmZoneSet [0, \"garrison\", 6]");
+    GGameState.Execute("gmZoneSet [0, \"garrisonMax\", 6.5]");
+    CHECK(registry.GetZone(0)->garrison == 6.0f);
+    CHECK(registry.GetZone(0)->garrisonMax == 6.0f);
+
+    GGameState.Execute("gmZoneSet [0, \"garrison\", 3.75]");
+    CHECK(registry.GetZone(0)->garrison == 3.0f);
+
+    GGameState.Execute("gmZoneSet [0, \"garrison\", -1.5]");
+    GGameState.Execute("gmZoneSet [0, \"garrisonMax\", -1]");
+    CHECK(registry.GetZone(0)->garrison == 0.0f);
+    CHECK(registry.GetZone(0)->garrisonMax == 0.0f);
+
+    registry.Clear();
 }
 
 TEST_CASE("Guerrilla stash-registry commands are registered in GGameState", "[game][gameStateExt][guerrilla]")
