@@ -589,7 +589,8 @@ int CounterAttack::FindByTarget(const char* town) const
     return -1;
 }
 
-int CounterAttack::AbstractPresence(const ZoneRegistry& registry, int zoneIndex) const
+int CounterAttack::AbstractPresence(const ZoneRegistry& registry, int zoneIndex,
+                                    const CounterAttackView* currentView) const
 {
     const ZoneRecord* z = registry.GetZone(zoneIndex);
     if (!z)
@@ -601,9 +602,11 @@ int CounterAttack::AbstractPresence(const ZoneRegistry& registry, int zoneIndex)
     {
         // a suspended force (its town in the player's bubble) does nothing
         // to the town until the player leaves
-        if (_records[i].phase == CAHolding && !_records[i].suspended && stricmp(_records[i].target, z->name) == 0)
+        const Record& r = _records[i];
+        if (r.phase == CAHolding && stricmp(r.target, z->name) == 0 &&
+            !(currentView ? InBubble(registry, *currentView, zoneIndex) : r.suspended))
         {
-            bodies += _records[i].strength;
+            bodies += r.strength;
         }
     }
     return bodies;
