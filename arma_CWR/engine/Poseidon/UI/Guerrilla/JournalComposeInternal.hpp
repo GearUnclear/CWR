@@ -50,6 +50,7 @@ class Pen
     void Portrait(const RString& src, PortraitStatus status); // BlockPortrait
     // open-ended block assembly
     void Run(const JournalRun& run);
+    void KeepWithNext(); // the open block never ends a physical page while a block follows it
     void EndBlock(bool annotation = false);
 
   private:

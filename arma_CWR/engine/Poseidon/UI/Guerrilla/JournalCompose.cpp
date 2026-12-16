@@ -82,6 +82,12 @@ void Pen::Run(const JournalRun& run)
     _dirty = true;
 }
 
+// mark the open block as introducing the one after it (reset by EndBlock)
+void Pen::KeepWithNext()
+{
+    _open.keepWithNext = true;
+}
+
 // close the open block; Render ends every block in a break, so a block is
 // the unit that moves whole onto a continuation page
 void Pen::EndBlock(bool annotation)
