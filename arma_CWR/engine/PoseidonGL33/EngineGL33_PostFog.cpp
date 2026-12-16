@@ -33,8 +33,9 @@
 //
 // GL state: the stage binds its inputs to kPostUnits, unit 6 (the overlay
 // snapshot), unit 12 (the fog floor, kFogFloorUnit; in the apply a vehicle
-// interior's own depth) and unit 13 (the horizon
-// ring and the night glow, kFogRingUnit and kFogGlowUnit), never to unit 1 (its
+// interior's own depth), unit 13 (the horizon
+// ring and the night glow, kFogRingUnit and kFogGlowUnit) and, in the apply,
+// unit 10 (the ring again, kFogApplyRingUnit), never to unit 1 (its
 // sampler object belongs to ApplyPipeline), and reads units 8 (the sky table,
 // rebound here), 9 and 15 as the world bound them. Unit 2 takes the cascade
 // array (or the depth stand-in, never texture 0: a shader must never sample an incomplete texture) under the
@@ -95,7 +96,8 @@ constexpr float kFogNightAirShare = 0.35f;
 // (the rest is the last frame's), and the decay of what a bin knows per frame
 // out of view.
 constexpr int kFogRingBins = 256;
-// Row 0 the sky's colour, row 1 the sine of the elevation it was measured at.
+// Row 0 the sky's colour, row 1 the sine of the elevation it was measured at,
+// and the top and the distance of the land under it.
 constexpr int kFogRingRows = 2;
 constexpr float kFogRingShare = 0.3f;
 constexpr float kFogRingDecay = 0.995f;
@@ -881,6 +883,7 @@ void EngineGL33::PostFog(const PostFrame& f)
         Set4(ring, "ringCtl", static_cast<float>(kFogRingBins), kFogRingDecay, rm::FogGreySky(m.skyThrough), 0.0f);
         const Vector3 toSun = -sun->SunDirection();
         Set4(ring, "ringSun", toSun.X(), toSun.Y(), toSun.Z(), 0.0f);
+        Set4(ring, "ringDepth", f.depthScale, f.depthBias, f.projInfo[0], f.projInfo[1]);
         Set4(ring, "fogCam", cameraFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         DrawTo(_fog.ringFbo[next], kFogRingBins, kFogRingRows);
         _fog.ringCur = next;
@@ -1188,6 +1191,9 @@ void EngineGL33::PostFog(const PostFrame& f)
     glActiveTexture(GL_TEXTURE0 + kFogFloorUnit);
     glBindTexture(GL_TEXTURE_2D, interior ? p.depthTex : p.whiteTex);
     glActiveTexture(GL_TEXTURE0);
+    SetInt(apply, "fogRing", kFogApplyRingUnit);
+    BindTex(kFogApplyRingUnit, _fog.ringTex[_fog.ringCur]);
+    glActiveTexture(GL_TEXTURE0);
     GL33Bind::Invalidate();
     Set4(apply, "fogInterior", interior ? 1.0f : 0.0f, nvg ? 1.0f : 0.0f, nvg && overlaySnap ? 1.0f : 0.0f, 0.0f);
     Set4(apply, "fogNvgColor", _fogColor.R(), _fogColor.G(), _fogColor.B(), 0.0f);
@@ -1259,8 +1265,10 @@ void EngineGL33::PostFog(const PostFrame& f)
         _preFog.volume = true;
     }
 
-    // Hand the units back: no glow, 3D volume or floor left bound.
+    // Hand the units back: no glow, ring, 3D volume or floor left bound.
     glActiveTexture(GL_TEXTURE0 + kFogGlowUnit);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0 + kFogApplyRingUnit);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0 + 2);
     glBindTexture(GL_TEXTURE_3D, 0);

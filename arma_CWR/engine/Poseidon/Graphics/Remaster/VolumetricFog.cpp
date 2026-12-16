@@ -211,6 +211,11 @@ float FogGreySky(float skyThrough)
     return Clamp01((0.65f - skyThrough) / 0.5f);
 }
 
+float FogHiddenLand(float landT)
+{
+    return Smooth(kFogHiddenLandFrom, kFogHiddenLandFull, 1.0f - landT);
+}
+
 float FogSnapRatio(float after, float before)
 {
     return Clamp01((std::max(after, 0.0f) + kFogSnapRatioEps) / (std::max(before, 0.0f) + kFogSnapRatioEps));

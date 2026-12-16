@@ -1373,7 +1373,40 @@ TEST_CASE("Volumetric fog: the ring reads the deck over the horizon fill, the ap
     // top is the air entirely; the deck above sinks into it.
     CHECK(CountOf(apply, "float greyFill = max(wetSky, clamp(fogSkyWeather.z, 0.0, 1.0));") == 1);
     CHECK(CountOf(apply, "float hb = exp(-max(sW - kApplyFillTop, 0.0) / 0.09);") == 1);
-    CHECK(CountOf(apply, "base = mix(base, airAt, hb * greyFill);") == 1);
+    CHECK(CountOf(apply, "float fill = hb * greyFill;") == 1);
+    CHECK(CountOf(apply, "base = mix(base, airAt, fill);") == 1);
+}
+
+TEST_CASE("Volumetric fog: a grey deck sinks into the air from the top of land the fog has hidden",
+          "[remaster][fog][Shaders]")
+{
+    // Issue #240: a ridge 12 degrees up, fogged out of sight, was the air's
+    // colour up to its tree line, and the deck right over it, far above the
+    // horizon fill's fade, stayed dark: its edge drew the hidden trees.
+    CHECK(FogHiddenLand(1.0f) == 0.0f); // land in sight: the sky over it as before
+    CHECK(FogHiddenLand(1.0f - kFogHiddenLandFrom) == Catch::Approx(0.0f).margin(1e-5));
+    CHECK(FogHiddenLand(1.0f - kFogHiddenLandFull) == Catch::Approx(1.0f).margin(1e-5));
+    CHECK(FogHiddenLand(0.0f) == 1.0f);
+    for (int i = 0; i < 100; ++i)
+        CHECK(FogHiddenLand(0.01f * static_cast<float>(i)) >= FogHiddenLand(0.01f * static_cast<float>(i + 1)));
+
+    const std::string ring = gl::PostShaderSource(gl::PostShader::FogRing);
+    const std::string apply = gl::PostShaderSource(gl::PostShader::FogApply);
+    REQUIRE_FALSE(ring.empty());
+    REQUIRE_FALSE(apply.empty());
+    CHECK(kFogHiddenLandFrom == 0.5f);
+    CHECK(kFogHiddenLandFull == 0.8f);
+    CHECK(CountOf(apply, "const float kHiddenLandFrom = 0.5;") == 1);
+    CHECK(CountOf(apply, "const float kHiddenLandFull = 0.8;") == 1);
+    // The ring's second row holds the land's top and distance, and keeps them
+    // while the land is under the frame's lower edge.
+    CHECK(CountOf(ring, "value.gb = vec2(dl.y, zv / max(dot(ringView2.xyz, dl), 0.05));") == 1);
+    CHECK(CountOf(ring, "value.gb = old.gb;") == 1);
+    // The apply reads it blurred over the azimuth (a search per pixel stood in
+    // the sky as vertical streaks over the crowns), for the sky alone.
+    CHECK(CountOf(apply, "texture(fogRing, vec2(az + float(k) / 256.0, 0.75))") == 1);
+    CHECK(CountOf(apply, "if (sky && sW > 0.0) {") == 1);
+    CHECK(CountOf(apply, "float over = exp(-max(sW - land.x, 0.0) / 0.09);") == 1);
 }
 
 TEST_CASE("Volumetric fog: an optic overlay's darkening leaves a near-black world channel alone",

@@ -324,10 +324,14 @@ constexpr int kFogVeilUnit = kGroundFieldUnit;
 // injection in the post pass on the light list's tile unit, which the world
 // binds again at each frame's lighting upload (BindLightingTextures).
 constexpr int kFogRingUnit = kLightTileUnit;
-// The fog's night glow, read by the fog apply on the same unit (the apply
-// reads no ring). It has no sampler object, so the glow keeps its own
-// clamped filtering; the apply unbinds it at its end.
+// The fog's night glow, read by the fog apply on the same unit. It has no
+// sampler object, so the glow keeps its own clamped filtering; the apply
+// unbinds it at its end.
 constexpr int kFogGlowUnit = kLightTileUnit;
+// The horizon ring in the fog apply (the land's top under the sky), on the
+// canopy heightfield's unit: the apply reads no canopy and unbinds the ring at
+// its end, and BindLightingTextures binds the canopy again for the world.
+constexpr int kFogApplyRingUnit = kCanopyUnit;
 
 namespace detail
 {

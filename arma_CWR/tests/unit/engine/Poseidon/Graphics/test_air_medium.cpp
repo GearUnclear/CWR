@@ -562,6 +562,13 @@ TEST_CASE("Air pass: the fog lies on the opaque world before the translucent sta
     const std::string fog = ReadTextFile(Gl33Dir() / "EngineGL33_PostFog.cpp");
     REQUIRE_FALSE(fog.empty());
     CHECK(fog.find("BindTex(0, sceneIn);") != std::string::npos);
+    // The apply reads the ring on the canopy heightfield's unit, so the world's
+    // binding pass has to bind the heightfield again after it.
+    CHECK(gl::kFogApplyRingUnit == gl::kCanopyUnit);
+    const std::string canopy = ReadTextFile(Gl33Dir() / "EngineGL33_Canopy.cpp");
+    const size_t bind = canopy.find("void EngineGL33::BindCanopy()");
+    REQUIRE(bind != std::string::npos);
+    CHECK(canopy.substr(bind, canopy.find("\n}", bind) - bind).find("BindUnit(kCanopyUnit,") != std::string::npos);
 
     // The fog's translucent volume (psFogTrans): the integrated volume at
     // each slice's far face, thickened to the classic weather floor as the

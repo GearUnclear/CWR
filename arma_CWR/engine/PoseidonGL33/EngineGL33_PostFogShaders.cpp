@@ -764,7 +764,9 @@ void main() {
 // view; 0 never seen: the model's colour then). A second row holds where that
 // colour was measured: r the sine of the samples' mean elevation, a as sure
 // (the injection takes the sun's phase at that direction back out;
-// VolumetricFog.hpp FogRingPhaseGain).
+// VolumetricFog.hpp FogRingPhaseGain); g the sine of the elevation of the
+// land's top there and b that land's distance (m, 0 no land seen), from which
+// the apply fades a grey deck over land the fog has hidden (FogHiddenLand).
 const char kPostFogRingGLSL[] = R"(#version 330 core
 in vec2 vUV;
 uniform sampler2D colorTex;  // unit 0: the resolved frame (display)
@@ -777,6 +779,7 @@ uniform vec4 ringProj;       // x _11, y _22, z 1 = start again (a camera jump),
 uniform vec4 worldRect;      // the 3D viewport in uv
 uniform vec4 ringCtl;        // x bins, y the decay per frame out of view, z how grey the sky is (0..1)
 uniform vec4 ringSun;        // xyz the direction to the sun (world)
+uniform vec4 ringDepth;      // the depth buffer to view depth: ndcZ = depth * x + y, viewZ = w / (ndcZ - z)
 uniform vec4 fogCam;         // x 1 = the photoreal camera: the frame holds scene light (camDecode)
 out vec4 fragColor;
 )";
@@ -808,6 +811,7 @@ void main() {
     // sky, so the ring measured the hill as the air's colour in its azimuth (a
     // pink cut-out under a fireball, in vertical bands of the ring's bins).
     float found = -100.0;
+    float landEl = -100.0; // the highest land seen under that sky
     for (int i = 0; i < 70; ++i) {
         float el = radians(-3.0 + 0.5 * float(i));
         vec3 p = ringProject(ringDir(az, el));
@@ -816,6 +820,7 @@ void main() {
             found = el;
             break;
         }
+        landEl = el;
     }
     vec4 outc = vec4(prev.rgb, prev.a * ringCtl.y);
     if (found > -99.0) {
@@ -882,10 +887,33 @@ void main() {
             best = mix(sum / float(m), sumAll / float(nS), ringCtl.z);
             bestEl = mix(sumE / float(m), sumEl / float(nS), ringCtl.z);
         }
-        // Row 0 the colour, row 1 where it was measured.
+        // Row 0 the colour, row 1 where it was measured and the land under it.
         vec3 value = gl_FragCoord.y < 1.0 ? best : vec3(bestEl, 0.0, 0.0);
-        if (best.r >= 0.0)
-            outc = vec4(prev.a > 0.0 ? mix(prev.rgb, value, ringProj.w) : value, 1.0);
+        if (best.r >= 0.0) {
+            vec3 old = prev.a > 0.0 ? prev.rgb : value;
+            if (gl_FragCoord.y >= 1.0) {
+                if (landEl > -99.0) {
+                    // Its top between the last land and the first sky, and
+                    // its distance there.
+                    float lo = landEl, hi = found;
+                    for (int i = 0; i < 4; ++i) {
+                        float m = 0.5 * (lo + hi);
+                        vec3 p = ringProject(ringDir(az, m));
+                        if (p.z > 0.5 && textureLod(depthTex, p.xy, 0.0).r < 1.0) lo = m; else hi = m;
+                    }
+                    vec3 dl = ringDir(az, lo);
+                    float d = textureLod(depthTex, ringProject(dl).xy, 0.0).r;
+                    float zv = ringDepth.w / ((d * ringDepth.x + ringDepth.y) - ringDepth.z);
+                    value.gb = vec2(dl.y, zv / max(dot(ringView2.xyz, dl), 0.05));
+                } else if (found > radians(-2.9)) {
+                    // The land is under the frame's lower edge: what the ring
+                    // knew of it stays.
+                    value.gb = old.gb;
+                }
+                if (old.b <= 0.0 || value.b <= 0.0) old.gb = value.gb;
+            }
+            outc = vec4(mix(old, value, ringProj.w), 1.0);
+        }
     }
     fragColor = outc;
 }
@@ -1003,6 +1031,7 @@ uniform sampler2D interiorDepth; // unit 12 (the fog floor's, free in the apply)
 uniform vec4 fogInterior;    // x 1 = interiorDepth holds a vehicle interior, y 1 = night vision (the frame is the
                              // classic programs' intensified one), z 1 = worldTex holds the world before an overlay
                              // under night vision
+uniform sampler2D fogRing;   // unit 10 (kFogApplyRingUnit): the horizon ring (row 1: g, b the land's top and distance)
 uniform vec4 fogNvgColor;    // rgb the forward fog's colour under night vision (display space, the intensifier's)
 layout(location = 0) out vec4 fragColor;
 // The surface's share of the pixel's light after the fog (FogState::veilTex):
@@ -1028,6 +1057,10 @@ const float kApplyBeyond = 40000.0;
 const float kApplyLobeFade = 0.05;
 // The classic horizon polygon's top over the eye (kFogHorizonFillTop).
 const float kApplyFillTop = 0.06;
+// The land's fog from which, and at which whole, the grey deck over it sinks
+// into the air from the land's top (kFogHiddenLandFrom, kFogHiddenLandFull).
+const float kHiddenLandFrom = 0.5;
+const float kHiddenLandFull = 0.8;
 // The overlay's darkening ratio: added to the world before and after the
 // overlay, so a channel the overlay left alone keeps a ratio of 1 even at 0
 // (VolumetricFog.hpp kFogSnapRatioEps).
@@ -1152,6 +1185,29 @@ float fogClassicFloor(float d) {
 float fogRadial(vec2 cuv, float z) {
     vec2 ndc = cuv * 2.0 - 1.0;
     return z * length(vec3(ndc.x * projInfo.z, ndc.y * projInfo.w, 1.0));
+}
+
+// The land under the sky in direction dw: x the sine of its top's elevation, y
+// its distance (m), z how sure the ring is (0 none). Nine taps over 11 degrees
+// of azimuth, the far land's counting most: a smooth line over the ridge, not
+// its tree line (followed tree by tree, the fade over it stood in vertical
+// streaks over the crowns), and no bump over a near house or tower.
+vec3 fogLandUnder(vec3 dw) {
+    float az = atan(dw.x, dw.z) * (1.0 / 6.2831853);
+    vec3 sum = vec3(0.0);
+    float sure = 0.0;
+    for (int k = -4; k <= 4; ++k) {
+        vec4 a = texture(fogRing, vec2(az + float(k) / 256.0, 0.75));
+        float w = (5.0 - abs(float(k))) * a.a * a.b;
+        sum += w * vec3(a.gb, 1.0);
+        if (a.b > 0.0) sure = max(sure, a.a);
+    }
+    return sum.z > 0.0 ? vec3(sum.xy / sum.z, sure) : vec3(0.0);
+}
+
+// VolumetricFog.cpp FogHiddenLand.
+float fogHiddenLand(float landT) {
+    return smoothstep(kHiddenLandFrom, kHiddenLandFull, 1.0 - landT);
 }
 
 void fogKeep(vec4 c) {
@@ -1352,9 +1408,24 @@ void main() {
     float greyFill = max(wetSky, clamp(fogSkyWeather.z, 0.0, 1.0));
     if ((sky || z > 0.98 * fogDepth.x) && greyFill > 0.0 && airValid) {
         vec2 ndcW = cuv * 2.0 - 1.0;
-        float sW = normalize(viewToWorld * vec3(ndcW.x * projInfo.z, ndcW.y * projInfo.w, 1.0)).y;
+        vec3 rayW = vec3(ndcW.x * projInfo.z, ndcW.y * projInfo.w, 1.0);
+        vec3 dW = normalize(viewToWorld * rayW);
+        float sW = dW.y;
         float hb = exp(-max(sW - kApplyFillTop, 0.0) / 0.09);
-        base = mix(base, airAt, hb * greyFill);
+        float fill = hb * greyFill;
+        // Over a ridge the fog has hidden, the deck sinks into the air from
+        // the ridge's top, not from the fill's: a ridge higher than the fill
+        // is the air's colour up to its tree line, and a dark deck right over
+        // it was cut in the shape of trees nobody could see (issue #240).
+        if (sky && sW > 0.0) {
+            vec3 land = fogLandUnder(dW);
+            if (land.z > 0.0 && land.x > 0.0) {
+                float landT = min(fogAt(cuv, land.y / length(rayW)).a, fogClassicFloor(land.y));
+                float over = exp(-max(sW - land.x, 0.0) / 0.09);
+                fill = max(fill, fogHiddenLand(landT) * land.z * over * min(2.0 * greyFill, 1.0));
+            }
+        }
+        base = mix(base, airAt, fill);
     }
     if (fogApply.w > 0.5) S += fogNear(sky ? 1e6 : z);
     // The night glow: the blurred light of the frame, laid into the fog in
