@@ -2158,16 +2158,42 @@ GameValue TriResetErrorCount(const GameState* /*state*/)
     return GameValue("OK");
 }
 
+/// Largest frame count one triWaitFrames / triSimFrames call accepts. Only a
+/// guard against a runaway argument (about 28 minutes at 60 fps).
+static constexpr int kMaxPumpFrames = 100000;
+
+/// Turn the script argument of a frame-pump verb into a frame count. Counts
+/// below 1 pump one frame. Returns false for a count over kMaxPumpFrames or
+/// NaN: a count is never quietly cut down, because scripts read `time`
+/// afterwards and rely on every frame having run.
+static bool ResolvePumpFrames(float requested, int& frames)
+{
+    if (!(requested <= static_cast<float>(kMaxPumpFrames)))
+        return false;
+    frames = requested < 1.0f ? 1 : static_cast<int>(requested);
+    return true;
+}
+
+/// Error reply for a count ResolvePumpFrames turned down. No frame has run.
+/// A warning, not an error: in strict mode an error ends the game before tri
+/// gets to read the reply.
+static GameValue RefusePumpFrames(const char* verb, float requested)
+{
+    char buf[96];
+    snprintf(buf, sizeof(buf), "FAIL:frames=%.0f,max=%d", requested, kMaxPumpFrames);
+    LOG_WARN(Core, "[tri] {}: {}, no frames run", verb, buf);
+    return GameValue(buf);
+}
+
 /// triWaitFrames <n> — pump N render frames (clear + present).
 /// Keeps the window alive and advances the GPU pipeline without
-/// re-entering the script system. Returns "OK:<n>".
+/// re-entering the script system. Returns "OK:<n>", or "FAIL:frames=..,max=.."
+/// without pumping anything when n is over kMaxPumpFrames.
 GameValue TriWaitFrames(const GameState* /*state*/, GameValuePar arg)
 {
-    int n = static_cast<int>(static_cast<GameScalarType>(arg));
-    if (n < 1)
-        n = 1;
-    if (n > 600)
-        n = 600;
+    int n = 0;
+    if (!ResolvePumpFrames(static_cast<GameScalarType>(arg), n))
+        return RefusePumpFrames("triWaitFrames", static_cast<GameScalarType>(arg));
 
     // The render-only pump bypasses World::Simulate where Glob.uiTime normally
     // ticks, so UI animations would freeze. Advance it manually at a synthetic
@@ -2196,14 +2222,14 @@ GameValue TriWaitFrames(const GameState* /*state*/, GameValuePar arg)
 /// Unlike triWaitFrames (render-only), this drives Display::OnSimulate
 /// so per-frame poll handlers (mouse hover focus, scrollbar drag,
 /// VU meter, marquee) actually advance.  Use whenever a test expects
-/// engine state to change between steps.
+/// engine state to change between steps.  Returns like triWaitFrames.
+/// The harness answers "command timed out" when one call takes longer than
+/// HARNESS_CMD_TIMEOUT_SEC (30 s by default): raise it or split long waits.
 GameValue TriSimFrames(const GameState* /*state*/, GameValuePar arg)
 {
-    int n = static_cast<int>(static_cast<GameScalarType>(arg));
-    if (n < 1)
-        n = 1;
-    if (n > 600)
-        n = 600;
+    int n = 0;
+    if (!ResolvePumpFrames(static_cast<GameScalarType>(arg), n))
+        return RefusePumpFrames("triSimFrames", static_cast<GameScalarType>(arg));
     for (int i = 0; i < n; ++i)
         Poseidon::AppIdle();
     char buf[32];
