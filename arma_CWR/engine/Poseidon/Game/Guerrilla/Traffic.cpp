@@ -1138,6 +1138,10 @@ TrafficBlockedAction Traffic::DecideBlocked(float stalledSeconds, int retries, b
     {
         return TBlockNone;
     }
+    if (StallExpired(stalledSeconds, tuning))
+    {
+        return TBlockNone; // out of time: unused retries must not postpone the expiry ladder
+    }
     float threshold = tuning.stallTimeout * (float)(retries + 1) / 3.0f;
     if (stalledSeconds < threshold)
     {

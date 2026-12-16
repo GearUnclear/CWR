@@ -1196,6 +1196,40 @@ TEST_CASE("Traffic - blocked recovery staging inside the stall window", "[game][
         REQUIRE(Traffic::DecideBlocked(10.0f, 0, true, t) == TBlockRetryLeg);
         REQUIRE(Traffic::DecideBlocked(20.0f, 1, true, t) == TBlockUTurn);
     }
+    SECTION("an expired clock goes to the expiry ladder even with retries unused")
+    {
+        REQUIRE(Traffic::DecideBlocked(89.0f, 0, true, t) == TBlockRetryLeg);
+        REQUIRE(Traffic::DecideBlocked(89.0f, 1, true, t) == TBlockUTurn);
+        REQUIRE(Traffic::DecideBlocked(90.0f, 0, true, t) == TBlockNone);
+        REQUIRE(Traffic::DecideBlocked(90.0f, 1, true, t) == TBlockNone);
+    }
+    SECTION("the expiry decision lands on the pass that reaches the timeout")
+    {
+        // replays the trip ladder's order for one unbroken stall: the blocked
+        // tier first (a recovery ends the pass), then the expiry check
+        auto expiresAt = [](float pass, const TrafficTuning& tuning)
+        {
+            int retries = 0;
+            for (float clock = pass; clock < 1000.0f; clock += pass)
+            {
+                if (Traffic::DecideBlocked(clock, retries, true, tuning) != TBlockNone)
+                {
+                    retries++;
+                    continue;
+                }
+                if (Traffic::StallExpired(clock, tuning))
+                {
+                    return clock;
+                }
+            }
+            return -1.0f;
+        };
+        REQUIRE(expiresAt(5.0f, t) == Approx(90.0f));
+        t.stallTimeout = 10.0f; // was 15: the U-turn took the expiry pass
+        REQUIRE(expiresAt(5.0f, t) == Approx(10.0f));
+        t.stallTimeout = 5.0f; // was 15: both recoveries ran after the timeout
+        REQUIRE(expiresAt(5.0f, t) == Approx(5.0f));
+    }
 }
 
 TEST_CASE("Traffic - combat gate on the stall and trip-end ladder", "[game][guerrilla]")

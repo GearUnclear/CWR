@@ -192,7 +192,7 @@ enum TrafficEndAction
 // around exists; the U-turn covers the road home when none does.
 enum TrafficBlockedAction
 {
-    TBlockNone,     // below the staged threshold, still rolling, or retries spent
+    TBlockNone,     // below the staged threshold, still rolling, retries spent, or already expired
     TBlockRetryLeg, // re-issue the same leg: the fresh plan sees the locked links
     TBlockUTurn,    // no way through: swap the endpoints and drive back
 };
@@ -629,6 +629,9 @@ class Traffic : public SerializeClass
     // blocked recovery, staged INSIDE the stall window so the anti-leak bound
     // is unchanged: retry the leg at stallTimeout/3, U-turn at 2/3, and the
     // expiry ladder still fires at stallTimeout for a car that defeats both.
+    // An expired clock always goes to the ladder, even with retries unused (a
+    // car that crawled through its recovery window, or a timeout so short
+    // that a traffic pass steps over the stages).
     // nearStopped separates genuinely blocked (speed ~0) from merely slow
     // (an off-road crawl or a queued car accrues stall time too); retries
     // reset with the stall clock the moment the car actually moves
