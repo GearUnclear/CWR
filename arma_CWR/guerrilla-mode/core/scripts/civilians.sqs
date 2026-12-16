@@ -230,7 +230,12 @@ GM_cvKeepU = GM_cvKeepU + [GM_cvPu]
 gmCvJ = (count GM_CIV_GROUPS) - 1; while {gmCvJ >= 0} do {if ((GM_CIV_GROUP_ZONE select gmCvJ) == GM_cvPn) then {[gmCvJ] call GM_fnCivDespawnAt}; gmCvJ = gmCvJ - 1}
 goto "panicnext"
 #panicscatter
-GM_cvPz = gmZoneIndex GM_cvPn; if (GM_cvPz >= 0) then {GM_cvPc = (gmZone GM_cvPz) select GM_Z_POS; gmCvJ = 0; while {gmCvJ < (count GM_CIV_GROUPS)} do {if ((GM_CIV_GROUP_ZONE select gmCvJ) == GM_cvPn) then {GM_cvPd = random 360; (leader (GM_CIV_GROUPS select gmCvJ)) doMove [(GM_cvPc select 0) + (GM_PANIC_RUN_R * (sin GM_cvPd)), (GM_cvPc select 1) + (GM_PANIC_RUN_R * (cos GM_cvPd)), 0]}; gmCvJ = gmCvJ + 1}}
+; one run-point per group, ordered PER-UNIT: a doMove to the leader alone
+; detaches him and leaves the rest of the group behind. The live shakedown
+; victim (GM_SHK_VICTIM, objNull outside a scene) stays held: the scene can end
+; in a killing that checks no distance. shakedown.sqs's release frees him.
+GM_cvPv = objNull; if (not (isNil "GM_SHK_VICTIM")) then {GM_cvPv = GM_SHK_VICTIM}
+GM_cvPz = gmZoneIndex GM_cvPn; if (GM_cvPz >= 0) then {GM_cvPc = (gmZone GM_cvPz) select GM_Z_POS; gmCvJ = 0; while {gmCvJ < (count GM_CIV_GROUPS)} do {if ((GM_CIV_GROUP_ZONE select gmCvJ) == GM_cvPn) then {GM_cvPd = random 360; GM_cvPp = [(GM_cvPc select 0) + (GM_PANIC_RUN_R * (sin GM_cvPd)), (GM_cvPc select 1) + (GM_PANIC_RUN_R * (cos GM_cvPd)), 0]; {if (not (_x == GM_cvPv)) then {_x doMove GM_cvPp}} forEach (units (GM_CIV_GROUPS select gmCvJ))}; gmCvJ = gmCvJ + 1}}
 #panicnext
 gmCvPI = gmCvPI + 1
 goto "panic"
