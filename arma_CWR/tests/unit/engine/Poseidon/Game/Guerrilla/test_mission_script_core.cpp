@@ -20,7 +20,9 @@
 //   * every `exec`/`addAction` target that names the core resolves to a file
 //     that actually exists in core/scripts;
 //   * no relative "scripts/..." reference survives anywhere in the core or in
-//     a template init.sqs - that form would silently resolve to nothing.
+//     a template init.sqs - that form would silently resolve to nothing;
+//   * no core script speaks over groupChat or vehicleChat, which never reach
+//     the player when the speaker is outside his group (issue #123).
 //
 // Repo root discovery uses the TESTS_ROOT_DIR compile definition
 // (${CMAKE_SOURCE_DIR}/tests, see tests/unit/engine/Poseidon/CMakeLists.txt),
@@ -341,4 +343,33 @@ TEST_CASE("Every core-script reference resolves to a file in the core", "[guerri
     // the walk found real references, not an empty regex sweep (init.sqs alone
     // execs 13 managers)
     REQUIRE(seen >= 13);
+}
+
+// Issue #123: groupChat and vehicleChat draw only when the SPEAKER's own
+// group or vehicle channel is the one the player is tuned to. Everyone the
+// core gives a line to is an occupier or a townsperson, so such a line is
+// dropped in front of the player while a simulate-mode log still shows it.
+TEST_CASE("Core scripts speak only on channels the player can see", "[guerrilla][missions]")
+{
+    const fs::path core = CoreDir(RepoRoot());
+    static const std::regex kHidden(R"(\b(groupChat|vehicleChat)\b)", std::regex::icase);
+
+    for (const std::string& script : kCoreScripts)
+    {
+        for (const std::string& line : CodeLines(ReadText(core / "scripts" / script)))
+        {
+            INFO(script << ": " << line);
+            REQUIRE_FALSE(std::regex_search(line, kHidden));
+        }
+    }
+
+    // the witnessed scene keeps its dialogue, on the world channel
+    const std::string shakedown = ReadText(core / "scripts" / "shakedown.sqs");
+    REQUIRE(shakedown.find("globalChat (_this select 1)") != std::string::npos);
+    for (const char* line :
+         {"Papers.", "You. Turn around. Hands where I can see them.", "Please - I have done nothing.", "Move along."})
+    {
+        INFO("shakedown line: " << line);
+        REQUIRE(shakedown.find("\"" + std::string(line) + "\"] call GM_SHK_fnSay") != std::string::npos);
+    }
 }

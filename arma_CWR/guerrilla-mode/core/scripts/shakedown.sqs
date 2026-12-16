@@ -46,7 +46,7 @@ GM_SHK_READY = true
 ;   GM_SHK_WL_W       chance += gmWarLevel * this
 ;   GM_SHK_KILLCHANCE probability an ORGANIC scene ends in a public killing
 ;   GM_SHK_WALK_T     s allowed for the pair to reach the victim
-;   GM_SHK_BEAT_T     s between groupChat beats
+;   GM_SHK_BEAT_T     s between dialogue beats
 ;   GM_SHK_AIM_T      the aim pause before the execution
 GM_SHK_TICK      = 10
 GM_SHK_RANGE     = 500
@@ -94,6 +94,15 @@ gmShkOrganic = false
 ;     Consumed when the outcome resolves.
 GM_SHK_FORCE     = false
 GM_SHK_FORCEKILL = false
+
+; ---- scene dialogue: [speaker, line] call GM_SHK_fnSay ---------------------------
+; groupChat / sideChat only draw when the SPEAKER's own group / side radio is
+; the one the player is tuned to (RadioChannel::IsAudible, kept by
+; World::SetActiveChannels). The occupier pair and the victim are never in the
+; player's group, so those lines were silently dropped (issue #123). The world
+; channel is open to every living player, so the witness gate sits here: a line
+; shows only while the player is within GM_SHK_RANGE of whoever speaks it.
+GM_SHK_fnSay = {if (((getPos aP) distance (getPos (_this select 0))) <= GM_SHK_RANGE) then {(_this select 0) globalChat (_this select 1)}}
 
 ; ---- occupier side value + AI center (createCenter idempotent, as qrf.sqs) ------
 GM_SHK_SIDE = gmOccupierSide call GM_fnSideFromString
@@ -235,9 +244,9 @@ goto "loopTail"
 ? (time - gmShkT0) < GM_SHK_BEAT_T : goto "loopTail"
 gmShkT0 = time
 gmShkBeat = gmShkBeat + 1
-? gmShkBeat == 1 : (leader GM_SHK_GRP) groupChat "Papers."
-? gmShkBeat == 2 : (leader GM_SHK_GRP) groupChat "You. Turn around. Hands where I can see them."
-? gmShkBeat == 3 : GM_SHK_VICTIM groupChat "Please - I have done nothing."
+? gmShkBeat == 1 : [leader GM_SHK_GRP, "Papers."] call GM_SHK_fnSay
+? gmShkBeat == 2 : [leader GM_SHK_GRP, "You. Turn around. Hands where I can see them."] call GM_SHK_fnSay
+? gmShkBeat == 3 : [GM_SHK_VICTIM, "Please - I have done nothing."] call GM_SHK_fnSay
 ? gmShkBeat < 4 : goto "loopTail"
 ; outcome roll: kill iff FORCEKILL, or the scene was ORGANIC and the rare
 ; roll lands. FORCE-launched scenes without FORCEKILL always release.
@@ -245,7 +254,7 @@ gmShkKill = false
 ? GM_SHK_FORCEKILL : gmShkKill = true
 ? (gmShkOrganic) and ((random 1) < GM_SHK_KILLCHANCE) : gmShkKill = true
 ? gmShkKill : goto "aimstart"
-(leader GM_SHK_GRP) groupChat "Move along."
+[leader GM_SHK_GRP, "Move along."] call GM_SHK_fnSay
 goto "release"
 #aimstart
 ; the aim pause: doFire would be ignored (IsEnemy gate) - this is the
