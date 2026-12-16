@@ -167,7 +167,7 @@ void LaserTarget::Simulate(float deltaT, SimulationImportance prec)
 
 void LaserTarget::DrawDiags()
 {
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     if (CHECK_DIAG(DECombat))
     {
         GScene->DrawCollisionStar(Position(), 0.1, PackedWhite);

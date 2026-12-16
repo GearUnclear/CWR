@@ -355,7 +355,7 @@ void EntityAI::LeaderPilot(float& speedWanted, float& headChange, float& turnPre
 
         Vector3 pos = hideBehindPos - offset.Normalized() * behind;
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         if (CHECK_DIAG(DECombat))
         {
             Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);
@@ -874,7 +874,7 @@ void EntityAI::FormationPilot(float& speedWanted, float& headChange, float& turn
             Vector3 norm = (watchDir - Position());
             Vector3 dir = norm.Normalized();
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
             if (CHECK_DIAG(DECombat))
             {
                 Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);
@@ -901,7 +901,7 @@ void EntityAI::FormationPilot(float& speedWanted, float& headChange, float& turn
     float height = GetCombatHeight();
     movePos[1] = GLandscape->SurfaceYAboveWater(movePos[0], movePos[2]) + height;
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     if (CHECK_DIAG(DECombat))
     {
         Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);
@@ -1841,7 +1841,7 @@ void EntityAI::AvoidCollision(float deltaT, float& speedWanted, float& headChang
             }
         }
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         if (CHECK_DIAG(DECombat))
         {
             Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);
@@ -1967,7 +1967,7 @@ void EntityAI::AvoidCollision(float deltaT, float& speedWanted, float& headChang
                     sameSubgroup = (whoSubgroup == mySubgrp);
                 }
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
                 if (CHECK_DIAG(DECombat))
                 {
                     Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);

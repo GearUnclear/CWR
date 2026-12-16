@@ -1905,7 +1905,7 @@ void Transport::Draw(int level, ClipFlags clipFlags, const FrameBase& pos)
 
 void Transport::DrawDiags()
 {
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     LODShapeWithShadow* forceArrow = GScene->ForceArrow();
 
     if (CHECK_DIAG(DEPath))

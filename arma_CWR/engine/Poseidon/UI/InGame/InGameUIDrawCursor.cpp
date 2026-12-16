@@ -426,12 +426,12 @@ bool InGameUI::DrawTargetInfo(const Camera& camera, AIUnit* unit, Vector3Par dir
         }
         PackedColor colorA = PackedColorRGB(color, toIntFloor(color.A8() * cursorA));
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         // do not use stringtable - debug texts only
         if (CHECK_DIAG(DECombat))
         {
             RString extVName = (vName + RString(" ") + target->type->GetDisplayName() + RString(" ") +
-                                FindEnumName(target->side) + RString(target->sideChecked ? "" : "?"));
+                                Foundation::FindEnumName(target->side) + RString(target->sideChecked ? "" : "?"));
             GLOB_ENGINE->DrawText(pos, size, _font24, colorA, extVName);
             pos.y += GEngine->PixelAlignedY(size * h2d);
         }
@@ -450,7 +450,7 @@ bool InGameUI::DrawTargetInfo(const Camera& camera, AIUnit* unit, Vector3Par dir
                 (const char*)LocalizeString(IDS_PRIVATE + ClampRankIndex(u->GetPerson()->GetInfo()._rank)));
             pos.y += GEngine->PixelAlignedY(size * h2d);
         }
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         // do not use stringtable - debug texts only
         if (CHECK_DIAG(DECombat))
         {
@@ -623,7 +623,7 @@ bool InGameUI::DrawTargetInfo(const Camera& camera, AIUnit* unit, Vector3Par dir
         }
 #endif
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         if (CHECK_DIAG(DECombat))
         {
             // do not use stringtable - debug texts only
@@ -1545,7 +1545,7 @@ void InGameUI::DrawHUD(const Camera& camera, EntityAI* vehicle, CameraType cam)
             }
         }
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         if (!unit->IsAnyPlayer() && CHECK_DIAG(DECombat))
         {
             // draw watch direction (green)

@@ -156,6 +156,13 @@ option(POSEIDON_DISABLE_PCH "Disable precompiled headers (include self-containme
 # preset turns it on. Requires a clang toolchain built with -fsanitize=fuzzer.
 option(POSEIDON_BUILD_FUZZERS "Build libFuzzer network harnesses" OFF)
 
+# AI debug draws, the diag_* script commands and the dev panel's AI Diag tab.
+# Compiled into Debug and RelWithDebInfo only, and inert there without --dev.
+option(POSEIDON_ENABLE_DIAGS "Compile the AI diagnostics into dev builds" ON)
+if(POSEIDON_ENABLE_DIAGS)
+    add_compile_definitions($<$<CONFIG:Debug,RelWithDebInfo>:_ENABLE_DIAGS=1>)
+endif()
+
 configure_file(
     ${CMAKE_SOURCE_DIR}/cmake/BuildConfig.h.in
     ${CMAKE_BINARY_DIR}/generated/BuildConfig.h

@@ -1068,7 +1068,7 @@ bool OperMap::FindNearestEmpty(int& x, int& z, float xf, float zf, int xbase, in
             int maxDistGrid = toIntCeil(maxDist * InvOperItemGrid);
             saturateMin(nMax, maxDistGrid);
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
             if (CHECK_DIAG(DECostMap))
             {
                 float xPos = operItemGrid * x;

@@ -2,6 +2,18 @@
 
 *Surface the engine's hidden steering/path/cost-map/lock-map overlays as checkboxes in the ImGui dev panel — no SQF typing, no remembering bit names.*
 
+> **Status: built (issue #39).** Two things differ from the plan below. First, the diagnostics
+> have their own build flag: the CMake option `POSEIDON_ENABLE_DIAGS` (on by default, Debug and
+> RelWithDebInfo only) defines `_ENABLE_DIAGS`. `_ENABLE_CHEATS` stays `0`, because it also turns
+> on the immortality, difficulty and simulation hotkeys, which do not check `--dev`. The `V`
+> hotkey stays with the cheats, so it is not in dev builds. Second, the tab lists only the four
+> AI layers (Path, Combat, CostMap, LockMap) and the draw mode; the draws of the other names
+> are still under `_ENABLE_CHEATS`. Without `--dev` the script commands are not registered and
+> no layer can be switched on. State and setters live in `Dev/Diag/DiagModes.{hpp,cpp}`.
+>
+> The script commands are `"Path" diag_enable true`, `diag_toggle "Combat"` and
+> `diag_drawmode "Geometry"` (no object on the left).
+
 ## Summary
 
 The engine already has a rich AI visualizer baked into `EntityAI::DrawDiags()`: it renders
@@ -19,7 +31,7 @@ This mod adds an **"AI Diag"** tab to the existing Poseidon Dev Panel
 combo for `DiagDrawModeState` (Normal / Roadway / Geometry / ViewGeometry / FireGeometry /
 Paths). Observable result: open the panel (Ctrl+`), tick "Path" and "CostMap", and arrows +
 the colored navigation grid appear around AI under the camera in real time — the same draws
-that previously required typing `player diag_enable ["Path", true]` into a debug console.
+that previously required typing `"Path" diag_enable true` into a debug console.
 
 ## Why it's interesting
 
@@ -93,9 +105,9 @@ to the entity the **camera is on** (`this == GLOB_WORLD->CameraOn()`) and a 50 m
 they don't flood the scene.
 
 There are exactly two runtime entry points to set the bits:
-1. The SQF ops registered in `SceneDraw.cpp` — `obj diag_enable ["Path", true]`,
-   `obj diag_toggle "Combat"`, `obj diag_drawmode "Geometry"` (the operators ignore the left
-   operand object and write the process-global `DiagMode` / `DiagDrawModeState`; `"all"` is a
+1. The SQF ops registered in `SceneDraw.cpp` — `"Path" diag_enable true`,
+   `diag_toggle "Combat"`, `diag_drawmode "Geometry"` (they
+   write the process-global `DiagMode` / `DiagDrawModeState`; `"all"` is a
    special token in `SetDiagEnable` that means every bit).
 2. The `V` hotkey in `World.cpp` that flips a hard-coded `Combat + Path` preset on/off.
 
@@ -240,7 +252,7 @@ front-end. No stringtable entries are needed (labels come from the enum names).
   red/yellow weapon and eye arrows; switch the camera onto an AI vehicle (or use the existing
   teleport/camera cheats) and tick **CostMap** / **LockMap** → the colored navigation grid and
   locked-cell quads appear within 50 m. Toggle **All / None** and confirm the draws appear and
-  vanish instantly. Confirm the legacy `V` hotkey and `player diag_enable ["Path", true]` from
+  vanish instantly. Confirm the legacy `V` hotkey and `"Path" diag_enable true` from
   the Console tab now move the same checkboxes.
 - **Draw-mode combo:** pick **Geometry** / **Roadway** / **Paths** and confirm models render
   as their collision/road/path LODs (driven by `Scene::AdjustComplexity`), then **Normal**
@@ -251,7 +263,7 @@ front-end. No stringtable entries are needed (labels come from the enum names).
   free helper and assert `CHECK_DIAG` agrees, plus round-trip `GetEnumValue<DiagEnable>` /
   `FindEnumName`. Run with `ctest --test-dir build/win-x64-clang-rwdi -R PoseidonTests`.
 - **Integration (Trident):** optional — a `tests/integration` SQF scenario can call
-  `player diag_enable ["Path", true]` and assert no error / that the op resolves, validating
+  `"Path" diag_enable true` and assert no error / that the op resolves, validating
   that enabling `_ENABLE_CHEATS` actually registers the operator.
 
 ## Scope estimate
