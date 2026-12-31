@@ -1505,7 +1505,7 @@ items:
   - id: supply-run-ngo
     title: "Supply run: humanitarian aid NGO contacts (2 per island) + non-violent aid distribution for town support (issue #52)"
     phase: phase-2
-    status: planned
+    status: in-progress
     priority: 3
     depends_on: [civilian-ambience-layer, arms-stash-engine]
     gh_issues: [52]
@@ -1523,6 +1523,7 @@ items:
       and a third good for the #27 dealer network. Zero C++.
     log:
       - "2026-08-22: filed. Grew out of a survey of non-violent resistance techniques that fit existing seams (support writer, addAction menus, undercover status/witnesses, the shakedown.sqs abstract-scene rule, the panic-ledger cooldown pattern, gmStash*). Siblings not yet filed: talk-to-civ, flyers, bribes/informants, protest."
+      - "2026-12-30: built and committed on occupier-graphics (5b6dd61c): two aid posts per campaign, supply runs to other towns, a heat risk when seen, consequences for killing the aid worker. Left out: selling cache goods to the post, and posts as shakedown targets. The supply-run and save/reload game tests have not been run on the combined branch yet."
 
   - id: unassociated-assailants
     title: "Unassociated assailants: civilians who fight back + rogue civilians hostile to both sides (issue #42)"
@@ -2470,6 +2471,7 @@ items:
       extras in the hero's white shirt made the resistance unreadable.
     log:
       - "2026-12-08: planned at the owner's request during the Bonfire trailer shoot."
+      - "2026-12-30: trailer round 5 committed on occupier-graphics (5d9ddd1e): two guards share a cigarette (udSmokeHandoff) and the cigarette has its own smoke and ember. The hand-off needs level ground; no repository test covers it."
   - id: ud-custom-animations
     title: "Infantry: UD's own animations (guard smoke loop, leader move-up signal)"
     phase: phase-2
