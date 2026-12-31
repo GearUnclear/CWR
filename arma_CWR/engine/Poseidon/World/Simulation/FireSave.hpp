@@ -26,6 +26,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Poseidon::firespread
@@ -66,6 +67,14 @@ inline std::uint32_t LayoutTag(std::initializer_list<std::size_t> sizes)
     }
     return static_cast<std::uint32_t>(h ^ (h >> 32));
 }
+
+// The layout a std::pair is saved in (SaveWriter::PodVec, SaveReader::PodVec).
+template <class A, class B>
+struct PlainPair
+{
+    A first;
+    B second;
+};
 
 class SaveWriter
 {
@@ -112,6 +121,20 @@ class SaveWriter
         Var(v.size());
         if (!v.empty())
             Bytes(v.data(), v.size() * sizeof(T));
+    }
+    // Pairs: std::pair is not trivially copyable (its assignment is user
+    // provided), so each goes through a plain struct of the same layout.
+    template <class A, class B>
+    void PodVec(const std::vector<std::pair<A, B>>& v)
+    {
+        static_assert(sizeof(PlainPair<A, B>) == sizeof(std::pair<A, B>), "PodVec: the saved layout must not change");
+        std::vector<PlainPair<A, B>> plain(v.size());
+        for (std::size_t k = 0; k < v.size(); ++k)
+        {
+            plain[k].first = v[k].first;
+            plain[k].second = v[k].second;
+        }
+        PodVec(plain);
     }
     // A block: its tag, version and (patched by EndBlock) its length.
     std::size_t BeginBlock(std::uint32_t tag, std::uint32_t version)
@@ -254,6 +277,18 @@ class SaveReader
             return false;
         v.resize(n);
         return n == 0 || Bytes(v.data(), n * sizeof(T));
+    }
+    template <class A, class B>
+    bool PodVec(std::vector<std::pair<A, B>>& v)
+    {
+        static_assert(sizeof(PlainPair<A, B>) == sizeof(std::pair<A, B>), "PodVec: the saved layout must not change");
+        std::vector<PlainPair<A, B>> plain;
+        if (!PodVec(plain))
+            return false;
+        v.resize(plain.size());
+        for (std::size_t k = 0; k < plain.size(); ++k)
+            v[k] = {plain[k].first, plain[k].second};
+        return true;
     }
     // The next block: its tag, version and a reader over its payload
     // (false at the end or on a damaged image).
