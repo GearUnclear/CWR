@@ -182,6 +182,7 @@ arma_CWR/tests/fixtures/wrp/test_world.wrp
 arma_CWR/tests/integration/ingame/custom_profile_media.test/Sound/tri_profile_ping.wav
 arma_CWR/tests/integration/ingame/custom_profile_media.test/face.paa
 arma_CWR/tests/integration/missions/sound_preload.Demo/description.ext
+arma_CWR/tests/integration/missions/guerrilla_aid.abel/description.ext   # aid-post test mission (#52), written here
 arma_CWR/tests/integration/missions/sound_preload.Demo/sound/say.wav
 arma_CWR/tests/integration/multiplayer/admin_restart.test/jip_basic.Demo.pbo
 arma_CWR/tests/integration/multiplayer/classic_lobby_second_join.test/jip_basic.Demo.pbo

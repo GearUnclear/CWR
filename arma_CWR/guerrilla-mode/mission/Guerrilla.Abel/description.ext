@@ -234,6 +234,12 @@ class CfgGuerrillaFactions
         civClass1 = "Civilian";
         civClass2 = "Civilian2";
         civClass3 = "Civilian3";
+        // The aid posts' camp (issue #52, core/scripts/aid.sqs): numbered keys +
+        // a count, like civClass<N>. Stock scenery, no cargo. An unknown class
+        // is skipped; no keys at all means aid workers without a camp.
+        aidPropCount = 2;
+        aidProp1 = "MASH";
+        aidProp2 = "ACamp";
         // Ambient road traffic hulls (native Traffic service, CIV cars
         // driving town-to-town; commandeerable). A real array this time:
         // civVehicles[] is read by ZoneRegistry::LoadFactions and

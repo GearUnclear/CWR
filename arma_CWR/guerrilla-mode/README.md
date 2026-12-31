@@ -226,6 +226,7 @@ core/                 THE shared script core (installed to <GameDir>\gmcore)
     civilians.sqs     town population cache + kill queue + panic FSM
     civilian_interaction*.sqs  solicit/extort actions + visit-local opinion/fear
     shakedown.sqs     occupier street theatre + resentment ticker
+    aid.sqs           aid posts + the supply run (+ aid_action.sqs dispatcher)
 
 config/               THE global faction library (installed to <GameDir>\bin)
   guerrilla-factions.hpp  CfgGuerrillaFactions: the vanilla WEST/EAST/GUER

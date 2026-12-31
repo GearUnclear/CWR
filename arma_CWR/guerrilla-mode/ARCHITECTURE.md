@@ -522,7 +522,7 @@ per-mission copy path and it now resolves to nothing. So:
 - `#include` and `preprocessFile` do NOT strip a leading backslash. The core
   uses neither.
 
-**Manifest (`guerrilla-mode/core/scripts/`, 18 files).** This list is the
+**Manifest (`guerrilla-mode/core/scripts/`, 21 files).** This list is the
 contract: `tests/unit/.../test_mission_script_core.cpp` asserts the directory
 holds exactly these names and that this section names them all, so a script
 added or retired without a doc edit fails the unit lane.
@@ -547,6 +547,8 @@ added or retired without a doc edit fails the unit lane.
 | `companions.sqs` | XP/rank/permadeath (unchanged model; `companionClass` from faction key; live `setRank` on promotion). Every player-visible NAME comes from `gmLegendName i`, never from `GM_COMP_NAMES`; `GM_fnCompSpawn` calls `gmLegendBind` on the new body; the promotion and death diary lines are written natively by the Legend registry (A.8) and no longer here |
 | `civilians.sqs` | town population cache + kill-queue consumer + panic FSM |
 | `shakedown.sqs` | occupier street-theatre director + resentment ticker |
+| `aid.sqs` | issue #52: two aid posts per campaign (occupier-held towns drawn first), each a stationed CIV aid worker plus the camp named by the CIV descriptor (`aidPropCount`, `aidProp<N>`; absent = no camp). Consignments are a counter (cap 3, lost on death; free until the treasury is flush). Handing them out in another town, weapon stowed, is a timed abstract scene that raises support by need (occupier-held and terrorised towns pay more), with a per-town cooldown; occupier soldiers nearby raise the town's Heat and may break cover. A killed aid worker closes his post for good: the player's side pays in EVERY town and skips the local ledger, anyone else posts one ordinary `gmCivKilled` record |
+| `aid_action.sqs` | thin `addAction` dispatcher (`gmAidReq`) |
 
 *(journal writes)* every manager above also feeds the native Journal
 (`gmJournalLog` / `gmJournalObjective` / `gmJournalStatus`; A.3): capture =
@@ -741,16 +743,19 @@ state is native and needs nothing.
 | `escalation.sqs`  | `gmWarLevel`, heat **decay** (`gmZoneSet heatDecay`) | `gmZone` owners, `gmZoneAlert` |
 | `loot.sqs`        | `GM_GEAR_*` (via `GM_fnBumpGear`), consumes `gmEvtGar*`   | `gmGarrisonSpawned/Groups`, resistance loot keys |
 | `recruit.sqs`     | `GM_PLAYER_GROUPS`, `gmAct*`/`gmReq*` (consumer), `gmResources`/`gmManpower` (−) | `gmZone` (CAMP anchor), faction recruit keys |
-| `market.sqs`      | `gmMkt*` / `GM_MKT_*` (menus, request queue consumer, markers), `gmResources` (−: purchases + HQ moves; the second debit writer next to recruit.sqs), the HQ election / garage lock / cache stash CALLS (`gmHqEstablish`, `gmGarageLock`, cargo moves), `hqEstablish` objective | `gmHq*` / `gmGarage*` (GuerrillaBase), `gmMarket*` / `gmDealer*` (Market), the player's weapons / magazines |
+| `market.sqs`      | `gmMkt*` / `GM_MKT_*` (menus, request queue consumer, markers), `gmResources` (−: purchases + HQ moves; the second debit writer next to recruit.sqs; `aid.sqs` is the third), the HQ election / garage lock / cache stash CALLS (`gmHqEstablish`, `gmGarageLock`, cargo moves), `hqEstablish` objective | `gmHq*` / `gmGarage*` (GuerrillaBase), `gmMarket*` / `gmDealer*` (Market), the player's weapons / magazines |
 | `companions.sqs`  | `GM_COMP_XP/RANK/SKILL/ALIVE/OBJ`, `GM_fnComp*`           | `GM_COMP_NAMES/LOADOUT`, companionClass key |
+| `aid.sqs`         | `GM_AID_*` / `gmAid*` (posts, carried consignments, cooldown ledger, `gmAidKilled` consumer), `gmResources` (−: the consignment fee once flush), one `gmCivKilled` record per aid worker not killed by the player's side; support through `GM_fnSupportAdd`, Heat through `gmZoneSet heatRaise` | `gmZone` tuples, `gmPlayerPresence`, ambient group roster, `GM_PANIC_ZONES`, CIV descriptor |
 
-Heat raising is native-only now (capture, alert edges, undercover
-compromise on the witness's nearest zone); `escalation.sqs` holds the sole
-scripted decay verb.
+Heat raising is native (capture, alert edges, undercover compromise on the
+witness's nearest zone) with one scripted exception: `aid.sqs` raises it when
+occupier soldiers notice aid being handed out. `escalation.sqs` holds the
+sole scripted decay verb.
 
 CITY `support` has exactly two sanctioned writers: the scripts'
 `GM_fnSupportAdd` (civilian-kill deltas + delayed resentment + #41
-personal-opinion losses, clamps 0–100,
+personal-opinion losses + the #52 supply run: aid handed over, and the
+island-wide loss for an aid worker killed by the player's side; clamps 0–100,
 lands regardless of presence) and the **native channel** in
 `ZoneRegistry::EvaluateTick` (presence-gated accrual while a town is
 occupier-free; intimidation decay while occupier-only, floored at

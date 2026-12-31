@@ -1,0 +1,75 @@
+// Aid supply run fixture (issue #52). Four towns: the two occupier-held ones
+// take the two aid posts (occupier-held towns are drawn first, so the draw is
+// deterministic here), the two neutral ones are there to be supplied and to
+// prove that a killed aid worker costs support in EVERY town. Native support
+// accrual and intimidation are off: the tests compare exact ledger values.
+// The towns carry an elevation like every shipped island's do, and the two aid
+// post towns an exaggerated one: range checks against a zone centre must not
+// trip over it.
+class CfgGuerrillaZones
+{
+    defaultOccupier = "EAST";
+    defaultResistance = "GUER";
+    campaignEnd = 0;
+    counterAttack = 0;
+    seedCities = 0;
+    supportRate = 0;
+    supportDecayOccupied = 0;
+    trafficEnabled = 0;
+    class Zones
+    {
+        class Camp
+        {
+            name = "Camp";
+            type = "CAMP";
+            owner = "RESISTANCE";
+            position[] = {7515, 5790, 0};
+        };
+        class Houdan
+        {
+            name = "Houdan";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 50;
+            position[] = {7117, 6069, 100};
+        };
+        class Dourdan
+        {
+            name = "Dourdan";
+            type = "CITY";
+            owner = "OCCUPIER";
+            garrison = 0;
+            support = 50;
+            position[] = {7029, 7125, 400};
+        };
+        class Arudy
+        {
+            name = "Arudy";
+            type = "CITY";
+            owner = "OCCUPIER";
+            garrison = 0;
+            support = 50;
+            position[] = {5518, 6981, 400};
+        };
+        class SaintLouis
+        {
+            name = "Saint Louis";
+            type = "CITY";
+            owner = "NEUTRAL";
+            support = 50;
+            position[] = {7144, 8963, 100};
+        };
+    };
+};
+class CfgGuerrillaFactions
+{
+    class CIV
+    {
+        side = "CIV";
+        civClassCount = 1;
+        civClass1 = "Civilian2";
+        aidPropCount = 2;
+        aidProp1 = "MASH";
+        aidProp2 = "ACamp";
+    };
+};

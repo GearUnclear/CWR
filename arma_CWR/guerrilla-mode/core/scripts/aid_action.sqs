@@ -1,0 +1,11 @@
+; ============================================================================
+;  aid_action.sqs  -  thin addAction dispatcher for the aid supply run.
+; ----------------------------------------------------------------------------
+;  _this = [target, caller, actionId]. It only ENQUEUES: aid.sqs stays the
+;  single writer of the carried consignments, the cooldowns and the debit,
+;  and it checks the request again before it acts on it (same pattern as
+;  market_action.sqs / recruit_action.sqs).
+; ============================================================================
+
+gmAidReq = _this select 2
+exit

@@ -435,7 +435,7 @@ bubble 24, QRF 6, counter-attacks 12 (two squads of 6 at war level 1, up to
 bodies, it adds none), traffic crews about 10, civilians 24, shakedown 2,
 assailants 8 (about 86 bubble-bound, 98 at war level 5), plus always-live
 Legends (up to 18), the player group (up to 12), 3 per captured military
-zone in hold squads, and dealers. Sinai's 26 dealers are the known outlier
+zone in hold squads, 2 aid workers, and dealers. Sinai's 26 dealers are the known outlier
 (decision X). With `occupierForces` on, the counter-attack line becomes the
 born operations: `forcesOpsMax` (2, 3 while STRONG) records of at most one infantry group of
 12 [code] each, plus the crews of up to `forcesLiveHullsMax` (6) hulls

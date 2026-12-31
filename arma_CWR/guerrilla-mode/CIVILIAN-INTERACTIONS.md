@@ -4,7 +4,7 @@ Approach an ambient civilian on foot, within 5 m, while within 300 m of
 their town centre. Their action menu offers **Read their mood (no cost)**,
 **Ask for 25 R (costs goodwill)**, and **Consider extortion...** (the amount
 follows campaign tuning). Panicked towns and a civilian undergoing a shakedown are
-unavailable. Dealers, companions, disguised fighters and future NGO contacts
+unavailable. Dealers, companions, disguised fighters and aid workers (#52)
 are excluded by population-roster membership, regardless of their model.
 
 Reading their mood gives qualitative cues: sympathetic or wary, and frightened,

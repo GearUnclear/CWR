@@ -91,6 +91,7 @@ The fixture records its old/new ownership and spawned object in `HT_SETUP_HISTOR
 | `panic` | Population | Civilian harm, panic and economic recovery |
 | `shakedown` | Population | Occupier street shakedown and intervention |
 | `reprisal` | Population | Occupation violence and delayed resentment |
+| `aid_run` | Population | Aid posts, the supply run and a lost aid worker |
 | `assailant_rogue` | Population | Spontaneous armed civilian incident |
 | `assailant_resist` | Population | Civilian resistance to extortion |
 | `traffic_ambient` | Traffic | Road traffic, parking and distance lifecycle |

@@ -1,0 +1,3 @@
+# Aid posts across a real save and a fresh-process load (issue #52): a closed
+# post stays closed and is not charged again, the open one still works.
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]
