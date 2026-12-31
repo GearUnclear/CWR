@@ -1,0 +1,7 @@
+# Roadblock verify repro (l80), written by gen_rbv.py. Run through run-rbverify.ps1.
+tags = ["experiment", "video", "roadblock-verify"]
+binary = "PoseidonGame"
+mission = "experiments/roadblock-verify/RbVerify.Lebanon80"
+timeout = 1800
+assert_timeout = 600
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080", "--mods-dir", ".", "--mod", "@LoBo"]

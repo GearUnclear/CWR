@@ -1,0 +1,16 @@
+; Roadblock verify probe (not a shoot script). [take, seconds] exec "rbprobe.sqs": every 0.25 s logs the bar
+; (getPos, getPosASL, getDir), where the staging thinks the hinge is (getPos + RB_ARM along the bar's local +x),
+; the intended hinge rbP, the two soldiers at the bar (rU select 1 walks to the south shoulder, rU select 0 north)
+; and the camera (getPos, getPosASL). One line per sample: RBP|take|t|engineFrame|clipFrame|...
+_k = _this select 0
+_n = _this select 1
+_t0 = time
+#loop
+_d = getDir rBar
+_b = getPos rBar
+_hx = (_b select 0) + RB_ARM * (cos _d)
+_hy = (_b select 1) - RB_ARM * (sin _d)
+logInfo format ["RBP|%1|%2|%3|%4|%5|%6|%7|%8|%9|%10|%11|%12|%13|%14", _k, time - _t0, triFrameCount, _b, getPosASL rBar, _d, [_hx, _hy], rbP, getPos (rU select 1), getPos (rU select 0), getPos PC_CAM, getPosASL PC_CAM, (time - _t0) * 30, rBar animationPhase "barrieranim"]
+? (time - _t0) >= _n : exit
+~0.25
+goto "loop"
