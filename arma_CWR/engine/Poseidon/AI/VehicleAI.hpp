@@ -262,6 +262,11 @@ public:
 	void Scan(NetworkMessageFormatBase *format) override;
 };
 
+// side accuracy from which a hostile crew in friendly markings (a stolen
+// vehicle) reads TSideUnknown.  Shared by EntityAI::TrackTargets and the
+// Guerrilla undercover vehicle rule, which mirrors it
+constexpr float StolenVehicleSideAccuracy = 1.35f;
+
 //Target status (position, spotability etc.)
 struct Target: public RemoveLLinks
 {

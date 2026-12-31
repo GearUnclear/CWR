@@ -180,8 +180,8 @@ plus the campaign latch; test aid + future disguise-swap hook), and
 per-observer rework: it marks every occupier group that currently knows the
 player as compromised; with zero witnesses it latches silently (no event,
 no Heat). The global `gmUndercover` is **script-owned**; the engine reads it
-each tick and the undercover layer is armed only while it is `true` (and
-the player is captive). The old `gmUndercoverDetect` global is gone: the
+each tick and the undercover layer is armed only while it is `true` or a
+nonzero number (and the player is captive). The old `gmUndercoverDetect` global is gone: the
 engine reads `gmWarLevel` directly for war-level detection scaling.
 
 Garrison: `gmGarrisonSpawned <i>`, `gmGarrisonLive <i>`, `gmGarrisonGroups <i>`

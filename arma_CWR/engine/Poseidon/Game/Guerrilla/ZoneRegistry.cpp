@@ -3385,8 +3385,7 @@ void ZoneRegistry::GatherInputs(ZoneTickInputs& in) const
     // (same read as AlertMachine::GatherInputs)
     if (GameState* gstate = world->GetGameState())
     {
-        GameValue undercover = gstate->VarGet("gmundercover");
-        in.playerUndercover = undercover.GetType() == GameBool && (GameBoolType)undercover;
+        in.playerUndercover = ReadUndercoverGlobal(*gstate);
     }
 
     // enumerate each side's live units.  The real player is counted apart
@@ -3455,8 +3454,7 @@ void ZoneRegistry::SamplePlayerPresence(Person* player, PlayerPresenceInput& out
     }
     if (GameState* gstate = GWorld->GetGameState())
     {
-        GameValue undercover = gstate->VarGet("gmundercover");
-        out.undercover = undercover.GetType() == GameBool && (GameBoolType)undercover;
+        out.undercover = ReadUndercoverGlobal(*gstate);
     }
     // (a) a living occupier observer holds an exposed verdict on him
     out.exposed = UndercoverSystem::Instance().LivingWitnessCount() > 0;

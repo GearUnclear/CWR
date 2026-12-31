@@ -2,9 +2,14 @@
 #include <catch2/catch_approx.hpp>
 
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
+#include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 
+#include <Evaluator/express.hpp>
+
+#include <iterator>
 #include <string.h>
 
 using namespace Poseidon;
@@ -587,4 +592,64 @@ TEST_CASE("Undercover - the weapon-seen stamp (HOLD presence, OCCUPIER-FORCES 8.
     CHECK_FALSE(UndercoverWeaponSeenStampCurrent(Foundation::Time(105500), Foundation::Time(100000)));
     // no world: nobody has seen anything
     CHECK(UndercoverSystem::Instance().WeaponSeenCount() == 0);
+}
+
+TEST_CASE("Undercover - every ManPos has its place in the weapon-show partition", "[game][guerrilla]")
+{
+    struct PoseRow
+    {
+        ManPos pos;
+        bool raised; // a raised-weapon pose: whatever is carried reads in hands
+    };
+    const PoseRow rows[] = {
+        {ManPosDead, false},  {ManPosWeapon, true},       {ManPosBinocLying, false}, {ManPosLyingNoWeapon, false},
+        {ManPosLying, true},  {ManPosHandGunLying, true}, {ManPosCrouch, true},      {ManPosHandGunCrouch, true},
+        {ManPosCombat, true}, {ManPosHandGunStand, true}, {ManPosStand, false},      {ManPosNoWeapon, false},
+        {ManPosBinoc, false}, {ManPosBinocStand, false},
+    };
+    // a new ManPos value stops this from compiling until it is placed here and
+    // in ClassifyWeaponShow
+    static_assert(std::size(rows) == NManPos);
+
+    for (int i = 0; i < NManPos; i++)
+    {
+        CAPTURE(i);
+        REQUIRE(rows[i].pos == i);
+        const bool raised = rows[i].raised;
+        CHECK(ClassifyWeaponShow(i, true, false) == (raised ? UCWInHands : UCWSlung));
+        CHECK(ClassifyWeaponShow(i, true, true) == (raised ? UCWInHands : UCWSlung));
+        // a holstered pistol is concealed; nothing carried shows nothing
+        CHECK(ClassifyWeaponShow(i, false, true) == (raised ? UCWInHands : UCWNone));
+        CHECK(ClassifyWeaponShow(i, false, false) == UCWNone);
+    }
+}
+
+TEST_CASE("Undercover - gmUndercover reads true, false, 1, 0 and nil", "[game][guerrilla]")
+{
+    // the one reader behind the perception gate, the alert tick, the capture
+    // tick and the journal
+    GameState gstate;
+    CHECK_FALSE(ReadUndercoverGlobal(gstate)); // never set
+
+    gstate.VarSet("gmundercover", GameValue(true));
+    CHECK(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(false));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(1.0f));
+    CHECK(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(0.0f));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(RString("true")));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue());
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+}
+
+TEST_CASE("Undercover - clearing the zone registry drops the TrackTargets gate", "[game][guerrilla]")
+{
+    // SyncCaches does not run without an active registry, so this is the only
+    // way the gate goes down when a mission ends
+    GUndercoverActive = true;
+    ZoneRegistry::Instance().Clear();
+    CHECK_FALSE(GUndercoverActive);
 }

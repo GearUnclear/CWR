@@ -79,6 +79,7 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 #include <Poseidon/Game/Guerrilla/TownFlags.hpp>
 #include <Poseidon/Game/Guerrilla/BaseProps.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
+#include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 
 #include <Poseidon/Network/Network.hpp>
@@ -1869,6 +1870,15 @@ void World::Simulate(float deltaT, bool& enableDraw)
         // still); bursts fired during this step start at age 0, so the frame
         // after a shot shows its flash at full strength.
         lighting::GCombatLights().Tick(deltaT);
+        // Guerrilla undercover frame order: the AI tick below (TrackTargets)
+        // runs BEFORE ZoneRegistry::Simulate, whose alert tick refreshes the
+        // undercover gate and drains the compromise queue.  So the AI always
+        // resolves against last frame's gate, and a mount, dismount, captive
+        // toggle or save load reaches it one frame late.  With the registry
+        // inactive that refresh does not run, and ZoneRegistry::Clear is the
+        // only thing that drops the gate.  Both sides run on this thread; the
+        // queue has no lock.
+        AssertDebug(!Guerrilla::GUndercoverActive || Guerrilla::ZoneRegistry::Instance().IsActive());
 #if BACKGROUND_AI
         _secThread->FinishSecondary();
 #else
