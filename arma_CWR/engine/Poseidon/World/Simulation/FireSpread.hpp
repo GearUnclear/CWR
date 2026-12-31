@@ -1002,6 +1002,9 @@ struct Params
     int maxFrontPerStep = 8000; // front cells processed per step (round robin past it, with the missed time)
     Moisture moisture;
     bool spotting = true;
+    // (The struct is saved and compared as bytes: the gaps after its bools are
+    // named, so that they hold zeros on every compiler.)
+    std::uint8_t gapSpotting[3] = {};
     float buildUpPerMin = kBuildUpPerMin; // 0: every fire at its equilibrium rate at once
     // (Params::heat, p6b) how often a dormant edge retries (kDormantRetrySec;
     // 0: every step, p6's; a timing test aid: fireSpreadSet ["dormretry", s])
@@ -1027,6 +1030,7 @@ struct Params
     // can relight the fine fuel beside it (FireHoldover.hpp). A test aid
     // (before and after takes): fireSpreadSet ["holdover", false].
     bool holdovers = true;
+    std::uint8_t gapHoldovers[2] = {};
     // (TEST AID, p14 game takes) the holdovers' relight hazard times this
     // (1: the consult's; fireSpreadSet ["holdrate", k])
     float holdoverRelightK = 1.0f;
@@ -1055,6 +1059,7 @@ struct Params
     // POSEIDON_XP_FIRESPREAD_STAND (the game's default 1). A bare grid stays
     // off unless set.
     bool stand = false;
+    std::uint8_t gapStand[2] = {};
 };
 
 // A flaming cell as the drawing and gameplay code see it (on the display
