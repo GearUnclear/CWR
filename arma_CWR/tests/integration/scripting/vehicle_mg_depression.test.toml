@@ -1,0 +1,15 @@
+# Vehicle MG depression (UD CfgUDTurretLimits). Plain AI fights at 8 to 15 m:
+# a JeepMG, then an M113, each must fire below -7 deg and kill at least two of
+# four unarmed EAST men. Runs on the setup-prepared Remaster shadow (junction
+# packages/RemasterUD) and mounts the test-only mod @udturretlimits, whose
+# bin\config.cpp includes the tracked guerrilla-mode/config/ud-turret-limits.hpp,
+# so the result does not depend on the shadow's installed config-extra.cpp.
+# The --mods-dir path is relative to the game CWD, the junction, so it lands in
+# arma_CWR/tests/fixtures. Without the junction the test reports spawn failed.
+mission = "tests/integration/missions/vehicle_mg_depression.Abel"
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+tags = ["scripting", "vehicles", "remaster_ud", "headless"]
+timeout = 300
+assert_timeout = 150
+extra_args = ["--dev", "--mods-dir", "../../tests/fixtures/mods-turret", "--mod", "@udturretlimits"]

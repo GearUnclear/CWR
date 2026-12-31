@@ -108,6 +108,8 @@ try {
     Assert ($extra.Contains('#include "guerrilla-factions.hpp"')) 'Faction include missing'
     Assert ($extra.Contains('#include "guerrilla-hq.hpp"')) 'HQ include missing'
     Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/guerrilla-hq.hpp')) 'HQ classes missing'
+    Assert ($extra.Contains('#include "ud-turret-limits.hpp"')) 'Turret limit include missing'
+    Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/ud-turret-limits.hpp')) 'Turret limit table missing'
     Assert (Test-Path -LiteralPath (Join-Path $lobo 'Bin/config.cpp')) 'LoBo factions missing'
     $backup = @(Get-ChildItem -LiteralPath (Join-Path $game '.ud-backups') -Recurse -File | Where-Object Name -EQ 'resource-extra.cpp')
     Assert ($backup.Count -eq 1) 'Expected original menu backup'
@@ -189,7 +191,7 @@ try {
     Assert ($resourceAfter.IndexOf('#include "ud-options.hpp"') -gt $resourceAfter.IndexOf('#include "ud-mainmenu.hpp"')) 'Options include precedes the menu include'
     $configAfter = [IO.File]::ReadAllText((Join-Path $steam 'BIN/config-extra.cpp'))
     Assert ($configAfter.StartsWith($bohemiaConfig)) 'Bohemia config-extra.cpp prefix changed'
-    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
         Assert (([regex]::Matches($configAfter, "#include `"$library`"")).Count -eq 1) "Config include missing or duplicated: $library"
     }
     # UD's own files land beside Bohemia's; the Classic shims do not.

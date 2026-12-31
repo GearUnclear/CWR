@@ -2428,3 +2428,28 @@ items:
       - "2026-11-12: fire sound second pass on the owner's word (the first was poor): the raw fire is now played by Chromaphone 3 and Mini V4 from composed notes and automation in headless REAPER. Traps hit: Chromaphone repeats parameter names and cuts long labels (set by index and position), its bare mallet strike is a one-sample spike."
       - "2026-11-17 to 2026-11-18: a showcase and realism audit led to ten fixes by ten Opus agents (exposure and colour, smoke over flames, per-plant char, a continuous Huygens front with roads, light halo, volume torches, base band and bed, residual flames, no felling, sparks), merged one at a time with determinism, flicker and char follow-ups; then burning wrecks, burning buildings and burnt shells (owner choices: hybrid shell, broken sloped wall tops), per-object smoke columns with a world-pass re-entry fix that took the burning village from 37.8 to 28.2 ms GPU, and a burn-map fix (no lattice on big burns, burnt ground never reverts). Pushed as branch fire-spread."
       - "2026-11-30: merged into occupier-graphics (9f4989d4, with monsters&creatures ee25652d) for the trailer: burn map moved to texture unit 21 and its LitConst slots up by one past the volumetric clouds; tex1 and the decal array declared only by the mains that read them to keep 16 samplers a program. Kaiju beams now light their fires through the lane (kaiju kjBeamFire calling the new firespread::NotifyIgniteArea and NotifyBuildingHeat; the beam spawns no fire of its own while the lane is on). Game gates not run yet."
+
+  - id: vehicle-mg-depression
+    title: "Vehicle machine guns can aim down at close infantry (CfgUDTurretLimits)"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    gh_issues: []
+    commits: []
+    summary: >
+      A stock JeepMG bottoms out at -5 deg, so it fires over a prone man
+      closer than about 14 m. CfgVehicles >> All carries access = 3, so a
+      config overlay cannot rewrite Turret >> minElev; instead the engine
+      reads CfgUDTurretLimits >> <vehicle class> (exact name, no
+      inheritance) when it loads a turreted Tank, Car, Motorcycle, Ship or
+      Helicopter type and replaces the main turret's minElev / maxElev (a
+      row must keep min <= 0 <= max). The table
+      (guerrilla-mode/config/ud-turret-limits.hpp, installed into bin\ by
+      install-missions.ps1 and setup-guerrilla.ps1) covers MG-only mounts:
+      jeeps and HMMWVs -20, pickup DShKs -8, Land Rover 110 -10, M113-family
+      cupolas and APC roof MGs -20, boats -10. Coaxial and tank commander
+      MGs share the cannon's turret and are left alone. First judged not
+      ready for main; on 2026-12-30 the owner chose to include it.
+    log:
+      - "2026-12-09: landed on occupier-graphics (moved from an uncommitted main checkout). PoseidonTests [turret] green; Trident vehicle_mg_depression green on the Remaster shadow: JeepMG fires to -10 deg, 4/4 kills incl. 2/2 prone; M113 to -19.9 deg, 4/4. Open: no per-bearing limit, so pickup DShKs keep -8 over the sides too; several LoBo rows (Jordanian M113s, Zelda, Bardelass, Nagmachon, BoatE, LCM) rest on shared layouts, not a close-range probe."

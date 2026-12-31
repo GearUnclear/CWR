@@ -165,7 +165,7 @@ foreach ($entry in $manifest.files) {
     if (Test-Path -LiteralPath $target -PathType Container) { throw "Expected a file: $target" }
     $plan += [pscustomobject]@{ Source=$source; Target=$target; Hash=$entry.sha256; Policy=$policy }
 }
-foreach ($relative in @('bin/config-extra.cpp','bin/guerrilla-factions.hpp','bin/guerrilla-hq.hpp','gmcore','Missions')) {
+foreach ($relative in @('bin/config-extra.cpp','bin/guerrilla-factions.hpp','bin/guerrilla-hq.hpp','bin/ud-turret-limits.hpp','gmcore','Missions')) {
     $path = Resolve-Relative $GameDir $relative
     Assert-PlainPath $path
     if (Test-Path -LiteralPath $path -PathType Container) {
@@ -241,7 +241,8 @@ if ($mode -eq 'Remaster') {
     }
     $udBinFiles = @($plan | Where-Object Policy -EQ 'install' | ForEach-Object Target) +
         @($udStrings, (Resolve-Relative $GameDir $noticeEntry.destination),
-          (Resolve-Child $bin 'guerrilla-factions.hpp'), (Resolve-Child $bin 'guerrilla-hq.hpp'))
+          (Resolve-Child $bin 'guerrilla-factions.hpp'), (Resolve-Child $bin 'guerrilla-hq.hpp'),
+          (Resolve-Child $bin 'ud-turret-limits.hpp'))
     $skipRoots += $udBinFiles
     $skipRoots = @($skipRoots | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\','/') })
     $pending = [Collections.Generic.Stack[string]]::new()
@@ -324,7 +325,7 @@ if ($mode -eq 'Remaster') {
     $configExtra = Resolve-Child $bin 'config-extra.cpp'
     if (Test-Path -LiteralPath $configExtra) {
         $configText = [IO.File]::ReadAllText($configExtra)
-        foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+        foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
             if ($configText -notmatch ('(?m)^\s*#include\s*"' + [regex]::Escape($library) + '"')) {
                 Save-Existing $configExtra $GameDir
                 break

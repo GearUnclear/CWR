@@ -1,14 +1,16 @@
 <#
 .SYNOPSIS
-    Installs the Guerrilla Mode faction and HQ classes, the shared script core
-    and the mission templates into the game data directory.
+    Installs the Guerrilla Mode faction and HQ classes, UD's vehicle MG arc
+    table, the shared script core and the mission templates into the game
+    data directory.
 
 .DESCRIPTION
     Installs three things, in this order:
 
       1. the GLOBAL CONFIG LIBRARIES, guerrilla-mode/config ->
-         <GameDir>\bin\guerrilla-factions.hpp and guerrilla-hq.hpp, pulled in by
-         <GameDir>\bin\config-extra.cpp
+         <GameDir>\bin\guerrilla-factions.hpp, guerrilla-hq.hpp and
+         ud-turret-limits.hpp (CfgUDTurretLimits, the vehicle MG arcs), pulled
+         in by <GameDir>\bin\config-extra.cpp
       2. the SHARED SCRIPT CORE, guerrilla-mode/core -> <GameDir>\gmcore\
       3. every guerrilla-mode/mission/<Prefix>.<World> template ->
          <GameDir>\Missions\
@@ -231,9 +233,10 @@ function Get-PboWorldEntries {
 # ---- 1. the global faction library -> <GameDir>\bin ------------------------
 $configRoot = Join-Path $PSScriptRoot 'config'
 $extraSrc = Join-Path $configRoot 'config-extra.cpp'
-foreach ($src in @((Join-Path $configRoot 'guerrilla-factions.hpp'), (Join-Path $configRoot 'guerrilla-hq.hpp'), $extraSrc)) {
+foreach ($src in @((Join-Path $configRoot 'guerrilla-factions.hpp'), (Join-Path $configRoot 'guerrilla-hq.hpp'),
+        (Join-Path $configRoot 'ud-turret-limits.hpp'), $extraSrc)) {
     if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
-        throw "Faction library source not found: $src"
+        throw "Config library source not found: $src"
     }
 }
 
@@ -245,7 +248,7 @@ if (-not $binDir) {
     throw "No bin\ (or BIN\) directory in $GameDir - cannot install the global faction library"
 }
 
-foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
     $libSrc = Join-Path $configRoot $library
     $libDest = Join-Path $binDir $library
     $libExisting = Resolve-ChildFile -Parent $binDir -Name $library
@@ -269,7 +272,7 @@ if (-not $extraDest) {
     [System.IO.File]::Copy($extraSrc, $extraDest, $false)
     Write-Output ("Created: {0} (with the Guerrilla includes)" -f $extraDest)
 } else {
-    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
         $includeLine = '#include "' + $library + '"'
         $extraText = [System.IO.File]::ReadAllText($extraDest)
         if ($extraText -match ('(?m)^\s*#include\s*"' + [regex]::Escape($library) + '"')) {

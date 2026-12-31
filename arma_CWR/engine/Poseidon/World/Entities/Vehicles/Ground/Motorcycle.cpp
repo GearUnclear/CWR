@@ -53,6 +53,7 @@ void MotorcycleType::Load(const ParamEntry& par)
     if (_hasTurret)
     {
         _turret.Load(par >> "Turret");
+        _turret.ApplyLimitOverride(par);
     }
 
     _wheelCircumference = par >> "wheelCircumference";

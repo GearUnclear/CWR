@@ -1,0 +1,29 @@
+version=11;
+class Mission
+{
+    // Bare Malden mission for vehicle_mg_depression: one far-away player, the
+    // test spawns everything else on the airfield (flat, no objects within 70 m).
+    addOns[]={};
+    randomSeed=12345;
+    class Intel { viewDistance=1500; month=7; day=5; hour=12; minute=0; };
+    class Groups
+    {
+        items=1;
+        class Item0
+        {
+            side="WEST";
+            class Vehicles
+            {
+                items=1;
+                class Item0
+                {
+                    position[]={7700,0,10000}; azimut=0; id=0; side="WEST";
+                    vehicle="SoldierWB"; player="PLAYER COMMANDER"; leader=1; skill=0.6;
+                };
+            };
+        };
+    };
+};
+class Intro {};
+class OutroWin {};
+class OutroLoose {};
