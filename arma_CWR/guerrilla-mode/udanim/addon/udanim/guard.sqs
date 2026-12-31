@@ -15,9 +15,12 @@ _b = 70
 ? ((behaviour _u) != "SAFE") && ((behaviour _u) != "CARELESS") : goto "wait"
 ? (speed _u) > 0.1 : goto "wait"
 _u call udSmokeStart
-; the loop is 10 s and starts 1.1 s in: stop near a loop end, where the hand is low
+; loop A is 10 s, loop B 11.5 s, both start 1.1 s in: stop near a loop end, where the hand is low
+~1.5
+_len = 10
+? (getMove _u) in ["udsmokein2", "udsmoke2"] : _len = 11.5
 _n = random 3
-_t = time + 11.0 + 10 * (_n - (_n % 1))
+_t = time - 1.5 + 1.1 + _len * (1 + _n - (_n % 1)) - 0.1
 #smoke
 ~0.5
 ? !(alive _u) : exit

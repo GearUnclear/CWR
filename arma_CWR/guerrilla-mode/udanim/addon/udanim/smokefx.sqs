@@ -1,0 +1,26 @@
+; udanim: one man's cigarette. [unit] exec "\udanim\smokefx.sqs" (udSmokeStart starts it). Runs once a frame while he
+; is in a smoke move, and ends when he leaves them (the AI alerted him, he was ordered off, or udSmokeStop finished).
+_u = _this select 0
+_last = ""
+_t0 = time
+_prev = time
+_wait = time + 1.5
+_st = [0, 0, 0, false, call udSmokeDay, 0, [0, 0]]
+#f
+~0.004
+? !(alive _u) : exit
+_m = getMove _u
+? _m != _last : _t0 = time; _last = _m
+? !(_m in ["udsmokein", "udsmokein2", "udsmoke", "udsmoke2", "udsmokeout"]) : goto "idle"
+_wait = 0
+_dt = time - _prev
+_prev = time
+_life = 1.2 * _dt
+? _life < 0.012 : _life = 0.012
+? _life > 0.1 : _life = 0.1
+_t = time - _t0 + UDSMOKE_LEAD
+[_u, _m, _t, _life, _st] call udSmokeDraw
+goto "f"
+#idle
+? time < _wait : goto "f"
+exit
