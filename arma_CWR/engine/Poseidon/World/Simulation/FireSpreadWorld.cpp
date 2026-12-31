@@ -15779,7 +15779,8 @@ void FireWorld::SaveImage(SaveWriter& w)
         for (const Building& bd : _bld)
         {
             w.U32(SaveIdOf(bd.obj));
-            w.U8(static_cast<std::uint8_t>(bd.obj && bd.obj->GetShape() ? bd.obj->GetShape()->GetMapType() : 0));
+            w.U8(static_cast<std::uint8_t>(
+                bd.obj && bd.obj->GetShape() ? static_cast<int>(bd.obj->GetShape()->GetMapType()) : 0));
             w.Bool(bd.veg);
             w.U32(bd.seed);
             w.F64(bd.passAt);
@@ -16906,7 +16907,7 @@ void FireWorld::MpObjects(SaveWriter& body, int& n)
             continue;
         rec.Clear();
         rec.U32(static_cast<std::uint32_t>(b.obj->ID()));
-        rec.U8(static_cast<std::uint8_t>(b.obj->GetShape() ? b.obj->GetShape()->GetMapType() : 0));
+        rec.U8(static_cast<std::uint8_t>(b.obj->GetShape() ? static_cast<int>(b.obj->GetShape()->GetMapType()) : 0));
         rec.F64(b.passAt - _clock);
         rec.F64(b.lastPass - _clock);
         rec.F32(b.passKwM);

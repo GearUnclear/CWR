@@ -106,7 +106,7 @@ jobs:
 
       - name: Build the unit suites and PoseidonTools
         working-directory: arma_CWR
-        run: cmake --build "build/$PRESET" --target PoseidonFoundationTests PoseidonCoreTests PoseidonTests PoseidonTools
+        run: cmake --build "build/$PRESET" --target PoseidonFoundationTests PoseidonCoreTests PoseidonTests PoseidonTools -- -k 0
 
       - name: Unit tests
         working-directory: arma_CWR
