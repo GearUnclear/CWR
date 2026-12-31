@@ -42,7 +42,10 @@ player setDir (gtD + 180)
 triSimUntil { ((gmTrafficEncounter gtCar) select 5) == 1 }
 
 // -- the driver chose to surrender; the car stops, the driver bails ------------
-triSimUntil { ((gmTrafficEncounter gtCar) select 0) == "surrender" }
+// (the fixture player does not hold a setDir: within about 0.3 s the body turns
+//  up to 30 degrees away, past the 15 degree aim cone, so one setDir only works
+//  when a 0.5 s sub-tick lands before that; keep him on the car while waiting)
+triSimUntil { player setDir (gtD + 180); ((gmTrafficEncounter gtCar) select 0) == "surrender" }
 triSimUntil { isNull (driver gtCar) }
 triSimUntil { (speed gtCar) < 2 }
 triAssertEq [(format ["%1", gtCar in gmTrafficVehicles]), "false"]
