@@ -1,0 +1,65 @@
+{
+ "take": "gest_r3",
+ "head": 15,
+ "fps": 60,
+ "w": 1920,
+ "h": 1080,
+ "blocking": false,
+ "mission": "D:/Arma_CWA_worktrees/gest-build/arma_CWR/experiments/characters/gestures/mission/GestCold.Cain",
+ "clips": [
+  {
+   "name": "GEST__r3_side",
+   "seconds": 7.8,
+   "note": "gestures GEST__r3_side video 1.50 to 9.30",
+   "gate": {
+    "x": "any"
+   },
+   "sym": false,
+   "fps": 60,
+   "step": 0.017,
+   "step_ms": 17,
+   "sub": 1,
+   "head": 15,
+   "frames": 483,
+   "sim_seconds": 7.956,
+   "ramp": null,
+   "blocking": false
+  },
+  {
+   "name": "GEST__r3_a3q",
+   "seconds": 5.1,
+   "note": "gestures GEST__r3_a3q video 1.50 to 6.60",
+   "gate": {
+    "x": "any"
+   },
+   "sym": false,
+   "fps": 60,
+   "step": 0.017,
+   "step_ms": 17,
+   "sub": 1,
+   "head": 15,
+   "frames": 321,
+   "sim_seconds": 5.202,
+   "ramp": null,
+   "blocking": false
+  },
+  {
+   "name": "GEST__r3_start",
+   "seconds": 4.2,
+   "note": "gestures GEST__r3_start video 10.00 to 14.20",
+   "gate": {
+    "x": "any"
+   },
+   "sym": false,
+   "fps": 60,
+   "step": 0.017,
+   "step_ms": 17,
+   "sub": 1,
+   "head": 15,
+   "frames": 267,
+   "sim_seconds": 4.284,
+   "ramp": null,
+   "blocking": false
+  }
+ ]
+}

@@ -254,3 +254,11 @@ arma_CWR/guerrilla-mode/config/ud-turret-limits.hpp   # our turret limit table
 # own moves into CfgMovesMC; it opens with class CfgPatches so the config-dump
 # rule trips. No Bohemia or LoBo bytes. Owner OK 2026-12-15 ("Yes, commit them").
 arma_CWR/guerrilla-mode/udanim/addon/udanim/config.cpp   # our udanim add-on config
+
+# ---------------------------------------------------------------------------
+# UD character experiments (priest, soldier gestures): add-on configs written by
+# hand in this repo; the config-dump rule trips on class CfgPatches. The meshes
+# and RTMs are Bohemia-derived and stay out of the repo.
+# ---------------------------------------------------------------------------
+arma_CWR/experiments/characters/priest/addon/udpriest/config.cpp   # our priest add-on config
+arma_CWR/experiments/characters/gestures/addon/udgest/config.cpp   # our gesture add-on config

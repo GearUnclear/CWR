@@ -1,0 +1,3 @@
+# Copied in from experiments/kaiju/integration/kj before a run; sounds are local only.
+kj/
+sound/*.ogg

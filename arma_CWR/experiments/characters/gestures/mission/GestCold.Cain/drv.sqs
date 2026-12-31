@@ -1,0 +1,20 @@
+; everon crew: [vehicle, delay, [legs], speed mode] exec "drv.sqs": after delay s the crew drives the legs in turn
+_v = _this select 0
+_legs = _this select 2
+~(_this select 1)
+(group (driver _v)) setBehaviour "CARELESS"
+(group (driver _v)) setSpeedMode (_this select 3)
+_v engineOn true
+logInfo format ["PROMO drv %1 at %2 clip %3 frame %4", typeOf _v, time, PC_CLIP, PC_FN]
+_i = 0
+#leg
+_p = _legs select _i
+(driver _v) doMove _p
+#wait
+~0.1
+_q = getPos _v
+_dd = sqrt (((_q select 0) - (_p select 0)) ^ 2 + ((_q select 1) - (_p select 1)) ^ 2)
+? (_i < ((count _legs) - 1)) && (_dd > 8) : goto "wait"
+_i = _i + 1
+? _i < (count _legs) : goto "leg"
+exit

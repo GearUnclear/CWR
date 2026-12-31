@@ -1,0 +1,9 @@
+# udgest soldier gestures: in-game checks and 1x review on the cold-open set (fl-rwdi) (Bonfire trailer take, not a regression test).
+# Written by a generator using production\kit\promolib60.py (edit the generator, not this file).
+# Run it through production\kit\run-shot.ps1 -Test <this .test.sqf> -Crew <crew>. --nosound, hidden desktop.
+tags = ["experiment", "video", "bonfire"]
+binary = "PoseidonGame"
+mission = "D:/Arma_CWA_worktrees/gest-build/arma_CWR/experiments/characters/gestures/mission/GestCold.Cain"
+timeout = 5400
+assert_timeout = 900
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080", "--mods-dir", ".", "--mod", "@kj_dedushka;D:/Arma_CWA_worktrees/kaiju-notes/hen/mount/@udhen;D:/Arma_CWA_worktrees/kaiju-notes/soldier-gestures/mount/@udgest"]

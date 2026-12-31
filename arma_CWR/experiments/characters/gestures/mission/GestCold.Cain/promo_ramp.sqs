@@ -1,0 +1,16 @@
+; Bonfire kit: a speed ramp inside one clip (POST-FX.md section 5). _this is the per-frame list of whole
+; milliseconds (head frames included) that promolib60.record(ramp=...) writes; started in the same statement as
+; pcGo and triRecord. Each frame it sets the fixed step for that frame (triSetFixedStep is re-read every frame).
+; The script has no floor or round, so the generator precomputes the list. Ends after the last entry; the take
+; then sets its base step back. The step set on frame f is the one the NEXT frame advances by (measured on Cain,
+; kit_cain-1130-090617: the ramp landed one frame late), so frame f looks up entry f + 1.
+_k = _this
+_f0 = triFrameCount
+_l = -1
+#loop
+_f = triFrameCount - _f0 + 1
+? _f >= count _k : exit
+_s = _k select _f
+? _s != _l : _l = _s; PROMO_RS = triSetFixedStep (_s / 1000); PC_DT = _s / 1000
+~0.001
+goto "loop"

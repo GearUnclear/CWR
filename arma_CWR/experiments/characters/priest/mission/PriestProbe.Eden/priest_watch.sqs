@@ -1,0 +1,11 @@
+; priest_watch.sqs: per-frame logger, [unit, tag, [points]] exec "priest_watch.sqs". Written by gen_priest_tests.py.
+; While PW_ON logs one PF line a simulated frame (plFrame in priest_lib.sqf); exits when PW_QUIT or the unit is null.
+_u = _this select 0
+_t = _this select 1
+_p = _this select 2
+#w
+? PW_QUIT : exit
+? isNull _u : exit
+? PW_ON : [_u, _t, _p] call plFrame
+~0.001
+goto "w"
