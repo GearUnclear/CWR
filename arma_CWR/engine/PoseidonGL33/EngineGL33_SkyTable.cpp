@@ -79,6 +79,8 @@ struct SkyTableState
     float builtHaze = -1.0f;
     unsigned builds = 0;
 
+    float cloudSunScale = 0.0f; // the sun's light on the clouds over its transmittance (XpCloudSunAt)
+
     // The open sky pass (BeginRemasterSky .. EndRemasterSky).
     bool open = false;
     int mode = 0;                // Poseidon::RemasterSky of the draws; 0 = the world's
@@ -249,6 +251,10 @@ void EngineGL33::InitSkyTable()
     GL33Bind::Invalidate();
     GL33Bind::Tex2D(kSkyLutUnit, s_sky.standIn);
     GL33Bind::ActiveUnit(0);
+    // The clouds need the tables: the worker starts now, not at the first sky.
+    if (CloudFieldOn())
+        PollSkyTables();
+    InitXpClouds();
 }
 
 void EngineGL33::DeinitSkyTable()
@@ -506,12 +512,17 @@ void EngineGL33::BeginRemasterSky(Poseidon::RemasterSky mode)
     // The sun disk is the clouds' (it dims behind a dome cloud) and the
     // camera's (it is light far brighter than its sprite).
     const bool sunDisk = mode == Poseidon::RemasterSky::Sun;
+    // The stars and the moon take these programs only behind the volumetric
+    // clouds of this frame's dome.
+    const bool stars = mode == Poseidon::RemasterSky::Stars || mode == Poseidon::RemasterSky::Moon;
+    if (stars && !(CloudFieldOn() && CloudFieldDrawn()))
+        return;
     if (sunDisk ? !wantClouds && !wantCamera : !wantAtmosphere && !wantClouds && !wantCamera)
         return;
     // Until the worker has the atmosphere tables the sky table stays off (the
     // gate reads "atmosphere tables building").
-    const bool tables = !sunDisk && wantAtmosphere && PollSkyTables();
-    if (!tables && !wantClouds && !wantCamera)
+    const bool tables = !sunDisk && !stars && wantAtmosphere && PollSkyTables();
+    if (!tables && !wantClouds && !wantCamera && !stars)
         return;
     // Draws queued so far keep their programs.
     FlushQueues();
@@ -542,6 +553,10 @@ void EngineGL33::BeginRemasterSky(Poseidon::RemasterSky mode)
         case Poseidon::RemasterSky::Sun:
             clouds = _featureGates[rm::Feature::SkyCloudShadows].on;
             break;
+        case Poseidon::RemasterSky::Stars:
+        case Poseidon::RemasterSky::Moon:
+            clouds = true;
+            break;
     }
     const bool camera = _camera.frameOn && _camera.frame == GetFrameCounter();
     if (!(sunDisk ? clouds || camera : atmosphere || clouds || camera))
@@ -571,7 +586,7 @@ void EngineGL33::BeginRemasterSky(Poseidon::RemasterSky mode)
         FlushLitConstants();
         RunXpClouds(atmosphere && s_sky.built && rm::SkyDayFade(sunElevRad * kDeg) > 0.0f);
     }
-    BindXpClouds(dome || sunDisk);
+    BindXpClouds(dome || sunDisk || stars);
     FlushLitConstants();
     BindSkyTable();
     BindSkyDensity();
@@ -637,7 +652,9 @@ void EngineGL33::UploadLitSky(const Vector3& toSun, float skyThrough)
     if (day <= 0.0f)
     {
         // The vertex and fragment shaders test the two blends.
-        if (camera && _featureGates.computed && _featureGates[rm::Feature::LitClouds].on && _worldEffectsOn)
+        // (The cloud field's dome and stars look their clouds up by it all night.)
+        const bool field = CloudFieldOn() && _camera.frameOn && _camera.frame == GetFrameCounter();
+        if (camera && _featureGates.computed && (_featureGates[rm::Feature::LitClouds].on || field) && _worldEffectsOn)
         {
             cameraBasis();
         }
@@ -694,11 +711,41 @@ void EngineGL33::UploadLitSky(const Vector3& toSun, float skyThrough)
             s_sky.tables, rm::atmo::kGroundRadius + rm::kSkyCloudDeckHeight, std::sin(sunElevRad));
         const float skyLum = rm::Luminance(rm::Rgb(_lightRigSky.R(), _lightRigSky.G(), _lightRigSky.B()));
         const rm::Rgb deckSun = deckT * (kWhite * kCloudSunLight * scale);
+        s_sky.cloudSunScale = kWhite * kCloudSunLight * scale;
         SetLitSlot(LC::AtmoCloudSun, deckSun.r, deckSun.g, deckSun.b, kWhite * skyLum);
         return;
     }
     const rm::Rgb deckSun = deckChroma * (lumC * sunShare);
+    s_sky.cloudSunScale =
+        lumC * sunShare /
+        std::max(
+            rm::Luminance(rm::AtmosphereTransmittance(s_sky.tables, rm::atmo::kGroundRadius + rm::kSkyCloudDeckHeight,
+                                                      std::max(std::sin(sunElevRad), 0.0f))),
+            1e-3f);
     SetLitSlot(LC::AtmoCloudSun, deckSun.r, deckSun.g, deckSun.b, lumC * (1.0f - sunShare));
+}
+
+void EngineGL33::XpCloudSunAt(float height, float rgb[3]) const
+{
+    // The mean over the sun's disc, a little wider than the real one: a point
+    // on the disc's edge is in the earth's shadow or out of it, nothing between,
+    // and the clouds must not go dark in one frame at sunset.
+    LightSun* sun = GScene ? GScene->MainLight() : nullptr;
+    const float elev = sun ? SunElevationRad(sun) : 0.0f;
+    rgb[0] = rgb[1] = rgb[2] = 0.0f;
+    if (!s_sky.tables.Valid())
+        return; // the worker has not finished: no table to read
+    rm::Rgb sum(0.0f, 0.0f, 0.0f);
+    constexpr int kTaps = 9;
+    for (int i = 0; i < kTaps; ++i)
+    {
+        const float at = elev + 0.008f * (2.0f * static_cast<float>(i) / (kTaps - 1) - 1.0f);
+        sum = sum + rm::AtmosphereTransmittance(s_sky.tables, rm::atmo::kGroundRadius + height, std::sin(at));
+    }
+    const float k = s_sky.cloudSunScale / kTaps;
+    rgb[0] = sum.r * k;
+    rgb[1] = sum.g * k;
+    rgb[2] = sum.b * k;
 }
 
 std::string EngineGL33::RemasterSkyCheck(int texels)

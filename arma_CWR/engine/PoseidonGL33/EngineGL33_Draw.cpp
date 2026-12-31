@@ -11,6 +11,7 @@ void EngineGL33::SetFogColor(ColorVal /*fog*/)
 {
     if (!_glContext)
         return;
+    NightFogColor();
     // Mirror the new colour into _frameState so a later UploadFrameConstants
     // (e.g. from EnableSunLight) does not revert the live PS fog colour back
     // to whatever was captured at BeginPass.  _frameState.fogColor is the

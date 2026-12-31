@@ -496,6 +496,7 @@ void EngineGL33::SetLookOptions(const Poseidon::remaster::LookOptions& options)
     _xpNight.lampShadows = night.lampShadows;
     _sunGlareGain = glare;
     _groundCover = cover;
+    SetCloudOptions(options.volumetricClouds, options.cloudQuality);
     if (tier != _shadowTier)
         ApplyShadowTier(tier);
     if (changed)

@@ -247,6 +247,7 @@ void EngineGL33::FinishDraw()
 
         if (_textBank)
             _textBank->FinishFrame();
+        PumpCloudField();
     }
 }
 

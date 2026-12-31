@@ -142,7 +142,7 @@ void EngineGL33::UpdateCameraFrame(const rm::LightRig& rig, bool atmosphereOn)
     const float sat =
         _lighting.camSat - rm::kLowSunSaturationDrop * lowSun * (1.0f - c.nightEffect) - rm::kVeilSaturationDrop * veil;
     c.color = rm::Multiply(rm::Saturation(sat), wb);
-    c.timeEv = rm::CameraTimeOfDayEv(rig.sunElevationDeg, veil);
+    c.timeEv = rm::CameraTimeOfDayEv(rig.sunElevationDeg, veil) + CloudFieldEv(land ? land->SkyThrough() : 1.0f);
     c.veil = veil;
     // The golden hour's warm balance (kCameraGoldenWarm, at unit luminance):
     // the composite lays it on the light that is not blue (GoldenWarmShare),

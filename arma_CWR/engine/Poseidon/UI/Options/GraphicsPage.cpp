@@ -81,6 +81,11 @@ const GraphicsRowText kRows[] = {
     {"STR_DISP_MAIN_OPT_GRAPHICS_GROUND_COVER", "STR_DISP_MAIN_OPT_GRAPHICS_GROUND_COVER_DESC", "Ground Cover",
      "Short grass blades on grassy ground close to you. Visual only: it hides nobody and the AI does not see it. "
      "Costs some GPU time in woods and meadows. Remastered lighting only."},
+    {"STR_DISP_MAIN_OPT_GRAPHICS_VOLUMETRIC_CLOUDS", "STR_DISP_MAIN_OPT_GRAPHICS_VOLUMETRIC_CLOUDS_DESC",
+     "Volumetric Clouds",
+     "Clouds that stand in the sky as solid shapes, drift with the wind and shade the land. Off gives back the "
+     "original painted sky, which is easier on a weak card. Their detail follows the Quality Preset. Remastered "
+     "lighting only."},
 };
 constexpr int kFpsCapValues[] = {0, 30, 60, 90, 120, 144, 240};
 constexpr int kMsaaValues[] = {0, 2, 4, 8};
@@ -265,6 +270,8 @@ OptionsScrollList::RowDef GraphicsPage::GraphicsProvider::RowFor(int row) const
             return {672, m_page->m_offOnCStrs.data(), 2};
         case kRowGroundCover:
             return {682, m_page->m_offOnCStrs.data(), 2};
+        case kRowClouds:
+            return {702, m_page->m_offOnCStrs.data(), 2};
     }
     return {-1, nullptr, 0};
 }
@@ -274,7 +281,7 @@ OptionsScrollList::Kind GraphicsPage::GraphicsProvider::RowKind(int row) const
     if (row == kRowAdvanced)
         return OptionsScrollList::KindHeader;
     if (row == kRowMultitexturing || row == kRowShoreWater || row == kRowLampShadows || row == kRowSunGlare ||
-        row == kRowGroundCover)
+        row == kRowGroundCover || row == kRowClouds)
         return OptionsScrollList::KindBoolean;
     return OptionsScrollList::Provider::RowKind(row);
 }
@@ -333,6 +340,8 @@ int GraphicsPage::GraphicsProvider::RowValue(int row) const
             return c.sunGlare ? 1 : 0;
         case kRowGroundCover:
             return c.groundCover ? 1 : 0;
+        case kRowClouds:
+            return c.volumetricClouds ? 1 : 0;
         case kRowVsync:
             return (int)c.vsync;
         case kRowFpsCap:
@@ -446,6 +455,9 @@ void GraphicsPage::GraphicsProvider::SetRowValue(int row, int v)
             break;
         case kRowGroundCover:
             c.groundCover = v != 0;
+            break;
+        case kRowClouds:
+            c.volumetricClouds = v != 0;
             break;
         case kRowVsync:
             if (v >= 0 && v <= 2)

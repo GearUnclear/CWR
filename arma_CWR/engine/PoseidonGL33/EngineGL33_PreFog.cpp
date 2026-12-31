@@ -204,6 +204,12 @@ void EngineGL33::FogBeforeTranslucents()
             return;
     }
 
+    // High up, with nothing solid in view, no draw has opened the world pass:
+    // it opens here for the clouds under the camera, and the post pass keeps
+    // running instead of flipping off.
+    if (!_worldPassOpen && !IsIn3DPass() && CloudsOverWorldWanted())
+        BeginPass(PassId::Opaque);
+
     // Night vision: the classic programs' world, with no world pass. Its fog
     // (the volume's transmittance only, toward the forward fog's colour)
     // goes on the opaque world now, straight into the frame target; the
@@ -233,7 +239,8 @@ void EngineGL33::FogBeforeTranslucents()
     const bool fog = _fog.on && _fog.mediumFrame == frame && !_fog.unavailable;
     const bool air = !fog && _airFrame == frame && !_post.airUnavailable && _post.progAirApply &&
                      (_airParts.haze || _airParts.valleyMist || _airParts.beams);
-    if (!fog && !air)
+    const bool clouds = CloudsOverWorldWanted();
+    if (!fog && !air && !clouds)
         return;
     if (!_preFog.progCopyBack && !_preFog.failed)
     {
@@ -292,15 +299,20 @@ void EngineGL33::FogBeforeTranslucents()
     _preFog.building = true;
     if (fog)
         PostFog(f);
-    else
+    else if (air)
         PostAir(f);
     _preFog.building = false;
-    const bool applied = fog ? _fog.appliedFrame == frame && _fog.outTex != 0 : _post.airOutTex != 0;
+    const bool applied = !fog && !air ? false
+                         : fog        ? _fog.appliedFrame == frame && _fog.outTex != 0
+                                      : _post.airOutTex != 0;
 
     // 3. Back into the frame target, with the combat lights' scattering (and
     // into the volume, for the translucent draws in front of it).
     if (applied)
         PreFogCopyBack(fog ? _fog.outTex : _post.airOutTex, f);
+    // The volumetric clouds over it, for a flying camera.
+    if (clouds)
+        CloudsOverWorld(!applied ? _post.colorTex : (fog ? _fog.outTex : _post.airOutTex), f);
     EndPostFullscreen();
 
     // The world pass's state back.

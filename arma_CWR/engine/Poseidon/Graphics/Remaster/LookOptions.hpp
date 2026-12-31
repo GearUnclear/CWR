@@ -52,6 +52,11 @@ constexpr int kShoreWaterDefaultParts = 7;
 constexpr int kSurfPainted = 0;
 constexpr int kSurfRibbons = 1;
 
+// The volumetric clouds' steps (EngineGL33_CloudField.cpp kQuality).
+constexpr int kCloudsLow = 0;
+constexpr int kCloudsMedium = 1;
+constexpr int kCloudsHigh = 2;
+
 struct LookOptions
 {
     bool shoreWater = true;
@@ -67,6 +72,11 @@ struct LookOptions
     // The surf's style under Shore Water (kSurfPainted or kSurfRibbons).
     // Painted by default: it reaches the whole visible shore and costs least.
     int surfStyle = kSurfPainted;
+    // The volumetric clouds (off: the original painted sky) and their quality,
+    // which follows the Quality Preset. POSEIDON_XP_CLOUDS (0 off, anything else
+    // on) and POSEIDON_XP_CLOUDS_QUALITY (0 to 2) win (EngineGL33_CloudField.cpp).
+    bool volumetricClouds = true;
+    int cloudQuality = kCloudsHigh;
 };
 
 // The environment's look switches as read once (null = unset or empty).

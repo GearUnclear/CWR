@@ -175,22 +175,23 @@ TEST_CASE("GraphicsPage advanced divider is an unfocusable header", "[UI][Graphi
 }
 
 // The Remastered lighting's look rows: Shadow Detail (Normal / High), Shore
-// Water, Surf (Painted / Ribbons), Lamp Shadows, Sun Glare and Ground Cover
-// (on / off toggles), after Lighting.
+// Water, Surf (Painted / Ribbons), Lamp Shadows, Sun Glare, Ground Cover and
+// Volumetric Clouds (on / off toggles), after Lighting.
 TEST_CASE("GraphicsPage look rows follow the lighting row", "[UI][GraphicsPage]")
 {
     TestableGraphicsPage page;
     auto& p = page.Provider();
 
-    // Twenty rows, then the Close action.
-    CHECK(p.RowCount() == 21);
+    // Twenty-one rows, then the Close action.
+    CHECK(p.RowCount() == 22);
     CHECK(std::string(p.RowLabel(14)) == "Shadow Detail");
     CHECK(std::string(p.RowLabel(15)) == "Shore Water");
     CHECK(std::string(p.RowLabel(16)) == "Surf");
     CHECK(std::string(p.RowLabel(17)) == "Lamp Shadows");
     CHECK(std::string(p.RowLabel(18)) == "Sun Glare");
     CHECK(std::string(p.RowLabel(19)) == "Ground Cover");
-    for (int row = 14; row <= 19; ++row)
+    CHECK(std::string(p.RowLabel(20)) == "Volumetric Clouds");
+    for (int row = 14; row <= 20; ++row)
     {
         const std::string description = p.RowDescription(row);
         CHECK_FALSE(description.empty());
@@ -231,6 +232,22 @@ TEST_CASE("GraphicsPage shore water and lamp shadows rows are booleans defaultin
         p.SetRowValue(row, 1);
         CHECK(p.RowValue(row) == 1);
     }
+}
+
+TEST_CASE("GraphicsPage volumetric clouds row is a boolean defaulting to on", "[UI][GraphicsPage]")
+{
+    TestableGraphicsPage page;
+    auto& p = page.Provider();
+
+    CHECK(p.RowKind(20) == OptionsScrollList::KindBoolean);
+    CHECK(p.RowFor(20).count == 2);
+    CHECK(p.RowValue(20) == 1);
+    p.SetRowValue(20, 0);
+    CHECK(p.RowValue(20) == 0);
+    // A look row is no tier row: the preset stays.
+    CHECK(p.RowValue(0) == GraphicsConfig::PresetUltra);
+    p.SetRowValue(20, 1);
+    CHECK(p.RowValue(20) == 1);
 }
 
 TEST_CASE("GraphicsPage sun glare row is a boolean defaulting to off", "[UI][GraphicsPage]")

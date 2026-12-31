@@ -173,6 +173,8 @@ TEST_CASE("GraphicsApply: the look options reach the engine", "[Settings][Graphi
         CHECK_FALSE(apply.engine.look.sunGlare);
         CHECK_FALSE(apply.engine.look.groundCover);
         CHECK(apply.engine.look.surfStyle == Poseidon::remaster::kSurfPainted);
+        CHECK(apply.engine.look.volumetricClouds);
+        CHECK(apply.engine.look.cloudQuality == Poseidon::remaster::kCloudsHigh);
     }
     cfg.shoreWater = false;
     cfg.lampShadows = false;
@@ -180,6 +182,8 @@ TEST_CASE("GraphicsApply: the look options reach the engine", "[Settings][Graphi
     cfg.sunGlare = true;
     cfg.groundCover = true;
     cfg.surfStyle = GraphicsConfig::SurfRibbons;
+    cfg.volumetricClouds = false;
+    cfg.qualityPreset = GraphicsConfig::PresetLow;
     {
         LookApply apply(cfg);
         CHECK_FALSE(apply.engine.look.shoreWater);
@@ -188,5 +192,24 @@ TEST_CASE("GraphicsApply: the look options reach the engine", "[Settings][Graphi
         CHECK(apply.engine.look.sunGlare);
         CHECK(apply.engine.look.groundCover);
         CHECK(apply.engine.look.surfStyle == Poseidon::remaster::kSurfRibbons);
+        CHECK_FALSE(apply.engine.look.volumetricClouds);
+        CHECK(apply.engine.look.cloudQuality == Poseidon::remaster::kCloudsLow);
+    }
+    // The clouds' quality follows the preset, a custom set's its object detail.
+    cfg.qualityPreset = GraphicsConfig::PresetMedium;
+    {
+        LookApply apply(cfg);
+        CHECK(apply.engine.look.cloudQuality == Poseidon::remaster::kCloudsMedium);
+    }
+    cfg.qualityPreset = GraphicsConfig::PresetCustom;
+    cfg.objectLod = GraphicsConfig::TierMedium;
+    {
+        LookApply apply(cfg);
+        CHECK(apply.engine.look.cloudQuality == Poseidon::remaster::kCloudsMedium);
+    }
+    cfg.objectLod = GraphicsConfig::TierUltra;
+    {
+        LookApply apply(cfg);
+        CHECK(apply.engine.look.cloudQuality == Poseidon::remaster::kCloudsHigh);
     }
 }

@@ -190,7 +190,7 @@ void main() {
     if (litAtmo.x > 0.0 || litAtmo.z > 0.0 || litSky.x > 0.0 || litSky.z != 0.0 || litCamera.x > 0.5) {
         vec2 ndc = vec2(aPos.x * vpScale.x - 1.0, 1.0 - aPos.y * vpScale.y);
         vec3 rel = (litSkyFwd.xyz + ndc.x * litSkyRight.xyz + ndc.y * litSkyUp.xyz) * w;
-        if (dome && (litAtmo.x > 0.0 || litSky.x > 0.0 || litSky.z != 0.0)) {
+        if (dome && (litAtmo.x > 0.0 || litSky.x > 0.0 || litSky.z != 0.0 || litXpClouds.x > 1.5)) {
             vWorldRel = rel;
             vLitMode = 2.0;
         } else if (litSkyFwd.w > 1.5 && litSkyFwd.w < 2.5 && litSky.x > 0.0) {
@@ -199,8 +199,10 @@ void main() {
         } else if (litAtmo.z > 0.0 && litSkyFwd.w < 2.5) {
             vWorldRel = rel;
             vLitMode = -1.0;
-        } else if (litCamera.x > 0.5 && litSkyFwd.w > 2.5 && litSkyFwd.w < 3.5) {
+        } else if (litCamera.x > 0.5 && litSkyFwd.w > 2.5) {
             vWorldRel = rel;
+        } else if (litFogCap.w > 0.0 && litSkyFwd.w < 0.5) {
+            vWorldRel = rel; // the cloud field's night: the dusk in its fog (psNormal's fogC)
         }
     }
 }
@@ -507,7 +509,7 @@ layout(std140) uniform LitConstants {
     vec4 litLightCount;   // 22: x the draw's lights, y tile size of the tiled list (0 = off), z its night factor
     vec4 litHorizonSun;   // 23: rgb on a vertical surface facing the sun, w = crowns lit as a canopy
     vec4 litFogSun;       // 24: rgb sky-dome sun glow added to the fog (display), w enabled
-    vec4 litFogCap;       // 25: rgb fog colour limit (the sky texture colour)
+    vec4 litFogCap;       // 25: rgb fog colour limit (the sky texture colour), w the cloud field's night (fogColorToward)
     vec4 litLightPos[8];  // 26-33: xyz camera-relative, w start attenuation distance
     vec4 litLightColor[8];// 34-41: rgb diffuse radiance, w = spotlight
     vec4 litLightAmb[8];  // 42-49: rgb ambient radiance
@@ -542,7 +544,7 @@ layout(std140) uniform LitConstants {
     vec4 litCameraLook;   // 90: photo camera's look: x weather veil, y lamp ambient kept, z lamp gain, w low-sun sky blue
     vec4 litWater2;       // 91: shore water: x parts mask (1 shallow, 2 foam, 4 wet sand, 8 wave masking; 0 off), y time (s), z sea surface (m), w swash line (m)
     vec4 litXpNight;      // 92: lamp shadows: x 0, y light bounce gain, z lamps in the combat mask, w 0
-    vec4 litXpClouds;     // 93: volumetric clouds (POSEIDON_XP_CLOUDS): x 1 = the dome and sun disk read xpClouds, yz painted give-way range, w layer height / haze; x 0: y 1 / shadow map size (0 off), z cloud base (m)
+    vec4 litXpClouds;     // 93: volumetric clouds (POSEIDON_XP_CLOUDS): x 1 = the dome and sun disk read xpClouds, yz painted give-way range, w layer height / haze; x 2 = the cloud field's (no painted cloud); x 0: y 1 / shadow map size (0 off), z cloud base (m), w 1 + the field's mean shadow (0 the painted sky's)
     vec4 litBurnRect;     // 94: scorched ground: xy burn map's south-west corner (m), z 1 / its extent, w 1 + the day (0 night .. 1 day) = bound (0 off)
     vec4 litBurnGround;   // 95: its atlas: x burn rows' share of the height, y ground grid size (0 none), z 1 / width, w 1 / height
     vec4 litBurnHeat;     // 96: firelight heat grids: x size (0 none; embers, then the halo, side by side), y first row's v, z fire clock (s), w the plant table's first row (0 none)
@@ -987,6 +989,7 @@ float domeCloudCover(vec3 rel) {
         vec2 e = abs(at - centre) * (2.0 * litXpClouds.y);
         float w = 1.0 - smoothstep(0.8, 0.95, max(e.x, e.y));
         float xc = 1.0 - textureLod(xpClouds, at * litXpClouds.y, 0.0).r;
+        if (litXpClouds.w >= 1.0) return mix(litXpClouds.w - 1.0, xc, w); // the cloud field's mean past the map
         return w >= 1.0 ? xc : mix(domeCloudCoverToday(rel, l, up), xc, w);
     }
     return domeCloudCoverToday(rel, l, up);
@@ -1581,7 +1584,13 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     if (camSun) {
         r0 = camSunDisc();
         // Behind the volumetric clouds the disk keeps what they let through.
-        if (litXpClouds.x > 0.5) r0 *= xpCloudsToward(skySunDir()).a;
+        // Its coverage alone: a thin cloud glows with the sun behind it, where
+        // a dimmed disc drew a coin darker than the glow round it.
+        if (litXpClouds.x > 1.5) {
+            float through = xpCloudsToward(skySunDir()).a;
+            r0.a *= through * through;
+        }
+        else if (litXpClouds.x > 0.5) r0 *= xpCloudsToward(skySunDir()).a;
         else if (litSky.y > 0.5) r0 *= mix(1.0, kSkySunBehindCloud, skyShadowCoverToward(skySunDir()));
         nightEye = false;
     }
@@ -1598,6 +1607,10 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     if ((alphaRef.z > 0.5 || alphaRef.y > 0.5) && decalLayerMode < 0.5 && !camSun && vLitMode > 0.5 && vLitMode < 1.5)
         r0.a *= 1.0 + max(xpLod, 0.0) * float(XP_ALPHA_MIPCOV);
 #endif
+    // The stars (sky mode 4) and the moon (5) behind the cloud field.
+    if (litSkyFwd.w > 3.5 && litXpClouds.x > 1.5 && dot(vWorldRel, vWorldRel) > 0.0)
+        r0.a *= smoothstep(0.55, 0.98, xpCloudsToward(normalize(vWorldRel)).a) *
+                (litSkyFwd.w > 4.5 ? 1.0 : smoothstep(0.02, 0.16, normalize(vWorldRel).y)); // (no star through a far, hazy cloud, nor through the air low over the horizon; the moon rises and sets whole)
     if (alphaRef.z > 0.5) {
         // Alpha-to-coverage cutouts write coverage, and alpha-to-one makes the
         // covered samples 1, which the post pass reads as "no sky light to
@@ -1634,6 +1647,10 @@ void finishFragment(vec4 r0, float ambientShare, bool nightEye) {
     // The table is read only where fog shows (the near field has vFogTC 1, and
     // the mix below then ignores the fog colour).
     vec3 fogC = fogColor.rgb;
+    // (The cloud field's night: the far horizon polygon stands in the dusk's
+    // glow like the sky over it.)
+    if (litFogCap.w > 0.0 && vLitMode < 0.5 && vFogTC < 1.0 && dot(vWorldRel, vWorldRel) > 0.0)
+        fogC = fogColorToward(vWorldRel);
     if (vLitMode > 0.5 && vLitMode < 1.5) {
         fogC = fogColorToward(vWorldRel);
         if (litAtmo.z > 0.0 && vFogTC < 1.0) fogC = atmoFogColor(vWorldRel, fogC);
@@ -1725,11 +1742,13 @@ void main() {
     if (vLitMode > 1.5) {
         // The sky dome (the sky table and the lit clouds), over its pre-lit
         // classic colour.
+        if (litXpClouds.x > 1.5) t0.rgb = litFogCap.rgb; // the cloud field: the painted sky's mean colour alone
         vec4 classic = vColor * t0;
         classic *= constColor;
         classic.rgb += vSpecColor.rgb;
         vec3 rgb = classic.rgb;
         if (litAtmo.x > 0.0) rgb = shadeSkyDome(t0, classic.rgb);
+        else if (litXpClouds.x > 1.5) rgb = skyNightField(normalize(vWorldRel), rgb);
         else if (litSky.x > 0.0) rgb = litCloudsOverClassic(rgb, litCloudTermsDome(vUV0));
         r0 = vec4(rgb, classic.a);
     } else if (vLitMode > 0.5) {
@@ -1858,7 +1877,9 @@ void main() {
         // The sun disk behind a dome cloud (skyCloudShadows): its colour and
         // its coverage both, so it fades into the cloud whatever its blending
         // (a dimmed colour alone drew a dark disk over the sky).
-        if (litSkyFwd.w > 2.5 && litXpClouds.x > 0.5)
+        if (litSkyFwd.w > 2.5 && litXpClouds.x > 1.5)
+            r0.a *= litSkyFwd.w < 3.5 && litCamera.x < 0.5 ? xpCloudsToward(skySunDir()).a : 1.0; // (finishFragment has the rest)
+        else if (litSkyFwd.w > 2.5 && litXpClouds.x > 0.5)
             r0 *= xpCloudsToward(skySunDir()).a;
         else if (litSkyFwd.w > 2.5 && litSky.y > 0.5)
             r0 *= mix(1.0, kSkySunBehindCloud, skyShadowCoverToward(skySunDir()));

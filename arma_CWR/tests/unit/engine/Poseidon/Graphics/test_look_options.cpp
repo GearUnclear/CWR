@@ -23,6 +23,8 @@ TEST_CASE("LookOptions: the defaults turn the shore water and lamp shadows on at
     CHECK_FALSE(o.sunGlare);
     // The ground cover is off unless the player turns it on.
     CHECK_FALSE(o.groundCover);
+    CHECK(o.volumetricClouds);
+    CHECK(o.cloudQuality == kCloudsHigh);
     CHECK(kShadowTierNormal == 2);
     CHECK(kShadowTierHigh == 3);
 }

@@ -2377,6 +2377,7 @@ LSError World::Serialize(ParamArchive& ar, int message)
     PARAM_CHECK(ar.Serialize("speedOvercast", _speedOvercast, 1))
     PARAM_CHECK(ar.Serialize("weatherTime", _weatherTime, 1))
     PARAM_CHECK(ar.Serialize("nextWeatherChange", _nextWeatherChange, 1))
+    PARAM_CHECK(land->SerializeCloudField(ar))
 
     PARAM_CHECK(ar.Serialize("horizontZ", ENGINE_CONFIG.horizontZ, 1, 900))
     PARAM_CHECK(ar.Serialize("tacticalZ", ENGINE_CONFIG.tacticalZ, 1, 900))

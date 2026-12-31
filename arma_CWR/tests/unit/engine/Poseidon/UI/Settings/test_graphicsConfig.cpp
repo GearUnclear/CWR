@@ -597,16 +597,20 @@ TEST_CASE("GraphicsConfig: ground cover saves and loads by its own key", "[Setti
     GraphicsConfig src;
     src.LoadDefaults();
     src.groundCover = true;
+    CHECK(src.volumetricClouds);
+    src.volumetricClouds = false;
     REQUIRE(src.Save(path));
     {
         std::ifstream in(path);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         CHECK(text.find("groundCover=1;") != std::string::npos);
+        CHECK(text.find("volumetricClouds=0;") != std::string::npos);
     }
     GraphicsConfig dst;
     dst.LoadDefaults();
     REQUIRE(dst.Load(path));
     CHECK(dst.groundCover);
+    CHECK_FALSE(dst.volumetricClouds);
     CHECK(dst.shoreWater);
     CHECK(dst.lampShadows);
     CHECK_FALSE(dst.sunGlare);

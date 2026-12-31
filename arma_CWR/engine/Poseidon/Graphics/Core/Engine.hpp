@@ -192,6 +192,8 @@ enum class RemasterSky : int
     Dome = 1,   // the sky dome (Landscape::DrawSky)
     Clouds = 2, // the sky clouds (Landscape::DrawClouds)
     Sun = 3,    // the sun disk (Landscape::DrawSky): it dims behind a dome cloud
+    Stars = 4,  // the stars: they dim behind the volumetric clouds and low over the horizon
+    Moon = 5,   // the moon disk: it dims behind the volumetric clouds
 };
 
 //@{
@@ -1052,6 +1054,9 @@ class Engine : public IGraphicsEngine
     /// volumetric clouds in the dome, so the painted sky-cloud sheets
     /// (Landscape::DrawClouds) stay out of it.
     virtual bool VolumetricCloudsDrawn() const { return false; }
+    // Under night vision: draws those clouds over the goggles' sky; false
+    // where it did not, and the painted sheets are drawn.
+    virtual bool DrawGogglesClouds() { return false; }
     /// triSkyTableCheck: the GPU sky-view table read back against its CPU
     /// mirror at `texels` texels ("OK:..." or "FAIL:<why>").
     virtual std::string RemasterSkyCheck(int /*texels*/) { return "FAIL:no sky table in this backend"; }

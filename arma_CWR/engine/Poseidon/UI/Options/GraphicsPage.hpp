@@ -80,7 +80,8 @@ private:
           kRowLampShadows = 17,
           kRowSunGlare = 18,
           kRowGroundCover = 19,
-          kRowCount = 20,
+          kRowClouds = 20,
+          kRowCount = 21,
       };
 
       void SetPage(class GraphicsPage* page) { m_page = page; }

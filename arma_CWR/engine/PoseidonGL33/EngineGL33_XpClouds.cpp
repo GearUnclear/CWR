@@ -131,18 +131,6 @@ bool XpShadowsEnvOn()
     return on;
 }
 
-// On unless POSEIDON_XP_CLOUDS=0 (today's painted sky, for the identity
-// gates). Owner verdict 2026-11-11: "3d clouds good".
-bool XpCloudsEnvOn()
-{
-    static const bool on = []
-    {
-        const char* v = std::getenv("POSEIDON_XP_CLOUDS");
-        return !(v && *v && std::string(v) == "0");
-    }();
-    return on;
-}
-
 // ---- The 3D noise (tileable, built once) ---------------------------------------
 std::uint32_t Hash3(int x, int y, int z, std::uint32_t seed)
 {
@@ -493,11 +481,20 @@ float EngineGL33::XpCloudsTimelapse() const
 
 bool EngineGL33::VolumetricCloudsDrawn() const
 {
+    if (CloudFieldOn())
+        return CloudFieldDrawn();
     return s_xp.drawn && s_xp.drawnFrame == GetFrameCounter();
+}
+
+void EngineGL33::InitXpClouds()
+{
+    if (CloudsWanted())
+        InitCloudField();
 }
 
 void EngineGL33::DeinitXpClouds()
 {
+    DeinitCloudField();
     DestroyTargets();
     DestroyShadow();
     DeleteTex(s_xp.noiseTex);
@@ -520,8 +517,11 @@ void EngineGL33::DeinitXpClouds()
 
 void EngineGL33::BindXpClouds(bool on)
 {
-    if (!XpCloudsEnvOn())
-        return;
+    // (With the clouds off too: the white stand-in goes on their unit. Every
+    // world program names it, and with no texture there each draw took the
+    // driver's slow way, 1.4 ms a frame.)
+    if (!CloudsWanted() || CloudFieldOn())
+        return BindCloudField(on);
     // Unit 17 (xpClouds): during the sky pass's dome and sun draws the clouds'
     // resolve, after them this frame's shadow map (white while there is none).
     // Past the bind cache's units: bound raw, the cache told.
@@ -560,8 +560,10 @@ void EngineGL33::BindXpClouds(bool on)
 
 void EngineGL33::RunXpClouds(bool domeTable)
 {
-    if (!XpCloudsEnvOn())
+    if (!CloudsWanted())
         return;
+    if (CloudFieldOn())
+        return RunCloudField(domeTable);
     s_xp.drawn = false;
     s_xp.shadowDrawn = false;
     Camera* camera = GScene ? GScene->GetCamera() : nullptr;

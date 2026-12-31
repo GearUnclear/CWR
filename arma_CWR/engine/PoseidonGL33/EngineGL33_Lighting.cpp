@@ -1237,6 +1237,7 @@ void EngineGL33::UploadLitFrameConstants()
     }
     _lightRigSun = Color(rig.sun.r, rig.sun.g, rig.sun.b, 1.0f);
     _lightRigSky = Color(rig.skyZenith.r, rig.skyZenith.g, rig.skyZenith.b, 1.0f);
+    _lightRigMoon = Color(rig.moon.r, rig.moon.g, rig.moon.b, 1.0f);
     // The key light: the sun, or at night with the moon key the moon,
     // which then also leaves the shadowless moon term. The scene renders the
     // shadow map from the key (RemasterMoonKey).
@@ -1393,8 +1394,10 @@ void EngineGL33::UploadLitFrameConstants()
             tex[i] = tex[i] > 1.0f ? 1.0f : tex[i];
         }
         const bool on = _worldEffectsOn;
-        SetSlot(LitConst::FogSun, tex[0] * glow.R(), tex[1] * glow.G(), tex[2] * glow.B(), on ? 1.0f : 0.0f);
-        SetSlot(LitConst::FogCap, tex[0], tex[1], tex[2], 0.0f);
+        float toward[3] = {tex[0] * glow.R(), tex[1] * glow.G(), tex[2] * glow.B()};
+        const float night = NightFogGlow(toward, tex);
+        SetSlot(LitConst::FogSun, toward[0], toward[1], toward[2], on ? 1.0f : 0.0f);
+        SetSlot(LitConst::FogCap, tex[0], tex[1], tex[2], night);
     }
     SetSlot(LitConst::Ground, rig.skyGround.r, rig.skyGround.g, rig.skyGround.b, _lighting.localLights * localGain);
     SetSlot(LitConst::MoonDir, toMoon.X(), toMoon.Y(), toMoon.Z(), 0.0f);

@@ -209,6 +209,13 @@ World::World(Engine* engine, bool editor)
 #pragma warning(default : 4355)
 #endif
 
+// A mission's (or an island's) clouds begin at their own place, each time anew.
+static void StartClouds(Scene& scene)
+{
+    if (Landscape* land = scene.GetLandscape())
+        land->StartCloudField();
+}
+
 void World::InitGeneral()
 {
     _wantedOvercast = 0.3;
@@ -224,6 +231,7 @@ void World::InitGeneral()
     Glob.clock.SetTimeInYear(8 * OneHour + 130 * OneDay);
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
+    StartClouds(_scene);
 }
 
 void World::InitGeneral(const ParamEntry& cfg)
@@ -253,6 +261,7 @@ void World::InitGeneral(const ParamEntry& cfg)
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
     _scene.MainLightChanged();
+    StartClouds(_scene);
     Log("World set time %s, %s", (const char*)date, (const char*)time);
 }
 
@@ -287,6 +296,7 @@ void World::InitGeneral(ArcadeIntel& intel)
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
     _scene.MainLightChanged();
+    StartClouds(_scene);
 }
 
 bool World::GetILS(Vector3& pos, Vector3& dir, TargetSide side)

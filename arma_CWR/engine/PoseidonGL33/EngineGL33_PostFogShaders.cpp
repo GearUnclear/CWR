@@ -102,6 +102,7 @@ uniform vec4 fogMist;       // x valley mist (1/m in the layer), y layer scale, 
 uniform vec4 fogLightK;     // x the sun's light in the air, y the sky's, z Mie g, w lights
 uniform vec4 fogWind;       // xy the mist banks' drift (m), z the clear air's near thinning ends (m), w its share at the eye
 uniform vec4 fogNightAir;   // rgb the night air's light (linear), w its weight (the night)
+uniform vec4 fogNightGlow;  // rgb what the last of the dusk adds to it toward the sun (the cloud field's; 0 without it)
 uniform sampler2D fogRing;  // unit 13: the horizon ring (kPostFogRingGLSL)
 )";
 
@@ -448,7 +449,8 @@ void main() {
     // pre-exposure puts it in the frame's units (the ring below is measured
     // from the frame and is in them already).
     float camPre = litCamera.x > 0.5 ? litCamera.w : 1.0;
-    g_air = mix(toLinear(disp), fogNightAir.rgb, fogNightAir.w) * camPre;
+    vec3 night = fogNightAir.rgb + fogNightGlow.rgb * pow(0.5 + 0.5 * dot(d, skySunDir()), 3.0);
+    g_air = mix(toLinear(disp), night, fogNightAir.w) * camPre;
     // Where the ring has seen the sky in this azimuth, the sky's own colour:
     // far ground converges to exactly the sky behind it, day and night.
     // Nine taps over 22 degrees of azimuth: the sky's broad colour, not the
