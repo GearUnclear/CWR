@@ -1,0 +1,28 @@
+; udanim: a guard who smokes now and then. [unit] exec "\udanim\guard.sqs", or [unit, minGap, maxGap] (seconds
+; between smokes, default 25 to 70). Needs udanim.sqf loaded first. He smokes only while he stands still with his
+; rifle slung (behaviour SAFE or CARELESS), for one to three loops, and the script never holds him: when the AI
+; alerts or moves him the move graph takes him out of the loop and this script waits for the next quiet spell.
+; To take a man off guard duty: UDANIM_NO_GUARD = UDANIM_NO_GUARD + [unit] (the script ends at its next check).
+_u = _this select 0
+_a = 25
+_b = 70
+? (count _this) > 2 : _a = _this select 1; _b = _this select 2
+#wait
+~(_a + random (_b - _a))
+? !(alive _u) : exit
+? _u in UDANIM_NO_GUARD : exit
+? !(_u call udAnimReady) : goto "wait"
+? ((behaviour _u) != "SAFE") && ((behaviour _u) != "CARELESS") : goto "wait"
+? (speed _u) > 0.1 : goto "wait"
+_u call udSmokeStart
+; the loop is 10 s and starts 1.1 s in: stop near a loop end, where the hand is low
+_n = random 3
+_t = time + 11.0 + 10 * (_n - (_n % 1))
+#smoke
+~0.5
+? !(alive _u) : exit
+? _u in UDANIM_NO_GUARD : _u call udSmokeStop; exit
+? !(_u call udSmoking) : goto "wait"
+? time < _t : goto "smoke"
+_u call udSmokeStop
+goto "wait"

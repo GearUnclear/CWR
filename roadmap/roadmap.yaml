@@ -2453,3 +2453,38 @@ items:
       ready for main; on 2026-12-30 the owner chose to include it.
     log:
       - "2026-12-09: landed on occupier-graphics (moved from an uncommitted main checkout). PoseidonTests [turret] green; Trident vehicle_mg_depression green on the Remaster shadow: JeepMG fires to -10 deg, 4/4 kills incl. 2/2 prone; M113 to -19.9 deg, 4/4. Open: no per-bearing limit, so pickup DShKs keep -8 over the sides too; several LoBo rows (Jordanian M113s, Zelda, Bardelass, Nagmachon, BoatE, LCM) rest on shared layouts, not a close-range probe."
+  - id: player-rebel-factions
+    title: "Guerrilla: player-created rebel factions, with a White Shirt Rebellion preset (issue #237)"
+    phase: phase-2
+    status: planned
+    priority: 3
+    depends_on: [faction-island-decoupling, character-outfit-select]
+    commits: []
+    gh_issues: [237]
+    summary: >
+      At new game the player can create their own rebel faction (name, fighter
+      look from existing clothing and gear, flag or emblem) that fills every
+      resistance role like a stock faction. Presets ship as data; one is the
+      White Shirt Rebellion, named for the Bonfire trailer accident where
+      extras in the hero's white shirt made the resistance unreadable.
+    log:
+      - "2026-12-08: planned at the owner's request during the Bonfire trailer shoot."
+  - id: ud-custom-animations
+    title: "Infantry: UD's own animations (guard smoke loop, leader move-up signal)"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    commits: []
+    gh_issues: []
+    summary: >
+      First animations keyed from scratch for UD (no stock RTM bytes), packed as
+      the udanim addon and merged into CfgMovesMC: UDSmokeIn/UDSmoke/UDSmokeOut
+      (a looping guard smoke idle) and UDSignalUp (a leader's over-the-shoulder
+      move-up wave), with guard.sqs and moveup.sqs helpers. Made for checkpoint
+      and garrison guards and for the Bonfire trailer. Not yet installed into
+      Guerrilla Mode; AI leaders do not signal by themselves until a small hook in
+      AIGroup::SendCommand is built; no cigarette prop yet; the leader can only
+      signal with his rifle slung.
+    log:
+      - "2026-12-15: both animations made and tested in game on the video-production engine; the rig reads the stock soldier's joint centres from a local file that is not in the repo."
