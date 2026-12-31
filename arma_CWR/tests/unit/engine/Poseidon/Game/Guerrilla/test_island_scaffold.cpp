@@ -375,7 +375,7 @@ TEST_CASE("the generated description.ext parses back with the zones it was given
     REQUIRE(mission->FindEntry("Groups") != nullptr);
 }
 
-TEST_CASE("--keep-zones splices an edited Zones block through a re-run", "[game][guerrilla][scaffold]")
+TEST_CASE("The --keep-zones flag splices an edited Zones block through a re-run", "[game][guerrilla][scaffold]")
 {
     const std::string edited = "class CfgGuerrillaZones\n"
                                "{\n"
