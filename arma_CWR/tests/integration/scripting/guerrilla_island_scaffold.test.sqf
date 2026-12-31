@@ -23,9 +23,11 @@ triAssertEq [(format ["%1", side player]), "GUER"]
 // -- the scaffold's zone table came through the registry intact --------------
 // 22 authored + seeded, plus the 2 bases the runtime seed adds (issue #76:
 // the template authors no AIRFIELD or SEAPORT, so seedBases defaults on and
-// Everon Airfield and Chotain Harbour join as occupier zones)
+// Everon Airfield and Chotain Harbour join as occupier zones), plus the 2 to 4
+// occupier bases generateBases draws at new game (their number follows the seed)
 triSimUntil { gmZoneCount >= 24 }
-triAssertEq [(gmZoneCount), 24]
+triAssertGe [(count gmGeneratedBases), 2]
+triAssertEq [(gmZoneCount), 24 + (count gmGeneratedBases)]
 triAssertEq [(count gmSeededBases), 2]
 gsCamp = gmZoneIndex "Camp"
 triAssertEq [((gmZone gsCamp) select 1), "CAMP"]
