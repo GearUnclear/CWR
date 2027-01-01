@@ -103,156 +103,148 @@ Factions and islands are described in data files, so you can add your own withou
 
 ## Full feature list
 
-Everything in this list is in the source today.
+Everything in this list is in the source today. Open a group to read more about it.
 
 <details>
 <summary>Campaigns, saves and the journal</summary>
 
-- Choose the island, the occupier, the resistance and your start town. Any available faction works on any available island, on either side.
-- Choose your character from a list with a 3D preview, and dress your side as fighters or as civilians.
-- A saved campaign keeps its zones, troops, companion, money and history.
-- The main menu has short practice missions: a guided tour, undercover, enemy reaction forces and the market.
-- The map screen has a journal with events, goals, supplies, people, places and a handbook.
-- Each campaign writes its own history of the occupation, using the real place names of the island. Your companion and the enemy commanders get faces and life stories.
+Every new campaign starts with a few choices. You pick the island, the army that occupies it, the people who resist and the town you start in, and any available faction works on any available island, on either side. You also choose your own character from a list with a 3D preview, and decide whether your side dresses as fighters or as civilians.
+
+When you save, the campaign keeps its zones, troops, companion, money and history, so you can come back to the same war later. The map screen has a journal where you can look up events, goals, supplies, people and places, and it includes a handbook for when you forget how something works. Each campaign also writes its own history of the occupation with the real place names of the island, and gives your companion and the enemy commanders faces and life stories.
+
+If you want to practise first, the main menu has short missions:
+
+- a guided tour
+- going undercover
+- enemy reaction forces
+- the market
 
 </details>
 
 <details>
 <summary>Undercover</summary>
 
-- Each enemy squad decides for itself whether you look like a civilian, a suspect or an enemy. It looks at your weapon, your distance and which way you face.
-- A squad that has identified you does not forget while you are around.
-- The first time you are caught, the game says "Your face is known" and counts the enemy groups that can identify you.
-- A civilian car hides you from squads that do not know you. If they do know you, do not let them see you get in.
-- A stolen military vehicle passes at a distance. Up close it does not.
+Each enemy squad decides for itself whether you look like a civilian, a suspect or an enemy. It judges you by your weapon, how far away you are and which way you are facing. The first time you are caught, the game tells you "Your face is known" and counts the enemy groups that can now identify you. Those squads do not forget you while you are around, so it is often better to go where nobody has seen you yet.
+
+Vehicles can help you move around. A civilian car hides you from squads that do not know you, but if a squad does know you, make sure it does not see you get in. A stolen military vehicle also works as long as you keep your distance, because soldiers who see it up close will not be fooled.
 
 </details>
 
 <details>
 <summary>Towns, posts, roads and the people on them</summary>
 
-- To take a military post, clear it and stand in it. One fighter needs about 50 seconds and three need about 18, but one living enemy inside stops it.
-- You can see who holds a town from its map marker, and from the flag on a pole near it.
-- A town you hold can go back to the occupier if its support falls and soldiers walk in.
-- Enemy posts keep their losses while you are away, and slowly recover if left alone.
-- Civilians walk the streets and panic when shooting starts. Kill one and the town turns against you.
-- Ask a civilian for 25 roubles, or threaten them for 50. Somebody who is not afraid of you may pull a gun.
-- Carry food and medicine from two aid workers to other towns. Soldiers who see you hand it out may work out who you are.
-- Now and then an armed civilian attacks both sides.
-- Point a gun at the driver of a civilian car. About half of them stop and run, and the rest drive off.
-- Civilian cars drive between towns and park. Late in the war they stop leaving occupied towns after dark.
-- Occupier patrols and rare supply convoys use the same roads.
+To take a military post, you clear out the soldiers and then stay inside until it is yours. This goes faster with more fighters, but a single living enemy in the post stops it. Posts keep their losses while you are away, so you can wear one down over several visits, although it slowly recovers if you leave it alone.
+
+Map markers show who holds each town, and so does the flag on a pole near it. A town you have won is not safe forever, because it can go back to the occupier if its support falls and soldiers walk in.
+
+Civilians walk the streets and panic when shooting starts, and if you kill one, the town turns against you. You can ask people for money or threaten them for more, but somebody who is not afraid of you may pull a gun. Two aid workers have food and medicine that you can carry to other towns, and soldiers who see you hand it out may work out who you are. Now and then an armed civilian attacks both sides.
+
+The roads are busy too. Civilian cars drive between towns and park there, until late in the war, when they stop leaving occupied towns after dark. If you need a car, you can point a gun at the driver, and about half of them stop and run while the rest drive off. Occupier patrols use the same roads, and so do its rare supply convoys.
 
 </details>
 
 <details>
 <summary>What the army can do to you</summary>
 
-- Squads go from unaware to searching to full alarm, and nearby bases send help.
-- It has one limited pool of troops, which needs about four hours of play to refill from empty.
-- It can attack and destroy your headquarters.
-- It comes back for lost towns and bases on foot, in trucks, with armour and by helicopter.
-- Jets and attack helicopters strike your fighters and your towns. After a strike the town supports both sides less, and people talk to the army less.
-- Up to three large waves of reinforcements arrive as it loses the island.
-- Better troops and vehicles appear as the war grows.
-- The named commanders are a sniper, an elite officer and a tank commander, if that army can field them. Each stays dead once killed.
-- People in a town that does not hate the army may tell it where your fighters are.
+Enemy squads start out unaware of you, begin to search when something seems wrong, and go to full alarm when they are sure. Nearby bases then send help. People in a town that does not hate the army may also tell it where your fighters are.
+
+The army comes back for the towns and bases it has lost, and it can attack and destroy your headquarters. All of these attacks use one limited pool of troops that takes hours of play to refill, so the soldiers it loses against you are not replaced quickly. What it can send against you:
+
+- soldiers on foot, in trucks, with armour and by helicopter
+- jets and attack helicopters that strike your fighters and your towns
+- up to three large waves of reinforcements as it loses the island
+- better troops and vehicles as the war grows
+
+An air strike also costs the army something, because the town that was hit supports both sides less afterwards and its people talk to the army less.
+
+Its named commanders are a sniper, an elite officer and a tank commander, if that army can field them, and each one stays dead once killed.
 
 </details>
 
 <details>
 <summary>Money, recruits and your headquarters</summary>
 
-- Money comes from the ground you hold, and manpower from your towns.
-- Recruit fighters and specialists at your headquarters, and pay to train your squad.
-- Take 25 of one weapon from dead garrison soldiers and your fighters can use it freely.
-- Your companion gains rank and skill as you fight. You only get one.
-- Your headquarters has a weapon cache and a garage. You can pay to move it.
-- A vehicle locked in the garage takes no damage while the headquarters stands, but it is wrecked if the headquarters falls.
-- Dealers in the towns sell weapons and vehicles, and can deliver to your headquarters.
+The ground you hold brings in money, and your towns give you manpower. You spend both at your headquarters, where you can recruit fighters and specialists, and you can also pay to train your squad. Your one companion gains rank and skill as you fight.
+
+Many of your weapons will come from the enemy. Once you have taken enough of one weapon from dead garrison soldiers, your fighters can use it freely. Dealers in the towns sell weapons and vehicles as well, and can deliver them to your headquarters.
+
+The headquarters has a weapon cache and a garage, and you can pay to move it somewhere else. A vehicle locked in the garage takes no damage while the headquarters stands, but if the headquarters falls, the vehicle is wrecked with it.
 
 </details>
 
 <details>
 <summary>Controls and display</summary>
 
-- Q and E lean your whole upper body left and right, in single player.
-- Hold the right mouse button to zoom, or tap it to use the sights.
-- While you drive or fly, the mouse looks around and the keys steer.
-- If you come from Arma 3, there is a control preset in its style.
-- Lamps and headlights are lit per pixel, and calm water has reflections.
-- Remastered lighting and volumetric clouds are on by default. For the original look, set *Options > Graphics > Lighting* to *Classic*. Clouds have their own setting.
-- Many community islands used to load with no houses or trees. That bug is fixed.
-- The machine gun on a jeep can now aim down at a man lying close by.
+On foot, Q and E lean your whole upper body left and right in single player, so you can look and shoot around a corner. You can hold the right mouse button to zoom or tap it to use the sights. While you drive or fly, the mouse looks around and the keys steer. If you come from Arma 3, there is a control preset in its style.
+
+Remastered lighting and volumetric clouds are on by default. Lamps and headlights are lit per pixel, and calm water has reflections. For the original look, set *Options > Graphics > Lighting* to *Classic*. Clouds have their own setting.
+
+Two old problems are also fixed. Many community islands used to load with no houses or trees, and the machine gun on a jeep could not aim down at a man lying close by.
 
 </details>
 
 ## Roadmap
 
-Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/README.md).
+This is what we are working on or plan to add. Plans can change, and the [detailed roadmap](roadmap/README.md) shows where each part stands.
 
 <details>
 <summary>First packaged release</summary>
 
-- An installer, so you do not have to build from source.
-- Faster rendering, mostly for long views with Remastered lighting.
-- A full campaign test from start to finish.
+The first release will come with an installer, so you will no longer have to build UD from source to play it. Before that, we want the game to run faster, mostly in long views with Remastered lighting, and we want to test a full campaign from start to finish.
 
 </details>
 
 <details>
 <summary>The occupation gets worse</summary>
 
-- Roadblocks with guards who stop, question and search drivers while the cars queue up.
-- Curfews and papers checks that apply to you, and temporary roadblocks after an attack.
-- Town closures, raids that destroy houses, and villages moved into fenced camps.
-- Roads cut off with walls and wire.
-- Fake guerrilla squads that work for the occupier. You get the blame for what they do.
-- Trackers who follow your trail after a fight.
-- Companions can be captured and put in prison, and you can rescue them.
-- Informers you can find and deal with.
-- New enemy posts in areas you leave alone.
-- Better placement of guards in towns.
+Moving around the island will take more planning. Guards at roadblocks will stop, question and search drivers while the cars queue up behind them, and temporary roadblocks will appear after an attack. Curfews and papers checks will apply to you as well as to the civilians. Some roads will be cut off with walls and wire.
+
+The towns will suffer more too. The army will close them off, destroy houses in raids and move whole villages into fenced camps. Its guards will be better placed in the towns it holds, and it will set up new posts in areas you leave alone.
+
+It will also have new ways to get at your resistance:
+
+- Trackers will follow your trail after a fight.
+- Informers will work against you, and you will be able to find them and deal with them.
+- Fake guerrilla squads will work for the occupier, and you will get the blame for what they do.
+- Companions can be captured and put in prison, and you will be able to rescue them.
 
 </details>
 
 <details>
 <summary>Soldiers, animations and controls</summary>
 
-- Soldiers duck and take cover when bullets pass close by.
-- Morale drops with losses and rises with friends nearby.
-- Squads retreat toward cover.
-- Soldiers pick better targets, such as leaders and machine gunners.
-- Squads share what they have seen by radio, and forget it over time.
-- Standing, crouching, lying down and hiding in cover matter more for being seen.
-- New animations, such as guards who smoke and leaders who wave their squad forward. These are in progress.
-- Arma 3 style keyboard controls for aircraft.
-- Leaning in multiplayer.
+Firefights should feel less predictable, because soldiers will react more to what happens around them. They will duck and take cover when bullets pass close by. Their morale will drop when they lose men and rise when friends are near, and squads will retreat toward cover. They will also pick better targets, such as leaders and machine gunners.
+
+Staying hidden will depend more on how you move, since standing, crouching, lying down and hiding in cover will matter more for being seen. Squads will share what they have seen by radio, and forget it over time.
+
+New animations are in progress, such as guards who smoke and leaders who wave their squad forward. We also plan Arma 3 style keyboard controls for aircraft, and leaning in multiplayer.
 
 </details>
 
 <details>
 <summary>Your side, and the rest of the island</summary>
 
-- Your own rebel faction with its own name, look and flag. A ready-made one is called the White Shirt Rebellion.
-- A strategy screen to recruit, train, assign and spend.
-- Guards at your headquarters.
-- When you die, you return to your headquarters and it costs you manpower.
-- Recruits take their weapons from your real stashes.
-- Optional recruiting from each town's own people, with hiring fees and wages.
-- Disguises, and enemies who pass on your description.
-- An easier way to find a vehicle dealer.
-- Journal news about what the occupier is doing.
-- Crash sites with loot. The enemy sends a search team for it too.
-- Buses that pick up and drop off passengers.
-- Special rewards for holding airfields and seaports.
-- A faction pack with the British Army and the IRA.
-- Creatures in the game, and wildfire in normal play.
-- Possibly a third armed side.
+You will be able to create your own rebel faction with its own name, look and flag, or play a ready-made one called the White Shirt Rebellion. A faction pack with the British Army and the IRA is planned as well.
+
+Running the resistance will become a bigger part of the game. A strategy screen will let you recruit, train, assign and spend in one place, and guards will protect your headquarters. Recruits will take their weapons from your real stashes, so what you collect decides what they carry. As an option, you will be able to recruit from each town's own people, with hiring fees and wages. When you die, you will return to your headquarters and it will cost you manpower.
+
+Going undercover will change too. You will be able to wear disguises, but enemies will pass on your description to each other.
+
+There will also be more going on across the island:
+
+- crash sites with loot, where the enemy sends a search team for it too
+- special rewards for holding airfields and seaports
+- buses that pick up and drop off passengers
+- an easier way to find a vehicle dealer
+- journal news about what the occupier is doing
+- creatures in the game, and wildfire in normal play
+- possibly a third armed side
 
 </details>
 
 ## Getting started
+
+For now, playing UD means building it from source. You need the items below first, including LoBo Reloaded, which is not out yet. After that there are four steps.
 
 ### What you need
 
@@ -264,11 +256,11 @@ Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/REA
 
 ### Build and install
 
-These are the steps for Windows. The [full setup guide](arma_CWR/guerrilla-mode/FRESH-INSTALL.md) has more detail and covers Linux.
+These steps are for Windows. If you use Linux or want more detail, follow the [full setup guide](arma_CWR/guerrilla-mode/FRESH-INSTALL.md) instead.
 
 > **Never run setup on your Steam folder.** Step 2 makes a separate game folder for UD.
 
-Set `VCPKG_ROOT` to your vcpkg folder, run every command from the `arma_CWR` folder, and replace the example paths with your own.
+Before you start, set `VCPKG_ROOT` to your vcpkg folder. Run every command from the `arma_CWR` folder, and replace the example paths with your own.
 
 **1. Build UD.** The first build takes longer because vcpkg also builds the libraries.
 
@@ -308,9 +300,15 @@ pwsh -File ./play-guerrilla.ps1 `
 
 ## Documentation
 
-[Engine](arma_CWR/README.md), [Guerrilla Mode](arma_CWR/guerrilla-mode/README.md), [Remastered lighting](arma_CWR/docs/graphics-remaster/README.md), [Design plans](arma_CWR/mod-plans/README.md), [Website](site/).
+If you want to know how UD works inside, start with the page for the part you are interested in:
 
-Found a bug in UD? [Open an issue here](https://github.com/GearUnclear/CWR/issues), not with Bohemia Interactive.
+- [Guerrilla Mode](arma_CWR/guerrilla-mode/README.md)
+- [Engine](arma_CWR/README.md)
+- [Remastered lighting](arma_CWR/docs/graphics-remaster/README.md)
+- [Design plans](arma_CWR/mod-plans/README.md)
+- [Website](site/)
+
+If you find a bug in UD, please [open an issue here](https://github.com/GearUnclear/CWR/issues) and not with Bohemia Interactive.
 
 ## Licence and credits
 
@@ -322,4 +320,4 @@ UD is built on the engine source, codenamed *Poseidon*, that [Bohemia Interactiv
 - **Pictures:** the game's own models and textures belong to Bohemia Interactive ([usage rules](https://www.bohemia.net/en/community/game-content-usage-rules)).
 - **Names:** "ARMA" is a registered trademark of BOHEMIA INTERACTIVE a.s. "OPERATION FLASHPOINT" is a registered trademark of Electronic Arts Inc. The licence gives no right to use them.
 
-Thanks to the original Operation Flashpoint team, to Bohemia Interactive for opening the source, and to everyone who still plays and patches the game. Full list: [CREDITS](arma_CWR/CREDITS.md). LoBo Reloaded builds on the work of the original *Lost Brothers* team. Community work on the original game continues at [CWR-CE](https://github.com/ofpisnotdead-com/CWR-CE).
+Thanks to the original Operation Flashpoint team, to Bohemia Interactive for opening the source, and to everyone who still plays and patches the game. Thanks also to the original *Lost Brothers* team, whose work LoBo Reloaded builds on. The full list is in the [CREDITS](arma_CWR/CREDITS.md), and community work on the original game continues at [CWR-CE](https://github.com/ofpisnotdead-com/CWR-CE).
