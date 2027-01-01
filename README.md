@@ -15,6 +15,7 @@ The engine is open source and much of it has been reworked, with new lighting, v
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
   <a href="#graphics">Graphics</a> |
+  <a href="#lobo-reloaded-coming-soon">LoBo Reloaded</a> |
   <a href="#coming-soon">Coming soon</a> |
   <a href="#for-modders-add-your-own-factions-and-islands">For modders</a> |
   <a href="#full-feature-list">All features</a> |
@@ -65,6 +66,14 @@ UD keeps the original models and textures and changes the light around them. The
 
 All pictures on this page are in-game, from UD.
 
+## LoBo Reloaded: coming soon
+
+**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
+
+**LoBo Reloaded will be released soon.** UD's setup currently needs its folder, so the full setup will be available to everyone when it is released.
+
+> **Where we stand:** Uslu dur! supports the BDS movement and opposes the State of Israel's occupation of Palestinian land. The IDF appears in this mod as a side in the conflict, and we do not endorse it.
+
 ## Coming soon
 
 ### Creatures
@@ -91,12 +100,6 @@ There is also a chupacabra, which is much smaller and hunts at night between the
 ![Soldiers fight beside burning trucks at night while a tall blaze consumes the forest behind them](site/assets/img/readme/wildfire-and-convoy.jpg)
 
 Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. [Getting started](#getting-started) explains how to switch it on.
-
-### LoBo Reloaded
-
-**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It builds on the work of the original team, who are thanked in the [credits](#licence-and-credits). It takes the war to the Sinai and South Lebanon, with the forces of the IDF, Egypt, Syria and Jordan.
-
-> **Where we stand:** Uslu dur! supports the BDS movement and opposes the State of Israel's occupation of Palestinian land. The IDF appears in this mod as a side in the conflict, and we do not endorse it.
 
 ## Full feature list
 
