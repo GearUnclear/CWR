@@ -14,7 +14,7 @@
 | Suite | Location | Tests |
 |-------|----------|-------|
 | PoseidonFoundationTests | `unit/engine/Poseidon/Foundation/` | Low-level Poseidon foundations (containers, strings, memory, threads, IO/runtime glue) |
-| PoseidonCoreTests | `unit/engine/Poseidon/` | Folded Poseidon core support coverage: evaluator, config/ParamFile, QStream, locale/stringtable, preproc, CSV |
+| PoseidonCoreTests | `unit/engine/Poseidon/` | Folded Poseidon core support coverage: evaluator, config/ParamFile, QStream, locale/stringtable, preproc, CSV, Guerrilla manager scripts (`[scripts]`: the shipped `.sqs` files in a fake world) |
 | PoseidonTests | `unit/engine/Poseidon/` | Engine - P3D formats, graphics, audio, core, AI, entities |
 | PoseidonTests (`[config]`) | `unit/engine/Poseidon/Core/` | Config store, profiles |
 | PoseidonTests (`[graphics]`) | `unit/engine/Poseidon/Graphics/` | Graphics + shader compilation coverage |

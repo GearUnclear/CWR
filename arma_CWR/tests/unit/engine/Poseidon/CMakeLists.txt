@@ -65,11 +65,13 @@ set(POSEIDON_CORE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/tests/unit/engine/Evaluator/test_evaluator_syntax.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/engine/Evaluator/test_evaluator_value.cpp
     ${CMAKE_SOURCE_DIR}/tests/unit/engine/Evaluator/test_evaluator_varspace.cpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/engine/Poseidon/Game/Guerrilla/test_manager_scripts.cpp
 )
 
 set(POSEIDON_CORE_TEST_HEADERS
     ${CMAKE_SOURCE_DIR}/tests/unit/engine/Poseidon/Support/test_stubs.hpp
     ${CMAKE_SOURCE_DIR}/tests/unit/engine/Poseidon/Support/test_fixtures.hpp
+    ${CMAKE_SOURCE_DIR}/tests/unit/engine/Poseidon/Game/Guerrilla/manager_script_world.hpp
 )
 
 add_executable(PoseidonCoreTests ${POSEIDON_CORE_TEST_SOURCES} ${POSEIDON_CORE_TEST_HEADERS})
@@ -82,6 +84,7 @@ target_link_libraries(PoseidonCoreTests PRIVATE
 
 target_compile_definitions(PoseidonCoreTests PRIVATE
     GAME_DATA_DIR="${OFPR_GAME_DATA_DIR}"
+    TESTS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests"
 )
 
 target_include_directories(PoseidonCoreTests PRIVATE
