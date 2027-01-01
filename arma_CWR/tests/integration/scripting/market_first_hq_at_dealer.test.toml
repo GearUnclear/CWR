@@ -1,0 +1,8 @@
+# Market.Abel: establish the first HQ while standing at a dealer; the mounted
+# buy menu must gain its delivery row without leaving the dealer (issue #161).
+tags = ["scripting", "guerrilla", "full_cwa", "headless"]
+binary = "PoseidonGame"
+mission = "guerrilla-mode/mission/Market.Abel"
+timeout = 300
+assert_timeout = 120
+extra_args = ["--dev"]
