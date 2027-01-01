@@ -79,6 +79,37 @@ triSimUntil { (count units (group player)) >= ((count HT_units) + 2) }
 triSimUntil { not HT_ACTIVE }
 triAssertEq [HT_RESULTS select htI, "PASS (HUMAN)"]
 
+// Enemy commander case (issue #191): a companion holds Legend row 0, so the
+// case must follow a commander's own row and pass on his death alone.
+triAssertEq [((gmLegendInfo 0) select 2), 0]
+triSimUntil { ([] call HT_fnBossOpen) >= 0 }
+htI = 0
+while { ((HT_CASES select htI) select 0) != "legend_boss" } do { htI = htI + 1 }
+HT_INDEX = htI
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_ACTIVE }
+htBoss = [] call HT_fnBossRow
+triAssertEq [((gmLegendInfo htBoss) select 2), 1]
+triAssertEq [HT_bossname, ((gmLegendInfo htBoss) select 1)]
+triSimUntil { not (isNull (gmLegendBody htBoss)) }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 1 }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 2 }
+// He is still alive: CHECK must not advance.
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_REQUEST == "" }
+triSimFrames 30
+triAssertEq [HT_STEP, 2]
+(gmLegendBody htBoss) setDammage 1
+triSimUntil { gmLegendDefeated htBoss }
+triAssert [(gmLegendInfo 0) select 5]
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { HT_STEP == 3 }
+[player, player, HT_ACTIONS select 0] exec "human/action.sqs"
+triSimUntil { not HT_ACTIVE }
+triAssertEq [HT_RESULTS select htI, "PASS (HUMAN)"]
+
 // Staged requests are rejected even if an external harness queues one.
 SC_QUEUE = [1]
 triSimUntil { (count SC_QUEUE) == 0 }
