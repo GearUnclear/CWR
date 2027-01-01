@@ -75,6 +75,35 @@ triAssertEq [ciResult select 3, 10]
 triAssertEq [gmResources, ciMoney + GM_CI_EXTORTION]
 triAssertEq [((gmZone ciZone) select GM_Z_SUPPORT), ciSupport - 1.5]
 
+// Rejection AFTER the resistance roll and hook (#185): both have run, yet
+// nothing commits, ON_RESULT stays silent and a retry calls the hook again.
+ciRolls = 0
+ciRejects = 0
+ciResults = 0
+GM_CI_ROLL = {ciRolls = ciRolls + 1; 0.99}
+GM_CI_ON_RESIST = {ciRejects = ciRejects + 1; false}
+GM_CI_ON_RESULT = {ciResults = ciResults + 1}
+GM_CI_PROFILES set [ciIndex, [ciBody, "Village", 100, 100, 19, time, 0]]
+ciMoney = gmResources
+ciSupport = (gmZone ciZone) select GM_Z_SUPPORT
+triAssertEq [gmAssailantDiagnostic "RESISTER", ""]
+ciResult = [ciBody, player, "EXTORT"] call GM_CI_fnInteract
+triAssertEq [ciResult select 0, "ASSAILANT_UNAVAILABLE"]
+triAssertEq [ciRolls, 1]
+triAssertEq [ciRejects, 1]
+triAssertEq [ciResults, 0]
+triAssertEq [gmResources, ciMoney]
+triAssertEq [((gmZone ciZone) select GM_Z_SUPPORT), ciSupport]
+triAssertEq [((GM_CI_PROFILES select ciIndex) select 3), 100]
+triAssertEq [((GM_CI_PROFILES select ciIndex) select 6), 0]
+ciResult = [ciBody, player, "EXTORT"] call GM_CI_fnInteract
+triAssertEq [ciResult select 0, "ASSAILANT_UNAVAILABLE"]
+triAssertEq [ciRolls, 2]
+triAssertEq [ciRejects, 2]
+triAssertEq [ciResults, 0]
+GM_CI_ROLL = {0.99}
+GM_CI_ON_RESULT = {}
+
 // Isolate the exact-once transaction callback here; native conversion and
 // loss of civilian eligibility are exercised by guerrilla_assailants.
 ciResists = 0
