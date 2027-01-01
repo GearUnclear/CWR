@@ -428,6 +428,21 @@ Rgb SampleSkyView(const SkyViewTable& table, float elevationRad, float azimuthFr
     return rayleigh + mie * AtmosphereMiePhase(cosToSun);
 }
 
+Rgb SkyAfterglow(const SkyViewTable& table, float elevationRad, float azimuthFromSunRad)
+{
+    const float up = std::sin(elevationRad);
+    if (up <= 0.0f)
+        return Rgb();
+    const float cosAz = std::cos(azimuthFromSunRad);
+    const float cosToSun =
+        std::sin(table.sunElevationRad) * up + std::cos(table.sunElevationRad) * std::cos(elevationRad) * cosAz;
+    // The shader looks along (d.x, 0.012, d.z), d's horizontal part unscaled.
+    const float horizon = std::atan2(0.012f, std::cos(elevationRad));
+    const float toward = std::pow(std::max(cosAz, 0.0f), 6.0f);
+    const float share = 0.4f * std::exp(-up / 0.2f) * SmoothStep(0.0f, 0.04f, up) * (0.5f + 0.5f * toward);
+    return SampleSkyView(table, horizon, azimuthFromSunRad, cosToSun) * share;
+}
+
 Rgb SkyViewRowMean(const SkyViewTable& table, int row)
 {
     const float l = SkyViewRowElevation(row);
