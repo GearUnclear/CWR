@@ -10,7 +10,7 @@
 
 The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name of the mod is Turkish for something like "Behave yourself!", which is what the occupier would like you to do.
 
-> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. UD runs only on the full Remaster, the new edition of the game, so you will need your own copy [from Steam](https://store.steampowered.com/app/65790). The source is here and [you can build it today](#getting-started), but setup also needs *LoBo Reloaded*, so you will not be able to play until that is out. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
+> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. UD runs only on the full Remaster, the new edition of the game, so you will need your own copy [from Steam](https://store.steampowered.com/app/65790). The source is here to read and [build](#getting-started), but you cannot play it yet, because setup also needs our other mod, *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
 
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
@@ -36,7 +36,7 @@ In civilian clothes and without a weapon, you can walk through an occupied town 
 
 <img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers working in a hay field stand up one after another with rifles in their hands" width="100%">
 
-The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, your fighters can come in and clear out the last soldiers, and the town will rise up and join you.
+The towns are where your manpower comes from, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, your fighters can come in and clear out the last soldiers, and the town will rise up and join you.
 
 The army also turns people against itself. Its soldiers stop civilians in the street to check their papers, and sometimes they shoot one in front of everyone. The town is frightened at first, but later that anger turns into support for you.
 
@@ -53,7 +53,7 @@ The army also turns people against itself. Its soldiers stop civilians in the st
   </tr>
 </table>
 
-The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Hunting down its named commanders, such as "The Land Thief", takes them out of the war for good.
+The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Some of its commanders have names, such as "The Land Thief", and if you hunt one of them down and kill him, he is gone for the rest of the war.
 
 You can lose people for good too. Your companion is with you from the first day, gains rank and skill, earns nicknames along the way, and if they die, nobody replaces them.
 
@@ -61,7 +61,7 @@ You can lose people for good too. Your companion is with you from the first day,
 
 ![Large white and grey clouds over green fields, trees and a small farmhouse in low sunlight](site/assets/img/readme/volumetric-clouds.jpg)
 
-UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. The fog matters in a fight as well, because enemies cannot see through it when you cannot. If you prefer the original look, you can switch back in the options.
+UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. The fog matters in a fight as well, because it hides you from the enemy just as it hides the enemy from you. If you prefer the original look, you can switch back in the options.
 
 All pictures on this page are in-game, from UD.
 
@@ -84,17 +84,17 @@ Yes, that is a kaiju. His name is Garagon, and he is one of three. The other two
   </tr>
 </table>
 
-There is also a chupacabra, which is much smaller and hunts at night between the trees. All of them will come to the game in some capacity.
+There is also a chupacabra, which is much smaller and hunts at night between the trees. They are all coming to the game, although we have not settled yet how you will run into them.
 
 ### Wildfire
 
 ![Soldiers fight beside burning trucks at night while a tall blaze consumes the forest behind them](site/assets/img/readme/wildfire-and-convoy.jpg)
 
-Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. To try it, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
+Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. [Getting started](#getting-started) explains how to switch it on.
 
 ### LoBo Reloaded
 
-**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It takes the war to the Sinai and South Lebanon, with the forces of the IDF, Egypt, Syria and Jordan.
+**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It builds on the work of the original team, who are thanked in the [credits](#licence-and-credits). It takes the war to the Sinai and South Lebanon, with the forces of the IDF, Egypt, Syria and Jordan.
 
 > **Where we stand:** Uslu dur! supports the BDS movement and opposes the State of Israel's occupation of Palestinian land. The IDF appears in this mod as a side in the conflict, and we do not endorse it.
 
@@ -241,7 +241,7 @@ There will also be more going on across the island:
 
 ## Getting started
 
-For now, playing UD means building it from source. You need the items below first, including LoBo Reloaded, which is not out yet. After that there are four steps.
+Until the first release, the only way to get UD is to build it from source. You need the items below first, including LoBo Reloaded, and after that there are four steps.
 
 ### What you need
 
@@ -292,6 +292,8 @@ pwsh -File ./play-guerrilla.ps1 `
   -LoBoDir 'C:/Games/ud-game/@LoBo' `
   -GameExe './dist/x64-win-rwdi/PoseidonGame.exe'
 ```
+
+If you want to try wildfire, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
 
 > **Before you delete this game folder,** remove the folder links inside it with `cmd /c rmdir <link>`. A delete that follows a link would reach your Steam files.
 
