@@ -42,6 +42,15 @@ class MotionPath: public AutoArray<MotionPathItem>
 	~MotionPath();
 };
 
+// Puts `next` in place of the running external move `current`. A real move
+// sends the running one back to the head of `queue`, so it plays again once
+// `next` is done (stock behaviour). MoveIdNone (switchMove "") releases the
+// unit: the running move is dropped, not queued, because the pilot pops the
+// head of the queue on its next tick whenever no external move runs, so a
+// queued copy put the unit straight back into it (a man released from the
+// looped talk move kept talking and ignored kjSteer, issue #251).
+void SwitchExternalMove(MotionPath &queue, MotionPathItem &current, const MotionPathItem &next);
+
 
 struct ActionMapName
 {

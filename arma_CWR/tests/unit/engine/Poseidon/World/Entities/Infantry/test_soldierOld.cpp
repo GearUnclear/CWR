@@ -404,3 +404,43 @@ TEST_CASE("MotionType ignores an out-of-range animation edge", "[Infantry][soldi
     REQUIRE_FALSE(motion.FindPath(path, idle, MotionPathItem(walk)));
     REQUIRE(path.Size() == 0);
 }
+
+TEST_CASE("switchMove to a move keeps the running external move queued", "[Infantry][soldierOld][motion]")
+{
+    MotionPath queue;
+    MotionPathItem current(static_cast<MoveId>(4));
+    SwitchExternalMove(queue, current, MotionPathItem(static_cast<MoveId>(7)));
+
+    CHECK(current.id == static_cast<MoveId>(7));
+    REQUIRE(queue.Size() == 1);
+    CHECK(queue[0].id == static_cast<MoveId>(4));
+}
+
+TEST_CASE("switchMove \"\" releases the unit from the running external move", "[Infantry][soldierOld][motion]")
+{
+    // issue #251: a man released from the looped talk move with switchMove ""
+    // got the talk move back on the next pilot tick (AdvanceExternalQueue pops
+    // the head of the queue whenever no external move runs), so the AI pilot
+    // and kjSteer never ran for him
+    MotionPath queue;
+    queue.Add(MotionPathItem(static_cast<MoveId>(9))); // a playMove queued behind it stays
+    MotionPathItem current(static_cast<MoveId>(4));
+    SwitchExternalMove(queue, current, MotionPathItem(MoveIdNone));
+
+    CHECK(current.id == MoveIdNone);
+    REQUIRE(queue.Size() == 1);
+    CHECK(queue[0].id == static_cast<MoveId>(9));
+}
+
+TEST_CASE("switchMove \"\" with no external move running changes no queue", "[Infantry][soldierOld][motion]")
+{
+    MotionPath queue;
+    MotionPathItem current(MoveIdNone);
+    SwitchExternalMove(queue, current, MotionPathItem(MoveIdNone));
+    CHECK(current.id == MoveIdNone);
+    CHECK(queue.Size() == 0);
+
+    SwitchExternalMove(queue, current, MotionPathItem(static_cast<MoveId>(3)));
+    CHECK(current.id == static_cast<MoveId>(3));
+    CHECK(queue.Size() == 0);
+}
