@@ -1,0 +1,10 @@
+; everon: [] exec "cup_hop.sqs": the canteen cup jumps on a thud and settles over 3 frames (logged); 3 mm up, then
+; 1.5 mm, then home, so at 113 mm it reads as a tremor, not a framing pop (critics on CO-5 first pass)
+_p = getPosASL cup
+cup setPosASL [_p select 0, _p select 1, (_p select 2) + 0.003]
+logInfo format ["PROMO thud at %1 clip %2 frame %3", time, PC_CLIP, PC_FN]
+~0.017
+cup setPosASL [_p select 0, _p select 1, (_p select 2) + 0.0015]
+~0.017
+cup setPosASL _p
+exit

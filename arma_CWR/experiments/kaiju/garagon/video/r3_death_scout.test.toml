@@ -1,0 +1,8 @@
+# [garagon round 3, DEATH] Scout of the death fall among Morton's houses. Written by kaiju-notes\garagon\round3\death\gen_r3_death.py.
+# Run it through round3\death\run-gvid-death.ps1 -Name r3_death_scout. One game, hidden desktop, --nosound.
+tags = ["kaiju", "experiment", "video", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 2400
+assert_timeout = 1200
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080", "--mods-dir", "..", "--mod", "@udgaragon"]

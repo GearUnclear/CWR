@@ -1,0 +1,477 @@
+diff --git a/arma_CWR/apps/cwr/Game/GameApplication.cpp b/arma_CWR/apps/cwr/Game/GameApplication.cpp
+index d343885e..db229680 100644
+--- a/arma_CWR/apps/cwr/Game/GameApplication.cpp
++++ b/arma_CWR/apps/cwr/Game/GameApplication.cpp
+@@ -124,6 +124,7 @@ extern std::function<void(uint32_t, int)> gVonReceiveCallback;
+ 
+ #include <filesystem>
+ #include <algorithm>
++#include <cstdlib>
+ #include <cstring>
+ 
+ namespace Poseidon
+@@ -396,6 +397,26 @@ void LoadAndApplyGraphicsConfig()
+ {
+     const std::string path = GraphicsConfigPath();
+     const int refreshHz = GEngine ? GEngine->RefreshRate() : 0;
++    // EX9-WEAK (plan Q-5): POSEIDON_XP_GPUDETECT=1 adds the GPU's class to the
++    // first boot's autodetect (the lower of the RAM and GPU classes). With a
++    // graphics.cfg already there, the probe still runs and its pick is only
++    // logged. Unset: RAM only, no probe, as before.
++    const char* gpuDetectEnv = std::getenv("POSEIDON_XP_GPUDETECT");
++    const bool gpuDetect = gpuDetectEnv && gpuDetectEnv[0] && gpuDetectEnv[0] != '0';
++    Engine::GpuProbeResult gpu;
++    bool gpuProbed = false;
++    if (gpuDetect && GEngine)
++    {
++        const Uint64 t0 = SDL_GetTicksNS();
++        gpuProbed = GEngine->ProbeGpu(gpu);
++        const double wallMs = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-6;
++        LOG_INFO(Graphics,
++                 "LoadGraphicsConfig: XP GPU probe: renderer '{}' vram={} MB (source {}) probe={:.3f} ms (reference "
++                 "{:.3f}, ratio {:.2f}) -> GPU class {} (wall {:.1f} ms, probed {})",
++                 gpu.renderer, gpu.vramMB, gpu.vramSource, gpu.probeMs, GraphicsConfig::kGpuProbeReferenceMs,
++                 gpu.probeMs / GraphicsConfig::kGpuProbeReferenceMs,
++                 (int)GraphicsConfig::PickPresetFromGpu(gpu.vramMB, gpu.probeMs), wallMs, gpuProbed ? 1 : 0);
++    }
+     GraphicsConfig cfg;
+     if (!cfg.Load(path))
+     {
+@@ -403,13 +424,25 @@ void LoadAndApplyGraphicsConfig()
+         // keep their class-default values.
+         cfg.LoadDefaults();
+         const int ramMB = SDL_GetSystemRAM();
+-        cfg.qualityPreset = GraphicsConfig::PickPresetFromRam(ramMB);
++        cfg.qualityPreset = gpuProbed ? GraphicsConfig::PickPreset(ramMB, gpu.vramMB, gpu.probeMs)
++                                      : GraphicsConfig::PickPresetFromRam(ramMB);
+         cfg.ApplyPresetToTiers(cfg.qualityPreset);
+         cfg.fpsCap = GraphicsConfig::FpsCapForRefreshRate(refreshHz);
+         cfg.Save(path);
+         LOG_INFO(Graphics,
+-                 "LoadGraphicsConfig: autodetected preset={} (RAM={} MB) fpsCap={} (display {} Hz), wrote '{}'",
+-                 (int)cfg.qualityPreset, ramMB, cfg.fpsCap, refreshHz, path);
++                 "LoadGraphicsConfig: autodetected preset={} (RAM={} MB, RAM class {}, GPU {}) fpsCap={} (display {} "
++                 "Hz), wrote '{}'",
++                 (int)cfg.qualityPreset, ramMB, (int)GraphicsConfig::PickPresetFromRam(ramMB),
++                 gpuProbed ? "probed" : "not probed", cfg.fpsCap, refreshHz, path);
++    }
++    else if (gpuProbed)
++    {
++        LOG_INFO(
++            Graphics,
++            "LoadGraphicsConfig: XP GPU probe: graphics.cfg exists, preset {} kept; a first boot here would pick {} "
++            "(RAM class {})",
++            (int)cfg.qualityPreset, (int)GraphicsConfig::PickPreset(SDL_GetSystemRAM(), gpu.vramMB, gpu.probeMs),
++            (int)GraphicsConfig::PickPresetFromRam(SDL_GetSystemRAM()));
+     }
+ 
+     if (cfg.Migrate(refreshHz) && cfg.Save(path))
+diff --git a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+index 7aea54ea..df7a599b 100644
+--- a/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
++++ b/arma_CWR/engine/Poseidon/Graphics/Core/Engine.hpp
+@@ -438,6 +438,20 @@ class Engine : public IGraphicsEngine
+     virtual void SetDebugFlatColor(bool /*enable*/) {}
+     virtual bool GetDebugFlatColor() const { return false; }
+ 
++    // EX9-WEAK (plan Q-5, POSEIDON_XP_GPUDETECT): what a short GPU probe
++    // learns for the first boot's autodetect: dedicated video memory (MB; 0
++    // unknown) and from where (0 none, 1 GL_NVX_gpu_memory_info, 2
++    // GL_ATI_meminfo, free memory at boot), and the GPU time of a fixed
++    // fullscreen workload (ms; 0 unknown). False when the backend has none.
++    struct GpuProbeResult
++    {
++        int vramMB = 0;
++        int vramSource = 0;
++        float probeMs = 0.0f;
++        char renderer[128] = {};
++    };
++    virtual bool ProbeGpu(GpuProbeResult& /*out*/) { return false; }
++
+     // SSAA render scale: render the frame at scale x window size into an
+     // offscreen target and downsample to the window.  The only general cure
+     // for sub-pixel OPAQUE geometry sparkle (fence bars, wires), which
+diff --git a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
+index 26c61525..4344bdd2 100644
+--- a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
++++ b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.cpp
+@@ -139,6 +139,43 @@ GraphicsConfig::Preset GraphicsConfig::PickPresetFromRam(int ramMB)
+     return PresetUltra;
+ }
+ 
++GraphicsConfig::Preset GraphicsConfig::PickPresetFromGpu(int vramMB, float probeMs)
++{
++    // Memory: under 2 GB Low, under 3 GB Medium, under 5 GB High (the 4 GB
++    // cards), else no limit.
++    Preset byMemory = PresetUltra;
++    if (vramMB > 0)
++    {
++        if (vramMB < 2048)
++            byMemory = PresetLow;
++        else if (vramMB < 3072)
++            byMemory = PresetMedium;
++        else if (vramMB < 5000)
++            byMemory = PresetHigh;
++    }
++    // Probe time against the reference card's: up to 1.5x (two thirds of
++    // its speed or more) Ultra, up to 2.5x High, up to 5x Medium, slower Low.
++    Preset byProbe = PresetUltra;
++    if (probeMs > 0.0f)
++    {
++        const float ratio = probeMs / kGpuProbeReferenceMs;
++        if (ratio > 5.0f)
++            byProbe = PresetLow;
++        else if (ratio > 2.5f)
++            byProbe = PresetMedium;
++        else if (ratio > 1.5f)
++            byProbe = PresetHigh;
++    }
++    return byMemory < byProbe ? byMemory : byProbe;
++}
++
++GraphicsConfig::Preset GraphicsConfig::PickPreset(int ramMB, int vramMB, float probeMs)
++{
++    const Preset byRam = PickPresetFromRam(ramMB);
++    const Preset byGpu = PickPresetFromGpu(vramMB, probeMs);
++    return byRam < byGpu ? byRam : byGpu;
++}
++
+ void GraphicsConfig::ApplyPresetToTiers(Preset preset)
+ {
+     if (preset < PresetLow || preset > PresetUltra)
+diff --git a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
+index 06a61640..ac240470 100644
+--- a/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
++++ b/arma_CWR/engine/Poseidon/UI/Settings/GraphicsConfig.hpp
+@@ -156,6 +156,17 @@ public:
+ 	// machine SDL_GetSystemRAM should return a valid value.
+ 	static Preset PickPresetFromRam(int ramMB);
+ 
++	// EX9-WEAK (plan Q-5, POSEIDON_XP_GPUDETECT): the GPU's class from its
++	// dedicated memory (MB, 0 unknown) and the boot probe's GPU time (ms, 0
++	// unknown; Engine::ProbeGpu), as a share of the time the reference card
++	// takes (kGpuProbeReferenceMs, measured on the RTX 4060 Ti the squad
++	// works on). An unknown reading sets no limit; both unknown is Ultra, so
++	// PickPreset then gives what PickPresetFromRam gives.
++	static constexpr float kGpuProbeReferenceMs = 0.95f; // EX9-WEAK stills job 1 boots: 0.967, 0.937 ms
++	static Preset PickPresetFromGpu(int vramMB, float probeMs);
++	// The first boot's pick: the lower of the RAM class and the GPU class.
++	static Preset PickPreset(int ramMB, int vramMB, float probeMs);
++
+ 	// Stamps the four tier rows from a preset's bundle.  Per-user knobs
+ 	// (vsync / fpsCap / brightness / gamma) are NOT touched.  No-op for
+ 	// PresetCustom (the UI never writes Custom to the bundle).
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
+index d880ea17..bc0c0ccb 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/UI/Settings/test_graphicsConfig.cpp
+@@ -353,6 +353,37 @@ TEST_CASE("GraphicsConfig: PickPresetFromRam buckets correctly", "[Settings][Gra
+     CHECK(G::PickPresetFromRam(32 * 1024) == G::PresetUltra);  // 32 GB
+ }
+ 
++TEST_CASE("GraphicsConfig: EX9-WEAK GPU class table and the first boot's pick", "[Settings][GraphicsConfig]")
++{
++    using G = GraphicsConfig;
++    const float ref = G::kGpuProbeReferenceMs;
++    // Nothing known: no limit, the RAM class decides.
++    CHECK(G::PickPresetFromGpu(0, 0.0f) == G::PresetUltra);
++    CHECK(G::PickPreset(32 * 1024, 0, 0.0f) == G::PickPresetFromRam(32 * 1024));
++    CHECK(G::PickPreset(6 * 1024, 0, 0.0f) == G::PresetMedium);
++    // The reference card (8 GB, its own probe time) on 32 GB: Ultra.
++    CHECK(G::PickPresetFromGpu(8188, ref) == G::PresetUltra);
++    CHECK(G::PickPreset(32 * 1024, 8188, ref) == G::PresetUltra);
++    // Probe time buckets: up to 1.5x Ultra, 2.5x High, 5x Medium, else Low.
++    CHECK(G::PickPresetFromGpu(0, ref * 1.45f) == G::PresetUltra);
++    CHECK(G::PickPresetFromGpu(0, ref * 1.55f) == G::PresetHigh);
++    CHECK(G::PickPresetFromGpu(0, ref * 2.45f) == G::PresetHigh);
++    CHECK(G::PickPresetFromGpu(0, ref * 2.55f) == G::PresetMedium);
++    CHECK(G::PickPresetFromGpu(0, ref * 4.9f) == G::PresetMedium);
++    CHECK(G::PickPresetFromGpu(0, ref * 5.1f) == G::PresetLow);
++    // Memory buckets: under 2 GB Low, under 3 GB Medium, under 5 GB High.
++    CHECK(G::PickPresetFromGpu(1024, 0.0f) == G::PresetLow);
++    CHECK(G::PickPresetFromGpu(2048, 0.0f) == G::PresetMedium);
++    CHECK(G::PickPresetFromGpu(3072, 0.0f) == G::PresetHigh);
++    CHECK(G::PickPresetFromGpu(4096, 0.0f) == G::PresetHigh);
++    CHECK(G::PickPresetFromGpu(5000, 0.0f) == G::PresetUltra);
++    // The lower of the two readings, and the lower of RAM and GPU.
++    CHECK(G::PickPresetFromGpu(4096, ref) == G::PresetHigh);
++    CHECK(G::PickPresetFromGpu(12288, ref * 3.0f) == G::PresetMedium);
++    CHECK(G::PickPreset(8 * 1024, 12288, ref) == G::PresetHigh);
++    CHECK(G::PickPreset(32 * 1024, 12288, ref * 6.0f) == G::PresetLow);
++}
++
+ TEST_CASE("GraphicsConfig: ApplyPresetToTiers stamps tier rows from bundle", "[Settings][GraphicsConfig]")
+ {
+     GraphicsConfig c;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+index 0830bfb9..a58fa582 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33.hpp
+@@ -1855,6 +1887,7 @@ class EngineGL33 : public Engine
+     // offscreen multisampled target at scale x window size receives the whole
+     // frame (3D + HUD), resolved + downsampled to the window before swap and
+     // before any framebuffer readback.
++    bool ProbeGpu(GpuProbeResult& out) override; // EX9-WEAK, EngineGL33_XpGpuProbe.cpp
+     void SetRenderScale(float scale) override;
+     float GetRenderScale() const override { return _renderScale; }
+     void SetMsaaSamples(int samples) override;
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_XpGpuProbe.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_XpGpuProbe.cpp
+new file mode 100644
+index 00000000..47107608
+--- /dev/null
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_XpGpuProbe.cpp
+@@ -0,0 +1,254 @@
++// EX9-WEAK (plan Q-5, POSEIDON_XP_GPUDETECT): the GPU probe of the first
++// boot's autodetect (GameApplication LoadAndApplyGraphicsConfig,
++// GraphicsConfig::PickPresetFromGpu).
++//
++// Two readings, both cheap and both at boot, before the world loads:
++//   - dedicated video memory: GL_NVX_gpu_memory_info (NVIDIA, the card's
++//     total) or GL_ATI_meminfo (AMD, the free texture memory at boot, close to
++//     the total before anything is loaded); Intel and Mesa drivers expose
++//     neither, so the memory stays unknown there;
++//   - the GPU time of a fixed workload: kProbePasses fullscreen passes into a
++//     1920 x 1080 RGBA16F target, each pixel 8 filtered taps of a 512 x 512
++//     texture and 48 steps of scalar maths, timed with GL_TIME_ELAPSED; one
++//     warm-up, then the best of kProbeTrials. It stands for the frame's
++//     fill, texture and shading work, not for its draw calls (those are the
++//     CPU's).
++// Every GL object is made here and deleted here; the bind caches are
++// dropped afterwards so the next draws re-apply their state.
++
++#include <PoseidonGL33/EngineGL33.hpp>
++#include <PoseidonGL33/GL33BindCache.hpp>
++#include <Poseidon/Graphics/Core/GLBlendState.hpp>
++#include <Poseidon/Graphics/Core/GLClear.hpp>
++#include <Poseidon/Graphics/Core/GLDepthStencilState.hpp>
++#include <Poseidon/Graphics/Core/GLPipelineState.hpp>
++
++#include <glad/gl.h>
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <vector>
++
++namespace
++{
++
++constexpr int kProbeW = 1920;
++constexpr int kProbeH = 1080;
++constexpr int kProbeNoise = 512;
++constexpr int kProbePasses = 6;
++constexpr int kProbeTrials = 3;
++
++const char* const kProbeVS = R"(#version 330 core
++void main() {
++    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
++    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++}
++)";
++
++const char* const kProbeFS = R"(#version 330 core
++uniform sampler2D noiseTex;
++uniform float pass;
++out vec4 fragColor;
++void main() {
++    vec2 uv = gl_FragCoord.xy / 512.0 + pass * 0.37;
++    vec4 acc = vec4(0.0);
++    for (int i = 0; i < 8; ++i)
++        acc += texture(noiseTex, uv * (1.0 + 0.13 * float(i)) + vec2(0.071 * float(i), 0.0));
++    float a = acc.x;
++    for (int i = 0; i < 48; ++i)
++        a = fract(sin(a * 12.9898 + float(i)) * 43758.5453);
++    fragColor = vec4(acc.rgb * 0.125, a);
++}
++)";
++
++GLuint CompileProbeShader(GLenum type, const char* src)
++{
++    GLuint s = glCreateShader(type);
++    glShaderSource(s, 1, &src, nullptr);
++    glCompileShader(s);
++    GLint ok = 0;
++    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
++    if (!ok)
++    {
++        char log[512];
++        glGetShaderInfoLog(s, sizeof(log), nullptr, log);
++        LOG_WARN(Graphics, "GL33: XP GPU probe shader failed: {}", log);
++        glDeleteShader(s);
++        return 0;
++    }
++    return s;
++}
++
++} // namespace
++
++bool EngineGL33::ProbeGpu(GpuProbeResult& out)
++{
++    out = GpuProbeResult{};
++    if (!_glContext)
++        return false;
++    if (const char* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER)))
++        std::strncpy(out.renderer, r, sizeof(out.renderer) - 1);
++
++    // Video memory.
++    while (glGetError() != GL_NO_ERROR)
++    {
++    }
++    if (GLAD_GL_NVX_gpu_memory_info)
++    {
++        GLint kb = 0;
++        glGetIntegerv(GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX, &kb);
++        if (glGetError() == GL_NO_ERROR && kb > 0)
++        {
++            out.vramMB = kb / 1024;
++            out.vramSource = 1;
++        }
++    }
++    else if (GLAD_GL_ATI_meminfo)
++    {
++        GLint v[4] = {};
++        glGetIntegerv(GL_TEXTURE_FREE_MEMORY_ATI, v);
++        if (glGetError() == GL_NO_ERROR && v[0] > 0)
++        {
++            out.vramMB = v[0] / 1024;
++            out.vramSource = 2;
++        }
++    }
++
++    // The timed workload.
++    const GLuint vs = CompileProbeShader(GL_VERTEX_SHADER, kProbeVS);
++    const GLuint fs = CompileProbeShader(GL_FRAGMENT_SHADER, kProbeFS);
++    GLuint prog = 0;
++    if (vs && fs)
++    {
++        prog = glCreateProgram();
++        glAttachShader(prog, vs);
++        glAttachShader(prog, fs);
++        glLinkProgram(prog);
++        GLint ok = 0;
++        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
++        if (!ok)
++        {
++            glDeleteProgram(prog);
++            prog = 0;
++        }
++    }
++    if (vs)
++        glDeleteShader(vs);
++    if (fs)
++        glDeleteShader(fs);
++    if (!prog)
++        return true; // the memory reading stands alone
++
++    // The state this touches, to hand back.
++    GLint prevFbo = 0, prevViewport[4] = {}, prevProg = 0, prevTex0 = 0, prevSampler0 = 0, prevActive = 0;
++    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevFbo);
++    glGetIntegerv(GL_VIEWPORT, prevViewport);
++    glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
++    glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActive);
++    glActiveTexture(GL_TEXTURE0);
++    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex0);
++    glGetIntegerv(GL_SAMPLER_BINDING, &prevSampler0);
++    // Depth, stencil and blend state go through the Core helpers and come back
++    // through the pipeline cache's reset below; scissor and culling by hand.
++    const bool scissor = glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE;
++    const bool cull = glIsEnabled(GL_CULL_FACE) == GL_TRUE;
++
++    // A deterministic noise texture (an LCG), and the target.
++    std::vector<std::uint8_t> noise(static_cast<size_t>(kProbeNoise) * kProbeNoise * 4);
++    std::uint32_t seed = 0x2545F491u;
++    for (auto& b : noise)
++    {
++        seed = seed * 1664525u + 1013904223u;
++        b = static_cast<std::uint8_t>(seed >> 24);
++    }
++    GLuint noiseTex = 0, target = 0, fbo = 0, vao = 0, query = 0;
++    glGenTextures(1, &noiseTex);
++    glBindTexture(GL_TEXTURE_2D, noiseTex);
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kProbeNoise, kProbeNoise, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise.data());
++    glGenerateMipmap(GL_TEXTURE_2D);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
++    glGenTextures(1, &target);
++    glBindTexture(GL_TEXTURE_2D, target);
++    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kProbeW, kProbeH, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++    glGenFramebuffers(1, &fbo);
++    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
++    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
++    glGenVertexArrays(1, &vao);
++    glGenQueries(1, &query);
++
++    if (complete)
++    {
++        Poseidon::render::depthstencil::Disabled(/*hasStencil*/ false);
++        Poseidon::render::depthstencil::StencilOffFullMask();
++        Poseidon::render::blend::Opaque();
++        glDisable(GL_SCISSOR_TEST);
++        glDisable(GL_CULL_FACE);
++        glViewport(0, 0, kProbeW, kProbeH);
++        // A new target holds undefined pixels: cleared once before use.
++        Poseidon::render::pipeline::SetClearColor(0.0f, 0.0f, 0.0f, 0.0f);
++        Poseidon::render::clear::WithMask(GL_COLOR_BUFFER_BIT);
++        glUseProgram(prog);
++        glUniform1i(glGetUniformLocation(prog, "noiseTex"), 0);
++        const GLint passLoc = glGetUniformLocation(prog, "pass");
++        glActiveTexture(GL_TEXTURE0);
++        glBindSampler(0, 0);
++        glBindTexture(GL_TEXTURE_2D, noiseTex);
++        glBindVertexArray(vao);
++        // Warm-up (driver compiles and uploads), then the trials.
++        for (int i = 0; i < kProbePasses; ++i)
++        {
++            glUniform1f(passLoc, 0.0f);
++            glDrawArrays(GL_TRIANGLES, 0, 3);
++        }
++        glFinish();
++        double best = 0.0;
++        for (int t = 0; t < kProbeTrials; ++t)
++        {
++            glBeginQuery(GL_TIME_ELAPSED, query);
++            for (int i = 0; i < kProbePasses; ++i)
++            {
++                glUniform1f(passLoc, static_cast<float>(i + 1));
++                glDrawArrays(GL_TRIANGLES, 0, 3);
++            }
++            glEndQuery(GL_TIME_ELAPSED);
++            GLuint64 ns = 0;
++            glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
++            const double ms = static_cast<double>(ns) * 1e-6;
++            if (ms > 0.0 && (best == 0.0 || ms < best))
++                best = ms;
++        }
++        out.probeMs = static_cast<float>(best);
++    }
++
++    // Everything made here goes, the state goes back.
++    glBindVertexArray(0);
++    glDeleteQueries(1, &query);
++    glDeleteVertexArrays(1, &vao);
++    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
++    glDeleteFramebuffers(1, &fbo);
++    GL33Bind::OnTexDeleted(target);
++    GL33Bind::OnTexDeleted(noiseTex);
++    glDeleteTextures(1, &target);
++    glDeleteTextures(1, &noiseTex);
++    glDeleteProgram(prog);
++    glUseProgram(static_cast<GLuint>(prevProg));
++    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex0));
++    glBindSampler(0, static_cast<GLuint>(prevSampler0));
++    glActiveTexture(static_cast<GLenum>(prevActive));
++    glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
++    if (scissor)
++        glEnable(GL_SCISSOR_TEST);
++    if (cull)
++        glEnable(GL_CULL_FACE);
++    GL33Bind::Invalidate();
++    InvalidatePipelineCache();
++    return true;
++}

@@ -1,0 +1,17 @@
+; init.sqs: the hen API (made from hen.sqf by make_init_sqs.py). Run: [] exec "\udhen\init.sqs",
+; then wait for UDH_READY (the definitions run on the next script step).
+UDH_READY = false
+UDH_VERSION = 1
+UDH_STOPDIST = 0.11
+udHenToken = { private ["_k"]; _k = (_this getVariable ["udh_tok", 0]) + 1; _this setVariable ["udh_tok", _k]; _k }
+udHenPlace = { private ["_h", "_p"]; _h = _this select 0; _p = _this select 1; _h call udHenToken; kjSteerStop _h; _h disableAI "MOVE"; (group _h) setCombatMode "BLUE"; _h setPos [_p select 0, _p select 1, 0]; _h setDir (_this select 2); _h switchMove ""; _h setVariable ["udh_arr", true]; true }
+udHenWalkTo = { private ["_h", "_k"]; _h = _this select 0; _k = _h call udHenToken; _h setVariable ["udh_arr", false]; [_h, _this select 1, _k] exec "\udhen\walkto.sqs"; true }
+udHenArrived = { _this getVariable ["udh_arr", true] }
+udHenStop = { _this call udHenToken; kjSteerStop _this; _this setVariable ["udh_arr", true]; true }
+udHenPeck = { private ["_h"]; _h = _this select 0; if ((_this select 1) >= 2) then { _h playMove "HenPeck2" } else { _h playMove "HenPeck" }; true }
+udHenLook = { private ["_h"]; _h = _this select 0; if ((_this select 1) == "R") then { _h playMove "HenLookR" } else { _h playMove "HenLookL" }; true }
+udHenBolt = { private ["_h", "_t", "_k", "_hop"]; _h = _this select 0; _t = _this select 1; _hop = false; if ((count _this) > 2) then { _hop = _this select 2 }; _k = _h call udHenToken; _h setVariable ["udh_arr", false]; if (_hop) then { _h switchMove "HenFlapHop" } else { _h switchMove "HenStartle" }; [_h, _t, _k, _hop] exec "\udhen\bolt.sqs"; true }
+udHenBoltTo = { private ["_h", "_p", "_hd"]; _h = _this select 0; _p = _this select 1; _hd = ((_p select 0) - ((getPos _h) select 0)) atan2 ((_p select 1) - ((getPos _h) select 1)); if ((count _this) > 2) then { [_h, _hd, _this select 2] call udHenBolt } else { [_h, _hd] call udHenBolt } }
+udHenHop = { _this playMove "HenFlapHop"; true }
+UDH_READY = true
+exit

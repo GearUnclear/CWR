@@ -17,6 +17,7 @@
 
 #include <Poseidon/World/Terrain/Roads.hpp>
 #include <Poseidon/Game/OperMap.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 #include <Poseidon/World/Entities/Vehicles/House.hpp>
 #include <Poseidon/Network/Network.hpp>
@@ -358,6 +359,15 @@ static float AIUnitGetFieldCost(int x, int z, void* param)
             GeographyInfo geogr = GLandscape->GetGeography(x, z);
             float cost = veh->GetCost(geogr) * veh->GetFieldCost(geogr);
             cost *= LandGrid; // cost = time for distance == LandGrid
+            // (flee2) the fire's hot ground on the field (HotFieldCost)
+            if (firespread::HotGroundLive())
+            {
+                const float fire = firespread::HotFieldCost(x, z, LandGrid);
+                if (fire > 1.0f)
+                {
+                    cost *= fire;
+                }
+            }
 
             // exposure
             float exposure = veh->CalculateExposure(x, z); // dammage (in $) per time cost
@@ -1691,6 +1701,24 @@ bool AIUnit::VerifyPath()
     {
         // assume fresh path is always valid
         return true;
+    }
+
+    // (heat physics, people) a leg still ahead that the fire's flame now
+    // crosses (FireSpreadWorld.hpp HotPathBlocked): plan again round it; the
+    // first metres where the unit stands are left out (he walks out of it)
+    if (firespread::HotGroundLive())
+    {
+        const Vector3 me = Position();
+        Vector3 from = me;
+        for (int i = _path.GetOperIndex() > 1 ? _path.GetOperIndex() : 1; i < _path.Size(); i++)
+        {
+            const Vector3 to = _path[i]._pos;
+            if (firespread::HotPathBlocked(from.X(), from.Z(), to.X(), to.Z(), from.Distance(me) < 0.1f ? 4.0f : 0.0f))
+            {
+                return false;
+            }
+            from = to;
+        }
     }
 
     EntityAI* veh = GetVehicle();

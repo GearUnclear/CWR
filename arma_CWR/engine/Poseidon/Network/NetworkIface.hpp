@@ -311,6 +311,10 @@ public:
 		return false;
 	}
 	virtual bool RemoteExecRemove(RString jipKey) { return false; }
+	// (UD fire lane) The spreading fire's sync (FireSyncMessage): on the
+	// server to the clients in play (to: one player's dpnid, -1 all; never
+	// the server's own client), on a client to the server
+	virtual void FireSync(int kind, const AutoArray<char>& data, int to = -1) {}
 	// Ask object owner for damage of object
 	virtual void AskForDammage
 	(

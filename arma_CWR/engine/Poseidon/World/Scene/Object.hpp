@@ -246,6 +246,10 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 	bool _canSmoke:1; // object may smoke when destructed
 	bool _isDestroyed:1; // object is already destructed
 	bool _static:1; // object is static (never changing position)
+	// (end-state agent, FireShell.hpp) gutted by the fire: its shape is its
+	// shell's, the stock crumple never runs on it; set on every machine by the
+	// fire's replicated damage (GutByFire) and kept in a savegame
+	bool _gutted:1;
 
 	SRef<DammageRegions> _dammage; // dammage information
 
@@ -395,6 +399,10 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 
 	// This is the main function used for object rendering.
 	virtual void Draw( int forceLOD, ClipFlags clipFlags, const FrameBase &pos );
+    // The texture mipmap hints Object::Draw gives for this LOD (its proxies
+    // included), without drawing: for an object the hill cull hides, so the
+    // textures it shares and casts its shadow with load as if it were drawn.
+    void PrepareDrawTextures(int level, const FrameBase& pos);
 
 	// Calculate (or estimate) complexity of given proxy
 	virtual int GetProxyComplexity
@@ -423,8 +431,9 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 	static void DrawWidescreenPillarbox(bool requireGameplayActive = true);
 	static void DrawWidescreenPillarbox(bool requireGameplayActive, bool force);
 	
-	// Draw given shape as 3D lines
-	void DrawLines( int level, ClipFlags clipFlags, const FrameBase &pos );
+	// Draw given shape as 3D lines (lineColor: the scene constant colour the line
+	// lighting takes, in place of the object's own; ShotBullet's tracer dash)
+	void DrawLines( int level, ClipFlags clipFlags, const FrameBase &pos, const Color *lineColor = nullptr );
 	// Draw given shape as 3D points
 	void DrawPoints( int level, ClipFlags clipFlags, const FrameBase &pos );
 	// Calculate (or reuse from cache) projected shadow
@@ -511,6 +520,9 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 		int spec, int material, int from, int to
 	) const override;
 	bool GetAnimated(const Shape &src) const override;
+    // From the entity type's simulation and class (cached on the type);
+    // Static for an object without one (map houses, walls)
+    render::DrawObjectKind GetDrawObjectKind() const override;
 
 	// Get/Set object shape
 	__forceinline LODShapeWithShadow *GetShape() const {return _shape;}
@@ -589,6 +601,11 @@ class Object: public NetworkObject, public FrameBase, public IAnimator
 	// Check if object geometry should be used for collision testing
 	virtual bool HasGeometry() const;
 	bool IsDestroyed() const {return _isDestroyed;}
+	// (end-state agent) gutted by the fire (FireShell.hpp)
+	bool IsGutted() const {return _gutted;}
+	// The fire guts it: the replicated damage path (every machine sets
+	// _gutted and takes the shell; FireShell.hpp kShellAmmo).
+	void GutByFire();
 	// Check if object is passable by men.
 	virtual bool IsPassable() const;
 

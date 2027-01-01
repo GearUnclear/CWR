@@ -1,0 +1,8 @@
+# [garagon haze] Written by gen_haze_tests.py. Garagon's glow 7 fins with and without the
+# glow's blue haze. Quiet: nobody is armed, --nosound.
+tags = ["kaiju", "experiment", "garagon", "engine"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/art/ingame/GaragonPhoto.Eden"
+timeout = 1500
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

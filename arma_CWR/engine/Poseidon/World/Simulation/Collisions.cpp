@@ -1,3 +1,4 @@
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/Core/Application.hpp>
 #include <Poseidon/Core/Config/EngineConfig.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
@@ -35,6 +36,8 @@ using Poseidon::Foundation::MStorage;
 #include <Poseidon/World/Scene/Thing.hpp>
 #include <Poseidon/Dev/Diag/DiagModes.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp> // ambient-traffic danger hook (TrafficNotifyExplosionFast)
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireBlastDamage.hpp>
 #define PROFILE_COLLISIONS 1
 
 #if PROFILE_COLLISIONS
@@ -50,7 +53,9 @@ using Poseidon::Foundation::MStorage;
 
 void ObjRadiusRectangle(int& xMin, int& xMax, int& zMin, int& zMax, Vector3Par oPos, Vector3Par nPos, float radius)
 {
-    const float maxObjRadius = 25;
+    // objects are filed in the grid cell of their origin; a unit wider than
+    // 25 m (Game/Kaiju gridRadius) widens every query while it exists
+    const float maxObjRadius = floatMax(25.0f, Kaiju::GGridRadius);
     radius += maxObjRadius;
     float xMinF = floatMin(nPos.X(), oPos.X()) - radius;
     float xMaxF = floatMax(nPos.X(), oPos.X()) + radius;
@@ -988,7 +993,7 @@ void Landscape::ExplosionDammageEffects(EntityAI* owner, Shot* shot, Object* dir
             GLOB_WORLD->AddAnimal(crater);
         }
     }
-    else
+    else if (!firespread::InWreckBlast()) // (fire-objects: a wreck's own blast digs no crater)
     {
         float maxY = floatMax(type->indirectHitRange * 2, 0.5);
         float surfY = RoadSurfaceY(pos);
@@ -1025,6 +1030,9 @@ void Landscape::ExplosionDammageEffects(EntityAI* owner, Shot* shot, Object* dir
                     new Crater(shape, VehicleTypes.New("crater"), timeToLive, scale * 0.5, true, false, water);
                 crater->SetTransform(transform);
                 crater->SetAlpha(alpha);
+                // Its column from the round's charge.
+                crater->SetDetonation(
+                    lighting::DetonationFromAmmo(type->hit, type->indirectHit, type->indirectHitRange));
                 GLOB_WORLD->AddAnimal(crater);
 
 #if 1
@@ -1105,7 +1113,18 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
             veh->AddImpulseNetAware(force, forcePos.CrossProduct(force));
         }
     }
-    const float maxRadius = type->indirectHitRange * 4;
+    // A burst in dry grass can start a fire, and a tracer, a flare or an
+    // incendiary at rest there too (FIRE-SPREAD; no-op when off).
+    if (!firespread::NotifyRound(shot, directHit, pos, type))
+    {
+        firespread::NotifyExplosion(pos, type->hit, type->indirectHit, type->indirectHitRange);
+    }
+    // (blast2, FireBlastDamage.hpp) the blast the laws read, and its
+    // fragments' reach for men past the stock's 4 ranges (off: the stock's)
+    const firespread::BlastScope blastScope(owner, pos, type->indirectHit, type->indirectHitRange,
+                                            firespread::BlastFragShare(type, shot != nullptr));
+    const float stockRadius = type->indirectHitRange * 4;
+    const float maxRadius = blastScope.ReachM(stockRadius);
     const float hit = type->indirectHit;
     int xMin, xMax, zMin, zMax;
     ObjRadiusRectangle(xMin, xMax, zMin, zMax, pos, pos, maxRadius);
@@ -1138,6 +1157,10 @@ void Landscape::ExplosionDammage(EntityAI* owner, Shot* shot, Object* directHit,
                 float dist2 = obj->Position().Distance2(pos);
                 float maxDist2 = Square(maxRadius + obj->GetRadius());
                 if (dist2 > maxDist2)
+                {
+                    continue;
+                }
+                if (dist2 > Square(stockRadius + obj->GetRadius()) && !firespread::BlastFarTarget(obj))
                 {
                     continue;
                 }
@@ -1737,6 +1760,11 @@ float Landscape::Visible(Vector3Par from, Vector3Par to, float toRadius, const O
     float objectSize = toRadius;
     Vector3Val objectPos = to;
     Vector3Val sensorPos = from;
+    // (fire lane) The land's and the objects' cover only. The fire's smoke is
+    // air, like the fog: it dims how readily a target is seen (EntityAI::
+    // CalcVisibility, firespread::SmokeSight), never this share of the target
+    // left uncovered, which the AI's fire test reads against MinVisibleFire
+    // (0.63) and a blast's shielding reads too.
 
     Vector3 objDir = objectPos - sensorPos;
     float dist2 = objDir.SquareSize();

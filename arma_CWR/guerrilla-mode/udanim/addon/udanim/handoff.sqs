@@ -1,0 +1,42 @@
+; udanim: the one cigarette of a hand-off. [a, b] exec "\udanim\handoff.sqs" (udSmokeHandoff starts it). Once a frame it
+; draws the cigarette in exactly one hand: in A's while he plays UDGiveSmoke, in B's from the contact second of
+; UDTakeSmoke on (UDHANDOFF select 3, on B's clock) and through the loop that follows, until B leaves the smoke moves.
+; Both hands hold the same point for 0.3 s round the contact, so the change of hands does not show. If B is called
+; away before the contact A keeps it to the end of his clip; if A is called away it is gone.
+_a = _this select 0
+_b = _this select 1
+_tc = UDHANDOFF select 3
+_la = ""
+_lb = ""
+_ta = time
+_tb = time
+_prev = time
+_wait = time + 1.5
+_given = false
+_sa = [0, 0, 0, false, call udSmokeDay, 0, [0, 0]]
+_sb = [0, 0, 0, false, _sa select 4, 0, [0, 0]]
+#f
+~0.004
+_ma = ""
+_mb = ""
+? alive _a : _ma = getMove _a
+? alive _b : _mb = getMove _b
+? _ma != _la : _ta = time; _la = _ma
+? _mb != _lb : _tb = time; _lb = _mb
+_dt = time - _prev
+_prev = time
+_life = 1.2 * _dt
+? _life < 0.012 : _life = 0.012
+? _life > 0.1 : _life = 0.1
+_ina = _ma == "udgivesmoke"
+_inb = _mb in ["udtakesmoke", "udsmoke2", "udsmoke", "udsmokeout"]
+? (!_ina) && (!_inb) : goto "idle"
+_wait = 0
+? (!_given) && (_mb == "udtakesmoke") && ((time - _tb + UDSMOKE_LEAD) >= _tc) : _given = true
+? (!_given) && (_mb in ["udsmoke2", "udsmoke"]) : _given = true
+? _given && _inb : [_b, _mb, time - _tb + UDSMOKE_LEAD, _life, _sb] call udSmokeDraw
+? (!_given) && _ina : [_a, _ma, time - _ta + UDSMOKE_LEAD, _life, _sa] call udSmokeDraw
+goto "f"
+#idle
+? time < _wait : goto "f"
+exit

@@ -4,6 +4,7 @@
 #include <Poseidon/AI/AI.hpp>
 #include <Poseidon/AI/Path/AIDefs.hpp>
 #include <Poseidon/Game/OperMap.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/Dev/Debug/DebugWin.hpp>
 #include <stdlib.h>
@@ -837,6 +838,19 @@ OperItem* OperMap::Item(int x, int z)
 
 #define FC(x, z) GetFieldCost(x, z, locks, veh, soldier)
 
+// (heat physics, people) the fire's hot ground (FireSpreadWorld.hpp
+// HotGroundCost) on an item's cost: flame unaccessible, its rings and the
+// flame due dearer; nothing while no fire's mask is live
+static inline float FireHotCost(float cost, int x, int z)
+{
+    if (cost >= GET_UNACCESSIBLE || !firespread::HotGroundLive())
+    {
+        return cost;
+    }
+    const float f = firespread::HotGroundCost((x + 0.5f) * OperItemGrid, (z + 0.5f) * OperItemGrid);
+    return f >= firespread::HotGroundBlocked() ? SET_UNACCESSIBLE : cost * f;
+}
+
 float OperMap::GetCost(int xf, int zf, int dir, bool locks, EntityAI* veh, bool soldier)
 {
     const float H_SQRT5 = 2.2360679775;
@@ -910,7 +924,7 @@ float OperMap::GetFieldCost(int x, int z, bool locks, EntityAI* veh, bool soldie
             x0 = x - x0 * OperItemRange;
             z0 = z - z0 * OperItemRange;
             OperItemType type = soldier ? _fields[i]->_items[z0][x0]._typeSoldier : _fields[i]->_items[z0][x0]._type;
-            return _fields[i]->_baseCost * veh->GetTypeCost(type);
+            return FireHotCost(_fields[i]->_baseCost * veh->GetTypeCost(type), x, z);
         }
     }
     // field not found
@@ -921,7 +935,7 @@ float OperMap::GetFieldCost(int x, int z, bool locks, EntityAI* veh, bool soldie
     x0 = x - x0 * OperItemRange;
     z0 = z - z0 * OperItemRange;
     OperItemType type = soldier ? field->_items[z0][x0]._typeSoldier : field->_items[z0][x0]._type;
-    return field->_baseCost * veh->GetTypeCost(type);
+    return FireHotCost(field->_baseCost * veh->GetTypeCost(type), x, z);
 #else
     return SET_UNACCESSIBLE;
 #endif

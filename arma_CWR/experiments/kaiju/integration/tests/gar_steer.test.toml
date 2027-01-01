@@ -1,0 +1,10 @@
+# [garagon] Garagon's brain walks, steers, stops and turns him (planted feet read off the pose) and his thud
+# footfalls at the v2 clip's dusk. Written with gen_gar_steer.py. Experiment, kept out of tests/integration.
+# Needs the mount tmp/@udgaragon (or -Mount). Quiet: nobody fires.
+#   integration/run-kj.ps1 -Name gar_steer -Params garagon
+tags = ["kaiju", "experiment", "integration", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1500
+assert_timeout = 400
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

@@ -31,6 +31,7 @@
 #include <Poseidon/Network/Network.hpp>
 #include <Poseidon/Game/Chat.hpp>
 #include <Poseidon/Game/UiActions.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/World/Simulation/FrameInv.hpp>
 #include <Poseidon/World/Entities/Infantry/MoveActions.hpp>
 #include <Poseidon/World/Entities/Infantry/ManActs.hpp>
@@ -574,6 +575,34 @@ void Transport::ReactToDammage()
 float Transport::GetExplosives() const
 {
     return base::GetExplosives();
+}
+
+// (fire lane, #229 blast realism; EntityAI::BlastLocalHit) A near blast's
+// roll on its fuel tank (firespread::RollBlastTank): holed, it leaks (its hit
+// point at 0.95: the stock's leak, ConsumeFuel) and catches only by the roll,
+// now or minutes on (_explosionTime: the stock's burning end); either way,
+// and when the blast took its engine (crossed), no stock fuse (_blastSpared:
+// its fuse's hit points gone by this blast, not before it, as a direct hit's
+// in the same explosion, whose stock fuse stands).
+void Transport::BlastTank(int tankIndex, Vector3Par posModel, float kg, float distM, bool shaped, bool crossed,
+                          bool fuseBefore)
+{
+    float delaySec = -1.0f;
+    const int outcome =
+        tankIndex >= 0 ? firespread::RollBlastTank(this, PositionModelToWorld(posModel), kg, distM, shaped, delaySec)
+                       : 0;
+    if (outcome >= 1)
+    {
+        ChangeHit(tankIndex, floatMax(_hit[tankIndex], 0.95f));
+    }
+    if (!fuseBefore && BlastFuseHit())
+    {
+        _blastSpared = true;
+    }
+    if (delaySec >= 0.0f && IsLocal() && _explosionTime > Glob.time + delaySec)
+    {
+        _explosionTime = Glob.time + delaySec;
+    }
 }
 
 void Transport::CrashDammage(float ammount, const Vector3& pos)

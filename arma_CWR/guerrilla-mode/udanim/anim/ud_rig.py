@@ -276,7 +276,9 @@ class Rig:
 
     def matrices(self, p):
         _, d = self.transforms(p)
-        return {b: d[b] @ self.B for b in BONES}
+        o = np.eye(4)
+        o[:3, 3] = getattr(self, "origin", (0.0, 0.0, 0.0))   # where the whole man stands in the written clip
+        return {b: o @ d[b] @ self.B for b in BONES}
 
     def points(self, p):
         """World points for previews and checks: joints, hand and foot ends, mouth."""

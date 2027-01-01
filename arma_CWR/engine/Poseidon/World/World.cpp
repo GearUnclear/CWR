@@ -1,17 +1,22 @@
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/Game/Guerrilla/AssailantSystem.hpp>
 #include <SDL3/SDL_scancode.h>
 
 #include <Poseidon/Core/Application.hpp>
 #include <Poseidon/Core/Config/EngineConfig.hpp>
+#include <Poseidon/Graphics/Core/PerfCounters.hpp>
 #include <Poseidon/Core/Config/UserConfig.hpp>
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/World/WorldChatInput.hpp>
 #include <Poseidon/World/WorldInputContext.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
+#include <Poseidon/World/Scene/XpViewDist.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/Input/InputSubsystem.hpp>
 #include <Poseidon/Input/CheatCode.hpp>
+#include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
+#include <Poseidon/Graphics/Rendering/Shape/Shape.hpp>
 #include <Poseidon/Graphics/Rendering/Frame/WorldFrameObserver.hpp>
 #include <Poseidon/Audio/Speaker.hpp>
 #include <stdint.h>
@@ -31,6 +36,7 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/World/Terrain/Visibility.hpp>
+#include <Poseidon/World/Terrain/TerrainLighting.hpp>
 #include <Random/randomGen.hpp>
 #include <Poseidon/World/Scene/Camera/CamEffects.hpp>
 #include <Poseidon/Game/TitEffects.hpp>
@@ -40,6 +46,10 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 #include <Poseidon/Dev/Diag/FrameProfiler.hpp>
 
 #include <Poseidon/Dev/Diag/DiagModes.hpp>
+#include <Poseidon/World/Scene/XpCpuThreads.hpp>
+#include <Poseidon/Core/TaskPool.hpp>
+#include <cstring>
+#include <vector>
 #include <chrono>
 
 #include <Poseidon/Core/Progress.hpp>
@@ -61,11 +71,15 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 #include <Poseidon/Game/Guerrilla/GuerrillaBase.hpp>
 #include <Poseidon/Game/Guerrilla/CampaignEnd.hpp>
 #include <Poseidon/Game/Guerrilla/CounterAttack.hpp>
+#include <Poseidon/Game/Guerrilla/OccupierAir.hpp>
 #include <Poseidon/Game/Guerrilla/LegendRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/Market.hpp>
+#include <Poseidon/Game/Guerrilla/OccupierForces.hpp>
 #include <Poseidon/Game/Guerrilla/StashRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/TownFlags.hpp>
+#include <Poseidon/Game/Guerrilla/BaseProps.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
+#include <Poseidon/Game/Guerrilla/Undercover.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 
 #include <Poseidon/Network/Network.hpp>
@@ -82,6 +96,7 @@ extern void SDLGamepad_PlayRamp(float beg, float end, float dur);
 #include <Poseidon/UI/Locale/StringtableExt.hpp>
 
 #include <Poseidon/World/WorldShared.hpp>
+#include <Poseidon/World/TriCamPath.hpp>
 AbstractOptionsUI* CreateChannelUI();
 
 namespace Poseidon
@@ -104,6 +119,7 @@ extern int gPerfDrawCalls;
 constexpr double kTimeAccMin = 1.0;
 constexpr double kTimeAccMax = 4.0;
 
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/World/WorldSimHelpers.inc>
 
 // Test/debug render-view override.  When active, World::Simulate forces the
@@ -1251,10 +1267,19 @@ void World::Simulate(float deltaT, bool& enableDraw)
             }
             transform.SetPosition(camPos);
         }
+        // P0-10 motion clips: a triCamPath camera path, stepped by the
+        // simulation step, drives the render-view override.
+        if (Poseidon::tricam::CamPose pathPose; Poseidon::tricam::StepCamPath(deltaT, pathPose))
+        {
+            const Vector3 dir(pathPose.dir[0], pathPose.dir[1], pathPose.dir[2]);
+            World_SetTriViewOverride(Vector3(pathPose.pos[0], pathPose.pos[1], pathPose.pos[2]), dir.Normalized(), VUp);
+        }
         if (s_triViewActive)
         {
             transform = s_triViewTransform;
         }
+        // tremor sources (Game/Kaiju): no-op unless a script started one
+        Kaiju::ApplyCameraShake(transform);
         camera.SetTransform(transform);
 
         if (cameraVehicle)
@@ -1388,6 +1413,9 @@ void World::Simulate(float deltaT, bool& enableDraw)
 
     if (enableDraw)
     {
+        // Shapes loaded since the last frame (createVehicle and every other
+        // run-time spawn) get their vertex buffers before anything draws them.
+        Shapes.OptimizeLate();
         _scene.BeginObjects();
         DrawViewerSceneAddons();
     }
@@ -1415,6 +1443,8 @@ void World::Simulate(float deltaT, bool& enableDraw)
             if (!_showMap && IsDisplayEnabled())
             {
                 {
+                    // decide how each far-drawn unit (Game/Kaiju) is drawn this frame
+                    Kaiju::FarBeginFrame(_scene);
                     LandBegEnd objBegEnd;
                     Landscape::CalculBoundingRect(objBegEnd, *_scene.GetCamera(), _scene.GetFogMaxRange(), ObjGrid);
 
@@ -1424,8 +1454,11 @@ void World::Simulate(float deltaT, bool& enableDraw)
                     if (GScene->GetObjectShadows() || GScene->GetVehicleShadows())
                     {
 #define SHADOW_BORDER 2
-                        xMin -= SHADOW_BORDER, xMax += SHADOW_BORDER;
-                        zMin -= SHADOW_BORDER, zMax += SHADOW_BORDER;
+                        // POSEIDON_XP_SHADOWKEEP: as far out as a low sun's shadows reach
+                        const int shadowBorder =
+                            _scene.ShadowKeepOn() ? _scene.ShadowKeepBorder(ObjGrid) : SHADOW_BORDER;
+                        xMin -= shadowBorder, xMax += shadowBorder;
+                        zMin -= shadowBorder, zMax += shadowBorder;
                     }
                     if (xMin < 0)
                     {
@@ -1460,6 +1493,35 @@ void World::Simulate(float deltaT, bool& enableDraw)
                         zMax = ObjRange - 1;
                     }
 #define RECT_CLIPPERS 1
+                    // xp-viewdist (World/Scene/XpViewDist.hpp): EARLYCULL skips whole
+                    // static cells beyond the object draw range; the loop is timed
+                    // for triPerfStats either way.
+                    const auto vdT0 = std::chrono::steady_clock::now();
+                    const float vdCellRange = xp::GViewDistPolicy().earlyCull ? _scene.XpCellCullRange() : 0.0f;
+                    const Vector3 vdCamPos = _scene.GetCamera()->Position();
+                    int vdCells = 0;
+                    // XP-cputhreads (prep part): the walk below gathers the
+                    // ObjectForDrawing calls in order; their decisions run on
+                    // the pool and the list updates follow in that order
+                    // (Scene::DecideObjectForDrawing / ApplyObjectForDrawing).
+                    // Diagnostic draws interleave their own calls: serial then.
+                    struct XpPrepCall
+                    {
+                        Object* obj;
+                        int forceLOD;
+                        ClipFlags clip;
+                    };
+                    static std::vector<XpPrepCall> s_xpPrepCalls;
+                    static std::vector<Scene::DrawDecision> s_xpPrepDecisions;
+                    s_xpPrepCalls.clear();
+                    TaskPool* xpPrepPool = XpCpuThreads::Pool(XpCpuThreads::kPrep);
+#if _ENABLE_CHEATS
+                    if (DiagMode)
+                    {
+                        xpPrepPool = nullptr;
+                    }
+#endif
+                    XpCpuThreads::StageTimer xpPrepTimer(XpCpuThreads::Stage::Prep);
                     for (z = zMin; z <= zMax; z++)
                     {
                         for (x = xMin; x <= xMax; x++)
@@ -1472,10 +1534,27 @@ void World::Simulate(float deltaT, bool& enableDraw)
                             }
                             Vector3Val bCenter = list->GetBSphereCenter();
                             float bRadius = list->GetBSphereRadius();
+                            if (vdCellRange > 0.0f && list->GetNonStaticCount() <= 0)
+                            {
+                                // the cell sphere holds every static object's sphere, so each
+                                // object centre is at least dc away and its radius under dc / 4
+                                // (ObjectForDrawing's near-edge rule does not apply)
+                                if (xp::CellBeyond(vdCamPos.Distance(bCenter), bRadius, vdCellRange))
+                                {
+                                    ++vdCells;
+                                    continue;
+                                }
+                            }
                             // Point3 cPos(VFastTransform,GScene->ScaledInvTransform(),bCenter);
                             const Camera& cam = *GScene->GetCamera();
 #if RECT_CLIPPERS
                             ClipFlags andClip = cam.IsClipped(bCenter, bRadius, 1);
+                            // POSEIDON_XP_SHADOWKEEP: a cell outside the screen whose
+                            // objects can cast into view is walked like a cell in view
+                            if (andClip && _scene.ShadowKeepOn() && _scene.ShadowKeepCell(bCenter, bRadius))
+                            {
+                                andClip = ClipNone;
+                            }
                             if (andClip && list->GetNonStaticCount() <= 0)
                             {
                                 continue;
@@ -1505,7 +1584,12 @@ void World::Simulate(float deltaT, bool& enableDraw)
                                     clip = ClipAll;
                                 }
 #endif
-                                if (obj == camInsideVehicle)
+                                if (xpPrepPool)
+                                {
+                                    s_xpPrepCalls.push_back(
+                                        {obj, obj == camInsideVehicle ? obj->InsideLOD(_camType) : -1, clip});
+                                }
+                                else if (obj == camInsideVehicle)
                                 {
                                     _scene.ObjectForDrawing(obj, obj->InsideLOD(_camType), clip);
 #if _ENABLE_CHEATS
@@ -1528,6 +1612,71 @@ void World::Simulate(float deltaT, bool& enableDraw)
                             }
                         }
                     }
+                    {
+                        Poseidon::perf::FrameCounters& vdCounters = Poseidon::perf::GPerfCounters().Frame();
+                        vdCounters.xpVdCells += vdCells;
+                        vdCounters.xpVdEnumMs +=
+                            std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - vdT0).count();
+                    }
+                    if (xpPrepPool && !s_xpPrepCalls.empty())
+                    {
+                        const int nCalls = static_cast<int>(s_xpPrepCalls.size());
+                        s_xpPrepDecisions.resize(s_xpPrepCalls.size());
+                        xpPrepPool->ParallelFor(static_cast<uint32_t>(nCalls),
+                                                [&](uint32_t b, uint32_t e)
+                                                {
+                                                    for (uint32_t k = b; k < e; ++k)
+                                                    {
+                                                        s_xpPrepDecisions[k] = _scene.DecideObjectForDrawing(
+                                                            s_xpPrepCalls[k].obj, s_xpPrepCalls[k].forceLOD);
+                                                    }
+                                                });
+                        for (int k = 0; k < nCalls; k++)
+                        {
+                            const XpPrepCall& c = s_xpPrepCalls[static_cast<size_t>(k)];
+                            _scene.ApplyObjectForDrawing(c.obj, c.forceLOD, c.clip,
+                                                         s_xpPrepDecisions[static_cast<size_t>(k)]);
+                        }
+                        if (XpCpuThreads::VerifyOn())
+                        {
+                            // The serial calls again: they must find every field
+                            // already as they would set it.
+                            int bad = 0;
+                            for (const XpPrepCall& c : s_xpPrepCalls)
+                            {
+                                SortObject* so = c.obj->GetInList();
+                                struct Fields
+                                {
+                                    int forceDrawLOD, drawLOD, shadowLOD, passNum;
+                                    float zCoord, distance2;
+                                    ClipFlags orClip;
+                                    bool notUsed;
+                                };
+                                auto read = [](const SortObject* o)
+                                {
+                                    return Fields{o->forceDrawLOD, o->drawLOD,   o->shadowLOD, o->passNum,
+                                                  o->zCoord,       o->distance2, o->orClip,    o->notUsed};
+                                };
+                                const bool had = so != nullptr;
+                                const Fields before = had ? read(so) : Fields{};
+                                _scene.ObjectForDrawing(c.obj, c.forceLOD, c.clip);
+                                const SortObject* after = c.obj->GetInList();
+                                bool same = had == (after != nullptr);
+                                if (same && had)
+                                {
+                                    const Fields a = read(after);
+                                    same = std::memcmp(&before.zCoord, &a.zCoord, sizeof(float)) == 0 &&
+                                           std::memcmp(&before.distance2, &a.distance2, sizeof(float)) == 0 &&
+                                           before.forceDrawLOD == a.forceDrawLOD && before.drawLOD == a.drawLOD &&
+                                           before.shadowLOD == a.shadowLOD && before.passNum == a.passNum &&
+                                           before.orClip == a.orClip && before.notUsed == a.notUsed;
+                                }
+                                bad += same ? 0 : 1;
+                            }
+                            XpCpuThreads::AddMismatches(XpCpuThreads::Stage::Prep, bad);
+                        }
+                    }
+                    xpPrepTimer.Stop();
                     for (int i = 0; i < NCloudlets(); i++)
                     {
                         _scene.CloudletForDrawing(GetCloudlet(i));
@@ -1538,6 +1687,9 @@ void World::Simulate(float deltaT, bool& enableDraw)
                 }
 
                 perf.Mark(Dev::FrameProfiler::PhaseDrawObjPrep);
+                // Remastered lighting: terrain horizon map for this landscape
+                // (built off-thread, only while the backend wants one).
+                UpdateTerrainLighting(_scene.GetLandscape());
                 _scene.GetLandscape()->Draw(_scene);
                 perf.Mark(Dev::FrameProfiler::PhaseDrawLandscape);
 
@@ -1546,6 +1698,8 @@ void World::Simulate(float deltaT, bool& enableDraw)
 
                 _scene.ObjectsDrawn();
                 GEngine->FlushQueues();
+                // give back the depth slice the far draw reserved, if any
+                Kaiju::FarEndScene();
 
                 // Frame validation — ExtractSceneInputs → BuildFrame →
                 // ValidateFrame + runtime checks, after the world's
@@ -1555,6 +1709,13 @@ void World::Simulate(float deltaT, bool& enableDraw)
                 perf.Mark(Dev::FrameProfiler::PhaseDrawObjects);
                 GEngine->EnableNightEye(0);
 
+                // The remastered post pass runs on the world alone: camera
+                // effects (cinema borders, cutscene overlays) draw over it
+                // untouched. The call below is then a no-op.
+                GEngine->EndWorldScene();
+                // POSEIDON_XP_RAIN=late: the rain overlay over the finished
+                // frame, after the TAA resolve (nothing otherwise).
+                _scene.DrawRainLate();
                 if (_cameraEffect)
                 {
                     _cameraEffect->Draw();
@@ -1598,6 +1759,12 @@ void World::Simulate(float deltaT, bool& enableDraw)
 
     if (enableDraw)
     {
+        // World/HUD boundary: the remastered lighting's post pass (ambient
+        // occlusion, bloom, sun shafts) runs on the finished 3D frame before the
+        // map, HUD and dialogs draw over it (if the landscape branch above has
+        // not run it already).
+        GEngine->EndWorldScene();
+
         if (_map && (_showMap || _forceMap))
         {
             _map->DrawHUD(camAI, 1);
@@ -1699,6 +1866,19 @@ void World::Simulate(float deltaT, bool& enableDraw)
 
     if (doSim)
     {
+        // Combat lights age by the simulation step (a paused game holds them
+        // still); bursts fired during this step start at age 0, so the frame
+        // after a shot shows its flash at full strength.
+        lighting::GCombatLights().Tick(deltaT);
+        // Guerrilla undercover frame order: the AI tick below (TrackTargets)
+        // runs BEFORE ZoneRegistry::Simulate, whose alert tick refreshes the
+        // undercover gate and drains the compromise queue.  So the AI always
+        // resolves against last frame's gate, and a mount, dismount, captive
+        // toggle or save load reaches it one frame late.  With the registry
+        // inactive that refresh does not run, and ZoneRegistry::Clear is the
+        // only thing that drops the gate.  Both sides run on this thread; the
+        // queue has no lock.
+        AssertDebug(!Guerrilla::GUndercoverActive || Guerrilla::ZoneRegistry::Instance().IsActive());
 #if BACKGROUND_AI
         _secThread->FinishSecondary();
 #else
@@ -1711,6 +1891,10 @@ void World::Simulate(float deltaT, bool& enableDraw)
         // Guerrilla Mode zone tick - no-op unless the mission config
         // defines CfgGuerrillaZones; throttles itself to tickInterval.
         Guerrilla::ZoneRegistry::Instance().Simulate(deltaT);
+        // Generated-base props - inactive without generated bases;
+        // re-creates a deleted prop at BaseProps::TickInterval.  Before the
+        // garrison cache so an old save's first layout precedes its spawns.
+        Guerrilla::BaseProps::Instance().Simulate(deltaT);
         // Guerrilla garrison distance-cache - inactive with the registry;
         // throttles itself to cacheInterval.
         Guerrilla::GarrisonCache::Instance().Simulate(deltaT);
@@ -1722,6 +1906,9 @@ void World::Simulate(float deltaT, bool& enableDraw)
         // 0.5 s encounter sub-tick while civ traffic exists.
         Guerrilla::Traffic::Instance().Simulate(deltaT);
         Guerrilla::AssailantSystem::Instance().Simulate(deltaT);
+        // Giant-creature support (Game/Kaiju): lights, emitters, damage
+        // ceilings and tremor expiry; returns at once when nothing uses it.
+        Kaiju::Simulate(deltaT);
         // Guerrilla arms stashes - prunes dead holders; active in ANY mission
         // once something registers; throttles itself to
         // StashRegistry::TickInterval.
@@ -1741,10 +1928,20 @@ void World::Simulate(float deltaT, bool& enableDraw)
         // registry; checks the win rule at CampaignEnd::TickInterval, then
         // runs the end clock and asks for END1 once.
         Guerrilla::CampaignEnd::Instance().Simulate(deltaT);
+        // Guerrilla occupier forces pool (OCCUPIER-FORCES.md phase 2) -
+        // inert unless occupierForces = 1; sizes the pool on the first
+        // active frame, then ticks at forcesDirectorInterval.
+        Guerrilla::OccupierForces::Instance().Simulate(deltaT);
         // Guerrilla occupier counter-attacks (issue #79) - idle until a town
         // flips; steps its records at CounterAttack::TickInterval.
         Guerrilla::CounterAttack::Instance().Simulate(deltaT);
+        // Guerrilla occupier air (OCCUPIER-FORCES.md phase 6, the air spike) -
+        // idle until an insertion or sortie exists; steps at OccupierAir::TickInterval.
+        Guerrilla::OccupierAir::Instance().Simulate(deltaT);
         perf.Mark(Dev::FrameProfiler::PhaseGuerrilla);
+        // Spreading wildland fire (FIRE-SPREAD, POSEIDON_XP_FIRESPREAD; a no-op when off
+        // or when nothing has burnt).
+        firespread::SimulateWorld(deltaT);
         SimulateAllVehicles(deltaT, noAccDeltaT, camVehicle);
     }
 
@@ -1778,6 +1975,7 @@ void World::Simulate(float deltaT, bool& enableDraw)
     perf.Mark(Dev::FrameProfiler::PhaseSwap);
     perf.EndFrame(Poseidon::gPerfDrawCalls);
     Poseidon::gPerfDrawCalls = 0;
+    Poseidon::perf::GPerfCounters().EndFrame(); // same frames as the profiler (triPerfStats)
 
 #if _ENABLE_CHEATS
     static bool disableVis = false;

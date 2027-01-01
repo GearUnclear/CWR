@@ -1,0 +1,9 @@
+# [garagon] The review clip (video lane experiment): one still camera, one continuous take, stepped capture
+# at 0.033 s of game time a frame. Needs the mount tmp/@udgaragon. Written by gen_gvclip.py (stage r3_motion_stop).
+# Run it through garagon/video/run-gvid.ps1 -Name gv_clip. One game, hidden desktop, --nosound.
+tags = ["kaiju", "experiment", "video", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1800
+assert_timeout = 900
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080", "--mods-dir", "..", "--mod", "@udgaragon"]

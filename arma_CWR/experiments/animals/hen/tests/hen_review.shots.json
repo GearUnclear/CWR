@@ -1,0 +1,69 @@
+{
+ "take": "hen_review",
+ "w": 1600,
+ "h": 900,
+ "date": [
+  1985,
+  6,
+  16,
+  18,
+  55
+ ],
+ "shots": [
+  {
+   "name": "r01_walk_in_medium",
+   "seconds": 10.5,
+   "note": "walk in from the verge, stop on the mark (side-on, 4.6 m, 0.55 m up)"
+  },
+  {
+   "name": "r02_walk_in_close",
+   "seconds": 7.0,
+   "note": "walk towards a low lens and stop (1.4 m, 0.22 m up)"
+  },
+  {
+   "name": "r03_look_close",
+   "seconds": 7.0,
+   "note": "idle, the head bob and look right, then left (CO-2b lens: 2.5 m, 0.25 m up, 50 mm)"
+  },
+  {
+   "name": "r04_look_medium",
+   "seconds": 4.0,
+   "note": "the look, medium (3.9 m, 0.9 m up)"
+  },
+  {
+   "name": "r05_peck_close",
+   "seconds": 4.6,
+   "note": "two pecks, then one (side-on, 1.15 m, 0.18 m up)"
+  },
+  {
+   "name": "r06_peck_medium",
+   "seconds": 3.0,
+   "note": "a peck, medium (4 m, 1.1 m up)"
+  },
+  {
+   "name": "r07_idle_close",
+   "seconds": 6.5,
+   "note": "the idle: breathing, saccadic head turns, a tail flick (0.9 m)"
+  },
+  {
+   "name": "r08_bolt_hop_medium",
+   "seconds": 3.6,
+   "note": "the thud: flap-hop and bolt up the road, medium (5.7 m, 1.2 m up, 35 mm)"
+  },
+  {
+   "name": "r09_bolt_close",
+   "seconds": 2.6,
+   "note": "startle and bolt away from a low lens (1.2 m, 0.3 m up)"
+  },
+  {
+   "name": "r10_run_side",
+   "seconds": 3.0,
+   "note": "the run side-on, across the frame (6 m)"
+  },
+  {
+   "name": "r11_cup_thuds",
+   "seconds": 4.6,
+   "note": "CO-5: the cup hops 1.5 cm for 2 frames on each thud (113 mm, 0.55 m)"
+  }
+ ]
+}

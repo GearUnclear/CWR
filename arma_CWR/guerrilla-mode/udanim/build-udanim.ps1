@@ -31,7 +31,8 @@ $stage = Join-Path $Out 'stage\udanim'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'anim') | Out-Null
 Copy-Item -LiteralPath (Join-Path $src 'config.cpp') -Destination $stage
-foreach ($f in @('udanim.sqf', 'guard.sqs', 'moveup.sqs')) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination $stage }
+foreach ($f in @('udanim.sqf', 'guard.sqs', 'moveup.sqs', 'smokefx.sqf', 'smokefx.sqs', 'handoff.sqs')) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination $stage }
+Copy-Item -Path (Join-Path $rtm 'smoke_tab*.sqf') -Destination $stage   # written by gen_udanim.py
 $config = [IO.File]::ReadAllText((Join-Path $src 'config.cpp'))
 # every move-graph cost must stay at or under 2.54 (see config.cpp)
 foreach ($m in [regex]::Matches($config, '"[A-Za-z0-9]+",\s*([0-9.]+)')) {

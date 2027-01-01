@@ -337,6 +337,16 @@ DECLARE_NET_MESSAGE(PublicExec, PUBLICEXEC_MSG)
 
 DECLARE_NET_MESSAGE(RemoteExec, REMOTEEXEC_MSG)
 
+// (UD fire lane, physics step 15) The spreading fire's multiplayer sync
+// (World/Simulation/FireSave.hpp): the server's deltas and a joining
+// client's snapshot (server to client), a client's request for a snapshot
+// and the events a vehicle's owner rolls (client to server, relayed).
+#define FIRE_SYNC_MSG(XX) \
+  XX(int, kind, NDTInteger, NCTNone, DEFVALUE(int, 0), DOC_MSG("0 delta, 1 snapshot, 2 event, 3 snapshot request"), IdxTransfer) \
+  XX(AutoArray<char>, data, NDTRawData, NCTNone, DEFVALUERAWDATA, DOC_MSG("Fire state records"), IdxTransfer)
+
+DECLARE_NET_MESSAGE(FireSync, FIRE_SYNC_MSG)
+
 // Text chat message
 struct ChatMessage : public NetworkSimpleObject
 {

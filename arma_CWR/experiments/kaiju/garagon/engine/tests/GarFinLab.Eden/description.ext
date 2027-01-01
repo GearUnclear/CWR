@@ -1,0 +1,3 @@
+// Garagon fin lab: the engine lane's glow-band test bed. Needs tmp\@kj_dedushka and tmp\@gar_engine.
+onLoadMission = "Garagon fin lab";
+respawn = 0;

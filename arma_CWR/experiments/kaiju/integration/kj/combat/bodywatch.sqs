@@ -1,0 +1,60 @@
+; ============================================================================
+;  kj\combat\bodywatch.sqs  -  tests: watches the body of the dying creature,
+;  frame by frame, from the moment he falls until he has lain still for a
+;  while. Started by a test before the death; the death itself never needs it.
+;
+;      [kaiju] exec "kj\combat\bodywatch.sqs"        watch to 3 s after "body"
+;      [kaiju, 6] exec "kj\combat\bodywatch.sqs"     to 6 s after it
+;
+;  Read by the test (GitHub #218: among houses the body was thrown metres in
+;  a frame and left propped on the roofs; on open ground it lay still):
+;    KJBW_from    where he stood when he fell (getPosASL)
+;    KJBW_jumps   [[time, metres, from, to], ...]: every frame in which the
+;                 body moved more than 1 m. Neither the fall clip nor the
+;                 ground moves him that far in a frame (the engine sets a
+;                 dead body down by at most 0.5 m a frame).
+;    KJBW_rise    the most the body ever stood higher than when he fell (m)
+;    KJBW_dip     the most it was ever set lower than that (m; bodySink)
+;    KJBW_frames  frames watched
+;    KJBW_done    true when the watch has ended
+; ============================================================================
+_k = _this select 0
+_extra = 3
+? (count _this) > 1 : _extra = _this select 1
+KJBW_from = []
+KJBW_jumps = []
+KJBW_rise = 0
+KJBW_dip = 0
+KJBW_frames = 0
+KJBW_done = false
+_q0 = []
+_q = []
+_j = 0
+_r = 0
+_t1 = -1
+_f = []
+#wait
+~0.001
+? isNull _k : goto "end"
+? not (KJ_deathPhase in ["fall", "down", "body"]) : goto "wait"
+KJBW_from = getPosASL _k
+_q0 = KJBW_from
+#tick
+~0.001
+? isNull _k : goto "end"
+_q = getPosASL _k
+_j = sqrt (((_q select 0) - (_q0 select 0)) ^ 2 + ((_q select 1) - (_q0 select 1)) ^ 2 + ((_q select 2) - (_q0 select 2)) ^ 2)
+? (_j > 1) and ((count KJBW_jumps) < 40) : KJBW_jumps = KJBW_jumps + [[time, _j, _q0, _q]]
+_r = (_q select 2) - (KJBW_from select 2)
+? _r > KJBW_rise : KJBW_rise = _r
+? (0 - _r) > KJBW_dip : KJBW_dip = 0 - _r
+KJBW_frames = KJBW_frames + 1
+; tests (KJCB_BODY_TRACE): every frame, the body's height and its furnace point over the ground
+? (KJCB_BODY_TRACE > 0) and KJCB_native : _f = kjPoint [_k, KJCB_furnacePoint]; logInfo format ["KJCOMBAT bodyframe: %1 z %2 furnace %3 sink %4 move %5", time, _q select 2, if ((count _f) == 3) then { (_f select 2) - ((kjGround [_f select 0, _f select 1]) select 0) } else { -1 }, kjGet [_k, "bodySink"], getMove _k]
+_q0 = _q
+? (_t1 < 0) and (KJ_deathPhase == "body") : _t1 = time
+? (_t1 < 0) or ((time - _t1) < _extra) : goto "tick"
+#end
+KJBW_done = true
+logInfo format ["KJCOMBAT bodywatch: %1 frames from %2 to %3, rose at most %4 m, set down at most %5 m, jumps over 1 m %6", KJBW_frames, KJBW_from, if (isNull _k) then { [] } else { getPosASL _k }, KJBW_rise, KJBW_dip, KJBW_jumps]
+exit

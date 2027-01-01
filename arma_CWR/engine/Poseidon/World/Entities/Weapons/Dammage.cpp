@@ -1,3 +1,4 @@
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/Core/Application.hpp>
 
 #include <Poseidon/World/Scene/Object.hpp>
@@ -8,10 +9,14 @@
 #include <Random/randomGen.hpp>
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
+#include <Poseidon/World/Terrain/TerrainLighting.hpp>
 #include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/AI/AI.hpp>
 
 #include <Poseidon/Network/Network.hpp>
+#include <Poseidon/World/Simulation/FireBurn.hpp>
+#include <Poseidon/World/Simulation/FireShell.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/Dev/Debug/DebugCheats.hpp>
 #include <cmath>
 #include <Poseidon/Foundation/Common/FltOpts.hpp>
@@ -236,6 +241,21 @@ void Object::DoDammage(EntityAI* owner, Vector3Par pos, float val, float valRang
     {
         RptF("Dammaged shot %s", (const char*)GetDebugName());
     }
+    // (end-state agent) the fire guts it (GutByFire): on every machine the
+    // same shell, no stock crumple; with the fire lane off a plain kill
+    if (ammo.GetLength() > 0 && strcmp((const char*)ammo, firespread::kShellAmmo) == 0)
+    {
+        if (firespread::Enabled() && !_gutted)
+        {
+            _gutted = true;
+            firespread::ShellGut(this);
+        }
+        if (!IsDammageDestroyed())
+        {
+            SetDammage(1.0f);
+        }
+        return;
+    }
 
     if (GWorld)
     {
@@ -287,6 +307,29 @@ void Object::DoDammage(EntityAI* owner, Vector3Par pos, float val, float valRang
                 }
             }
         }
+    }
+
+    // (heat physics, people) the fire's burns (FireBurn.hpp kBurnAmmo; only
+    // sent with the heat physics on): val is the damage they add, on the hit
+    // points by the burned skin (EntityAI::FireBurnHits), no hit geometry; the
+    // reaction and the death as any damage's
+    if (ammo.GetLength() > 0 && strcmp((const char*)ammo, firespread::kBurnAmmo) == 0)
+    {
+        EntityAI* ai = dyn_cast<EntityAI>(this);
+        if (!ai || !ai->GetAllowDammage() || val <= 0)
+        {
+            return;
+        }
+        const float oldBurn = GetRawTotalDammage();
+        const bool oldBurnDestroyed = IsDammageDestroyed();
+        ai->FireBurnHits(val);
+        SetTotalDammage(GetTotalDammage() + val);
+        HitBy(owner, GetRawTotalDammage() - oldBurn, ammo);
+        if (!oldBurnDestroyed && IsDammageDestroyed())
+        {
+            Destroy(owner, GetRawTotalDammage(), 0.05, 0.1);
+        }
+        return;
     }
 
     val *= LocalHit(pos, val * GetArmor(), valRange);
@@ -360,6 +403,11 @@ void Object::DoDammage(EntityAI* owner, Vector3Par pos, float val, float valRang
 #if DAMMAGE_DIAGS
     LOG_DEBUG(Physics, "  Total {:.4f}", GetRawTotalDammage());
 #endif
+    // Game/Kaiju: full hit reporting and the damage ceiling of a flagged unit
+    if (Kaiju::GTraitCount)
+    {
+        Kaiju::OnLocalDammage(this, owner, ammo, pos, GetRawTotalDammage() - oldDammage);
+    }
     HitBy(owner, GetRawTotalDammage() - oldDammage, ammo);
     if (!oldDestroyed && IsDammageDestroyed())
     {
@@ -404,6 +452,25 @@ void Object::SetTotalDammageValue(float val)
     else
     {
         _dammage.Free();
+    }
+}
+
+void Object::GutByFire()
+{
+    // as LocalDammage does for a static object's hit: done here and sent to
+    // every machine (the ammo's name says it is the fire's gutting)
+    const RString name(firespread::kShellAmmo);
+    if (IsLocal())
+    {
+        DoDammage(nullptr, VZero, 1.0f, -1.0f, name);
+        if (GetNetworkId().creator == 1)
+        {
+            GetNetworkManager().AskForDammage(this, nullptr, VZero, 1.0f, -1.0f, name);
+        }
+    }
+    else
+    {
+        GetNetworkManager().AskForDammage(this, nullptr, VZero, 1.0f, -1.0f, name);
     }
 }
 
@@ -460,6 +527,12 @@ void Object::SetDammage(float dammage)
         _canSmoke = true;
         _isDestroyed = false;
         SetDestroyPhase(0);
+        // (end-state agent) a gutted one repaired: its own shape again
+        if (_gutted)
+        {
+            _gutted = false;
+            firespread::ShellUngut(this);
+        }
     }
 }
 
@@ -501,6 +574,8 @@ void Object::SetDestroyed(float anim)
                     GLandscape->OperationalCache()->RemoveField(x, z);
                 }
             }
+            // A fallen tree or a ruin no longer casts its long shadow.
+            TerrainCanopyObjectDestroyed(ID());
         }
     }
 }
@@ -532,6 +607,12 @@ void Object::Repair(float ammount)
     }
     _isDestroyed = false;
     SetDestroyPhase(0);
+    // (end-state agent) a gutted one repaired: its own shape again
+    if (_gutted && tot < 1.0f)
+    {
+        _gutted = false;
+        firespread::ShellUngut(this);
+    }
 }
 
 void Object::HitBy(EntityAI* killer, float howMuch, RString ammo) {}
@@ -543,6 +624,11 @@ bool Object::IsDammageDestroyed() const
 
 void Object::Destroy(EntityAI* owner, float overkill, float minExp, float maxExp)
 {
+    // (end-state agent) a gutted building stands as its shell: no crumple
+    if (_gutted)
+    {
+        return;
+    }
     // start destruction
     Vector3Val com = _shape->CenterOfMass();
     float objSize = GetRadius();
@@ -550,9 +636,9 @@ void Object::Destroy(EntityAI* owner, float overkill, float minExp, float maxExp
     float size = objSize * (1.0 / 3);
     saturate(density, 0.25, 2.0);
     saturate(size, 0.25, 4.0);
-    size *= GRandGen.RandomValue() * 0.4 + 0.8;
-    density *= GRandGen.RandomValue() * 0.4 + 0.8;
-    float rndTime = GRandGen.RandomValue() * 0.4 + 0.8;
+    size *= GFxRandGen.RandomValue() * 0.4 + 0.8;
+    density *= GFxRandGen.RandomValue() * 0.4 + 0.8;
+    float rndTime = GFxRandGen.RandomValue() * 0.4 + 0.8;
     switch (GetDestructType())
     {
         case DestructTree:
@@ -596,7 +682,7 @@ void Object::Destroy(EntityAI* owner, float overkill, float minExp, float maxExp
                 float smokeSourceCoef = 0.2;
                 rndTime *= smokeSourceCoef;
                 smoke->SetSourceTimes(5 * rndTime, 30 * rndTime, 30 * rndTime);
-                float color = GRandGen.RandomValue();
+                float color = GFxRandGen.RandomValue();
                 smoke->SetColor(Color(0.15, 0.15, 0.10) * color);
                 smoke->SetPosition(PositionModelToWorld(com));
                 smoke->SetTimes(0.5, 3);
@@ -624,6 +710,7 @@ DEF_RSB(destroyed)
 DEF_RSB(destroyPhase)
 DEF_RSB(dammage)
 DEF_RSB(scriptVars)
+DEF_RSB(gutted)
 
 LSError Object::Serialize(ParamArchive& ar)
 {
@@ -661,6 +748,17 @@ LSError Object::Serialize(ParamArchive& ar)
     // setVariable/getVariable bank; SRef serialization skips a null bank on
     // save and leaves it null when the entry (or version) is absent on load
     PARAM_CHECK(ar.Serialize(RSB(scriptVars), _scriptVars, 14))
+
+    // (end-state agent) gutted by the fire: its shell again after a load
+    {
+        bool gutted = _gutted;
+        PARAM_CHECK(ar.Serialize(RSB(gutted), gutted, 1, false))
+        _gutted = gutted;
+    }
+    if (!ar.IsSaving() && _gutted)
+    {
+        firespread::ShellGut(this);
+    }
 
     return LSOK;
 }

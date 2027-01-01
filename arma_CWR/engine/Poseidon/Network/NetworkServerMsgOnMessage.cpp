@@ -1,4 +1,5 @@
 #include <Poseidon/Core/Application.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 
 using namespace Poseidon;
 #include <Poseidon/Network/NetworkServerCommon.hpp>
@@ -629,6 +630,37 @@ void NetworkServer::OnMessage(int from, NetworkMessage* msg, NetworkMessageType 
                 NetworkComponent::SendMsg(info.dpid, msg, type, NMFGuaranteed);
             }
             break;
+        case NMTFireSync:
+        {
+            // (UD fire lane) a client's: a snapshot request (answered to it
+            // alone from the server's fire), or an event its machine rolled
+            // (relayed to every other player in play, the server's own client
+            // too: its world applies it). The server's own deltas never come
+            // this way; a client's are refused.
+            FireSyncMessage params;
+            params.TransferMsg(ctx);
+            if (from == _botClient)
+            {
+                break;
+            }
+            if (params._kind == 3)
+            {
+                firespread::MpSnapshotRequest(from);
+            }
+            else if (params._kind == 2)
+            {
+                for (int i = 0; i < _players.Size(); i++)
+                {
+                    NetworkPlayerInfo& info = _players[i];
+                    if (!Poseidon::RelayEligible(info.dpid, info.state, from, NGSPlay))
+                    {
+                        continue;
+                    }
+                    NetworkComponent::SendMsg(info.dpid, msg, type, NMFGuaranteed);
+                }
+            }
+        }
+        break;
         case NMTRemoteExec:
         {
             RemoteExecMessage params;

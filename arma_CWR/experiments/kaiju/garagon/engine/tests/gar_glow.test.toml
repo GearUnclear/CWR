@@ -1,0 +1,12 @@
+# Garagon engine lane: the glow bands (kjGlowSel, kjGlowWave, kjGlowSelGet, kjVersion 3) on the test
+# unit UDGarFinTest (creature A with seven bands down its back). Needs tmp\@kj_dedushka and
+# tmp\@gar_engine (garagon\engine\build-gar-engine.ps1) and a binary with the bands. Run:
+#   run-tri.ps1 -Test experiments/kaiju/garagon/engine/tests/gar_glow.test.sqf -Tag garglow
+#       -GameDir <dist dir> -OutDir <notes>\runs\...
+# Quiet: nobody is armed, nobody fires, --nosound.
+tags = ["kaiju", "experiment", "garagon", "engine"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/engine/tests/GarFinLab.Eden"
+timeout = 900
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@kj_dedushka;@gar_engine"]

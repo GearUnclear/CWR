@@ -4,6 +4,8 @@
 
 #include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/Game/Guerrilla/Undercover.hpp> // deep-undercover per-observer side resolution
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>          // [ai engage] trait aiEngage
+#include <Poseidon/Game/Kaiju/KaijuMath.hpp>
 #include <Poseidon/World/Entities/Infantry/Person.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Random/randomGen.hpp>
@@ -12,6 +14,8 @@
 #include <Poseidon/AI/AI.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/World/Terrain/Visibility.hpp>
+#include <Poseidon/Graphics/Remaster/VolumetricFog.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <cmath>
 #include <Poseidon/Foundation/Common/FltOpts.hpp>
 #include <Poseidon/Foundation/Containers/Array.hpp>
@@ -108,6 +112,7 @@ void Target::Init()
     subjectiveCost = 0;
     ucCompromised = false;
     ucCompromisedTime = TIME_MIN;
+    ucWeaponSeenTime = TIME_MIN;
 }
 
 bool Target::IsKnownBy(AIUnit* unit) const
@@ -631,7 +636,34 @@ float EntityAI::CalcVisibility(EntityAI* ai, float dist2, float* audibility, boo
         {
             vis = 0;
         }
-        vis = 1 - GLOB_SCENE->TacticalFog8(dist2) * (1.0f / 255);
+        // The air between the eye and the target as the renderer draws it
+        // (Graphics/Remaster/VolumetricFog.hpp, AI sight). With remastered
+        // lighting: the whole medium (haze, air, dust, weather and night fog,
+        // valley mist, humid ground air) and the view-distance edge, in place
+        // of the classic tactical fog, whose weather it already holds. With
+        // the Lighting row on Classic: the classic tactical fog the classic
+        // renderer draws. The snapshot is the simulation's, never what this
+        // machine drew.
+        const std::shared_ptr<const Poseidon::remaster::FogSightSnapshot> sight = Poseidon::remaster::FogSightNow();
+        if (sight && sight->volumetric)
+        {
+            const Vector3 eye = CameraPosition();
+            const Vector3 aim = ai->AimingPosition();
+            const float from[3] = {eye.X(), eye.Y(), eye.Z()};
+            const float to[3] = {aim.X(), aim.Y(), aim.Z()};
+            vis = Poseidon::remaster::FogSightTransmittance(*sight, from, to);
+        }
+        else
+        {
+            vis = 1 - GLOB_SCENE->TacticalFog8(dist2) * (1.0f / 255);
+        }
+        // The fire's smoke on the same line (fire lane, FireSpreadWorld.hpp
+        // SmokeSight): air like the fog, so it dims how readily the target is
+        // seen here and never the cover share Landscape::Visible gives the
+        // fire test. A man the smoke hides is lost (no sighting refreshes his
+        // target) and his last place is fired at only while the target stays
+        // fresh; one seen through thin smoke can be fired at.
+        vis *= firespread::SmokeSight(CameraPosition(), ai->AimingPosition());
     }
     else
     {
@@ -969,7 +1001,7 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
                 bool checked = sensorSideAccuracy >= 1.5f;
                 if (center->IsFriendly(tSide) || tSide == TCivilian)
                 {
-                    if (sensorSideAccuracy >= 1.35f && center->IsEnemy(ai->GetTargetSide()))
+                    if (sensorSideAccuracy >= StolenVehicleSideAccuracy && center->IsEnemy(ai->GetTargetSide()))
                     {
                         // stolen vehicle moving in friendly markings — treat as unknown until side is confirmed
                         tSide = TSideUnknown;
@@ -1737,7 +1769,18 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
 
     float targetInvArmor = target.type->GetInvArmor();
     float relStrength = aInfo->hit * targetInvArmor;
-    if (relStrength < 0.1)
+    // [ai engage] a kaiju with the aiEngage trait: a weapon the two armor gates below refuse is credited a
+    // small damage per hit instead (Game/Kaiju/KaijuMath.hpp EngageCreditedChange), so riflemen, MG teams
+    // and light cannon shoot at him too; a weapon that passes the gates is valued as before
+    float creditedChange = 0;
+    if (Kaiju::GTraitCount && !Kaiju::EngageStockPasses(aInfo->hit, targetInvArmor, tgtRadius))
+    {
+        if (const Kaiju::Traits* kt = Kaiju::TraitsOf(tgt))
+        {
+            creditedChange = Kaiju::EngageCreditedChange(aInfo->hit, targetInvArmor, kt->aiEngage);
+        }
+    }
+    if (relStrength < 0.1 && creditedChange <= 0)
     {
 #if DIAG_SHOOT_RESULT
         LOG_DEBUG(AI, "    x: armor strength {:.4f}", relStrength);
@@ -1746,7 +1789,11 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
     }
     float changeDammage = Square(aInfo->hit) * targetInvArmor * Square(0.27f / tgtRadius);
 
-    if (changeDammage < 0.004)
+    if (creditedChange > 0)
+    {
+        changeDammage = creditedChange;
+    }
+    else if (changeDammage < 0.004)
     {
 #if DIAG_SHOOT_RESULT
         LOG_DEBUG(AI, "    x: dammage change {:.4f}", changeDammage);
@@ -1763,6 +1810,12 @@ bool EntityAI::WhatShootResult(FireResult& result, const Target& target, int wea
     {
         int maxShots = mode->_reloadTime > 0 ? toIntFloor(timeToShoot / mode->_reloadTime) : 10000;
         saturateMin(maxShots, magazine->_ammo - 1);
+        if (creditedChange > 0)
+        {
+            // [ai engage] a credited burst counts for at most kEngageMaxHits hits, so it never outranks a
+            // weapon that really hurts him
+            saturateMin(maxShots, Kaiju::kEngageMaxHits - 1);
+        }
         float fNeedShots = (1 - result.dammage) / changeDammage - 1;
         saturateMin(fNeedShots, maxShots);
         int needShots = toIntCeil(fNeedShots);

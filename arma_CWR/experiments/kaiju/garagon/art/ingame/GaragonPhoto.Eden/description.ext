@@ -1,0 +1,4 @@
+// Garagon photo test bed (art lane): standalone experiment mission. Needs the
+// udgaragon addon mounted (tmp\@gar_art or tmp\@udgaragon, never both).
+onLoadMission = "Garagon photo test";
+respawn = 0;

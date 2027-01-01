@@ -1,0 +1,24 @@
+; everon crew: [unit, delay, [legs], gait, rate, behaviour] exec "go.sqs": after delay s the man steers along
+; the legs (each a position; kjSteer, never doMove), one after another, and logs each start with the clip frame
+_u = _this select 0
+_legs = _this select 2
+_g = _this select 3
+_r = _this select 4
+~(_this select 1)
+? (_this select 5) != "" : (group _u) setBehaviour (_this select 5)
+_u setUnitPos "AUTO"
+_u enableAI "MOVE"
+_u stop false
+logInfo format ["PROMO go %1 at %2 clip %3 frame %4", _u, time, PC_CLIP, PC_FN]
+_i = 0
+#leg
+_p = _legs select _i
+kjSteer [_u, _p, _g, 1.5, _r]
+#wait
+~0.05
+_q = getPos _u
+_dd = sqrt (((_q select 0) - (_p select 0)) ^ 2 + ((_q select 1) - (_p select 1)) ^ 2)
+? (_i < ((count _legs) - 1)) && (_dd > 2.5) : goto "wait"
+_i = _i + 1
+? _i < (count _legs) : goto "leg"
+exit

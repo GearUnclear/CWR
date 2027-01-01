@@ -2,9 +2,14 @@
 #include <catch2/catch_approx.hpp>
 
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
+#include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
+#include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 
+#include <Evaluator/express.hpp>
+
+#include <iterator>
 #include <string.h>
 
 using namespace Poseidon;
@@ -532,4 +537,119 @@ TEST_CASE("Undercover - vehicle rule boundaries", "[game][guerrilla]")
                                                          0.4f),
                                               tuning, out) == UCExposed);
     }
+}
+
+TEST_CASE("Undercover - the weapon-seen stamp (HOLD presence, OCCUPIER-FORCES 8.1)", "[game][guerrilla]")
+{
+    UndercoverTuning tuning; // defaults
+    float boosted = 0;
+    // a slung rifle seen from behind at 60 m: suspect because of the weapon
+    UCObservation back = MakeObs(UCWSlung, 3600.0f, -0.8f, 0.5f, 0.6f);
+    UCVerdict v = EvaluateUndercoverRule(back, tuning, boosted);
+    REQUIRE(v == UCSuspect);
+    CHECK(UndercoverWeaponSeenVerdict(v, back.weapon, back.visibility, tuning));
+    // the same rifle front-on: civil, no stamp
+    UCObservation front = MakeObs(UCWSlung, 3600.0f, 0.8f, 0.5f, 0.6f);
+    v = EvaluateUndercoverRule(front, tuning, boosted);
+    REQUIRE(v == UCCivil);
+    CHECK_FALSE(UndercoverWeaponSeenVerdict(v, front.weapon, front.visibility, tuning));
+    // slung at conversational range: exposed, stamped
+    UCObservation close = MakeObs(UCWSlung, 100.0f, 0.8f, 0.5f, 0.6f);
+    v = EvaluateUndercoverRule(close, tuning, boosted);
+    REQUIRE(v == UCExposed);
+    CHECK(UndercoverWeaponSeenVerdict(v, close.weapon, close.visibility, tuning));
+    // in hands: suspect or exposed, stamped either way
+    UCObservation hands = MakeObs(UCWInHands, 3600.0f, 0.8f, 0.5f, 0.3f);
+    v = EvaluateUndercoverRule(hands, tuning, boosted);
+    REQUIRE(v == UCSuspect);
+    CHECK(UndercoverWeaponSeenVerdict(v, hands.weapon, hands.visibility, tuning));
+    // unarmed but already identified: exposed, not because of a weapon
+    UCObservation known = MakeObs(UCWNone, 3600.0f, 0.8f, 0.5f, 0.6f, true);
+    v = EvaluateUndercoverRule(known, tuning, boosted);
+    REQUIRE(v == UCExposed);
+    CHECK_FALSE(UndercoverWeaponSeenVerdict(v, known.weapon, known.visibility, tuning));
+    // a compromised record of an armed subject the observer cannot see now:
+    // exposed by memory, no fresh weapon-seen stamp
+    UCObservation blind = MakeObs(UCWSlung, 3600.0f, -0.8f, 0.0f, 0.6f, true);
+    v = EvaluateUndercoverRule(blind, tuning, boosted);
+    REQUIRE(v == UCExposed);
+    CHECK_FALSE(UndercoverWeaponSeenVerdict(v, blind.weapon, blind.visibility, tuning));
+
+    // the stamp is current for one alert interval
+    CHECK(UndercoverSystem::WeaponSeenWindow == 5.0f);
+    CHECK(UndercoverWeaponSeenCurrent(100.0f, 100.0f));
+    CHECK(UndercoverWeaponSeenCurrent(105.0f, 100.0f));
+    CHECK_FALSE(UndercoverWeaponSeenCurrent(105.5f, 100.0f));
+    // the engine-clock form WeaponSeenCount uses: a never-stamped record
+    // (TIME_MIN, also the state after a load) is never current, at any time
+    // (raw Time subtraction from TIME_MIN overflowed in release builds and
+    // read true, so a disguised player held every town, D11)
+    CHECK_FALSE(UndercoverWeaponSeenStampCurrent(Foundation::Time(0), TIME_MIN));
+    CHECK_FALSE(UndercoverWeaponSeenStampCurrent(Foundation::Time(100000), TIME_MIN));
+    CHECK_FALSE(UndercoverWeaponSeenStampCurrent(Foundation::Time(2000000000), TIME_MIN));
+    CHECK(UndercoverWeaponSeenStampCurrent(Foundation::Time(100000), Foundation::Time(100000)));
+    CHECK(UndercoverWeaponSeenStampCurrent(Foundation::Time(105000), Foundation::Time(100000)));
+    CHECK_FALSE(UndercoverWeaponSeenStampCurrent(Foundation::Time(105500), Foundation::Time(100000)));
+    // no world: nobody has seen anything
+    CHECK(UndercoverSystem::Instance().WeaponSeenCount() == 0);
+}
+
+TEST_CASE("Undercover - every ManPos has its place in the weapon-show partition", "[game][guerrilla]")
+{
+    struct PoseRow
+    {
+        ManPos pos;
+        bool raised; // a raised-weapon pose: whatever is carried reads in hands
+    };
+    const PoseRow rows[] = {
+        {ManPosDead, false},  {ManPosWeapon, true},       {ManPosBinocLying, false}, {ManPosLyingNoWeapon, false},
+        {ManPosLying, true},  {ManPosHandGunLying, true}, {ManPosCrouch, true},      {ManPosHandGunCrouch, true},
+        {ManPosCombat, true}, {ManPosHandGunStand, true}, {ManPosStand, false},      {ManPosNoWeapon, false},
+        {ManPosBinoc, false}, {ManPosBinocStand, false},
+    };
+    // a new ManPos value stops this from compiling until it is placed here and
+    // in ClassifyWeaponShow
+    static_assert(std::size(rows) == NManPos);
+
+    for (int i = 0; i < NManPos; i++)
+    {
+        CAPTURE(i);
+        REQUIRE(rows[i].pos == i);
+        const bool raised = rows[i].raised;
+        CHECK(ClassifyWeaponShow(i, true, false) == (raised ? UCWInHands : UCWSlung));
+        CHECK(ClassifyWeaponShow(i, true, true) == (raised ? UCWInHands : UCWSlung));
+        // a holstered pistol is concealed; nothing carried shows nothing
+        CHECK(ClassifyWeaponShow(i, false, true) == (raised ? UCWInHands : UCWNone));
+        CHECK(ClassifyWeaponShow(i, false, false) == UCWNone);
+    }
+}
+
+TEST_CASE("Undercover - gmUndercover reads true, false, 1, 0 and nil", "[game][guerrilla]")
+{
+    // the one reader behind the perception gate, the alert tick, the capture
+    // tick and the journal
+    GameState gstate;
+    CHECK_FALSE(ReadUndercoverGlobal(gstate)); // never set
+
+    gstate.VarSet("gmundercover", GameValue(true));
+    CHECK(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(false));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(1.0f));
+    CHECK(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(0.0f));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue(RString("true")));
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+    gstate.VarSet("gmundercover", GameValue());
+    CHECK_FALSE(ReadUndercoverGlobal(gstate));
+}
+
+TEST_CASE("Undercover - clearing the zone registry drops the TrackTargets gate", "[game][guerrilla]")
+{
+    // SyncCaches does not run without an active registry, so this is the only
+    // way the gate goes down when a mission ends
+    GUndercoverActive = true;
+    ZoneRegistry::Instance().Clear();
+    CHECK_FALSE(GUndercoverActive);
 }

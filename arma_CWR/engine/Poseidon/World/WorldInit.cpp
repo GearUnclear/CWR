@@ -1,3 +1,4 @@
+#include <Poseidon/Game/Kaiju/Kaiju.hpp>
 #include <Poseidon/Game/Guerrilla/PortraitService.hpp>
 #include <Poseidon/Game/Guerrilla/AssailantSystem.hpp>
 #include <Poseidon/Core/Application.hpp>
@@ -13,6 +14,7 @@
 #include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/Audio/Speaker.hpp>
+#include <Poseidon/Audio/Streaming/WaveStream.hpp> // SoundLoadFile: the sea sound's length
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,13 +68,16 @@
 #include <Poseidon/Game/Guerrilla/GuerrillaBase.hpp>
 #include <Poseidon/Game/Guerrilla/CampaignEnd.hpp>
 #include <Poseidon/Game/Guerrilla/CounterAttack.hpp>
+#include <Poseidon/Game/Guerrilla/OccupierAir.hpp>
 #include <Poseidon/Game/Guerrilla/LegendRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/Market.hpp>
+#include <Poseidon/Game/Guerrilla/OccupierForces.hpp>
 #include <Poseidon/Game/Guerrilla/OutfitSelect.hpp>
 #include <Poseidon/Game/Guerrilla/AddonActivation.hpp> // placed-unit addon closure (issue #54 C1)
 #include <Poseidon/Game/Guerrilla/StashRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/Journal.hpp>
 #include <Poseidon/Game/Guerrilla/TownFlags.hpp>
+#include <Poseidon/Game/Guerrilla/BaseProps.hpp>
 #include <Poseidon/Game/Guerrilla/Traffic.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
 
@@ -148,6 +153,8 @@ World::World(Engine* engine, bool editor)
 #else
     GRandGen.SetSeed(Poseidon::Foundation::GlobalTickCount() + (unsigned)time(nullptr));
 #endif
+    if (RandomDeterministicWorld())
+        GRandGen.SetSeed(1); // capture sessions (POSEIDON_DETERMINISTIC_WORLD): the same stream every run
     Glob.clock.SetTimeInYear(8 * OneHour + 130 * OneDay);
     mainLight->Recalculate(this);
     _timeToSkip = 0;
@@ -202,6 +209,13 @@ World::World(Engine* engine, bool editor)
 #pragma warning(default : 4355)
 #endif
 
+// A mission's (or an island's) clouds begin at their own place, each time anew.
+static void StartClouds(Scene& scene)
+{
+    if (Landscape* land = scene.GetLandscape())
+        land->StartCloudField();
+}
+
 void World::InitGeneral()
 {
     _wantedOvercast = 0.3;
@@ -217,6 +231,7 @@ void World::InitGeneral()
     Glob.clock.SetTimeInYear(8 * OneHour + 130 * OneDay);
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
+    StartClouds(_scene);
 }
 
 void World::InitGeneral(const ParamEntry& cfg)
@@ -246,6 +261,7 @@ void World::InitGeneral(const ParamEntry& cfg)
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
     _scene.MainLightChanged();
+    StartClouds(_scene);
     Log("World set time %s, %s", (const char*)date, (const char*)time);
 }
 
@@ -280,6 +296,7 @@ void World::InitGeneral(ArcadeIntel& intel)
     LightSun* sun = _scene.MainLight();
     sun->Recalculate(this);
     _scene.MainLightChanged();
+    StartClouds(_scene);
 }
 
 bool World::GetILS(Vector3& pos, Vector3& dir, TargetSide side)
@@ -671,10 +688,15 @@ bool World::InitVehicles(GameMode gameMode, ArcadeTemplate& t)
     Guerrilla::GarrisonCache::Instance().InitMission();
     // Town flagpoles follow the registry too (no config of their own).
     Guerrilla::TownFlags::Instance().InitMission();
+    // Generated-base props (OCCUPIER-FORCES.md 5.7 step 2): a new game's
+    // outpost layouts are created here, behind the loading screen and
+    // before any garrison spawns; a load re-binds the saved ones instead.
+    Guerrilla::BaseProps::Instance().InitMission();
     // Ambient road traffic follows the registry: Clear + read its own
     // optional CfgGuerrillaZones traffic* keys.
     Guerrilla::Traffic::Instance().InitMission();
     Guerrilla::AssailantSystem::Instance().InitMission();
+    Kaiju::InitMission();
     // Stash registry likewise resets per mission (no config of its own).
     Guerrilla::StashRegistry::Instance().InitMission();
     // Field journal (diary / objectives / status lines behind the map's
@@ -698,9 +720,15 @@ bool World::InitVehicles(GameMode gameMode, ArcadeTemplate& t)
     // roster of enemy military zones is taken on the first active tick,
     // never here, for the same reason as the Legend seed.
     Guerrilla::CampaignEnd::Instance().InitMission();
+    // Occupier forces pool (OCCUPIER-FORCES.md phase 2): Clear + read the
+    // occupierForces / forces* keys.  The roster and the pool are sized on
+    // the first active tick, never here.
+    Guerrilla::OccupierForces::Instance().InitMission();
     // Occupier counter-attacks (issue #79): Clear + read the counterAttack*
     // keys; records are created by town flips only.
     Guerrilla::CounterAttack::Instance().InitMission();
+    // Occupier air (phase 6 spike): records are transient, a new mission starts empty.
+    Guerrilla::OccupierAir::Instance().Clear();
     Guerrilla::PortraitService::Instance().Teardown();
     if (!Guerrilla::PrepareCampaignPortraits())
         return false;
@@ -996,24 +1024,31 @@ void World::InitFinish()
 
     _scene.GetLandscape()->MakeShadows(_scene);
 
+    // The sea level rises and falls once per length of the sea sound
+    // (Landscape::Simulate). Read that length from the sound file itself, so
+    // the sea keeps the same period with every audio backend: the dummy and
+    // text backends (--nosound, the dedicated server, every Trident and video
+    // capture) answer GetWaveDuration with a stock 1 s, which made the whole
+    // sea bob once a second instead of once per wave (8.5 s with the stock
+    // sound), plain to see from a camera near the water.
     const ParamEntry& entry = Pars >> "CfgEnvSounds" >> "Sea" >> "sound";
     RString waveName = GetSoundName(entry[0]);
-    if (GSoundsys)
+    float duration = 0.0f;
+    Ref<WaveStream> stream = SoundLoadFile(waveName);
+    if (stream)
     {
-        float duration = GSoundsys->GetWaveDuration(waveName);
-        if (duration > 0.1)
+        WAVEFORMATEX fmt{};
+        stream->GetFormat(fmt);
+        if (fmt.nAvgBytesPerSec > 0)
         {
-            _scene.GetLandscape()->SetSeaWaveSpeed(1 / duration);
-        }
-        else
-        {
-            _scene.GetLandscape()->SetSeaWaveSpeed(1 / 2.0);
+            duration = static_cast<float>(stream->GetUncompressedSize()) / static_cast<float>(fmt.nAvgBytesPerSec);
         }
     }
-    else
+    if (duration <= 0.1f && GSoundsys)
     {
-        _scene.GetLandscape()->SetSeaWaveSpeed(1 / 2.0);
+        duration = GSoundsys->GetWaveDuration(waveName);
     }
+    _scene.GetLandscape()->SetSeaWaveSpeed(duration > 0.1f ? 1 / duration : 1 / 2.0f);
 }
 
 const GridInfo* World::GetGridInfo(float zoom) const

@@ -291,6 +291,11 @@ class AnimationRT: public RefCount, public CLDLink
 	float GetStepLengthX() const {return _step.X();}
 	Vector3Val GetStep() const {return _step;}
 	int GetKeyframeCount() const {return _nPhases;}
+	// [garagon round 3, MOTION] keys held now: 0 while not loaded; one fewer than the file's for a
+	// non-looped clip that was preloaded before its looped flag was set (RemoveLoopFrame ran on it,
+	// see Kaiju::KeepLastKey in SoldierOldMove.cpp)
+	int GetLoadedKeyCount() const {return _phases.Size();}
+	// [garagon round 3, MOTION] end
 	const Skeleton *GetSkeleton() const {return _name.skeleton;}
 
 	void Prepare(LODShape *lShape, Skeleton *skelet, WeightInfo &weights, bool looped);

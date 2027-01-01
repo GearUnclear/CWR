@@ -1,6 +1,7 @@
 #include <Poseidon/Game/Guerrilla/Undercover.hpp>
 
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp> // FindSideCenter / occupier side
+#include <Poseidon/Game/Guerrilla/OccupierForces.hpp> // the occupier-side war level (7.1)
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
 
 #include <Evaluator/express.hpp> // GameState / GameValue (VarGet)
@@ -81,6 +82,30 @@ UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTunin
     return UCCivil; // unarmed and not previously identified
 }
 
+bool UndercoverWeaponSeenVerdict(UCVerdict verdict, UCWeaponShow weapon, float visibility,
+                                 const UndercoverTuning& tuning)
+{
+    if (weapon == UCWNone || visibility < tuning.undercoverMinVisibility)
+    {
+        return false;
+    }
+    return verdict == UCSuspect || verdict == UCExposed;
+}
+
+bool UndercoverWeaponSeenCurrent(float now, float stampTime)
+{
+    return now - stampTime <= UndercoverSystem::WeaponSeenWindow;
+}
+
+bool UndercoverWeaponSeenStampCurrent(Foundation::Time now, Foundation::Time stamp)
+{
+    if (stamp == TIME_MIN)
+    {
+        return false; // never stamped (or reset on load): no weapon seen
+    }
+    return stamp >= now - UndercoverSystem::WeaponSeenWindow;
+}
+
 UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const UndercoverTuning& tuning,
                                         float& outBoostedAccuracy)
 {
@@ -113,9 +138,9 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
         saturateMax(outBoostedAccuracy, tuning.undercoverIdentifyAccuracy);
         return UCExposed;
     }
-    // ...the vanilla stolen-vehicle idiom stays active (Target.cpp:942 -
-    //    friendly markings, hostile crew reads TSideUnknown at >= 1.35)...
-    if (obs.sideAccuracy >= 1.35f)
+    // ...the vanilla stolen-vehicle idiom stays active (EntityAI::TrackTargets
+    //    - friendly markings, hostile crew reads TSideUnknown)...
+    if (obs.sideAccuracy >= StolenVehicleSideAccuracy)
     {
         return UCSuspect;
     }
@@ -168,6 +193,16 @@ void UndercoverSystem::LoadFromParams(const ParamEntry* zonesCfg)
 // cache sync
 // ---------------------------------------------------------------------------
 
+bool ReadUndercoverGlobal(const GameState& gstate)
+{
+    GameValue value = gstate.VarGet("gmundercover");
+    if (value.GetType() == GameScalar)
+    {
+        return (float)value != 0.0f;
+    }
+    return value.GetType() == GameBool && (GameBoolType)value;
+}
+
 void UndercoverSystem::SyncCaches()
 {
     _active = false;
@@ -184,15 +219,14 @@ void UndercoverSystem::SyncCaches()
         AIUnit* unit = player && !player->IsDammageDestroyed() ? player->CommanderUnit() : nullptr;
         if (unit && unit->GetCaptive())
         {
-            // undercover global is script-owned; nil == false.  War level
-            // defaults to 1 when undefined (matches init.sqs / GarrisonCache)
+            // war level defaults to 1 when undefined (matches init.sqs /
+            // GarrisonCache)
             bool undercover = false;
             float warLevel = 1.0f;
             GameState* gstate = world->GetGameState();
             if (gstate)
             {
-                GameValue ucValue = gstate->VarGet("gmundercover");
-                undercover = ucValue.GetType() == GameBool && (GameBoolType)ucValue;
+                undercover = ReadUndercoverGlobal(*gstate);
                 GameValue wlValue = gstate->VarGet("gmwarlevel");
                 if (wlValue.GetType() == GameScalar)
                 {
@@ -206,7 +240,7 @@ void UndercoverSystem::SyncCaches()
                 _subject = player;
                 EntityAI* veh = unit->GetVehicle();
                 _subjectVehicle = veh && veh != player ? veh : nullptr;
-                _warDetect = warLevel * 0.1f;
+                _warDetect = OccupierForces::Instance().OccupierWarLevelFrom(warLevel) * 0.1f;
                 _active = true;
             }
         }
@@ -264,9 +298,13 @@ bool UndercoverSystem::IsCompromised(const Target& target) const
 // still shows on the back proxy in the civilian moves, so it counts as slung.
 UCWeaponShow ClassifyWeaponShow(const Man& man)
 {
-    bool hasLongGun = man.FindWeaponType(MaskSlotPrimary | MaskSlotSecondary) >= 0;
-    bool hasAnyWeapon = hasLongGun || man.FindWeaponType(MaskSlotHandGun) >= 0;
-    switch (man.GetActUpDegree())
+    return ClassifyWeaponShow(man.GetActUpDegree(), man.FindWeaponType(MaskSlotPrimary | MaskSlotSecondary) >= 0,
+                              man.FindWeaponType(MaskSlotHandGun) >= 0);
+}
+
+UCWeaponShow ClassifyWeaponShow(int manPos, bool hasLongGun, bool hasHandGun)
+{
+    switch (manPos)
     {
         case ManPosWeapon:
         case ManPosLying:
@@ -277,7 +315,7 @@ UCWeaponShow ClassifyWeaponShow(const Man& man)
         case ManPosHandGunStand:
             // a raised-weapon pose with nothing carried (transient right
             // after weapon removal) shows empty hands, not a weapon
-            if (hasAnyWeapon)
+            if (hasLongGun || hasHandGun)
             {
                 return UCWInHands;
             }
@@ -288,7 +326,8 @@ UCWeaponShow ClassifyWeaponShow(const Man& man)
         case ManPosBinocStand:
         case ManPosNoWeapon:
         case ManPosLyingNoWeapon:
-        default:
+        case ManPosDead:
+        default: // an upDegree outside ManPos (the value comes from config)
             // holstered pistol / binocs alone stay concealed by design
             return hasLongGun ? UCWSlung : UCWNone;
     }
@@ -338,7 +377,8 @@ void UndercoverSystem::ResolvePerceivedSide(EntityAI* observer, AIUnit* observer
     float boosted = sensorSideAccuracy;
     UCVerdict verdict = EvaluateUndercoverRule(obs, _tuning, boosted);
     const char* reason = obs.weapon == UCWInHands ? "weapon" : (obs.weapon == UCWSlung ? "slung" : "recognized");
-    ApplyVerdict(verdict, boosted, observer, ai, target, reason);
+    ApplyVerdict(verdict, boosted, observer, ai, target, reason,
+                 UndercoverWeaponSeenVerdict(verdict, obs.weapon, visibility, _tuning));
 }
 
 void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai,
@@ -382,10 +422,16 @@ void UndercoverSystem::ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* o
 }
 
 void UndercoverSystem::ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai,
-                                    Target* target, const char* reason)
+                                    Target* target, const char* reason, bool stampWeaponSeen)
 {
     // stay inside the vanilla side-accuracy range (sensor path caps at 4)
     saturate(boostedAccuracy, 0, 4);
+    // the weapon-seen stamp (WeaponSeenCount, the HOLD presence clause): this
+    // observer rates him suspect or exposed because a weapon was in view
+    if (stampWeaponSeen)
+    {
+        target->ucWeaponSeenTime = Glob.time;
+    }
     switch (verdict)
     {
         case UCExposed:
@@ -494,6 +540,10 @@ void UndercoverSystem::MarkAllWitnessesCompromised(RString reason)
             continue;
         }
         bool marked = false;
+        // FindTarget, not the FindTargetAll of Status / WitnessCount, on
+        // purpose: it skips records that are not IsKnown, so only a group that
+        // knows the subject right now becomes a witness.  The queries look at
+        // every record because a compromise outlives the contact.
         Target* t = grp->FindTarget(subject);
         if (t && !t->destroyed && !t->ucCompromised)
         {
@@ -586,6 +636,8 @@ int UndercoverSystem::Status() const
         {
             continue;
         }
+        // FindTargetAll: a compromise counts even while the contact is lost
+        // (see MarkAllWitnessesCompromised for the FindTarget counterpart)
         const Target* t = grp->FindTargetAll(subject);
         const Target* tv = vehicle ? grp->FindTargetAll(vehicle) : nullptr;
         if ((t && !t->destroyed && IsCompromised(*t)) || (tv && !tv->destroyed && IsCompromised(*tv)))
@@ -647,6 +699,39 @@ int UndercoverSystem::LivingWitnessCount() const
         const Target* t = grp->FindTargetAll(subject);
         const Target* tv = vehicle ? grp->FindTargetAll(vehicle) : nullptr;
         if ((t && !t->destroyed && IsCompromised(*t)) || (tv && !tv->destroyed && IsCompromised(*tv)))
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+int UndercoverSystem::WeaponSeenCount() const
+{
+    if (!GWorld)
+    {
+        return 0;
+    }
+    Person* subject = Subject();
+    if (!subject)
+    {
+        return 0;
+    }
+    AICenter* occupier = FindSideCenter(ZoneRegistry::Instance().OccupierSide());
+    if (!occupier)
+    {
+        return 0;
+    }
+    int count = 0;
+    for (int g = 0; g < occupier->NGroups(); g++)
+    {
+        AIGroup* grp = occupier->GetGroup(g);
+        if (!grp || !GroupHasLivingMember(grp))
+        {
+            continue;
+        }
+        const Target* t = grp->FindTargetAll(subject);
+        if (t && !t->destroyed && UndercoverWeaponSeenStampCurrent(Glob.time, t->ucWeaponSeenTime))
         {
             count++;
         }

@@ -53,6 +53,7 @@ void MotorcycleType::Load(const ParamEntry& par)
     if (_hasTurret)
     {
         _turret.Load(par >> "Turret");
+        _turret.ApplyLimitOverride(par);
     }
 
     _wheelCircumference = par >> "wheelCircumference";
@@ -578,9 +579,17 @@ void Motorcycle::SimulateOneIter(float deltaT, SimulationImportance prec)
         _engineOff = true;
     }
 
+    // (fire lane, #229 blast realism) a near blast that holed its tank or
+    // took its engine without lighting it leaves it disabled, not burning
+    // (Transport::BlastTank; with the realism off never set)
+    const bool fuseHit = GetHit(Type()->_fuelHit) >= 0.9 || GetHit(Type()->_engineHit) >= 0.9;
+    if (!fuseHit)
+    {
+        _blastSpared = false;
+    }
     if (
         // tank is going to explode
-        GetHit(Type()->_fuelHit) >= 0.9 || GetHit(Type()->_engineHit) >= 0.9)
+        fuseHit && !_blastSpared)
     {
         if (IsLocal() && _explosionTime > Glob.time + 60)
         {
@@ -2057,7 +2066,7 @@ void Motorcycle::FireWeaponEffects(int weapon, const Magazine* magazine, EntityA
             {
                 case AmmoShotBullet:
                     _mGunClouds.Start(0.1);
-                    _mGunFire.Start(0.1, 0.4, true);
+                    _mGunFire.Start(0.1, 0.4, true, mode->_ammo->hit);
                     _mGunFireFrames = 1;
                     _mGunFireTime = Glob.uiTime;
                     int newPhase;

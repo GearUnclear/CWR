@@ -25,6 +25,7 @@
 #include <Poseidon/Foundation/Types/LLinks.hpp>
 #include <Poseidon/IO/Serialization/SerializeClass.hpp>
 
+class GameState;
 class ParamArchive;
 namespace Poseidon { class AICenter; } // a Poseidon type: a global forward declaration collides with the using-declaration in Core/Types.hpp on Linux clang
 namespace Poseidon { class AIGroup; } // a Poseidon type: a global forward declaration collides with the using-declaration in Core/Types.hpp on Linux clang
@@ -101,12 +102,32 @@ struct UCObservation
 // side accuracy the caller should record.  Pure and world-free.
 UCVerdict EvaluateUndercoverRule(const UCObservation& obs, const UndercoverTuning& tuning, float& outBoostedAccuracy);
 
+// The weapon-seen stamp (OCCUPIER-FORCES.md 8.1, D11): does this observation
+// rate the subject suspect or exposed BECAUSE of a visible weapon?  True for
+// a Suspect or Exposed verdict while a weapon shows (slung or in hands) and
+// the observation is above the visibility floor; an unarmed recognition or a
+// civil verdict never stamps.  Pure and world-free.
+bool UndercoverWeaponSeenVerdict(UCVerdict verdict, UCWeaponShow weapon, float visibility,
+                                 const UndercoverTuning& tuning);
+// a stamp taken at stampTime is current at now: at most
+// UndercoverSystem::WeaponSeenWindow seconds old.  Pure.
+bool UndercoverWeaponSeenCurrent(float now, float stampTime);
+// the same test on the engine clock, as Target::ucWeaponSeenTime stores it.
+// A record never stamped holds TIME_MIN; raw Time subtraction from it
+// overflows in release builds (and asserts in debug), so a TIME_MIN stamp is
+// never current and the window is compared on the clock itself.  Pure.
+bool UndercoverWeaponSeenStampCurrent(Foundation::Time now, Foundation::Time stamp);
+
 // The weapon-show classifier behind UCWeaponShow: a ManPos partition - every
 // raised-weapon pose reads in-hands, the patrol walk / binocular poses and
 // the civilian moves with a long gun read slung (the back proxy still shows
 // it), anything else unarmed.  Shared with the Traffic commandeer predicate
 // ("weapon in hands aimed at the car").
 UCWeaponShow ClassifyWeaponShow(const Man& man);
+// The partition itself: manPos is a ManPos (Man::GetActUpDegree).  Pure and
+// world-free.  A new ManPos value must be given a side here and in the table
+// in test_undercover.cpp, which stops compiling until it is.
+UCWeaponShow ClassifyWeaponShow(int manPos, bool hasLongGun, bool hasHandGun);
 
 // Vehicle-type class as the rule consumes it (resolved from the type's
 // _typicalSide by the adapter).
@@ -148,6 +169,12 @@ struct UCCompromise
     LSError Serialize(ParamArchive& ar);
 };
 
+// The script-owned gmUndercover global: true, or any nonzero scalar (a mission
+// may write gmUndercover = 1); nil and every other type read false.  Every
+// native reader goes through here, so perception, alert, capture and journal
+// cannot disagree about the same mission value.
+bool ReadUndercoverGlobal(const GameState& gstate);
+
 class UndercoverSystem
 {
   public:
@@ -164,7 +191,9 @@ class UndercoverSystem
 
     // cache sync (called from AlertMachine::Simulate every frame) ------------
     // refreshes _active / subject / subject vehicle / occupier side /
-    // warDetect; self-disables without a real captive undercover player
+    // warDetect; self-disables without a real captive undercover player.
+    // Runs after the AI tick, so TrackTargets sees a change one frame late
+    // (contract at the PerformAI call in World::Simulate)
     void SyncCaches();
 
     // world-facing adapter (EntityAI::TrackTargets) --------------------------
@@ -199,10 +228,20 @@ class UndercoverSystem
     // count of occupier groups holding a compromised record
     int WitnessCount() const;
     // WitnessCount restricted to groups with at least one ALIVE member: the
-    // "a living occupier observer holds an exposed verdict" half of the D1
-    // player-presence rule (issue #79, ZoneRegistry PlayerCountsAsPresence).
-    // A wiped group's record no longer blows the cover.
+    // "a living occupier observer holds an exposed verdict" clause of the
+    // player-presence predicates (ZoneRegistry PlayerHoldsPresence /
+    // PlayerCapturesPresence).  A wiped group's record no longer blows the
+    // cover.
     int LivingWitnessCount() const;
+    // How long a weapon-seen verdict stays current (s): one alert interval.
+    static constexpr float WeaponSeenWindow = 5.0f;
+    // occupier groups with at least one ALIVE member whose record of the
+    // subject was rated suspect or exposed BECAUSE of a visible weapon
+    // (slung or in hands, the per-observer EvaluateUndercoverRule) within
+    // the last WeaponSeenWindow seconds (Target::ucWeaponSeenTime, stamped by
+    // ApplyVerdict).  The weapon-seen clause of the HOLD presence predicate
+    // (OCCUPIER-FORCES.md 8.1, D11).
+    int WeaponSeenCount() const;
 
     // save/load; called from inside ZoneRegistry::Serialize as the nested
     // "Undercover" subclass (next to "Alert")
@@ -211,9 +250,11 @@ class UndercoverSystem
   private:
     void ResolvePerceivedSideVehicle(EntityAI* observer, AIUnit* observerUnit, EntityAI* ai, Target* target,
                                      float sensorSideAccuracy, float dist2, float visibility);
-    // shared verdict writer; queues the notification on the compromise edge
+    // shared verdict writer; queues the notification on the compromise edge.
+    // stampWeaponSeen (UndercoverWeaponSeenVerdict) stamps the record's
+    // ucWeaponSeenTime for WeaponSeenCount
     void ApplyVerdict(UCVerdict verdict, float boostedAccuracy, EntityAI* observer, EntityAI* ai, Target* target,
-                      const char* reason);
+                      const char* reason, bool stampWeaponSeen = false);
     void QueueCompromise(Vector3Par witnessPos, RString reason);
     // subject resolution for on-demand queries (cache, else the real player)
     Person* Subject() const;
@@ -225,7 +266,9 @@ class UndercoverSystem
     int _occupierSide = -1;      // TargetSide of ZoneRegistry::_occupierSide; -1 unresolved
     float _warDetect = 0;        // gmWarLevel / 10
     bool _everCompromised = false;    // campaign ever had a compromise (serialized)
-    AutoArray<UCCompromise> _pending; // queued witness notifications (serialized)
+    // queued witness notifications (serialized).  Filled from TrackTargets,
+    // drained by the alert tick, no lock: both run on the main thread
+    AutoArray<UCCompromise> _pending;
 };
 
 // Fast-gate global for EntityAI::TrackTargets: true only while the

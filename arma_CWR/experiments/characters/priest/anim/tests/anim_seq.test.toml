@@ -1,0 +1,9 @@
+# Priest anim lane: the shot's sequence through the pbo API with AI animation on, two recorded takes and
+# per-frame points (priest build experiment, not a regression lane). Run with
+# tools\run-priest.ps1 -Test <abs path of anim_seq.test.sqf> -Priest. One game, hidden desktop, --nosound.
+tags = ["experiment", "priest"]
+binary = "PoseidonGame"
+mission = "experiments/characters/priest/mission/PriestLab.Eden"
+timeout = 2400
+assert_timeout = 600
+extra_args = ["--nosound", "--no-strict", "--width", "960", "--height", "540"]

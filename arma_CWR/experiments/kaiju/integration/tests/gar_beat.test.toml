@@ -1,0 +1,10 @@
+# [garagon] The beat before Garagon's breath: plant, roar (the beat clip), then the charge, no dead time;
+# a turn first when the target is off to the side; "beamnow" without the beat. Written with
+# gen_gar_beat.py. Experiment, kept out of tests/integration. Needs the mount tmp/@udgaragon.
+#   integration/run-kj.ps1 -Name gar_beat -Params garagon
+tags = ["kaiju", "experiment", "integration", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1500
+assert_timeout = 400
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

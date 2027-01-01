@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Poseidon/World/Entities/Vehicles/Vehicle.hpp>
+#include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/World/Simulation/Animation/RtAnimation.hpp>
 #include <Evaluator/express.hpp>
@@ -103,6 +104,15 @@ class Cloudlet: public Smoke
 	public:
 	Cloudlet( LODShapeWithShadow *shape, float duration, float loopedDuration=0 );
 
+    // Its temperature (K) and its table's hottest (the last entry's maxT; 0
+    // without a table): a fireball's puff glows (CombatLights FireballPuff).
+    float Temperature() const { return _t; }
+    float HottestTemperature() const
+    {
+        return _cloudletTTable && _cloudletTTable->Size() > 0 ? _cloudletTTable->Get(_cloudletTTable->Size() - 1).maxT
+                                                              : 0.0f;
+    }
+
 	void SetGrowUp( float growUp, float size )
 	{
 		_size=size;
@@ -142,8 +152,106 @@ class Cloudlet: public Smoke
 
 	LSError Serialize(ParamArchive &ar) override {return LSOK;}
 
+    // A fire plume's puff (PlumePuff) lights itself (Object::DrawDecal): a gain
+    // on the scene's light on it, per channel and unclamped (its sun side, its
+    // shade inside the plume, the sun's angle), and the flames' light on its
+    // underside (linear, as a fire's combat light on smoke). False: a plain puff.
+    virtual bool PlumeLight(float gain[3], float fire[3]) const { return false; }
+
 	// basic element from which smoke trails are built
 	USE_FAST_ALLOCATOR;
+};
+
+// A puff of a fire's smoke plume (FirePlume.hpp has the law, FireSpreadWorld.cpp
+// FireWorld::EmitPlume the sources): born small at its source, it rides the
+// wind at its own height for minutes, rises and spreads with the plume, grows
+// and thins (it dies when the plume's survival falls under its own draw, its
+// smoke then carried by those that live on), and takes its colour from its
+// fuel and the distance it has come and its light from the sun's angle, its
+// place inside the plume and the flames below it.
+struct PlumePuffSpec
+{
+    Vector3 source = VZero;           // where it leaves (x, z) and the ground there (y), world m
+    float windX = 0.0f, windZ = 1.0f; // the wind's direction when it left (unit): its sideways axis
+    float riseK = 0.0f, finalX = 0.0f, baseM = 0.0f, hugM = 0.0f; // its plume's law (FirePlume.hpp PlumeLaw)
+    float bornM = 5.0f;                                           // its size when born (m)
+    float perMetre = 1.0f;                      // puffs its source makes a metre of the wind's travel when it left
+    float mass = 0.0f;                          // its share of the source's smoke (smoke units)
+    float load = 0.0f;                          // the whole fire's smoke a metre of the wind's travel (smoke units)
+    float opticK = 1.0f;                        // optical depth a smoke unit per square metre
+    float widthM = 50.0f;                       // the fire's width across the wind (m)
+    float acrossM = 0.0f;                       // where it left, across the wind from the fire's middle (m)
+    float lateral = 0.0f;                       // its place across the plume (-1..1) and ...
+    float vertical = 0.5f;                      // ... up through it (0 underside .. 1 top)
+    float draw = 0.5f;                          // its survival draw (0..1)
+    float woody = 0.0f;                         // its source's woody share (its colour)
+    float black = 0.0f;                         // (fire-objects) its source's black share (a wreck's, a house's)
+    float meanderSide = 0.0f, meanderUp = 0.0f; // the plume's slow wander when it left (-1..1)
+    float lifeSec = 600.0f;                     // the most it lives
+    // (followups) how many puffs its plume keeps behind each other side-on as
+    // they thin (FirePlume.hpp: the grass fire's kPuffOverlap, an object's own
+    // column kObjPuffOverlap)
+    float overlap = 3.5f;
+    // (the inside task) how long it takes to fade in (s; Smokes.cpp
+    // kPuffInSec): a house's smoke pouring out of an opening shows at once
+    float inSec = 1.5f;
+    // (inside 2) smoke pouring out of a burning house: for its first nearSec
+    // it drifts nearDrift of the wind's speed (it hugs the walls) and climbs
+    // nearRiseMps, at most nearClimbM over where it left (up the wall, under
+    // the eaves and over the roof), then goes on with the plume (0: off)
+    float nearSec = 0.0f, nearDrift = 1.0f, nearRiseMps = 0.0f, nearClimbM = 0.0f;
+};
+
+class PlumePuff : public Cloudlet
+{
+    typedef Cloudlet base;
+
+  public:
+    PlumePuff(LODShapeWithShadow* shape, const PlumePuffSpec& spec);
+    ~PlumePuff() override;
+
+    void Simulate(float deltaT, SimulationImportance prec) override;
+    void Draw(int level, ClipFlags clipFlags, const FrameBase& frame) override;
+    bool PlumeLight(float gain[3], float fire[3]) const override;
+
+    // For the fire's stats line: how far it has come downwind (m), its middle
+    // over its source's ground and its place across the plume (m), its alpha,
+    // whether it is a torching crown's (no ground hug), and how many live.
+    float TravelM() const { return _x; }
+    float RiseM() const { return Position().Y() - _spec.source.Y(); }
+    float SideM() const { return _side; }
+    float Opacity() const { return _opacity; }
+    // Its alpha before the fade round the eye (the plume's shadow takes it,
+    // so the shadow never depends on where the camera is).
+    float BodyOpacity() const { return _bodyOpacity; }
+    float FireLight() const { return _fire[0]; }
+    bool Crown() const { return _spec.hugM <= 0.0f; }
+    static int Alive();
+
+    USE_FAST_ALLOCATOR;
+
+  private:
+    // Places it on the plume, sizes it and sets its colour and alpha, `dt`
+    // seconds after the last time (0 at its birth).
+    void Place(float dt);
+
+    PlumePuffSpec _spec;
+    float _age = 0.0f;
+    float _x = 0.0f;                           // the distance it has travelled downwind (m)
+    float _travelX = 0.0f, _travelZ = 0.0f;    // and where to (m)
+    float _agl = 2.0f;                         // its height over the ground (m)
+    float _side = 0.0f;                        // its place across the plume (m)
+    float _tau = 0.0f;                         // its own optical depth now
+    float _opacity = 0.0f;                     // its alpha now (0..1)
+    float _bodyOpacity = 0.0f;                 // and before the fade round the eye
+    float _offAcross = 0.0f, _offUp = 0.0f;    // its place in the plume's cross-section, from its middle (m)
+    float _semiAcross = 1.0f, _semiUp = 1.0f;  // the cross-section's half width and half thickness (m)
+    float _density = 0.0f;                     // the plume's optical depth a metre where it is
+    float _plumeTopTau = 0.0f;                 // the plume's optical depth from above where it is
+    float _fire[3] = {0.0f, 0.0f, 0.0f};       // the flames' light on it (linear), eased ...
+    float _fireTarget[3] = {0.0f, 0.0f, 0.0f}; // ... toward this
+    float _fireTimer = 0.0f;
+    bool _fireValid = false;
 };
 
 class CloudletSource: public SerializeClass
@@ -203,6 +311,12 @@ class CloudletSource: public SerializeClass
 	}
 	Color GetColor() const {return _cloudletColor;}
 	void SetColor(ColorVal color) {_cloudletColor = color;}
+    // The temperature a puff is born at and how fast it cools (K, K/s).
+    void SetTemperatureRange(float initT, float deltaT)
+    {
+        _cloudletInitT = initT;
+        _cloudletDeltaT = deltaT;
+    }
 
 	Cloudlet *Drop( Vector3Par pos, Vector3Par speed );
 	void Simulate
@@ -275,11 +389,19 @@ class WeaponCloudsSource: public DustSource
 
 	protected:
 	float _timeToLive;
+    // A puff's outward speed per metre of its offset from the source (m/s).
+    float _burstSpeed = 4.0f;
+    // A new puff is simulated once at its birth, so it is
+    // drawn in the frame it is born (a fireball's first frame) instead of one
+    // or two frames later, cooled and faded in.
+    bool _showAtBirth = false;
 
 	private:
 	void Init();
 
 	public:
+	void SetBurstSpeed(float perMetre) {_burstSpeed = perMetre;}
+	void SetShowAtBirth(bool show) {_showAtBirth = show;}
 	WeaponCloudsSource( float interval=0.05 ); // basic shape
 	WeaponCloudsSource( LODShapeWithShadow *shape, float interval );
 	void Simulate
@@ -307,9 +429,13 @@ class SmokeSource: public CloudletSource
 	float _timeToLive;
 	float _in,_inTime,_inInv;
 	float _out,_outTime,_outInv;
+	// (fire-objects) Its timing runs on but it makes no puffs (a wreck the
+	// fire lane burns on: its smoke is the fire's own).
+	bool _quiet = false;
 
 	public:
 	SmokeSource(LODShapeWithShadow *shape = nullptr, float density = 1.0, float size = 1.0);
+	void SetQuiet(bool quiet) { _quiet = quiet; }
 
 	bool Simulate
 	(
@@ -320,6 +446,8 @@ class SmokeSource: public CloudletSource
 	{
 		_sourceSize = sourceSize;
 	}
+    // The vertical speed a puff leaves the source with (m/s).
+    void SetRise(float speed) { _speed[1] = speed; }
 	void SetSize(float size, float sourceSize)
 	{
 		_size = size;
@@ -388,6 +516,21 @@ class SmokeSourceVehicle: public Entity,public SmokeSource
 
 	USE_FAST_ALLOCATOR
 	USE_CASTING(base)
+
+  protected:
+    // Combat light (CombatLights.hpp): the fuel explosion's burst, spawned once,
+    // and the embers glowing under a burning wreck's smoke.
+    bool _combatBurst = false;
+    lighting::CombatLightHandle _combatEmbers;
+    // The fuel's deflagration (CombatLights.hpp Detonation).
+    bool _deflagrating = false;
+    float _deflagrationAge = 0.0f;
+    lighting::Detonation _deflagration;
+    // A burning wreck's smoke (SmokeSourceOnVehicle): its embers glow.
+    virtual bool GlowsAsWreck() const { return false; }
+    // (fire-objects) The fire lane burns this wreck on (FireSpreadWorld.hpp
+    // NotifyWreck): its own smoke, ember light and NotifyBurning stop.
+    bool _objectFire = false;
 };
 
 class SmokeSourceOnVehicle: public SmokeSourceVehicle,public AttachedOnVehicle
@@ -408,6 +551,9 @@ class SmokeSourceOnVehicle: public SmokeSourceVehicle,public AttachedOnVehicle
 	LSError Serialize(ParamArchive &ar) override;
 
 	USE_FAST_ALLOCATOR;
+
+  protected:
+    bool GlowsAsWreck() const override { return true; }
 };
 
 class Explosion: public Vehicle
@@ -417,6 +563,7 @@ class Explosion: public Vehicle
 	float _exSize;
 	WeaponCloudsSource _fire;
 	bool _soundDone;
+	bool _scripted = false;
 	Ref<LightPoint> _light;
 	float _minLightTime;
 	OLink<Vehicle> _owner; // who owned the shot
@@ -428,6 +575,14 @@ class Explosion: public Vehicle
 		Vehicle *owner=nullptr, float duration=1
 	);
 	~Explosion() override;
+    // The fireball, flash and light from the round's charge
+    // (CombatLights.hpp Detonation); before its first simulation step.
+    void SetDetonation(const lighting::Detonation& d);
+    // (fire lane, #229 blast realism) made from its config (a script's, not a
+    // round's: Shots.cpp makes those and the round's ExplosionDammage lights
+    // the grass): its first simulation step, where it is local, hands its
+    // charge to the fire (firespread::NotifyBlastAt)
+    void MarkScripted() {_scripted = true;}
 
 	void Simulate( float deltaT, SimulationImportance prec ) override;
 	void Sound( bool inside, float deltaT ) override;
@@ -444,6 +599,12 @@ class Explosion: public Vehicle
 	TMError TransferMsg(NetworkMessageContext &ctx) override;
 
 	USE_FAST_ALLOCATOR;
+
+  private:
+    bool _combatSpawned = false; // its combat light burst (CombatLights.hpp)
+    lighting::Detonation _det;   // its charge's physics (SetDetonation)
+    float _fireLift = 0.0f;      // the fireball's centre over the burst point (m)
+    float _age = 0.0f;           // seconds of simulation since the burst
 };
 
 class Crater: public Smoke
@@ -456,6 +617,7 @@ class Crater: public Smoke
 	DustSource _dust;
 	float _dustTimeToLive;
 	float _size;
+    float _throwSpeed = 0.0f; // the thrown earth's launch speed (m/s)
 	bool _isSmoke;
 	bool _isBlood;
 	bool _isWater;
@@ -467,6 +629,9 @@ public:
 		bool smoke = true, bool blood = false, bool water = false
 	);
 	void Simulate( float deltaT, SimulationImportance prec ) override;
+    // A blast's dust and smoke column from its charge
+    // (CombatLights.hpp Detonation): how high, how wide, how long it lingers.
+    void SetDetonation(const lighting::Detonation& d);
 
 	bool IsAnimated( int level ) const override {return false;} // appearence changed with Animate
 	bool IsAnimatedShadow( int level ) const override {return false;} // shadow changed with Animate
@@ -575,6 +740,15 @@ public:
 	bool Active() const;
 	void Simulate(Vector3Par pos, float deltaT);
 	virtual LSError Serialize(ParamArchive &ar);
+    // ammoHit: the fired ammo's hit (config), which sizes the combat light's
+    // flash (CombatLights.hpp); the three-argument Start passes -1 (no ammo).
+    void Start(float time, float intensity, bool mGun, float ammoHit);
+
+  protected:
+    // Combat light: one burst per shot, spawned at the next Simulate, with
+    // the strength of the fired ammo.
+    bool _combatPending = false;
+    float _combatStrength = 1.0f;
 };
 
 class WeaponFireSource: public WeaponCloudsSource, public WeaponLightSource
@@ -596,6 +770,7 @@ public:
 	);
 
 	LSError Serialize(ParamArchive &ar) override;
+    void Start(float time, float intensity, bool mGun, float ammoHit);
 };
 
 class ObjectDestructed: public Vehicle

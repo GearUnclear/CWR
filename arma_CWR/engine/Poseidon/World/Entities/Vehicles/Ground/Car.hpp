@@ -167,6 +167,11 @@ class Car: public TankOrCar
 
 	void MoveWeapons(float deltaT);
 	void Simulate( float deltaT, SimulationImportance prec ) override;
+	// (fire lane, #229 blast realism) its fuel tank takes a near blast's roll
+	int BlastTankIndex() const override {return Type()->_fuelHit.GetIndex();}
+	bool BlastFuseHit() const override {return GetHit(Type()->_fuelHit) >= 0.9f || GetHit(Type()->_engineHit) >= 0.9f;}
+	// (fire lane, heat physics step 12) its burning tyres, canvas, bed
+	void FireHeatDamage(float wheels, float body, bool glassOut, float total) override;
 	Matrix4 InsideCamera( CameraType camType ) const override;
 	Vector3 ExternalCameraPosition( CameraType camType ) const override;
 	int InsideLOD( CameraType camType ) const override;

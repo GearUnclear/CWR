@@ -168,6 +168,7 @@ class MoveInfo
 
 	bool _soundEnabled;
 	bool _interpolRestart;
+	bool _plantBlend; // Game/Kaiju: optional `plantBlend = 1` of the move, see Man::AdvanceMoveQueue
 
 	RStringB _soundOverride; // default - no override
 	float _soundEdge1,_soundEdge2; // in what relative positions sound should start
@@ -225,6 +226,7 @@ class MoveInfo
 
 	__forceinline float GetInterpolSpeed() const {return _interpolSpeed;}
 	__forceinline bool GetInterpolRestart() const {return _interpolRestart;}
+	__forceinline bool GetPlantBlend() const {return _plantBlend;}
 	__forceinline float GetLimitGunMovement() const {return _limitGunMovement;}
 
 	__forceinline float GetVisibleSize() const {return _visibleSize;}
@@ -486,6 +488,7 @@ enum ManPos
 	ManPosNoWeapon, // civilian moves
 	ManPosBinoc, // binocular position
 	ManPosBinocStand, // binocular position (weapon on back)
+	NManPos, // count; keep it right after the last position
 
 	ManPosNormalMin = ManPosLyingNoWeapon,
 	ManPosNormalMax = ManPosNoWeapon
@@ -533,6 +536,7 @@ class Man: public Person
     Matrix4 LeanUpperMatrix() const { return _leanRig.Spine(_leanAmount, 1); }
     float LeanFactor(int matrixIndex, const BlendAnimSelections& aiming) const;
     Vector3 AnimatePointUnleaned(int level, int index) const;
+    Vector3 AnimatePointLeaned(int level, int index) const;
     static bool CanLeanInStance(int stance);
 	bool _headTransIdent,_gunTransIdent;
 
@@ -821,6 +825,7 @@ class Man: public Person
 
 	void Destroy( EntityAI *owner, float overkill, float minExp, float maxExp ) override;
 	void HitBy(EntityAI *owner, float howMuch, RString ammo) override;
+	void FireBurnHits(float val) override;
 	void Scream(EntityAI *killer);
 	void ShowDammage(int part) override;
 

@@ -1,0 +1,3 @@
+// Priest lab. Written by tests/gen_priest_tests.py (priestlib.py).
+onLoadMission = "Priest lab";
+respawn = 0;

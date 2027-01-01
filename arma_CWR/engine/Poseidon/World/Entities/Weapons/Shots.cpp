@@ -8,6 +8,7 @@
 #include <Poseidon/Graphics/Rendering/Lighting/Lights.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
+#include <Poseidon/Graphics/Core/Engine.hpp>
 #include <Poseidon/AI/VehicleAI.hpp>
 #include <Poseidon/AI/AI.hpp>
 #include <Poseidon/World/Entities/Weapons/Weapons.hpp>
@@ -15,6 +16,8 @@
 #include <Poseidon/Graphics/Textures/TexturePreload.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
 #include <Poseidon/World/Scene/ObjLine.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
+#include <Poseidon/World/Simulation/FireIgnite.hpp>
 
 #include <Poseidon/Foundation/Enums/EnumNames.hpp>
 
@@ -22,7 +25,12 @@
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <float.h>
 #include <stdint.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
 #include <Poseidon/Foundation/Common/FltOpts.hpp>
 #include <Poseidon/Foundation/Containers/StreamArray.hpp>
 #include <Poseidon/Foundation/Framework/DebugLog.hpp>
@@ -44,6 +52,97 @@ using Poseidon::Foundation::EnumName;
 #else
 #define ARROWS 0
 #endif
+
+namespace
+{
+// (UD fire lane, issue #223) POSEIDON_XP_FIRESPREAD_TRACER: a tracer belt's
+// rounds (FireIgnite.hpp kTracerAlphaMinA8) draw as the eye sees them, not as
+// the stock's faint per-frame line (whose alpha stands for its width, 4 of 255
+// for a 7.62 mm, so it was a thread no brighter than sunlit grass, and whose
+// first and last frames were never drawn, so nothing inside about 30 m showed).
+// 1 on, 0 off, unset: kTracerDrawDefault (on in every game since 2026-11-29,
+// owner: "merge always on"; not tied to the fire lane).
+constexpr bool kTracerDrawDefault = true;
+bool TracerDraw()
+{
+    static const bool on = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_FIRESPREAD_TRACER");
+        if (v && std::strcmp(v, "1") == 0)
+        {
+            return true;
+        }
+        if (v && std::strcmp(v, "0") == 0)
+        {
+            return false;
+        }
+        return kTracerDrawDefault;
+    }();
+    return on;
+}
+// The eye's persistence: a burning tracer is seen as the path it flew in about
+// the last 1/30 s (an M60's 850 m/s round: a 28 m dash), whatever the frame rate.
+constexpr float kTracerEyeSec = 1.0f / 30.0f;
+// Its colour, drawn self-lit (display sRGB, 0..1). The trace is strontium
+// nitrate and magnesium (the M62's R 284: 55 percent strontium nitrate, 28
+// magnesium, 17 PVC, whose chlorine makes SrCl): its light is the SrOH band at
+// 606 nm and the SrCl bands at 636 to 674 nm over a little magnesium oxide
+// glow. That spectrum (a 2800 K continuum a tenth of the band peak) through
+// the CIE 1931 observer lies outside sRGB on the red side; clipped into it, a
+// saturated red-orange 255, 88, 28.
+constexpr float kTracerR = 1.0f, kTracerG = 88.0f / 255, kTracerB = 28.0f / 255;
+// The dash's core where it is widest: hotter, toward yellow (255, 135, 60).
+constexpr float kTracerCoreR = 1.0f, kTracerCoreG = 135.0f / 255, kTracerCoreB = 60.0f / 255;
+// Width: kTracerMaxPx screen pixels out to kTracerFullWidthM, then thinning
+// with distance (as 1/d) to 1 pixel (the line primitive's lit core).
+constexpr float kTracerMaxPx = 3.0f;
+constexpr float kTracerFullWidthM = 30.0f;
+// A line colour alpha the line lighting takes as its width
+// (TLVertexTable::DoLineLighting): this large it is opaque at any distance.
+constexpr float kTracerOpaqueA = 1000.0f;
+
+// How far, in pixels, the side lines of a dash end this far from the eye sit
+// off its core (0: one line, the core alone; 1: three a pixel apart).
+float TracerSidePx(float dist)
+{
+    const float px = kTracerMaxPx * kTracerFullWidthM / std::max(dist, 1.0f);
+    return std::clamp(0.5f * (std::min(px, kTracerMaxPx) - 1.0f), 0.0f, 1.0f);
+}
+
+// The line colour that the line lighting (colour times the eye's
+// accommodation, GEngine->GetAccomodateEye) turns into this one: the trace is
+// its own light, the same on screen by day, dusk or night. Under night vision
+// the stock's way (the tube's green gain).
+Color TracerSelfLit(float r, float g, float b)
+{
+    if (GEngine->GetNightVision())
+    {
+        return Color(r, g, b, kTracerOpaqueA);
+    }
+    const Color eye = GEngine->GetAccomodateEye();
+    return Color(r / std::max(eye.R(), 1e-3f), g / std::max(eye.G(), 1e-3f), b / std::max(eye.B(), 1e-3f),
+                 kTracerOpaqueA);
+}
+// (TRACER, IGNITE) A belt's rounds as they are fired, counted per shooter and
+// ammunition (FireIgnite.hpp TracerInBelt: four ball, then a tracer). Every
+// machine counts the shots it simulates, a server its copies of another
+// machine's shots too, so each shooter's stream keeps the 4 to 1 rhythm
+// everywhere (its phase may differ between machines). Forgotten wholesale
+// past kBeltShooters entries (a long battle's dead shooters).
+constexpr size_t kBeltShooters = 4096;
+std::uint32_t NextBeltRound(const EntityAI* shooter, const AmmoType* type)
+{
+    static std::unordered_map<std::uint64_t, std::uint32_t> rounds;
+    if (rounds.size() > kBeltShooters)
+    {
+        rounds.clear();
+    }
+    const std::uint64_t key =
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(shooter)) * 0x9e3779b97f4a7c15ULL ^
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(type));
+    return rounds[key]++;
+}
+} // namespace
 
 DEFINE_FAST_ALLOCATOR(Shot)
 DEFINE_CASTING(Shot)
@@ -349,6 +448,8 @@ void PipeBomb::Simulate(float deltaT, SimulationImportance prec)
             float size = Type()->hit * 0.003;
             saturate(size, MinExplosion, MaxExplosion);
             Explosion* explosion = new Explosion(nullptr, _parent, size);
+            explosion->SetDetonation(
+                lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
             explosion->SetPosition(Position());
             GLOB_WORLD->AddAnimal(explosion);
             GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -376,6 +477,8 @@ void TimeBomb::Simulate(float deltaT, SimulationImportance prec)
             float size = Type()->hit * 0.003;
             saturate(size, MinExplosion, MaxExplosion);
             Explosion* explosion = new Explosion(nullptr, _parent, size);
+            explosion->SetDetonation(
+                lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
             explosion->SetPosition(Position());
             GLOB_WORLD->AddAnimal(explosion);
             GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -475,6 +578,8 @@ void Mine::Simulate(float deltaT, SimulationImportance prec)
                 float size = Type()->hit * 0.003;
                 saturate(size, MinExplosion, MaxExplosion);
                 Explosion* explosion = new Explosion(nullptr, _parent, size);
+                explosion->SetDetonation(
+                    lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
                 explosion->SetPosition(Position());
                 GLOB_WORLD->AddAnimal(explosion);
                 GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -731,6 +836,8 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
 
             if (minI >= 0)
             {
+                _hitPos = collision[minI].object->PositionModelToTop(collision[minI].pos);
+                _hitSet = true;
                 if (IsLocal())
                 {
                     CollisionInfo& info = collision[minI];
@@ -747,6 +854,8 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
                             ePos[1] = minY;
                         }
                         Explosion* explosion = new Explosion(nullptr, _parent, size);
+                        explosion->SetDetonation(
+                            lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
                         explosion->SetPosition(ePos);
                         GLOB_WORLD->AddAnimal(explosion);
                         GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -770,6 +879,8 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
             if (t <= maxDist)
             {
                 position = isect;
+                _hitPos = isect;
+                _hitSet = true;
 
                 if (IsLocal())
                 {
@@ -780,6 +891,8 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
                         saturate(size, MinExplosion, MaxExplosion);
                         exploPos[1] += 0.5 * size;
                         Explosion* explosion = new Explosion(nullptr, _parent, size);
+                        explosion->SetDetonation(
+                            lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
                         explosion->SetPosition(exploPos);
                         GLOB_WORLD->AddAnimal(explosion);
                         GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -802,8 +915,66 @@ void ShotShell::Simulate(float deltaT, SimulationImportance prec)
 
 void ShotBullet::Simulate(float deltaT, SimulationImportance prec)
 {
+    // (TRACER) A tracer round that struck flies no more (no damage, collision
+    // or light): its dash runs on into the strike point and is gone when it
+    // has.
+    if (_spent)
+    {
+        _spentSec += deltaT;
+        if (_spentSec >= kTracerEyeSec)
+        {
+            _delete = true;
+            return;
+        }
+        SetTracerDash();
+        return;
+    }
+    if (!_marked)
+    {
+        MarkTracer();
+    }
+    if (_tracerRound && !_muzzleSet)
+    {
+        _muzzle = Position();
+        _muzzleSet = true;
+    }
+    const Vector3 from = Position();
     base::Simulate(deltaT, prec);
-    SetEnd(Position());
+    if (_tracerRound && _delete && _hitSet)
+    {
+        // struck in this step: kept, spent, from the moment of the strike
+        // (the rest of the step's flight past the strike point)
+        _delete = false;
+        _spent = true;
+        const float speed = _speed.Size();
+        const float past = speed * deltaT - from.Distance(_hitPos);
+        _spentSec = speed > 1e-3f ? std::max(past, 0.0f) / speed : 0.0f;
+        _tracerLight.Release();
+        SetTracerDash();
+        return;
+    }
+    if (_tracerRound)
+    {
+        SetTracerDash();
+    }
+    else
+    {
+        SetEnd(Position());
+    }
+    // A visible tracer carries a small combat light along its path
+    // (CombatLights.hpp), whatever the lighting setting.
+    // (TRACER on) a belt's ball round has none.
+    const int a8 = GetConstantColor().A8();
+    if (a8 >= 4 && !_delete && !BallHidden())
+    {
+        const Vector3 at = Position();
+        const float p[3] = {at.X(), at.Y(), at.Z()};
+        _tracerLight.Set(lighting::CombatLightKind::Tracer, p, std::min(a8 / 255.0f * 4.0f, 1.5f));
+    }
+    else
+    {
+        _tracerLight.Release();
+    }
 }
 
 void ShotBullet::Sound(bool inside, float deltaT)
@@ -1020,17 +1191,23 @@ void Missile::Simulate(float deltaT, SimulationImportance prec)
                 {
                     _light = new LightPointOnVehicle(GLOB_SCENE->Preloaded(SphereLight), _lightColor, Color(HBlack),
                                                      this, Vector3(0, 0, -0.5));
+                    _light->SetKind(lighting::FrameLightKind::Combat);
                     GLOB_SCENE->AddLight(_light);
                 }
                 if (_light)
                 {
                     _light->SetDiffuse(_lightColor * fade);
                 }
+                // The motor's combat light (CombatLights.hpp).
+                const float p[3] = {backPos.X(), backPos.Y(), backPos.Z()};
+                _motorLight.Set(lighting::CombatLightKind::Motor, p, fade);
+                _motorLight.SetTint(_lightColor.R(), _lightColor.G(), _lightColor.B());
             }
         }
         break;
         case Fly:
             _light.Free();
+            _motorLight.Release();
             break;
     }
 
@@ -1190,6 +1367,8 @@ void Missile::Simulate(float deltaT, SimulationImportance prec)
                 float size = Type()->hit * 0.003;
                 saturate(size, MinExplosion, MaxExplosion);
                 Explosion* explosion = new Explosion(nullptr, _parent, size);
+                explosion->SetDetonation(
+                    lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
                 pos -= Direction() * 2 * size;
                 float minY = GLandscape->RoadSurfaceY(position[0], position[2]) + 3 * size;
                 if (pos[1] < minY)
@@ -1241,6 +1420,8 @@ void Missile::Simulate(float deltaT, SimulationImportance prec)
             float size = Type()->hit * 0.003;
             saturate(size, MinExplosion, MaxExplosion);
             Explosion* explosion = new Explosion(nullptr, _parent, size);
+            explosion->SetDetonation(
+                lighting::DetonationFromAmmo(Type()->hit, Type()->indirectHit, Type()->indirectHitRange));
             explosion->SetPosition(lPos);
             GLOB_WORLD->AddAnimal(explosion);
             GetNetworkManager().CreateVehicle(explosion, VLTAnimal, "", -1);
@@ -1316,6 +1497,7 @@ void IlluminatingShell::Simulate(float deltaT, SimulationImportance prec)
     {
         _light = new LightPointOnVehicle(GLOB_SCENE->Preloaded(SphereLight), _lightColor, Color(HBlack), this,
                                          Vector3(0, 0, -0.5));
+        _light->SetKind(lighting::FrameLightKind::Combat);
         _light->SetBrightness(2);
         GLOB_SCENE->AddLight(_light);
 
@@ -1341,6 +1523,12 @@ void IlluminatingShell::Simulate(float deltaT, SimulationImportance prec)
     if (_light)
     {
         _light->SetDiffuse(_lightColor * fade);
+        // The flare's combat light (CombatLights.hpp), tinted by the ammo's
+        // light colour, with a flicker of its own.
+        const Vector3 at = Position();
+        const float p[3] = {at.X(), at.Y(), at.Z()};
+        _flareLight.Set(lighting::CombatLightKind::Flare, p, 1.0f);
+        _flareLight.SetTint(_lightColor.R(), _lightColor.G(), _lightColor.B());
     }
 }
 
@@ -1412,10 +1600,12 @@ void SmokeShell::Simulate(float deltaT, SimulationImportance prec)
         }
     }
 
+    bool touched = false;
     if (position[1] < surfaceY)
     {
         position[1] = surfaceY;
         _speed = VZero;
+        touched = true;
     }
     if (deltaT > 0)
     {
@@ -1436,6 +1626,16 @@ void SmokeShell::Simulate(float deltaT, SimulationImportance prec)
         {
             position[1] = surfaceY;
             _speed = VZero;
+            touched = true;
+        }
+    }
+    // (UD fire lane) an incendiary's (CfgAmmo udIncendiary) first touch of the ground lights it
+    if (touched && !_fireLanded)
+    {
+        _fireLanded = true;
+        if (IsLocal())
+        {
+            firespread::NotifyShellLanded(position, Type());
         }
     }
 
@@ -1454,7 +1654,7 @@ DEFINE_CASTING(ShotBullet)
 
 ShotBullet::ShotBullet(EntityAI* parent, const AmmoType* type) : ShotShell(parent, type)
 {
-    _timeToLive = 3;
+    _timeToLive = kLifeSec;
     _shape = GScene->Preloaded(BulletLine);
 
     _beg = VZero;
@@ -1472,6 +1672,43 @@ ShotBullet::ShotBullet(EntityAI* parent, const AmmoType* type) : ShotShell(paren
     saturate(a8, 0, 255);
     color.SetA8(toInt(a8));
     SetConstantColor(color);
+    // (TRACER, IGNITE) a belt's round: the realistic mode's tracer colour
+    // visible or CfgAmmo udTracer (the fire lane's rule, FireIgnite.hpp
+    // RoundFireOf; a burst's round is none)
+    _beltShare = firespread::RoundFireOf(true, type->hit, type->indirectHit, type->_tracerColorR.A8(), type->_udTracer,
+                                         type->_udIncendiary)
+                     .tracerShare;
+}
+
+void ShotBullet::MarkTracer()
+{
+    // (TRACER, IGNITE) at its first step, when its shooter is known (a
+    // server's copy of another machine's shot gets it from the message): a
+    // belt's round counted in its shooter's belt; one in five is a tracer.
+    // With the fire lane's ignitions and the tracer drawing off nothing is
+    // counted or marked (the stock's).
+    _marked = true;
+    const bool draw = TracerDraw();
+    if (_beltShare > 0.0f && (draw || firespread::IgniteSources()))
+    {
+        _tracer = firespread::TracerInBelt(_beltShare, NextBeltRound(_parent, Type()));
+        _tracerRound = draw && _tracer;
+        _hideBall = draw && !_tracer;
+    }
+}
+
+void ShotBullet::SetTracerDash()
+{
+    // (TRACER) the path flown in the last kTracerEyeSec, straight back along
+    // the flight from the round (or, spent, from where it struck), no further
+    // back than the muzzle
+    const float speed = _speed.Size();
+    const Vector3 head = _spent ? _hitPos : Position();
+    float len = speed * (kTracerEyeSec - (_spent ? _spentSec : 0.0f));
+    len = std::clamp(len, 0.0f, head.Distance(_muzzle));
+    const Vector3 dir = speed > 1e-3f ? _speed * (1.0f / speed) : VForward;
+    _end = head;
+    _beg = head - dir * len;
 }
 
 void ShotBullet::SetBeg(Vector3Val beg)
@@ -1490,6 +1727,10 @@ void ShotBullet::SetEnd(Vector3Val end)
 
 void ShotBullet::StartFrame()
 {
+    if (_tracerRound)
+    {
+        return; // (TRACER) its dash is set where it flies (SetTracerDash)
+    }
     if (_end.SquareSize() < 1e-6)
     {
         _end = Position();
@@ -1499,12 +1740,52 @@ void ShotBullet::StartFrame()
 
 inline void ShotBullet::DoDraw(int level, ClipFlags clipFlags, const FrameBase& pos)
 {
-    if (_beg.Distance2(_end) < 0.1)
+    if (_beg.Distance2(_end) < 0.1 || BallHidden())
     {
         return;
     }
 
+    if (_tracerRound)
+    {
+        DrawTracerDash(level, clipFlags);
+        return;
+    }
     DrawLines(level, clipFlags, *this);
+}
+
+void ShotBullet::DrawTracerDash(int level, ClipFlags clipFlags)
+{
+    // (TRACER) The line primitive (EngineGL33::DrawLine) has a lit core one
+    // pixel wide. Up close the dash is three of them a pixel apart across the
+    // view, the middle one the hot core; with distance the side lines close in
+    // on the core (each end by its own distance) and the core's colour goes to
+    // the trace's, one line from where they meet.
+    const Camera* cam = GScene->GetCamera();
+    const Vector3 eye = cam->Position();
+    const Vector3 beg = _beg, end = _end;
+    const float db = beg.Distance(eye), de = end.Distance(eye);
+    const float sb = TracerSidePx(db), se = TracerSidePx(de);
+    const float closeIn = std::max(sb, se);
+    Vector3 side = (end - beg).CrossProduct(beg - eye);
+    if (closeIn > 0.1f && side.SquareSize() > 1e-12f)
+    {
+        side.Normalize();
+        // metres a pixel is across, a metre from the eye
+        const float pixel = 2.0f / (cam->InvLeft() * std::max(GEngine->Width(), 1));
+        const Color edge = TracerSelfLit(kTracerR, kTracerG, kTracerB);
+        for (const float k : {-1.0f, 1.0f})
+        {
+            _beg = beg + side * (k * sb * pixel * db);
+            _end = end + side * (k * se * pixel * de);
+            DrawLines(level, clipFlags, *this, &edge);
+        }
+        _beg = beg;
+        _end = end;
+    }
+    const Color core =
+        TracerSelfLit(kTracerR + (kTracerCoreR - kTracerR) * closeIn, kTracerG + (kTracerCoreG - kTracerG) * closeIn,
+                      kTracerB + (kTracerCoreB - kTracerB) * closeIn);
+    DrawLines(level, clipFlags, *this, &core);
 }
 
 int ShotBullet::PassNum(int lod)

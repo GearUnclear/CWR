@@ -262,6 +262,11 @@ public:
 	void Scan(NetworkMessageFormatBase *format) override;
 };
 
+// side accuracy from which a hostile crew in friendly markings (a stolen
+// vehicle) reads TSideUnknown.  Shared by EntityAI::TrackTargets and the
+// Guerrilla undercover vehicle rule, which mirrors it
+constexpr float StolenVehicleSideAccuracy = 1.35f;
+
 //Target status (position, spotability etc.)
 struct Target: public RemoveLLinks
 {
@@ -304,6 +309,9 @@ struct Target: public RemoveLLinks
 	// hostile; permanent per group unless undercoverForgetSeconds is set
 	bool ucCompromised;
 	Foundation::Time ucCompromisedTime; // when the compromise (re)latched
+	// when this group last rated the subject suspect or exposed because of a
+	// visible weapon (UndercoverSystem::WeaponSeenCount); transient, not saved
+	Foundation::Time ucWeaponSeenTime;
 
 	// functions
 

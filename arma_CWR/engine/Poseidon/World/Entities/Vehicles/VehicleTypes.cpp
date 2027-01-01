@@ -816,7 +816,9 @@ Object* NewNonAIVehicleQuiet(RString typeName, RString shapeName, bool fullCreat
     }
     else if (!strcmp(simName, "explosion"))
     {
-        v = new Explosion(TempShape(shapeName));
+        Explosion* explosion = new Explosion(TempShape(shapeName));
+        explosion->MarkScripted(); // (fire lane) firespread::NotifyBlastAt
+        v = explosion;
     }
     else if (!strcmp(simName, "crater"))
     {

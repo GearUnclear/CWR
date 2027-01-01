@@ -5,9 +5,13 @@
 #include <Poseidon/Graphics/Core/TLVertex.hpp>
 #include <Poseidon/World/World.hpp>
 #include <Poseidon/Graphics/Core/Engine.hpp>
+#include <Poseidon/Graphics/Remaster/SeaFlow.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp>
+#include <Poseidon/World/Scene/LandFitCache.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/Core/Global.hpp>
+#include <Poseidon/IO/Serialization/ParamArchive.hpp>
+#include <Poseidon/Network/Network.hpp>
 #include <Random/randomGen.hpp>
 #include <Poseidon/Game/OperMap.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
@@ -18,6 +22,8 @@
 
 #include <Poseidon/Core/TaskPool.hpp>
 
+#include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include <limits.h>
 #include <stdint.h>
@@ -364,7 +370,7 @@ void ThunderBolt::Simulate(float deltaT, SimulationImportance prec)
     {
         _soundDone = true;
         // sound of explosion
-        float rndFreq = GRandGen.RandomValue() * 0.1 + 0.95;
+        float rndFreq = GFxRandGen.RandomValue() * 0.1 + 0.95;
         IWave* sound =
             GSoundScene->OpenAndPlayOnce(_soundPars.name, Position(), VZero, _soundPars.vol, _soundPars.freq * rndFreq);
         if (sound)
@@ -438,6 +444,7 @@ void Weather::Init()
     _overcastSetClouds = -1.0;
     _fogSet = 0.0f;
     _cloudsPos = 0;
+    _cloudsHeld = false;
     _cloudsAlpha = 0.0f;
     _cloudsBrightness = 1.0f;
     _cloudsSpeed = 0.2f;
@@ -445,6 +452,9 @@ void Weather::Init()
     _rainDensity = 0;
     _rainDensityWanted = 0;
     _rainDensitySpeed = 1;
+    // A new weather starts at what its rain settles at (the first step snaps).
+    _wetness = Poseidon::remaster::WetnessState{};
+    _wetnessSnap = true;
     _windSpeed = VZero;
     _lastWindSpeedChange = Glob.time;
     _gust = VZero;
@@ -456,9 +466,25 @@ Weather::Weather()
     Init();
 }
 
+void Weather::RestartRandomWalks()
+{
+    _thunderBoltTime = Glob.time - 1;
+    _windSpeed = VZero;
+    _lastWindSpeedChange = Glob.time;
+    _gust = VZero;
+    _gustUntil = Glob.time;
+}
+
 void Weather::SetRain(float density, float time)
 {
     saturate(density, 0, 1);
+    // A change made at once (a mission's or a capture's `0 setRain x`) means
+    // "this is the weather now": the world takes the wetness that rain
+    // settles at instead of wetting or drying over minutes.
+    if (Poseidon::remaster::WetnessSnaps(_rainDensity, density, time))
+    {
+        _wetnessSnap = true;
+    }
     saturateMax(time, 0.001);
     _rainDensityWanted = density;
     _rainDensitySpeed = fabs(_rainDensityWanted - _rainDensity) / time;
@@ -472,7 +498,9 @@ void Weather::SetOvercast(Landscape* land, float overcast)
     const WeatherBasic* WeatherBasics = GetWeatherBasics(NWeathers);
 
     saturate(overcast, 0, 1);
-    if (fabs(_overcastSetClouds - overcast) > 0.001)
+    // (A coarser step than this showed: the volumetric clouds grew by a jump every
+    // few seconds of a change of weather, not a little each frame.)
+    if (fabs(_overcastSetClouds - overcast) > 0.00001)
     {
         // LOG_DEBUG(World, "overcastClouds {:.3f}->{:.3f}",_overcastSetClouds,overcast);
         //  find nearest before and nearest after
@@ -555,9 +583,64 @@ void Weather::SetFog(Landscape* land, float fog)
     _fogSet = fog;
 }
 
+Poseidon::remaster::CloudPlace Landscape::CloudFieldPlace() const
+{
+    // POSEIDON_XP_CLOUDS_PLACE=0: the one place every mission had, so that
+    // stills compare with older ones.
+    static const bool placed = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_CLOUDS_PLACE");
+        return !(v && v[0] == '0');
+    }();
+    double pos = _weather._fieldPos;
+    if (!_weather._cloudsHeld && GWorld && GWorld->GetMode() == GModeNetware)
+    {
+        if (const MissionHeader* header = GetNetworkManager().GetMissionHeader())
+        {
+            const int ms = static_cast<int>(Poseidon::Foundation::GlobalTickCount() - header->start);
+            pos = 0.001 * std::max(ms, 0) * Poseidon::remaster::kCloudFieldGameSpeed;
+        }
+    }
+    return Poseidon::remaster::CloudPlaceFor(pos, placed ? _weather._fieldSeed : 0u);
+}
+
+void Landscape::StartCloudField()
+{
+    // (A joined game's mission has a file name of its own on each PC: its
+    // header has the one they share.)
+    const char* mission = Glob.header.filename;
+    if (const MissionHeader* header = GetNetworkManager().GetMissionHeader())
+        mission = header->fileName;
+    _weather._fieldPos = 0.0;
+    _weather._fieldSeed = Poseidon::remaster::CloudPlaceSeed(Glob.header.worldname, mission, Glob.clock.GetYear(),
+                                                             static_cast<int>(Glob.clock.GetTimeInYear() / OneDay));
+}
+
+LSError Landscape::SerializeCloudField(ParamArchive& ar)
+{
+    // An older save has neither: its clouds start as a new mission's. (An older
+    // game does not look for them.)
+    float pos = static_cast<float>(_weather._fieldPos);
+    int seed = static_cast<int>(_weather._fieldSeed);
+    PARAM_CHECK(ar.Serialize("cloudFieldPos", pos, 1, 0.0f))
+    PARAM_CHECK(ar.Serialize("cloudFieldSeed", seed, 1, 0))
+    if (ar.IsLoading() && ar.GetPass() == ParamArchive::PassFirst)
+    {
+        StartCloudField();
+        if (seed != 0)
+            _weather._fieldSeed = static_cast<uint32_t>(seed);
+        _weather._fieldPos = pos;
+    }
+    return LSOK;
+}
+
 void Weather::MoveClouds(float deltaT)
 {
-    _cloudsPos += _cloudsSpeed * deltaT;
+    if (!_cloudsHeld)
+    {
+        _cloudsPos += _cloudsSpeed * deltaT;
+        _fieldPos += _cloudsSpeed * deltaT;
+    }
 
     // simulate rain
     float maxRain = _overcastSetClouds * 1.5 - 1;
@@ -566,9 +649,9 @@ void Weather::MoveClouds(float deltaT)
         if (fabs(_rainDensityWanted - _rainDensity) < 1e-6)
         {
             saturate(maxRain, 0, 1);
-            _rainDensityWanted = _rainDensity + (GRandGen.RandomValue() - 0.5) * 0.5 * maxRain;
+            _rainDensityWanted = _rainDensity + (GFxRandGen.RandomValue() - 0.5) * 0.5 * maxRain;
             saturate(_rainDensityWanted, 0, maxRain);
-            _rainDensitySpeed = (GRandGen.RandomValue() + 0.1) * 0.01;
+            _rainDensitySpeed = (GFxRandGen.RandomValue() + 0.1) * 0.01;
         }
         float delta = _rainDensityWanted - _rainDensity;
         Limit(delta, -_rainDensitySpeed * deltaT, +_rainDensitySpeed * deltaT);
@@ -583,7 +666,7 @@ void Weather::MoveClouds(float deltaT)
             {
                 // do thunderbolt effect
                 const ParamEntry* cfg = nullptr;
-                if (GRandGen.RandomValue() < thunderBoltDensity)
+                if (GFxRandGen.RandomValue() < thunderBoltDensity)
                 {
                     cfg = &(Pars >> "CfgEffects" >> "ThunderboltHeavy");
                 }
@@ -608,8 +691,8 @@ void Weather::MoveClouds(float deltaT)
                 {
                     Vector3 pos;
                     pos.Init();
-                    pos[0] = (GRandGen.RandomValue() - 0.5) * (60 * LandGrid) + cPos.X();
-                    pos[2] = (GRandGen.RandomValue() - 0.5) * (60 * LandGrid) + cPos.Z();
+                    pos[0] = (GFxRandGen.RandomValue() - 0.5) * (60 * LandGrid) + cPos.X();
+                    pos[2] = (GFxRandGen.RandomValue() - 0.5) * (60 * LandGrid) + cPos.Z();
                     pos[1] = GLandscape->SurfaceY(pos[0], pos[2]);
                     if (pos[1] > best[1])
                     {
@@ -640,7 +723,7 @@ void Weather::MoveClouds(float deltaT)
                 bolt->SetScale(size);
                 bolt->SetPosition(best + shape->BoundingCenter() * size);
                 GWorld->AddCloudlet(bolt);
-                _thunderBoltTime = Glob.time + GRandGen.RandomValue() * 5 / (thunderBoltDensity + 0.001);
+                _thunderBoltTime = Glob.time + GFxRandGen.RandomValue() * 5 / (thunderBoltDensity + 0.001);
             }
         }
     }
@@ -649,6 +732,32 @@ void Weather::MoveClouds(float deltaT)
         _rainDensityWanted = 0;
         _rainDensity = 0;
         _rainDensitySpeed = 0.01;
+    }
+
+    // The world's wetness follows the rain: wets in it, dries after it, faster
+    // in sun and wind (the remastered wet weather; Wetness.hpp).
+    if (_wetnessSnap)
+    {
+        // Taken on the first step that moves the clock: a change made while
+        // the simulation is paused settles at the rain it asked for.
+        if (deltaT > 0)
+        {
+            _wetness = Poseidon::remaster::SettledWetness(_rainDensity);
+            _wetnessSnap = false;
+        }
+    }
+    else
+    {
+        Poseidon::remaster::WetnessInputs wet;
+        wet.rain = _rainDensity;
+        wet.skyThrough = _skyThrough;
+        wet.windSpeed = _windSpeed.Size();
+        if (const LightSun* light = GLOB_SCENE ? GLOB_SCENE->MainLight() : nullptr)
+        {
+            const float up = -light->Direction().Y();
+            wet.sunElevationDeg = std::asin(up < -1.0f ? -1.0f : (up > 1.0f ? 1.0f : up)) * 57.29578f;
+        }
+        Poseidon::remaster::StepWetness(_wetness, wet, deltaT);
     }
 
     {
@@ -685,17 +794,18 @@ void Weather::MoveClouds(float deltaT)
     if (Glob.time > _lastWindSpeedChange + 5)
     {
         _lastWindSpeedChange = Glob.time;
-        _windSpeed[0] += GRandGen.PlusMinus(0, 1);
-        _windSpeed[2] += GRandGen.PlusMinus(0, 1);
+        _windSpeed[0] += GFxRandGen.PlusMinus(0, 1);
+        _windSpeed[2] += GFxRandGen.PlusMinus(0, 1);
         float maxWind = _overcastSetClouds * 4 + 1;
         saturate(_windSpeed[0], -maxWind, +maxWind);
         saturate(_windSpeed[2], -maxWind, +maxWind);
 
         // simulate wind gusts
-        float gustTime = GRandGen.PlusMinus(0, 8 * _overcastSetClouds + 2);
+        float gustTime = GFxRandGen.PlusMinus(0, 8 * _overcastSetClouds + 2);
         _gustUntil = Glob.time + gustTime;
-        _gust = Vector3(GRandGen.PlusMinus(0, 4 * _overcastSetClouds), GRandGen.PlusMinus(0, 1 * _overcastSetClouds),
-                        GRandGen.PlusMinus(0, 4 * _overcastSetClouds));
+        _gust =
+            Vector3(GFxRandGen.PlusMinus(0, 4 * _overcastSetClouds), GFxRandGen.PlusMinus(0, 1 * _overcastSetClouds),
+                    GFxRandGen.PlusMinus(0, 4 * _overcastSetClouds));
     }
 }
 
@@ -724,6 +834,22 @@ Texture* Landscape::SkyTexture()
     return _weather.SkyTexture();
 }
 
+// XP sea flow (POSEIDON_XP_SEAFLOW_HEAVE, Graphics/Remaster/SeaFlow.hpp): the
+// level the sea is DRAWN at. The simulated level (GetSeaLevel: boats, wading,
+// collisions, the network) is never touched; only the picture keeps a share
+// of the sea level's rise and fall, so the wave pattern is not slid toward
+// the viewer and back every period. At share 1 (the switches unset) it is
+// the simulated level itself, bit for bit.
+float Landscape::GetSeaLevelDrawn() const
+{
+    const float share = remaster::SeaFlowXpHeave();
+    if (share >= 1.0f)
+    {
+        return _seaLevelWave;
+    }
+    return _seaLevel + (_seaLevelWave - _seaLevel) * share;
+}
+
 void Landscape::Simulate(float deltaT)
 {
     // simulate weather changes
@@ -745,6 +871,13 @@ void Landscape::Simulate(float deltaT)
     // float waveSize=(GRandGen.RandomValue()*0.5+0.5)
     _seaLevelWave = _seaLevel + wave * maxWave;
     // simulate wind speed changes
+}
+
+// (fire, dynamic moisture) the overcast the weather has now (its clouds'; declared
+// here but never defined before: Landscape::GetOvercast reads it)
+float Weather::GetOvercast() const
+{
+    return _overcastSetClouds;
 }
 
 Vector3 Landscape::GetWind() const
@@ -907,6 +1040,8 @@ void Landscape::HeightChange(int x, int z, float y)
 {
     PoseidonAssert(this_TerrainInRange(x, z));
     SetData(x, z, y);
+    // W1-9: objects fitted to the old ground refit
+    LandFit::NoteTerrainEdit();
     // FlushCache();
 }
 

@@ -1,0 +1,11 @@
+; hen_watch.sqs: per-frame logger, [unit, tag, [points]] exec "hen_watch.sqs". Written by gen_hen_tests.py.
+; While HW_ON logs one HF line a simulated frame (hlFrame in hen_lib.sqf); exits when HW_QUIT or the unit is null.
+_u = _this select 0
+_t = _this select 1
+_p = _this select 2
+#w
+? HW_QUIT : exit
+? isNull _u : exit
+? HW_ON : [_u, _t, _p] call hlFrame
+~0.001
+goto "w"

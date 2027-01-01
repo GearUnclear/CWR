@@ -36,7 +36,7 @@ TEST_CASE("EngineConfig owns persistent settings with sane defaults", "[core][co
 
     SECTION("Lighting")
     {
-        CHECK(config.maxLights == 16);
+        CHECK(config.maxLights == 64);
         CHECK(config.lights == 7); // LIGHT_EXPLO | LIGHT_MISSILE | LIGHT_STATIC
     }
 

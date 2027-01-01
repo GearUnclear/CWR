@@ -271,6 +271,11 @@ class EntityAI: public Entity
 
 	int _currentWeapon; //!< Index of selected weapon (in magazine slots)
 	int _forceFireWeapon; //!< Index of weapon to fire ordered by GameStateExt::ObjFire
+	//! (UD) The world point a scripted `fire [muzzle, mode, magazine, aim]` aims
+	//! at (valid while _forceFireAimed); the plain `fire` keeps the stock's
+	//! aim into the air (AimWeaponForceFire)
+	Vector3 _forceFireAim = VZero;
+	bool _forceFireAimed = false;
 
 	RefArray<WeaponType> _weapons;					//!< Weapons
 	MuzzleNameCachedMagazineSlots _magazineSlots;	//!< Modes on magazines on weapons
@@ -583,6 +588,41 @@ class EntityAI: public Entity
 	float DirectLocalHit(int component, float val) override;
 	void ChangeHit( int i, float newHit);
 	float LocalHit( Vector3Par pos, float val, float valRange ) override;
+	// (fire lane, #229 blast realism: firespread::BlastRealism) A soft
+	// vehicle's fuel tank hit point (Car, Motorcycle; -1 none): only these
+	// take a near blast's fragment and overpressure laws (FireBlast.hpp), and
+	// a blast's roll on the tank (BlastTank; Transport's) decides whether it
+	// is holed and whether it catches (tankIndex -1: no tank in reach).
+	// crossed: a hit point reached 0.9 in this blast; fuseBefore: its stock
+	// fuse's hit points (BlastFuseHit: its tank, its engine) were at 0.9
+	// before it (a direct hit's, which keeps the stock's fuse).
+	virtual int BlastTankIndex() const {return -1;}
+	virtual bool BlastFuseHit() const {return false;}
+	virtual void BlastTank(int tankIndex, Vector3Par posModel, float kg, float distM, bool shaped, bool crossed, bool fuseBefore) {}
+	// (fire lane, heat physics step 12: firespread::HeatPhysics) A parked
+	// vehicle's parts burning (FireWreckFuel.hpp VehicleHeatDamageOf): its
+	// wheels' hit points raised to wheels (tyres), its body's to body, its
+	// glass broken, its damage raised to total; never lowered, and never to a
+	// level that stops it (the fire's wreck goes through SetDammage). Local
+	// only. Car's; the rest take nothing.
+	virtual void FireHeatDamage(float wheels, float body, bool glassOut, float total) {}
+	// (heat physics, people) the fire's burns (DoDammage with
+	// firespread::kBurnAmmo, FireBurn.hpp): its hit points raised by the
+	// burned skin's share of val. Man's; the rest take only the total.
+	virtual void FireBurnHits(float val) {}
+	protected:
+	float BlastLocalHit(const Shape *hitShape, Vector3Par pos, float val, float valRange, int tankIndex);
+	// (fire lane, #229 gaps 8 and 9: firespread::BlastRealism2; EntityAIBlast.cpp)
+	// A near blast on a man, armour or an aircraft by FireBlastHurt.hpp's laws:
+	// its hit points changed here, coef the factor DoDammage's total takes
+	// (false: not one of these, or no blast for the laws; the stock's or merge
+	// 25's law instead).
+	bool BlastLocalHit2(const Shape *hitShape, Vector3Par pos, float val, float valRange, float &coef);
+	float BlastTotalCoef(Vector3Par pos, float val, float valRange, float total) const;
+	bool BlastMan(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, float fragK, float roundKg, bool shaped, float &coef);
+	bool BlastArmour(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, bool shaped, float &coef);
+	bool BlastAir(const Shape *hitShape, Vector3Par pos, float val, float valRange, float kg, float shield, bool shaped, float &coef);
+	public:
 	void DoDammage
 	(
 		EntityAI *owner, Vector3Par pos,
@@ -1114,7 +1154,13 @@ public:
 	void SelectFireWeapon(FireDecision &fire);
 
 	//! Set request for forced fire (result of scripting)
-	void ForceFire(int weapon) {_forceFireWeapon = weapon;}
+	void ForceFire(int weapon) {_forceFireWeapon = weapon; _forceFireAimed = false;}
+	//! (UD) Forced fire aimed at a world point, as AI fire aims (scripted
+	//! bursts whose rounds and tracers fly at their target)
+	void ForceFireAt(int weapon, Vector3Par aim) {_forceFireWeapon = weapon; _forceFireAim = aim; _forceFireAimed = true;}
+	//! (UD) The world direction from the weapon's muzzle to the aimed forced
+	//! fire's point, lifted for the round's drop; false for the plain `fire`
+	bool ForceFireAimDirection(int weapon, Vector3& dir) const;
 	//! Pending scripted force-fire weapon index (-1 = none). The in-game UI
 	//! checks this so its per-frame cursor aim yields to the forced aim on a
 	//! manual (player) unit until the shot leaves (see InGameUIMenuSim.cpp).

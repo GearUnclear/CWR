@@ -1,0 +1,62 @@
+; ============================================================================
+;  kj\crush\tail.sqs  -  [garagon] CRUSH: the tail sweep. The body twists and
+;  the short thick tail swings round low across one side and behind him: what
+;  it passes is struck (men thrown, cars wrecked, tanks crippled and shoved,
+;  buildings and trees brought down).
+;
+;      [kaiju] exec "kj\crush\tail.sqs"
+;
+;  It follows the clip: GarTailSweep is played, and at each sample of the
+;  timing table's tail path (KJ_animTailPath: [seconds, tail tip [right,
+;  forward, up]]) the tail is struck along its length, from its root
+;  (KJ_animTailRoot) out to the tip, at the moment the clip gets there. A
+;  creature whose timing table has no tail path does nothing here.
+;  Tuning: the [garagon] lines of the tuning block in kj\crush\init.sqf.
+;
+;  Read by others:
+;    KJ_tailing     true during the sweep
+;    KJ_tailResult  "none" (no tail), "swing", then "hit" or "miss"
+;    KJ_tailCount   rises by one per sweep that struck something
+;    KJ_tailHits    [[time, kind, object], ...] of the last sweep
+; ============================================================================
+_k = _this select 0
+? isNil "KJC_ready" : call compile preprocessFile "kj\crush\init.sqf"
+? isNil "KJC_sized" : [_k] call KJC_fnSize
+? isNil "KJ_tailCount" : KJ_tailCount = 0
+? isNil "KJ_animTailPath" : KJ_tailResult = "none"; logInfo "KJCRUSH tail: no tail path in the timing table"; exit
+? not (alive _k) : exit
+? KJ_tailing : exit
+KJ_tailing = true
+KJ_tailResult = "swing"
+KJ_tailHits = []
+KJC_tailDone = []
+_root = [0, -0.12 * KJC_H, 0.3 * KJC_H]
+? not (isNil "KJ_animTailRoot") : _root = KJ_animTailRoot
+_k playMove "GarTailSweep"
+_t0 = time
+_n = count KJ_animTailPath
+_i = 0
+logInfo format ["KJCRUSH tail: sweep at %1, %2 samples, root %3, stand-in path %4", time, _n, _root, not (isNil "KJ_animTailStandin")]
+
+#next
+? _i >= _n : goto "end"
+_s = KJ_animTailPath select _i
+_ts = _t0 + (_s select 0)
+#wait
+~0.05
+? not (alive _k) : goto "end"
+? time < _ts : goto "wait"
+_tip = _s select 1
+; three points along the tail, the outer ones struck wider
+{ _o = [(_root select 0) + _x * ((_tip select 0) - (_root select 0)), (_root select 1) + _x * ((_tip select 1) - (_root select 1)), (_root select 2) + _x * ((_tip select 2) - (_root select 2))]; if ((_o select 2) < (KJC_TAIL_HIGH * KJC_H)) then { _w = [_k, _o] call KJ_fnToWorld; [_k, [_w select 0, _w select 1], KJC_TAIL_R * KJC_H * (0.6 + 0.4 * _x)] call KJC_fnTailHit } } forEach [0.5, 0.75, 1]
+_i = _i + 1
+goto "next"
+
+#end
+? (count KJ_tailHits) > 0 : KJ_tailCount = KJ_tailCount + 1
+KJ_tailResult = "miss"
+? (count KJ_tailHits) > 0 : KJ_tailResult = "hit"
+logInfo format ["KJCRUSH tail: %1 at %2, struck %3: %4", KJ_tailResult, time, count KJ_tailHits, KJ_tailHits]
+~0.6
+KJ_tailing = false
+exit

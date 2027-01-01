@@ -1,0 +1,3 @@
+// Hen probe (stock). Written by tests/gen_hen_tests.py (henlib.py).
+onLoadMission = "Hen probe (stock)";
+respawn = 0;

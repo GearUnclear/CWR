@@ -1,0 +1,9 @@
+# [garagon] Garagon's tail sweep: ordered, then chosen by himself at a crewed tank behind him.
+# Experiment, kept out of tests/integration. Needs the mount tmp/@udgaragon. Quiet: nobody fires.
+#   integration/run-kj.ps1 -Name gar_tail -Params garagon
+tags = ["kaiju", "experiment", "integration", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 900
+assert_timeout = 200
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

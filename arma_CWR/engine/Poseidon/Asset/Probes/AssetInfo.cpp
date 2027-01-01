@@ -260,6 +260,22 @@ ModelInfo InspectModel(const std::string& path)
         lodInfo.textures = static_cast<int>(mesh.GetMaterialCount());
         lodInfo.selections = static_cast<int>(mesh.selections.size());
 
+        // Vertex bounds in the file's own model space (before the engine's load-time recentring,
+        // which shifts every LOD by the same offset). Comparing a LandContact LOD's min Y with the
+        // visual LOD's min Y shows whether a vehicle placed on its land contact points will float.
+        for (const auto& v : mesh.vertices)
+        {
+            const float c[3] = {v.position.x, v.position.y, v.position.z};
+            for (int k = 0; k < 3; ++k)
+            {
+                if (!lodInfo.hasBounds || c[k] < lodInfo.boundsMin[k])
+                    lodInfo.boundsMin[k] = c[k];
+                if (!lodInfo.hasBounds || c[k] > lodInfo.boundsMax[k])
+                    lodInfo.boundsMax[k] = c[k];
+            }
+            lodInfo.hasBounds = true;
+        }
+
         for (const auto& mat : mesh.materials)
         {
             if (!mat.texturePath.empty())

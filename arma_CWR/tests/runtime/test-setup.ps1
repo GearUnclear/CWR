@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('ud-setup-' + [guid]::NewGuid().ToString('N'))
-$game = Join-Path $scratch 'Fresh [Classic]'
+$game = Join-Path $scratch 'Fresh [Remaster]'
 $lobo = Join-Path $scratch '@LoBo'
 $setup = Join-Path $repo 'setup-guerrilla.ps1'
 $doctor = Join-Path $PSScriptRoot 'doctor-stub.ps1'
@@ -32,11 +32,14 @@ function Expect-Failure([scriptblock]$Action, [string]$Match) {
     }
     throw "Expected failure: $Match"
 }
+& (Join-Path $PSScriptRoot 'test-data-dir.ps1')
 try {
     New-GameData $game
-    # A copied-in rebuilt engine binary is not a Remaster marker.
-    Put (Join-Path $game 'PoseidonGame.exe') 'rebuilt engine copied into Classic'
-    Put (Join-Path $game 'PoseidonGame') 'rebuilt engine copied into Classic'
+    [void][IO.Directory]::CreateDirectory((Join-Path $game 'DTAEXT'))
+    Put (Join-Path $game 'BIN/remaster.cpp') '// official contract'
+    # Copied-in rebuilt binaries are preserved alongside the official package.
+    Put (Join-Path $game 'PoseidonGame.exe') 'rebuilt engine copied into Remaster'
+    Put (Join-Path $game 'PoseidonGame') 'rebuilt engine copied into Remaster'
     foreach ($name in @('LoBoammo.pbo','LoBo_airammo.pbo','LoBoWreck.pbo','LoBoPalObj.pbo')) {
         Put (Join-Path $lobo "AddOns/$name") 'synthetic fixture'
     }
@@ -99,7 +102,7 @@ try {
     # Exact fixture target only.
     Remove-Item -LiteralPath (Join-Path $lobo 'Bin/config.cpp')
     & $setup -GameDir $game -LoBoDir $lobo -Tools $doctor
-    foreach ($rel in @('gmcore/init.sqs','Missions/Guerrilla.Abel/mission.sqm','Missions/Guerrilla.Sinai/mission.sqm','fonts/OFL.txt','BIN/UD_OPTIONS_APL-SA_NOTICE.txt')) {
+    foreach ($rel in @('gmcore/init.sqs','Missions/Guerrilla.Abel/mission.sqm','Missions/Guerrilla.Sinai/mission.sqm','fonts/OFL.txt')) {
         Assert (Test-Path -LiteralPath (Join-Path $game $rel)) "Missing installed output: $rel"
     }
     Assert (-not (Test-Path -LiteralPath (Join-Path $game 'gmcore/portraits'))) 'Developer portrait directory installed'
@@ -108,6 +111,8 @@ try {
     Assert ($extra.Contains('#include "guerrilla-factions.hpp"')) 'Faction include missing'
     Assert ($extra.Contains('#include "guerrilla-hq.hpp"')) 'HQ include missing'
     Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/guerrilla-hq.hpp')) 'HQ classes missing'
+    Assert ($extra.Contains('#include "ud-turret-limits.hpp"')) 'Turret limit include missing'
+    Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/ud-turret-limits.hpp')) 'Turret limit table missing'
     Assert (Test-Path -LiteralPath (Join-Path $lobo 'Bin/config.cpp')) 'LoBo factions missing'
     $backup = @(Get-ChildItem -LiteralPath (Join-Path $game '.ud-backups') -Recurse -File | Where-Object Name -EQ 'resource-extra.cpp')
     Assert ($backup.Count -eq 1) 'Expected original menu backup'
@@ -115,8 +120,7 @@ try {
     Put (Join-Path $game 'gmcore/stale.sqs') 'stale core'
     Put (Join-Path $game 'gmcore/portraits/local.png') 'existing local image'
     Put (Join-Path $game 'Missions/Guerrilla.Demo/stale.sqs') 'world no longer available'
-    # Our installed bin/remaster.cpp must not make a Classic rerun look like a Remaster.
-    Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/remaster.cpp')) 'Shim missing before rerun'
+    Assert ([IO.File]::ReadAllText((Join-Path $game 'BIN/remaster.cpp')) -eq '// official contract') 'Official contract changed'
     & $setup -GameDir $game -LoBoDir $lobo -Tools $doctor -CheckOnly
     & $setup -GameDir $game -LoBoDir $lobo -Tools $doctor
     Assert (-not (Test-Path -LiteralPath (Join-Path $game 'gmcore/stale.sqs'))) 'Stale core survived'
@@ -128,12 +132,13 @@ try {
     Assert (([regex]::Matches($extra, '#include "guerrilla-hq.hpp"')).Count -eq 1) 'Duplicate HQ include'
     $manifest = Get-Content -LiteralPath (Join-Path $repo 'guerrilla-mode/runtime/manifest.json') -Raw | ConvertFrom-Json
     foreach ($entry in $manifest.files) {
+        if ($entry.remaster -notin @('install','keep-existing')) { continue }
         # Resolve the original uppercase BIN in a case-sensitive filesystem too.
         $relative = $entry.destination -replace '^bin/', 'BIN/'
         Assert ((Get-FileHash -LiteralPath (Join-Path $game $relative)).Hash -ieq $entry.sha256) "Payload drift: $relative"
     }
-    Assert (-not (Test-Path -LiteralPath (Join-Path $game 'BIN/STRINGTABLE_UD.utf8.csv'))) 'Classic got the Remaster gap shard'
-    Assert ([IO.File]::ReadAllText((Join-Path $game 'BIN/resource-extra.cpp')).Contains('#include "ud-mainmenu.hpp"')) 'Classic menu include missing'
+    Assert (Test-Path -LiteralPath (Join-Path $game 'BIN/STRINGTABLE_UD.utf8.csv')) 'Remaster gap shard missing'
+    Assert ([IO.File]::ReadAllText((Join-Path $game 'BIN/resource-extra.cpp')).Contains('#include "ud-mainmenu.hpp"')) 'Remaster menu include missing'
 
     # ---- Remaster mode: keep every Bohemia file, add UD's beside them (issue #67) ----
     $steam = Join-Path $scratch 'Remastered [Steam]'
@@ -150,7 +155,7 @@ try {
     Put (Join-Path $steam 'BIN/config-extra.cpp') $bohemiaConfig
     Put (Join-Path $steam 'BIN/STRINGTABLE.CSV') "LANGUAGE,English`nSTR_LEGACY_ONLY,legacy`n"
     # Bohemia's shard covers every UD Options key except the two lean actions, with its own text.
-    $ourStrings = [IO.File]::ReadAllLines((Join-Path $repo 'thirdparty/classic-ui/STRINGTABLE_OPTIONS.utf8.csv'))
+    $ourStrings = [IO.File]::ReadAllLines((Join-Path $repo 'guerrilla-mode/runtime/common/bin/STRINGTABLE_UD_OPTIONS.utf8.csv'))
     $gapKeys = @('STR_USRACT_LEAN_LEFT', 'STR_USRACT_LEAN_RIGHT')
     $theirRows = @($ourStrings | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0] } |
         Where-Object { $_ -notin $gapKeys } | ForEach-Object { "$_,Bohemia text" })
@@ -182,15 +187,18 @@ try {
     $resourceAfter = [IO.File]::ReadAllText((Join-Path $steam 'BIN/resource-extra.cpp'))
     Assert ($resourceAfter.StartsWith($bohemiaResource)) 'Bohemia resource-extra.cpp prefix changed'
     $tail = $resourceAfter.Substring($bohemiaResource.Length)
-    Assert (@($tail -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(//.*|#include "ud-mainmenu\.hpp")$' }).Count -eq 0) "Unexpected resource-extra tail: $tail"
+    Assert (@($tail -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(//.*|#include "ud-(mainmenu|options)\.hpp")$' }).Count -eq 0) "Unexpected resource-extra tail: $tail"
     Assert (([regex]::Matches($resourceAfter, '#include "ud-mainmenu.hpp"')).Count -eq 1) 'Menu include missing or duplicated'
+    Assert (([regex]::Matches($resourceAfter, '#include "ud-options.hpp"')).Count -eq 1) 'Options include missing or duplicated'
+    # The Options shard comes after Bohemia's optionsShell.hpp include and after the menu.
+    Assert ($resourceAfter.IndexOf('#include "ud-options.hpp"') -gt $resourceAfter.IndexOf('#include "ud-mainmenu.hpp"')) 'Options include precedes the menu include'
     $configAfter = [IO.File]::ReadAllText((Join-Path $steam 'BIN/config-extra.cpp'))
     Assert ($configAfter.StartsWith($bohemiaConfig)) 'Bohemia config-extra.cpp prefix changed'
-    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
         Assert (([regex]::Matches($configAfter, "#include `"$library`"")).Count -eq 1) "Config include missing or duplicated: $library"
     }
     # UD's own files land beside Bohemia's; the Classic shims do not.
-    foreach ($rel in @('BIN/ud-mainmenu.hpp','fonts/UD_FONT_CREDITS.md','fonts/cwr_mono.ttf','gmcore/init.sqs','Missions/Guerrilla.Abel/mission.sqm','BIN/guerrilla-factions.hpp')) {
+    foreach ($rel in @('BIN/ud-mainmenu.hpp','BIN/ud-options.hpp','fonts/UD_FONT_CREDITS.md','fonts/cwr_mono.ttf','gmcore/init.sqs','Missions/Guerrilla.Abel/mission.sqm','BIN/guerrilla-factions.hpp')) {
         Assert (Test-Path -LiteralPath (Join-Path $steam $rel)) "Missing Remaster install output: $rel"
     }
     foreach ($rel in @('BIN/optionsTemplates.hpp','BIN/optionsScrollList.hpp','BIN/optionsScrollListSlots.hpp','BIN/STRINGTABLE_OPTIONS.utf8.csv')) {
@@ -198,6 +206,8 @@ try {
     }
     $udMenu = $manifest.files | Where-Object destination -EQ 'bin/ud-mainmenu.hpp'
     Assert ((Get-FileHash -LiteralPath (Join-Path $steam 'BIN/ud-mainmenu.hpp')).Hash -ieq $udMenu.sha256) 'UD menu payload drift'
+    $udOptions = $manifest.files | Where-Object destination -EQ 'bin/ud-options.hpp'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $steam 'BIN/ud-options.hpp')).Hash -ieq $udOptions.sha256) 'UD options payload drift'
     # The gap shard holds exactly the keys Bohemia lacks, in our text.
     $gapShard = Join-Path $steam 'BIN/STRINGTABLE_UD.utf8.csv'
     Assert (Test-Path -LiteralPath $gapShard) 'UD gap shard missing'
@@ -205,17 +215,32 @@ try {
     Assert ($gapRows[0] -eq $ourStrings[0].Trim([char]0xFEFF)) 'Gap shard header wrong'
     Assert ((@($gapRows | Select-Object -Skip 1 | ForEach-Object { $_.Split(',')[0] }) -join ',') -eq ($gapKeys -join ',')) "Gap shard keys wrong: $($gapRows -join ' | ')"
     Assert ($gapRows[1] -eq ($ourStrings | Where-Object { $_.StartsWith('STR_USRACT_LEAN_LEFT,') })) 'Gap shard text is not ours'
-    Assert (Test-Path -LiteralPath (Join-Path $steam 'BIN/UD_OPTIONS_APL-SA_NOTICE.txt')) 'Notice missing beside the gap shard'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $steam 'BIN/UD_OPTIONS_APL-SA_NOTICE.txt'))) 'APL-SA notice installed beside the gap shard'
     $remasterBackup = @(Get-ChildItem -LiteralPath (Join-Path $steam '.ud-backups') -Recurse -File | Where-Object Name -EQ 'resource-extra.cpp')
     Assert ($remasterBackup.Count -eq 1 -and [IO.File]::ReadAllText($remasterBackup[0].FullName) -eq $bohemiaResource) 'Pristine resource-extra backup missing'
     # Rerun: nothing appended twice, nothing rewritten, no new backups.
     $afterFirst = Get-TreeState $steam
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
     Assert ((Get-TreeState $steam) -eq $afterFirst) 'Remaster rerun was not idempotent'
-    # Steam update/verify restores Bohemia's pristine file: the include comes back once.
+    # An install from before 2026-10-26 left an APL-SA notice beside the shard: backed up, then removed.
+    $staleNotice = Join-Path $steam 'BIN/UD_OPTIONS_APL-SA_NOTICE.txt'
+    Put $staleNotice 'old notice'
+    & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
+    Assert (-not (Test-Path -LiteralPath $staleNotice)) 'Stale APL-SA notice survived'
+    Assert (@(Get-ChildItem -LiteralPath (Join-Path $steam '.ud-backups') -Recurse -File | Where-Object Name -EQ 'UD_OPTIONS_APL-SA_NOTICE.txt').Count -eq 1) 'Stale notice was not backed up'
+    # Steam update/verify restores Bohemia's pristine file: the includes come back once.
     [IO.File]::WriteAllText((Join-Path $steam 'BIN/resource-extra.cpp'), $bohemiaResource)
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
     Assert ([IO.File]::ReadAllText((Join-Path $steam 'BIN/resource-extra.cpp')) -eq $resourceAfter) 'Re-append after a Steam restore differs'
+    # An install from before the Options shard existed (menu include only) gains just that line.
+    $menuOnly = $resourceAfter.Substring(0, $resourceAfter.IndexOf("`n// Uslu dur! Options additions"))
+    [IO.File]::WriteAllText((Join-Path $steam 'BIN/resource-extra.cpp'), $menuOnly + "`n")
+    & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
+    $upgraded = [IO.File]::ReadAllText((Join-Path $steam 'BIN/resource-extra.cpp'))
+    Assert ($upgraded.StartsWith($menuOnly)) 'Upgrade rewrote the menu-only prefix'
+    Assert (([regex]::Matches($upgraded, '#include "ud-mainmenu.hpp"')).Count -eq 1) 'Upgrade duplicated the menu include'
+    Assert (([regex]::Matches($upgraded, '#include "ud-options.hpp"')).Count -eq 1) 'Upgrade did not add the options include once'
+    [IO.File]::WriteAllText((Join-Path $steam 'BIN/resource-extra.cpp'), $resourceAfter)
     # Bohemia ships the missing keys: our shard retires so it cannot shadow theirs.
     [IO.File]::AppendAllText((Join-Path $steam 'BIN/STRINGTABLE_MAINMENU.utf8.csv'), "STR_USRACT_LEAN_LEFT,Bohemia lean`nSTR_USRACT_LEAN_RIGHT,Bohemia lean`n")
     & $setup -GameDir $steam -LoBoDir $lobo -Tools $doctor
@@ -265,7 +290,7 @@ try {
     Assert (Test-Path -LiteralPath (Join-Path $plainMirror 'portraits/generated.png')) 'Default mirror unexpectedly excludes portraits'
     Write-Output 'PASS: literal portrait exclusions, populated and archive sources, preserved local images and external cache.'
     Write-Output 'PASS: preflight, dry run, bracketed paths, case handling, backups, missions, LoBo factions, hashes and repeat install.'
-    Write-Output 'PASS: Demo packages and incomplete Remaster folders refused before any write (dtaExt, remaster.bin, mainMenu/splashLogo, any case); Classic reruns and copied engine binaries pass.'
+    Write-Output 'PASS: Demo packages and incomplete Remaster folders refused before any write (dtaExt, remaster.bin, mainMenu/splashLogo, any case); Remaster reruns pass.'
 } finally {
     $resolved = [IO.Path]::GetFullPath($scratch)
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('/','\') + [IO.Path]::DirectorySeparatorChar

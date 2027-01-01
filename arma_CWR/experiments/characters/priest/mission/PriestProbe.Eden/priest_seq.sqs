@@ -1,0 +1,22 @@
+; priest_seq.sqs: [unit, [[k, move], [k, move], ...]] exec "priest_seq.sqs". Written by gen_priest_tests.py.
+; Waits for PL_ARMED, then at frame PL_ARMF + k issues each move through PL_DO (playMove unless the test redefined
+; it). Logs PQ|i|move|frame|time|getMove before and after. PL_SEQDONE = true after the last one.
+_u = _this select 0
+_q = _this select 1
+_i = 0
+PL_SEQDONE = false
+@PL_ARMED
+#wait
+? _i >= (count _q) : goto "done"
+? (triFrameCount - PL_ARMF) >= ((_q select _i) select 0) : goto "go"
+~0.001
+goto "wait"
+#go
+_m0 = getMove _u
+[_u, (_q select _i) select 1] call PL_DO
+logInfo format ["PQ|%1|%2|%3|%4|%5|%6", _i, (_q select _i) select 1, triFrameCount - PL_ARMF, time, _m0, getMove _u]
+_i = _i + 1
+goto "wait"
+#done
+PL_SEQDONE = true
+exit

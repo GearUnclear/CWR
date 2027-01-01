@@ -1,0 +1,3 @@
+// Priest probe (stock). Written by tests/gen_priest_tests.py (priestlib.py).
+onLoadMission = "Priest probe (stock)";
+respawn = 0;

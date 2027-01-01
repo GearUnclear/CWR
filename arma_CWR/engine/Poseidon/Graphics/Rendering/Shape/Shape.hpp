@@ -350,6 +350,7 @@ class Shape: public Poseidon::VertexTable
 	int NProxies() const {return _proxy.Size();}
 	ProxyObject &Proxy(int i) {return *_proxy[i];}
 	const ProxyObject &Proxy(int i) const {return *_proxy[i];}
+	void DeleteProxy(int i) {_proxy.Delete(i);}
 	
 	int NFaces() const {return _face.Size();}
 	int FacesRawSize() const {return _face.RawSize();}
@@ -384,6 +385,9 @@ class Shape: public Poseidon::VertexTable
 	const Plane &GetPlane( int i ) const {return _plane[i];}
 	Plane &GetPlane( int i ) {return _plane[i];}
 	void InitPlanes(); // not all shapes need planes
+	// Planes sized again for the faces there are now (after faces were added),
+	// when the shape keeps planes at all.
+	void RefreshPlanes();
 	
 	const FaceArray &Faces() const {return _face;}
 	FaceArray &Faces() {return _face;}
@@ -872,11 +876,22 @@ class LODShape: public RefCountWithLinks
 	ClipFlags GetAndHints() const {return _andHints;}
 
 	void LockAutoCenter( bool autoCenter ) {_lockAutoCenter=autoCenter;}
+	// What the copy constructor leaves out (DoConstruct): the map type, the
+	// class and dammage properties, occlusion and armour. A copy that stands
+	// in for its source on the map (a burnt shell) needs them.
+	void CopyClassFrom( const LODShape &src )
+	{
+		_mapType=src._mapType; _propertyClass=src._propertyClass; _propertyDammage=src._propertyDammage;
+		_canOcclude=src._canOcclude; _canBeOccluded=src._canBeOccluded;
+		_armor=src._armor; _invArmor=src._invArmor; _logArmor=src._logArmor;
+	}
 	void SetAutoCenter( bool autoCenter ) {_autoCenter=autoCenter;}
 	void AllowAnimation( bool allow=true ) {_allowAnimation=allow;} // non static usage detected
 	bool GetAllowAnimation() const {return _allowAnimation;} // non static usage detected
 
-	void OptimizeRendering();
+    // keepInsideViews: leave the crew views (gunner, driver, commander, cargo
+    // interiors) without a vertex buffer, on the CPU T&L path.
+    void OptimizeRendering(bool keepInsideViews = false);
 	void CalculateBoundingSphere();
 	void CalculateBoundingSphereRadius();
 	void CalculateMinMax( bool recalcLevels=false );
@@ -885,6 +900,11 @@ class LODShape: public RefCountWithLinks
 	void ScanProperties();
 	void ScanProxies(bool modifyFaces = true);
 	void CalculateMass(); // always use best level
+
+	// (end-state agent, FireShell.cpp) its convex components made again from
+	// its own geometry levels (a copy shares its source's, which read the
+	// source's levels)
+	void RebuildConvexComponents();
 
 	void RecalculateGeomComponents() const {_geomComponents->Recalculate(GeometryLevel());}
 	void InvalidateGeomComponents() {_geomComponents->Invalidate();}
@@ -1057,6 +1077,10 @@ class ShapeBank
 	LODShapeWithShadow *NewUnique(const char *name, bool reversed, bool shadow);
 
 	void OptimizeAll();
+    // Gives the shapes New loaded since the last call the vertex buffers
+    // OptimizeAll gives a mission's own shapes, crew views excepted. Called
+    // once per drawn frame, before any object is drawn.
+    void OptimizeLate();
 	void OptimizeOneShape(LODShape *shape);
 	void ReleaseAllVBuffers();
 
@@ -1073,6 +1097,11 @@ class ShapeBank
 	private:
 	::Poseidon::AssetCache<LODShapeWithShadow, Link<LODShapeWithShadow>> _cache;
 	Foundation::MemoryDomainProbe _memProbe;
+    // Set by OptimizeAll. From then on New queues each shape it loads (a
+    // class created at run time, e.g. by createVehicle) for OptimizeLate.
+    bool _optimizedAll = false;
+    // Weak links: a shape released before the next frame drops out by itself.
+    LinkArray<LODShapeWithShadow> _late;
 };
 
 extern ShapeBank Shapes;

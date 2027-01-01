@@ -1,0 +1,63 @@
+; kj\beam\break.sqs: [garagon, fix round 2, 2026-11-26] a building the spine breath destroyed leans over and
+; settles, tipped away from him, so it reads as broken whatever the engine's collapse does to its model (the
+; engine only warps a destroyed model a little: a low barn stood whole in the v2 clip at 54.5 s).
+;
+;   [building, seconds to wait, kaiju] exec "kj\beam\break.sqs"      (from fns.sqf KJ_beam_fnBreak)
+;
+; A map building cannot be moved (setPos refuses it) but it can be turned (setVectorDirAndUp); the engine
+; keeps a destroyed model's points on the ground as it turns it. Tuning, KJ_beamT_break (fire.sqs):
+; [least degrees, most degrees, seconds the lean takes, least mass in kg, degrees either side of straight away].
+_o = _this select 0
+_k = _this select 2
+~(_this select 1)
+? isNull _o : exit
+_b = KJ_beamT_break
+_d = getDir _o
+_po = getPos _o
+_dx = 0
+_dy = 1
+? not (isNull _k) : _dx = (_po select 0) - ((getPos _k) select 0); _dy = (_po select 1) - ((getPos _k) select 1)
+_l = sqrt (_dx * _dx + _dy * _dy)
+? _l < 1 : _dx = sin _d; _dy = cos _d; _l = 1
+; away from him, a little to one side
+_s = (_b select 4) - random (2 * (_b select 4))
+_ax = _dx / _l
+_ay = _dy / _l
+_px = _ax * (cos _s) + _ay * (sin _s)
+_py = 0 - _ax * (sin _s) + _ay * (cos _s)
+_A = (_b select 0) + random ((_b select 1) - (_b select 0))
+_T = _b select 2
+_t0 = time
+logInfo format ["KJBEAM break: %1 (%2) leans %3 deg toward bearing %4 over %5 s", _o, typeOf _o, _A, _px atan2 _py, _T]
+#tilt
+~0.04
+? isNull _o : exit
+_u = (time - _t0) / _T
+? _u > 1 : _u = 1
+; it gives slowly, then falls (eased in), and settles back a hair at the end
+_e = _u * _u * _u
+? _u > 0.85 : _e = 1 - 0.06 * (sin (1200 * (_u - 0.85)))
+_a = _A * _e
+_ux = _px * (sin _a)
+_uy = _py * (sin _a)
+_uz = cos _a
+_hx = sin _d
+_hy = cos _d
+_dt = _hx * _ux + _hy * _uy
+_vx = _hx - _dt * _ux
+_vy = _hy - _dt * _uy
+_vz = 0 - _dt * _uz
+_vl = sqrt (_vx * _vx + _vy * _vy + _vz * _vz)
+? _vl > 0.001 : _o setVectorDirAndUp [[_vx / _vl, _vy / _vl, _vz / _vl], [_ux, _uy, _uz]]
+? _u < 1 : goto "tilt"
+; it lands: dust and smoke thrown out along the ground where it fell
+_i = 0
+#dust
+? _i >= 4 : goto "done"
+_r = 3 + random 6
+_g = [(_po select 0) + _px * _r + 3 - random 6, (_po select 1) + _py * _r + 3 - random 6]
+[[_g select 0, _g select 1, ([_g select 0, _g select 1] call KJ_beam_fnGround) + 1], 5 + random 3, 12 + random 5, 3 + random 1.5, 0.45, 0.45, 1.5] call KJ_beam_fnPuff
+_i = _i + 1
+goto "dust"
+#done
+exit

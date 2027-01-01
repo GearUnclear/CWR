@@ -1,0 +1,1314 @@
+diff --git a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+index 50bd95a8..7c8f41c7 100644
+--- a/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
++++ b/arma_CWR/engine/PoseidonGL33/EngineGL33_Shaders.cpp
+@@ -3,6 +3,7 @@
+ #include <PoseidonGL33/EngineGL33_Lighting.hpp>
+ #include <PoseidonGL33/EngineGL33_ProgramCache.hpp>
+ #include <PoseidonGL33/GL33BindCache.hpp>
++#include <PoseidonGL33/GL33ProgramRegistry.hpp>
+ #include <Poseidon/Core/Global.hpp>
+ #include <Poseidon/World/Scene/Scene.hpp>
+ #include <Poseidon/World/Scene/Camera/Camera.hpp>
+@@ -17,10 +18,13 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cstdlib>
+ #include <filesystem>
+ #include <fstream>
++#include <future>
+ #include <sstream>
+ #include <map>
++#include <utility>
+ #include <vector>
+ 
+ // Screen-space vertex shader (pre-transformed TLVertex).
+@@ -879,22 +883,43 @@ static GLuint s_vsShadowObj = 0;
+ static GLuint s_vsRemasterObj[NVertexShaders] = {};
+ static bool s_vsCompiled = false;
+ 
+-// The six vertex shader objects are link inputs only: InitPixelShaders compiles
+-// them when a program has to be linked, so a full binary-cache hit skips them.
+-static void EnsureWorldVsCompiled()
++// A shader object a program batch compiles, and the batch entry its checked
++// name comes from once the batch is finished (InitPixelShaders).
++using BatchShaderSlots = std::vector<std::pair<GLuint*, int>>;
++
++// CompileGLShader's override rule, without the status query: the compile is
++// only issued, and `obj` holds the unchecked name until the batch finishes.
++static void IssueBatchCompile(Poseidon::gl33programs::ProgramBatch& batch, Poseidon::gl33programs::ShaderStage stage,
++                              const char* source, const char* name, GLuint& obj, BatchShaderSlots& slots)
++{
++    std::string overrideSource;
++    if (TryLoadShaderOverride(name, overrideSource))
++        source = overrideSource.c_str();
++    const int entry = batch.AddShader(stage, source, name);
++    obj = batch.Shader(entry);
++    slots.push_back({&obj, entry});
++}
++
++// The six vertex shader objects are link inputs only: InitPixelShaders issues
++// their compiles when a program has to be linked, so a full binary-cache hit
++// skips them.
++static void IssueWorldVsCompiles(Poseidon::gl33programs::ProgramBatch& batch, BatchShaderSlots& slots)
+ {
+     if (s_vsCompiled)
+         return;
+     s_vsCompiled = true;
+-    s_vsScreenObj = CompileGLShader(GL_VERTEX_SHADER, s_vsScreenGLSL, "vsScreen");
+-    s_vsTransformObj = CompileGLShader(GL_VERTEX_SHADER, s_vsTransformGLSL, "vsTransform");
+-    s_vsShadowObj = CompileGLShader(GL_VERTEX_SHADER, s_vsShadowGLSL, "vsShadow");
++    constexpr auto kVertex = Poseidon::gl33programs::ShaderStage::Vertex;
++    IssueBatchCompile(batch, kVertex, s_vsScreenGLSL, "vsScreen", s_vsScreenObj, slots);
++    IssueBatchCompile(batch, kVertex, s_vsTransformGLSL, "vsTransform", s_vsTransformObj, slots);
++    IssueBatchCompile(batch, kVertex, s_vsShadowGLSL, "vsShadow", s_vsShadowObj, slots);
+     static const char* const kRemasterVsNames[NVertexShaders] = {"vsScreenRemaster", "vsTransformRemaster",
+                                                                  "vsShadowRemaster"};
+     for (int v = 0; v < NVertexShaders; ++v)
+     {
+-        const char* src = Poseidon::gl33lighting::RemasterVertexSource(v);
+-        s_vsRemasterObj[v] = src ? CompileGLShader(GL_VERTEX_SHADER, src, kRemasterVsNames[v]) : 0;
++        if (const char* src = Poseidon::gl33lighting::RemasterVertexSource(v))
++            IssueBatchCompile(batch, kVertex, src, kRemasterVsNames[v], s_vsRemasterObj[v], slots);
++        else
++            s_vsRemasterObj[v] = 0;
+     }
+ }
+ 
+@@ -904,7 +929,7 @@ void EngineGL33::InitVertexShaders()
+     // what a previous init created instead of leaking it.
+     if (s_vsUBO)
+         DeinitVertexShaders();
+-    // The vertex shader objects compile on demand (EnsureWorldVsCompiled).
++    // The vertex shader objects compile on demand (IssueWorldVsCompiles).
+ 
+     // Bind the VS UBO to base 0 once; subsequent FlushVSConstants only
+     // update buffer contents.
+@@ -1562,8 +1587,20 @@ std::string ShaderCachePath()
+     return GamePaths::Instance().CacheDir() + "gl33_shaders.bin";
+ }
+ 
++// The cache write runs on a worker (SaveShaderCacheFileAsync), so a cold boot
++// does not wait for the disk; the next load or save, and DeinitPixelShaders,
++// wait for it first.
++std::future<void> s_cacheWrite;
++
++void WaitForShaderCacheWrite()
++{
++    if (s_cacheWrite.valid())
++        s_cacheWrite.get();
++}
++
+ bool LoadShaderCacheFile(uint64_t expectedHash, std::map<uint32_t, ShaderCacheEntry>& out)
+ {
++    WaitForShaderCacheWrite();
+     std::ifstream f(ShaderCachePath(), std::ios::binary);
+     if (!f)
+         return false;
+@@ -1594,56 +1631,152 @@ bool LoadShaderCacheFile(uint64_t expectedHash, std::map<uint32_t, ShaderCacheEn
+     return true;
+ }
+ 
+-void SaveShaderCacheFile(uint64_t hash, const std::map<uint32_t, ShaderCacheEntry>& entries)
++// Writes `<path>.tmp` and renames it over `path`, so a game that stops in the
++// middle of the write (or a second game reading the file) never meets half a
++// file. Runs on the cache-write worker: no GL, no engine state.
++void WriteShaderCacheFile(const std::string& dir, const std::string& path, uint64_t hash,
++                          const std::map<uint32_t, ShaderCacheEntry>& entries)
+ {
+     std::error_code ec;
+-    std::filesystem::create_directories(GamePaths::Instance().CacheDir(), ec);
+-    std::ofstream f(ShaderCachePath(), std::ios::binary | std::ios::trunc);
+-    if (!f)
++    std::filesystem::create_directories(dir, ec);
++    const std::string tmp = path + ".tmp";
+     {
+-        LOG_DEBUG(Graphics, "GL33: shader cache: cannot open '{}' for write", ShaderCachePath());
+-        return;
++        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
++        if (!f)
++        {
++            LOG_DEBUG(Graphics, "GL33: shader cache: cannot open '{}' for write", tmp);
++            return;
++        }
++        uint32_t magic = kCacheMagic, ver = kCacheVersion;
++        uint32_t n = static_cast<uint32_t>(entries.size());
++        f.write(reinterpret_cast<const char*>(&magic), 4);
++        f.write(reinterpret_cast<const char*>(&ver), 4);
++        f.write(reinterpret_cast<const char*>(&hash), 8);
++        f.write(reinterpret_cast<const char*>(&n), 4);
++        for (auto& kv : entries)
++        {
++            uint32_t key = kv.first;
++            uint32_t fmt = kv.second.binaryFormat;
++            uint32_t sz = static_cast<uint32_t>(kv.second.blob.size());
++            f.write(reinterpret_cast<const char*>(&key), 4);
++            f.write(reinterpret_cast<const char*>(&fmt), 4);
++            f.write(reinterpret_cast<const char*>(&sz), 4);
++            f.write(reinterpret_cast<const char*>(kv.second.blob.data()), sz);
++        }
++        if (!f)
++        {
++            LOG_DEBUG(Graphics, "GL33: shader cache: write to '{}' failed", tmp);
++            f.close();
++            std::filesystem::remove(tmp, ec);
++            return;
++        }
+     }
+-    uint32_t magic = kCacheMagic, ver = kCacheVersion;
+-    uint32_t n = static_cast<uint32_t>(entries.size());
+-    f.write(reinterpret_cast<const char*>(&magic), 4);
+-    f.write(reinterpret_cast<const char*>(&ver), 4);
+-    f.write(reinterpret_cast<const char*>(&hash), 8);
+-    f.write(reinterpret_cast<const char*>(&n), 4);
+-    for (auto& kv : entries)
++    std::filesystem::rename(tmp, path, ec);
++    if (ec)
+     {
+-        uint32_t key = kv.first;
+-        uint32_t fmt = kv.second.binaryFormat;
+-        uint32_t sz = static_cast<uint32_t>(kv.second.blob.size());
+-        f.write(reinterpret_cast<const char*>(&key), 4);
+-        f.write(reinterpret_cast<const char*>(&fmt), 4);
+-        f.write(reinterpret_cast<const char*>(&sz), 4);
+-        f.write(reinterpret_cast<const char*>(kv.second.blob.data()), sz);
++        LOG_DEBUG(Graphics, "GL33: shader cache: cannot replace '{}': {}", path, ec.message());
++        std::filesystem::remove(tmp, ec);
+     }
+ }
+ 
+-// The restore and the link are split into an issue step and a status step:
+-// every program is handed to the driver before the first GL_LINK_STATUS
+-// query, so a driver that links in the background is not made to finish each
+-// one before the next is even issued.
+-GLuint BeginRestoreProgramFromCache(const ShaderCacheEntry& e)
++void SaveShaderCacheFileAsync(uint64_t hash, std::map<uint32_t, ShaderCacheEntry> entries)
+ {
+-    GLuint prog = glCreateProgram();
+-    glProgramBinary(prog, e.binaryFormat, e.blob.data(), static_cast<GLsizei>(e.blob.size()));
+-    return prog;
++    WaitForShaderCacheWrite();
++    s_cacheWrite = std::async(std::launch::async,
++                              [hash, dir = GamePaths::Instance().CacheDir(), path = ShaderCachePath(),
++                               entries = std::move(entries)]() { WriteShaderCacheFile(dir, path, hash, entries); });
+ }
+ 
+-// The restored program, or 0 (deleted) when the driver refused the binary.
+-GLuint FinishRestoreProgramFromCache(GLuint prog)
++// The GL side of a ProgramBatch (GL33ProgramRegistry.hpp): the Issue* calls
++// return as soon as the driver holds the work, and a status call waits for its
++// one object only.
++class GlProgramApi final : public Poseidon::gl33programs::ProgramApi
+ {
+-    GLint linked = 0;
+-    glGetProgramiv(prog, GL_LINK_STATUS, &linked);
+-    if (!linked)
++  public:
++    unsigned IssueCompile(Poseidon::gl33programs::ShaderStage stage, const char* source) override
+     {
+-        glDeleteProgram(prog);
+-        return 0;
++        const GLuint shader = glCreateShader(stage == Poseidon::gl33programs::ShaderStage::Vertex ? GL_VERTEX_SHADER
++                                                                                                  : GL_FRAGMENT_SHADER);
++        glShaderSource(shader, 1, &source, nullptr);
++        glCompileShader(shader);
++        return shader;
++    }
++
++    unsigned IssueLink(unsigned vs, unsigned fs, bool retrievable) override
++    {
++        const GLuint program = glCreateProgram();
++        // The hint must be set before linking for the binary to be retrievable.
++        if (retrievable)
++            glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
++        glAttachShader(program, vs);
++        glAttachShader(program, fs);
++        glLinkProgram(program);
++        return program;
++    }
++
++    unsigned IssueBinary(unsigned format, const void* data, size_t size) override
++    {
++        const GLuint program = glCreateProgram();
++        glProgramBinary(program, format, data, static_cast<GLsizei>(size));
++        return program;
++    }
++
++    bool CompileStatus(unsigned shader, std::string* log) override
++    {
++        GLint status = 0;
++        glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
++        if (!status && log)
++        {
++            char text[1024] = {};
++            glGetShaderInfoLog(shader, sizeof(text), nullptr, text);
++            *log = text;
++        }
++        return status != 0;
++    }
++
++    bool LinkStatus(unsigned program, std::string* log) override
++    {
++        GLint status = 0;
++        glGetProgramiv(program, GL_LINK_STATUS, &status);
++        if (!status && log)
++        {
++            char text[1024] = {};
++            glGetProgramInfoLog(program, sizeof(text), nullptr, text);
++            *log = text;
++        }
++        return status != 0;
++    }
++
++    void DeleteShader(unsigned shader) override { glDeleteShader(shader); }
++    void DeleteProgram(unsigned program) override { glDeleteProgram(program); }
++};
++
++// Lets the driver compile and link on its own threads when it offers either
++// parallel compile extension (the setting belongs to the context; every build
++// applies it again). POSEIDON_GL_PARALLEL_COMPILE=0 asks for serial work.
++Poseidon::gl33programs::ParallelCompile EnableParallelShaderCompile()
++{
++    namespace gp = Poseidon::gl33programs;
++    const gp::ParallelCompile p =
++        gp::ChooseParallelCompile(GLAD_GL_KHR_parallel_shader_compile && glMaxShaderCompilerThreadsKHR,
++                                  GLAD_GL_ARB_parallel_shader_compile && glMaxShaderCompilerThreadsARB,
++                                  std::getenv("POSEIDON_GL_PARALLEL_COMPILE"));
++    if (p.ext == gp::ParallelExt::Khr)
++        glMaxShaderCompilerThreadsKHR(p.threads);
++    else if (p.ext == gp::ParallelExt::Arb)
++        glMaxShaderCompilerThreadsARB(p.threads);
++    return p;
++}
++
++void LogBatchFailures(const Poseidon::gl33programs::ProgramBatch& batch)
++{
++    for (const auto& f : batch.Failures())
++    {
++        if (f.kind == Poseidon::gl33programs::BatchFailure::Kind::Compile)
++            LOG_ERROR(Graphics, "GL33: Shader compile error [{}]: {}", f.name, f.log);
++        else
++            LOG_ERROR(Graphics, "GL33: Program link error [{}]: {}", f.name, f.log);
+     }
+-    return prog;
+ }
+ 
+ bool CaptureProgramBinary(GLuint prog, ShaderCacheEntry& out)
+@@ -1667,32 +1800,9 @@ bool CaptureProgramBinary(GLuint prog, ShaderCacheEntry& out)
+     return true;
+ }
+ 
+-GLuint BeginLinkProgramRetrievable(GLuint vs, GLuint fs)
++double MsSince(std::chrono::steady_clock::time_point t0, std::chrono::steady_clock::time_point t1)
+ {
+-    GLuint program = glCreateProgram();
+-    // Hint must be set before linking for the binary to be retrievable
+-    glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+-    glAttachShader(program, vs);
+-    glAttachShader(program, fs);
+-    glLinkProgram(program);
+-    return program;
+-}
+-
+-// The linked program, or 0 (logged and deleted) when the link failed.
+-GLuint FinishLinkProgramRetrievable(GLuint program, const char* name)
+-{
+-    GLint status = 0;
+-    glGetProgramiv(program, GL_LINK_STATUS, &status);
+-    if (!status)
+-    {
+-        char log[1024];
+-        glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+-        LOG_ERROR(Graphics, "GL33: Program link error [{}]: {}", name, log);
+-        glDeleteProgram(program);
+-        return 0;
+-    }
+-    LOG_DEBUG(Graphics, "GL33: Shader program [{}] OK", name);
+-    return program;
++    return std::chrono::duration<double, std::milli>(t1 - t0).count();
+ }
+ } // namespace
+ 
+@@ -1715,7 +1825,9 @@ void EngineGL33::InitPixelShaders()
+ 
+     // Try the binary cache first.  Only compile the VS and FS objects on a
+     // miss: they are link inputs only, and a fully-cached run skips compile.
++    namespace gp = Poseidon::gl33programs;
+     const auto buildStart = std::chrono::steady_clock::now();
++    const gp::ParallelCompile parallel = EnableParallelShaderCompile();
+     const uint64_t srcHash = HashShaderSources();
+     std::map<uint32_t, ShaderCacheEntry> cache;
+     const bool cacheLoaded = LoadShaderCacheFile(srcHash, cache);
+@@ -1724,16 +1836,20 @@ void EngineGL33::InitPixelShaders()
+     else
+         LOG_INFO(Graphics, "GL33: shader cache miss/invalid — compiling all programs ({})", ShaderCachePath());
+ 
+-    bool anyCompiledFresh = false;
+-    bool fsCompiled = false;
+-
+-    auto ensureFsCompiled = [&]()
++    // Every compile, link and restore goes through a ProgramBatch: issued as it
++    // is added, checked only in Finish (GL33ProgramRegistry.hpp).
++    GlProgramApi api;
++    BatchShaderSlots shaderSlots;
++    bool fsIssued = false;
++    auto issueShaders = [&](gp::ProgramBatch& batch)
+     {
+-        if (fsCompiled)
++        IssueWorldVsCompiles(batch, shaderSlots);
++        if (fsIssued)
+             return;
+-        fsCompiled = true;
++        fsIssued = true;
+         for (auto& info : psInfos)
+-            s_fsObjects[info.id] = CompileGLShader(GL_FRAGMENT_SHADER, info.source, info.name);
++            IssueBatchCompile(batch, gp::ShaderStage::Fragment, info.source, info.name, s_fsObjects[info.id],
++                              shaderSlots);
+         for (auto& info : psInfos)
+         {
+             const char* body = Poseidon::gl33lighting::RemasterFragmentMain(info.id);
+@@ -1750,9 +1866,20 @@ void EngineGL33::InitPixelShaders()
+                 main = piece;
+             const std::string src = common + main;
+             const std::string name = std::string(info.name) + "Remaster";
+-            s_fsRemasterObjects[info.id] = CompileGLShader(GL_FRAGMENT_SHADER, src.c_str(), name.c_str());
++            IssueBatchCompile(batch, gp::ShaderStage::Fragment, src.c_str(), name.c_str(), s_fsRemasterObjects[info.id],
++                              shaderSlots);
+         }
+     };
++    // After Finish: each shader object the batch compiled takes its checked
++    // name (0 when the compile failed, as CompileGLShader returns).
++    auto finishBatch = [&](gp::ProgramBatch& batch)
++    {
++        batch.Finish();
++        for (const auto& [obj, index] : shaderSlots)
++            *obj = batch.Shader(index);
++        shaderSlots.clear();
++        LogBatchFailures(batch);
++    };
+ 
+     auto bindProgramSamplersAndBlocks = [](GLuint prog)
+     {
+@@ -1795,73 +1922,100 @@ void EngineGL33::InitPixelShaders()
+     // differences are uniform-block values: EngineGL33_ProgramCache.hpp).
+     // Set 0 is classic, set 1 the remastered lighting (key bit 28); the
+     // remastered PSFlat / PSShadow reuse the classic fragment objects.
+-    // Every restore and link is issued before the first status query.
+-    namespace gp = Poseidon::gl33programs;
+     constexpr int kSets = 2;
+     GLuint built[kSets][NVertexShaders][NPixelShaders] = {};
++    // The batch entry of each program (-1: none), and whether it was linked
++    // from source (its binary goes into the cache).
++    int entry[kSets][NVertexShaders][NPixelShaders];
++    bool fromSource[kSets][NVertexShaders][NPixelShaders] = {};
++    std::fill(&entry[0][0][0], &entry[0][0][0] + kSets * NVertexShaders * NPixelShaders, -1);
+     // A set-1 vertex shader without a source has no programs.
+     auto vsWanted = [](int set, int v) { return set == 0 || Poseidon::gl33lighting::RemasterVertexSource(v); };
+-
+-    // 1. Restore what the cache holds.
+-    int restored = 0;
+-    if (cacheLoaded)
+-    {
+-        for (int set = 0; set < kSets; set++)
+-            for (int v = 0; v < NVertexShaders; v++)
+-                for (int i = 0; vsWanted(set, v) && i < NPixelShaders; i++)
+-                {
+-                    auto it = cache.find(gp::WorldProgramKey(set, v, i));
+-                    if (it != cache.end())
+-                        built[set][v][i] = BeginRestoreProgramFromCache(it->second);
+-                }
+-        for (auto& bySet : built)
+-            for (auto& byVs : bySet)
+-                for (GLuint& prog : byVs)
+-                    if (prog)
+-                    {
+-                        prog = FinishRestoreProgramFromCache(prog);
+-                        restored += prog ? 1 : 0;
+-                    }
+-    }
+-
+-    // 2. Link the rest from source (a cold start, or a binary the driver refused).
+-    struct PendingLink
++    // Issues the link of (set, v, i) from source; -1 when an input is missing.
++    auto issueLink = [&](gp::ProgramBatch& batch, int set, int v, int i)
+     {
+-        int set, v, i;
++        issueShaders(batch);
++        const GLuint classicVs[NVertexShaders] = {s_vsScreenObj, s_vsTransformObj, s_vsShadowObj};
++        const GLuint vsObj = set == 0 ? classicVs[v] : s_vsRemasterObj[v];
++        const GLuint fsObj = (set == 1 && s_fsRemasterObjects[i]) ? s_fsRemasterObjects[i] : s_fsObjects[i];
++        if (!vsObj || !fsObj ||
++            (set == 1 && Poseidon::gl33lighting::RemasterFragmentMain(i) && !s_fsRemasterObjects[i]))
++            return -1;
++        char name[64];
++        snprintf(name, sizeof(name), "prog_set%d_v%d_ps%d", set, v, i);
++        fromSource[set][v][i] = true;
++        return batch.AddLink(vsObj, fsObj, name);
+     };
+-    std::vector<PendingLink> pending;
++
++    // 1. Issue: restore what the cache holds, compile and link what it lacks.
++    //    Nothing waits here: no status is asked for until the batch finishes.
++    gp::ProgramBatch first(api);
+     for (int set = 0; set < kSets; set++)
+         for (int v = 0; v < NVertexShaders; v++)
+             for (int i = 0; vsWanted(set, v) && i < NPixelShaders; i++)
+             {
+-                if (built[set][v][i])
+-                    continue;
+-                EnsureWorldVsCompiled();
+-                ensureFsCompiled();
+-                const GLuint classicVs[NVertexShaders] = {s_vsScreenObj, s_vsTransformObj, s_vsShadowObj};
+-                const GLuint vsObj = set == 0 ? classicVs[v] : s_vsRemasterObj[v];
+-                const GLuint fsObj = (set == 1 && s_fsRemasterObjects[i]) ? s_fsRemasterObjects[i] : s_fsObjects[i];
+-                if (!vsObj || !fsObj ||
+-                    (set == 1 && Poseidon::gl33lighting::RemasterFragmentMain(i) && !s_fsRemasterObjects[i]))
+-                    continue;
+-                built[set][v][i] = BeginLinkProgramRetrievable(vsObj, fsObj);
+-                pending.push_back({set, v, i});
++                auto it = cache.find(gp::WorldProgramKey(set, v, i));
++                entry[set][v][i] = it != cache.end() ? first.AddBinary(it->second.binaryFormat, it->second.blob.data(),
++                                                                       it->second.blob.size())
++                                                     : issueLink(first, set, v, i);
+             }
+-    for (const PendingLink& p : pending)
++    const auto issued = std::chrono::steady_clock::now();
++
++    // 2. While the driver works: the PS constant block and the lighting
++    //    resources, neither of which touches a program. Bind the PS UBO to base
++    //    1 once; subsequent FlushPSConstants only update buffer contents.
++    glGenBuffers(1, &s_psUBO);
++    glBindBuffer(GL_UNIFORM_BUFFER, s_psUBO);
++    // Created holding the CPU copy: FlushPSConstants skips uploads by GL name,
++    // and a re-init (soft reset, shader reload) may get the deleted name back.
++    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_psShadow), s_psShadow, GL_DYNAMIC_DRAW);
++    glBindBufferBase(GL_UNIFORM_BUFFER, 1, s_psUBO);
++    InitLightingResources();
++    const auto overlapped = std::chrono::steady_clock::now();
++
++    // 3. Check everything issued in 1.
++    finishBatch(first);
++    for (int set = 0; set < kSets; set++)
++        for (int v = 0; v < NVertexShaders; v++)
++            for (int i = 0; i < NPixelShaders; i++)
++                if (entry[set][v][i] >= 0)
++                    built[set][v][i] = first.Program(entry[set][v][i]);
++
++    // 4. Link from source what the driver refused to restore (a driver or GPU
++    //    change), again issuing everything before the first status query.
++    gp::ProgramBatch second(api);
++    int relink[kSets][NVertexShaders][NPixelShaders];
++    std::fill(&relink[0][0][0], &relink[0][0][0] + kSets * NVertexShaders * NPixelShaders, -1);
++    for (int set = 0; set < kSets; set++)
++        for (int v = 0; v < NVertexShaders; v++)
++            for (int i = 0; i < NPixelShaders; i++)
++                if (entry[set][v][i] >= 0 && !fromSource[set][v][i] && !built[set][v][i])
++                    relink[set][v][i] = issueLink(second, set, v, i);
++    if (!second.Empty())
+     {
+-        char name[64];
+-        snprintf(name, sizeof(name), "prog_set%d_v%d_ps%d", p.set, p.v, p.i);
+-        GLuint& prog = built[p.set][p.v][p.i];
+-        prog = FinishLinkProgramRetrievable(prog, name);
+-        if (!prog)
+-            continue;
+-        ShaderCacheEntry e;
+-        if (CaptureProgramBinary(prog, e))
+-            cache[gp::WorldProgramKey(p.set, p.v, p.i)] = std::move(e);
+-        anyCompiledFresh = true;
++        finishBatch(second);
++        for (int set = 0; set < kSets; set++)
++            for (int v = 0; v < NVertexShaders; v++)
++                for (int i = 0; i < NPixelShaders; i++)
++                    if (relink[set][v][i] >= 0)
++                        built[set][v][i] = second.Program(relink[set][v][i]);
+     }
+ 
+-    // 3. Bind each program's samplers and blocks once, then fill its slots.
++    // 5. The binaries of what was linked from source go into the cache.
++    bool anyCompiledFresh = false;
++    for (int set = 0; set < kSets; set++)
++        for (int v = 0; v < NVertexShaders; v++)
++            for (int i = 0; i < NPixelShaders; i++)
++                if (fromSource[set][v][i] && built[set][v][i])
++                {
++                    ShaderCacheEntry e;
++                    if (CaptureProgramBinary(built[set][v][i], e))
++                        cache[gp::WorldProgramKey(set, v, i)] = std::move(e);
++                    anyCompiledFresh = true;
++                }
++    const auto checked = std::chrono::steady_clock::now();
++
++    // 6. Bind each program's samplers and blocks once, then fill its slots.
+     bool remasterComplete = true;
+     for (int set = 0; set < kSets; set++)
+         for (int v = 0; v < NVertexShaders; v++)
+@@ -1878,9 +2032,14 @@ void EngineGL33::InitPixelShaders()
+                     gp::ShareAcrossSpecularAndMode(_shaderProgramRemaster, v, i, prog);
+             }
+     s_worldProgramBound = 0; // bindProgramSamplersAndBlocks left program 0 bound
+-    LOG_INFO(
+-        Graphics, "GL33: world programs: {} restored, {} linked, {} ms", restored, pending.size(),
+-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - buildStart).count());
++    const auto done = std::chrono::steady_clock::now();
++    const int restored = first.Binaries() - first.RefusedBinaries();
++    LOG_INFO(Graphics,
++             "GL33: world programs: {} restored, {} linked, {:.1f} ms ({} compiles, {} binaries refused; issue {:.1f} "
++             "ms, overlap {:.1f} ms, wait {:.1f} ms, bind {:.1f} ms; {})",
++             restored, first.Links() + second.Links(), MsSince(buildStart, done), first.Compiles() + second.Compiles(),
++             first.RefusedBinaries(), MsSince(buildStart, issued), MsSince(issued, overlapped),
++             MsSince(overlapped, checked), MsSince(checked, done), gp::DescribeParallelCompile(parallel));
+     // A partial remastered set would mix lighting models between draws: use it
+     // only when every program linked, else stay classic.
+     _lightingProgramsBuilt = remasterComplete;
+@@ -1889,20 +2048,11 @@ void EngineGL33::InitPixelShaders()
+ 
+     if (anyCompiledFresh && !cache.empty())
+     {
+-        SaveShaderCacheFile(srcHash, cache);
+-        LOG_INFO(Graphics, "GL33: shader cache saved ({} entries)", cache.size());
++        const size_t entries = cache.size();
++        SaveShaderCacheFileAsync(srcHash, std::move(cache));
++        LOG_INFO(Graphics, "GL33: shader cache saved ({} entries)", entries);
+     }
+ 
+-    // Bind the PS UBO to base 1 once; subsequent FlushPSConstants only
+-    // update buffer contents.
+-    glGenBuffers(1, &s_psUBO);
+-    glBindBuffer(GL_UNIFORM_BUFFER, s_psUBO);
+-    // Created holding the CPU copy: FlushPSConstants skips uploads by GL name,
+-    // and a re-init (soft reset, shader reload) may get the deleted name back.
+-    glBufferData(GL_UNIFORM_BUFFER, sizeof(s_psShadow), s_psShadow, GL_DYNAMIC_DRAW);
+-    glBindBufferBase(GL_UNIFORM_BUFFER, 1, s_psUBO);
+-
+-    InitLightingResources();
+     _lightingActive = _lighting.remastered && _lightingProgramsBuilt;
+     _remasterPrograms = false; // the next world pass binds the new sampler and programs
+ 
+@@ -2041,6 +2191,9 @@ void EngineGL33::ApplyGammaPass()
+ 
+ void EngineGL33::DeinitPixelShaders()
+ {
++    // A cache write still running finishes first: shutdown and a reset both
++    // come through here.
++    WaitForShaderCacheWrite();
+     glUseProgram(0);
+     s_worldProgramBound = 0;
+     // The [specular][mode] slots share one program: delete each name once.
+diff --git a/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.cpp b/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.cpp
+new file mode 100644
+index 00000000..122fbefa
+--- /dev/null
++++ b/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.cpp
+@@ -0,0 +1,115 @@
++#include "GL33ProgramRegistry.hpp"
++
++#include <algorithm>
++#include <cstring>
++#include <utility>
++
++namespace Poseidon::gl33programs
++{
++
++ParallelCompile ChooseParallelCompile(bool hasKhr, bool hasArb, const char* env)
++{
++    ParallelCompile p;
++    p.ext = hasKhr ? ParallelExt::Khr : hasArb ? ParallelExt::Arb : ParallelExt::None;
++    if (p.ext == ParallelExt::None)
++        return p;
++    p.threads = (env && std::strcmp(env, "0") == 0) ? 0u : 0xFFFFFFFFu;
++    return p;
++}
++
++std::string DescribeParallelCompile(const ParallelCompile& p)
++{
++    if (p.ext == ParallelExt::None)
++        return "serial (no parallel compile extension)";
++    const char* ext = p.ext == ParallelExt::Khr ? "KHR" : "ARB";
++    if (p.threads == 0)
++        return std::string("serial (") + ext + ", POSEIDON_GL_PARALLEL_COMPILE=0)";
++    return std::string("parallel (") + ext + ")";
++}
++
++int ProgramBatch::AddShader(ShaderStage stage, const char* source, std::string name)
++{
++    ShaderEntry e;
++    e.name = _api.IssueCompile(stage, source);
++    e.label = std::move(name);
++    _shaders.push_back(std::move(e));
++    return static_cast<int>(_shaders.size()) - 1;
++}
++
++int ProgramBatch::AddLink(unsigned vs, unsigned fs, std::string name, bool retrievable)
++{
++    ProgramEntry e;
++    e.name = _api.IssueLink(vs, fs, retrievable);
++    e.vs = vs;
++    e.fs = fs;
++    e.label = std::move(name);
++    _programs.push_back(std::move(e));
++    ++_links;
++    return static_cast<int>(_programs.size()) - 1;
++}
++
++int ProgramBatch::AddBinary(unsigned format, const void* data, size_t size)
++{
++    ProgramEntry e;
++    e.name = _api.IssueBinary(format, data, size);
++    e.binary = true;
++    _programs.push_back(std::move(e));
++    ++_binaries;
++    return static_cast<int>(_programs.size()) - 1;
++}
++
++bool ProgramBatch::Restored(int index) const
++{
++    const ProgramEntry& e = _programs[static_cast<size_t>(index)];
++    return e.binary && e.name != 0;
++}
++
++bool ProgramBatch::InputFailed(unsigned shader) const
++{
++    return std::find(_failedShaders.begin(), _failedShaders.end(), shader) != _failedShaders.end();
++}
++
++void ProgramBatch::Finish()
++{
++    if (_finished)
++        return;
++    _finished = true;
++    for (ShaderEntry& s : _shaders)
++    {
++        std::string log;
++        if (_api.CompileStatus(s.name, &log))
++            continue;
++        _failures.push_back({BatchFailure::Kind::Compile, s.label, std::move(log)});
++        _failedShaders.push_back(s.name);
++        _api.DeleteShader(s.name);
++        s.name = 0;
++    }
++    for (ProgramEntry& p : _programs)
++    {
++        if (p.binary)
++        {
++            if (!_api.LinkStatus(p.name, nullptr))
++            {
++                _api.DeleteProgram(p.name);
++                p.name = 0;
++                ++_refusedBinaries;
++            }
++            continue;
++        }
++        // The link of a shader that never compiled says nothing new.
++        if (InputFailed(p.vs) || InputFailed(p.fs))
++        {
++            _api.DeleteProgram(p.name);
++            p.name = 0;
++            continue;
++        }
++        std::string log;
++        if (_api.LinkStatus(p.name, &log))
++            continue;
++        _failures.push_back({BatchFailure::Kind::Link, p.label, std::move(log)});
++        _api.DeleteProgram(p.name);
++        p.name = 0;
++    }
++}
++
++} // namespace Poseidon::gl33programs
+diff --git a/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.hpp b/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.hpp
+new file mode 100644
+index 00000000..01403541
+--- /dev/null
++++ b/arma_CWR/engine/PoseidonGL33/GL33ProgramRegistry.hpp
+@@ -0,0 +1,147 @@
++#pragma once
++
++// Batched GL program building (H-2). A ProgramBatch hands every shader
++// compile, program link and binary restore to the driver as it is added and
++// asks for no status until Finish(), so a driver with parallel shader compile
++// (GL_KHR_parallel_shader_compile / GL_ARB_parallel_shader_compile) works on
++// all of them at once, and one without it still never stops between two
++// issues. The GL calls go through ProgramApi, so the unit tests drive a batch
++// with a recording fake; EngineGL33_Shaders.cpp supplies the GL one.
++//
++// The world program set (InitPixelShaders) is the first user. The batch knows
++// nothing about which program draws what: callers keep their own tables.
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace Poseidon::gl33programs
++{
++
++enum class ShaderStage : uint8_t
++{
++    Vertex,
++    Fragment
++};
++
++// Where the driver's compiler threads come from.
++enum class ParallelExt : uint8_t
++{
++    None, // neither extension: the driver compiles and links on the calling thread
++    Khr,
++    Arb
++};
++
++struct ParallelCompile
++{
++    ParallelExt ext = ParallelExt::None;
++    // The glMaxShaderCompilerThreads*() argument when ext != None: 0xFFFFFFFF
++    // lets the driver choose, 0 asks it to stay serial.
++    uint32_t threads = 0;
++
++    bool Parallel() const { return ext != ParallelExt::None && threads != 0; }
++};
++
++// KHR first, then ARB (the same entry point under two names). `env` is
++// POSEIDON_GL_PARALLEL_COMPILE: "0" keeps the driver serial (an A/B switch);
++// unset or anything else lets it use every thread it wants.
++ParallelCompile ChooseParallelCompile(bool hasKhr, bool hasArb, const char* env);
++
++// "parallel (KHR)", "serial (ARB, POSEIDON_GL_PARALLEL_COMPILE=0)",
++// "serial (no parallel compile extension)": for the build log line.
++std::string DescribeParallelCompile(const ParallelCompile& p);
++
++// The GL calls a batch makes. The Issue* calls hand work to the driver and
++// must not wait for it; the status calls may wait for their one object.
++class ProgramApi
++{
++  public:
++    virtual ~ProgramApi() = default;
++    virtual unsigned IssueCompile(ShaderStage stage, const char* source) = 0;
++    // `vs` and `fs` may still be compiling (or have failed: the link fails).
++    virtual unsigned IssueLink(unsigned vs, unsigned fs, bool retrievable) = 0;
++    virtual unsigned IssueBinary(unsigned format, const void* data, size_t size) = 0;
++    // `log` (may be null) receives the info log on failure.
++    virtual bool CompileStatus(unsigned shader, std::string* log) = 0;
++    virtual bool LinkStatus(unsigned program, std::string* log) = 0;
++    virtual void DeleteShader(unsigned shader) = 0;
++    virtual void DeleteProgram(unsigned program) = 0;
++};
++
++struct BatchFailure
++{
++    enum class Kind : uint8_t
++    {
++        Compile,
++        Link
++    };
++    Kind kind = Kind::Compile;
++    std::string name;
++    std::string log;
++};
++
++class ProgramBatch
++{
++  public:
++    explicit ProgramBatch(ProgramApi& api) : _api(api) {}
++    ProgramBatch(const ProgramBatch&) = delete;
++    ProgramBatch& operator=(const ProgramBatch&) = delete;
++
++    // Each Add* issues its work at once and returns the entry's index.
++    int AddShader(ShaderStage stage, const char* source, std::string name);
++    // Links two shader names; either may be a shader of this batch that has
++    // not been checked yet. A program whose input fails to compile is dropped
++    // without a link error (its compile error is the failure).
++    int AddLink(unsigned vs, unsigned fs, std::string name, bool retrievable = true);
++    // Restores a program binary. A refused binary is not a failure: the
++    // caller links that program from source instead.
++    int AddBinary(unsigned format, const void* data, size_t size);
++
++    // Checks every entry in issue order (shaders, then programs). Failed
++    // objects are deleted and read 0 afterwards. Idempotent.
++    void Finish();
++
++    // Before Finish: the issued name. After: the name, or 0 when it failed.
++    unsigned Shader(int index) const { return _shaders[static_cast<size_t>(index)].name; }
++    unsigned Program(int index) const { return _programs[static_cast<size_t>(index)].name; }
++    // The program at `index` is a restored binary the driver accepted.
++    bool Restored(int index) const;
++
++    bool Finished() const { return _finished; }
++    bool Empty() const { return _shaders.empty() && _programs.empty(); }
++    int Compiles() const { return static_cast<int>(_shaders.size()); }
++    int Links() const { return _links; }
++    int Binaries() const { return _binaries; }
++    int RefusedBinaries() const { return _refusedBinaries; }
++    const std::vector<BatchFailure>& Failures() const { return _failures; }
++
++  private:
++    struct ShaderEntry
++    {
++        unsigned name = 0;
++        std::string label;
++    };
++    struct ProgramEntry
++    {
++        unsigned name = 0;
++        bool binary = false;
++        unsigned vs = 0, fs = 0;
++        std::string label;
++    };
++
++    // The input `shader` is a shader of this batch that failed to compile.
++    bool InputFailed(unsigned shader) const;
++
++    ProgramApi& _api;
++    std::vector<ShaderEntry> _shaders;
++    std::vector<ProgramEntry> _programs;
++    std::vector<unsigned> _failedShaders;
++    std::vector<BatchFailure> _failures;
++    int _links = 0;
++    int _binaries = 0;
++    int _refusedBinaries = 0;
++    bool _finished = false;
++};
++
++} // namespace Poseidon::gl33programs
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+index ea1f32f7..a810ebd3 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
++++ b/arma_CWR/tests/unit/engine/Poseidon/CMakeLists.txt
+@@ -175,6 +175,7 @@ set(POSEIDON_TEST_SOURCES
+     Graphics/test_sun_shadows.cpp
+     Graphics/test_frame_lights.cpp
+     Graphics/test_world_program_dedupe.cpp
++    Graphics/test_program_registry.cpp
+     Graphics/test_sea_waves.cpp
+     Graphics/test_sky_density.cpp
+     Graphics/test_canopy.cpp
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_program_registry.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_program_registry.cpp
+new file mode 100644
+index 00000000..3d7971a0
+--- /dev/null
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_program_registry.cpp
+@@ -0,0 +1,390 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include <PoseidonGL33/GL33ProgramRegistry.hpp>
++
++#include <filesystem>
++#include <fstream>
++#include <set>
++#include <sstream>
++#include <string>
++#include <vector>
++
++// The program batch (GL33ProgramRegistry.hpp, H-2) hands every compile, link
++// and binary restore to the driver before it asks for any status, so a driver
++// with parallel shader compile works on all of them at once. These tests drive
++// it with a recording fake, pin the parallel compile choice and its serial
++// fallback, and audit the world program build in EngineGL33_Shaders.cpp for a
++// status query between two issues.
++
++namespace gp = Poseidon::gl33programs;
++
++namespace
++{
++
++// Records every call in order; the names it hands out start at 100 (shaders)
++// and 500 (programs). Shaders and programs listed in `badCompile`,
++// `badLink` and `badBinary` fail their status query.
++class FakeApi final : public gp::ProgramApi
++{
++  public:
++    std::vector<std::string> events;
++    std::set<unsigned> badCompile, badLink, badBinary;
++    std::set<unsigned> deletedShaders, deletedPrograms;
++    std::set<unsigned> binaries;
++
++    unsigned IssueCompile(gp::ShaderStage stage, const char* source) override
++    {
++        const unsigned name = _nextShader++;
++        events.push_back(std::string("compile ") + (stage == gp::ShaderStage::Vertex ? "vs " : "fs ") + source);
++        return name;
++    }
++    unsigned IssueLink(unsigned vs, unsigned fs, bool retrievable) override
++    {
++        const unsigned name = _nextProgram++;
++        events.push_back("link " + std::to_string(vs) + "+" + std::to_string(fs) + (retrievable ? " r" : ""));
++        return name;
++    }
++    unsigned IssueBinary(unsigned format, const void*, size_t size) override
++    {
++        const unsigned name = _nextProgram++;
++        binaries.insert(name);
++        events.push_back("binary " + std::to_string(format) + "/" + std::to_string(size));
++        return name;
++    }
++    bool CompileStatus(unsigned shader, std::string* log) override
++    {
++        events.push_back("compile? " + std::to_string(shader));
++        if (!badCompile.count(shader))
++            return true;
++        if (log)
++            *log = "syntax error";
++        return false;
++    }
++    bool LinkStatus(unsigned program, std::string* log) override
++    {
++        events.push_back("link? " + std::to_string(program));
++        const bool bad = binaries.count(program) ? badBinary.count(program) != 0 : badLink.count(program) != 0;
++        if (bad && log)
++            *log = "undefined varying";
++        return !bad;
++    }
++    void DeleteShader(unsigned shader) override
++    {
++        deletedShaders.insert(shader);
++        events.push_back("delete shader " + std::to_string(shader));
++    }
++    void DeleteProgram(unsigned program) override
++    {
++        deletedPrograms.insert(program);
++        events.push_back("delete program " + std::to_string(program));
++    }
++
++    // The index of the first event that asks for a status (or size() if none).
++    size_t FirstQuery() const
++    {
++        for (size_t i = 0; i < events.size(); ++i)
++            if (events[i].find('?') != std::string::npos)
++                return i;
++        return events.size();
++    }
++    // The index after the last event that issues work.
++    size_t LastIssueEnd() const
++    {
++        size_t end = 0;
++        for (size_t i = 0; i < events.size(); ++i)
++            if (events[i].rfind("compile ", 0) == 0 || events[i].rfind("link ", 0) == 0 ||
++                events[i].rfind("binary ", 0) == 0)
++                end = i + 1;
++        return end;
++    }
++
++  private:
++    unsigned _nextShader = 100;
++    unsigned _nextProgram = 500;
++};
++
++std::string ReadTextFile(const std::filesystem::path& p)
++{
++    std::ifstream f(p);
++    if (!f.is_open())
++        return {};
++    std::stringstream ss;
++    ss << f.rdbuf();
++    return ss.str();
++}
++
++std::filesystem::path Gl33Dir()
++{
++    return std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "engine" / "PoseidonGL33";
++}
++
++// From `signature` to the first line that is a lone closing brace (a free
++// function's end; `endMark` "\n};\n" for a class).
++std::string Body(const std::string& source, const std::string& signature, const char* endMark = "\n}\n")
++{
++    const size_t start = source.find(signature);
++    if (start == std::string::npos)
++        return {};
++    const size_t end = source.find(endMark, start);
++    return source.substr(start, end == std::string::npos ? std::string::npos : end - start);
++}
++
++// The calls that wait for the driver (or read a finished object).
++const char* const kStatusCalls[] = {"glGetShaderiv",       "glGetProgramiv",   "glGetShaderInfoLog",
++                                    "glGetProgramInfoLog", "glGetUniform",     "glUseProgram",
++                                    "CompileStatus(",      "LinkStatus(",      "CaptureProgramBinary(",
++                                    ".Finish()",           "CompileGLShader(", "LinkGLProgram("};
++
++} // namespace
++
++TEST_CASE("Program batch: every compile, link and restore is issued before the first status query",
++          "[Graphics][Shaders][ProgramRegistry]")
++{
++    FakeApi api;
++    gp::ProgramBatch batch(api);
++    const int vs = batch.AddShader(gp::ShaderStage::Vertex, "VS", "vs");
++    const int fs1 = batch.AddShader(gp::ShaderStage::Fragment, "FS1", "fs1");
++    const int fs2 = batch.AddShader(gp::ShaderStage::Fragment, "FS2", "fs2");
++    const int bin = batch.AddBinary(7, "blob", 4);
++    const int p1 = batch.AddLink(batch.Shader(vs), batch.Shader(fs1), "p1");
++    const int p2 = batch.AddLink(batch.Shader(vs), batch.Shader(fs2), "p2", false);
++    // Nothing has been asked yet: the names are the issued ones.
++    CHECK(api.FirstQuery() == api.events.size());
++    CHECK(batch.Shader(vs) == 100u);
++    CHECK(batch.Program(bin) == 500u);
++    CHECK_FALSE(batch.Finished());
++
++    batch.Finish();
++    CHECK(batch.Finished());
++    CHECK(api.LastIssueEnd() <= api.FirstQuery());
++    const std::vector<std::string> expected = {
++        "compile vs VS", "compile fs FS1", "compile fs FS2", "binary 7/4", "link 100+101 r", "link 100+102",
++        "compile? 100",  "compile? 101",   "compile? 102",   "link? 500",  "link? 501",      "link? 502",
++    };
++    CHECK(api.events == expected);
++    CHECK(batch.Program(p1) == 501u);
++    CHECK(batch.Program(p2) == 502u);
++    CHECK(batch.Restored(bin));
++    CHECK_FALSE(batch.Restored(p1));
++    CHECK(batch.Compiles() == 3);
++    CHECK(batch.Links() == 2);
++    CHECK(batch.Binaries() == 1);
++    CHECK(batch.RefusedBinaries() == 0);
++    CHECK(batch.Failures().empty());
++    CHECK(api.deletedShaders.empty());
++    CHECK(api.deletedPrograms.empty());
++
++    // Finish is idempotent: no second round of queries.
++    const size_t calls = api.events.size();
++    batch.Finish();
++    CHECK(api.events.size() == calls);
++}
++
++TEST_CASE("Program batch: a failed compile drops its programs without a link error",
++          "[Graphics][Shaders][ProgramRegistry]")
++{
++    FakeApi api;
++    api.badCompile = {101};
++    gp::ProgramBatch batch(api);
++    const int vs = batch.AddShader(gp::ShaderStage::Vertex, "VS", "vsTransform");
++    const int bad = batch.AddShader(gp::ShaderStage::Fragment, "FS", "psNormalRemaster");
++    const int good = batch.AddShader(gp::ShaderStage::Fragment, "FS2", "psFlat");
++    const int pBad = batch.AddLink(batch.Shader(vs), batch.Shader(bad), "prog_set1_v1_ps0");
++    const int pGood = batch.AddLink(batch.Shader(vs), batch.Shader(good), "prog_set1_v1_ps4");
++    batch.Finish();
++
++    CHECK(batch.Shader(bad) == 0u);
++    CHECK(batch.Shader(vs) == 100u);
++    CHECK(api.deletedShaders == std::set<unsigned>{101});
++    CHECK(batch.Program(pBad) == 0u);
++    CHECK(api.deletedPrograms == std::set<unsigned>{500});
++    CHECK(batch.Program(pGood) == 501u);
++    // One failure, the compile, with its log; the dropped link is never asked.
++    REQUIRE(batch.Failures().size() == 1);
++    CHECK(batch.Failures()[0].kind == gp::BatchFailure::Kind::Compile);
++    CHECK(batch.Failures()[0].name == "psNormalRemaster");
++    CHECK(batch.Failures()[0].log == "syntax error");
++    for (const std::string& e : api.events)
++        CHECK(e != "link? 500");
++}
++
++TEST_CASE("Program batch: a failed link is reported and deleted", "[Graphics][Shaders][ProgramRegistry]")
++{
++    FakeApi api;
++    api.badLink = {500};
++    gp::ProgramBatch batch(api);
++    const int vs = batch.AddShader(gp::ShaderStage::Vertex, "VS", "vs");
++    const int fs = batch.AddShader(gp::ShaderStage::Fragment, "FS", "fs");
++    const int p = batch.AddLink(batch.Shader(vs), batch.Shader(fs), "prog_set0_v1_ps0");
++    batch.Finish();
++    CHECK(batch.Program(p) == 0u);
++    CHECK(api.deletedPrograms == std::set<unsigned>{500});
++    REQUIRE(batch.Failures().size() == 1);
++    CHECK(batch.Failures()[0].kind == gp::BatchFailure::Kind::Link);
++    CHECK(batch.Failures()[0].name == "prog_set0_v1_ps0");
++    CHECK(batch.Failures()[0].log == "undefined varying");
++    // The shaders themselves compiled and stay.
++    CHECK(batch.Shader(vs) == 100u);
++    CHECK(batch.Shader(fs) == 101u);
++}
++
++TEST_CASE("Program batch: a refused binary is no failure, only a program to link again",
++          "[Graphics][Shaders][ProgramRegistry]")
++{
++    FakeApi api;
++    api.badBinary = {501};
++    gp::ProgramBatch batch(api);
++    const int a = batch.AddBinary(1, "a", 1);
++    const int b = batch.AddBinary(1, "bb", 2);
++    batch.Finish();
++    CHECK(batch.Restored(a));
++    CHECK(batch.Program(a) == 500u);
++    CHECK_FALSE(batch.Restored(b));
++    CHECK(batch.Program(b) == 0u);
++    CHECK(api.deletedPrograms == std::set<unsigned>{501});
++    CHECK(batch.RefusedBinaries() == 1);
++    CHECK(batch.Failures().empty());
++    CHECK(batch.Compiles() == 0);
++    CHECK_FALSE(batch.Empty());
++    gp::ProgramBatch none(api);
++    CHECK(none.Empty());
++}
++
++TEST_CASE("Parallel compile: KHR before ARB, serial on request, serial without either extension",
++          "[Graphics][Shaders][ProgramRegistry]")
++{
++    gp::ParallelCompile p = gp::ChooseParallelCompile(true, true, nullptr);
++    CHECK(p.ext == gp::ParallelExt::Khr);
++    CHECK(p.threads == 0xFFFFFFFFu);
++    CHECK(p.Parallel());
++    CHECK(gp::DescribeParallelCompile(p) == "parallel (KHR)");
++
++    p = gp::ChooseParallelCompile(false, true, "1");
++    CHECK(p.ext == gp::ParallelExt::Arb);
++    CHECK(p.threads == 0xFFFFFFFFu);
++    CHECK(gp::DescribeParallelCompile(p) == "parallel (ARB)");
++
++    // The A/B switch: the extension is still told, with zero threads.
++    p = gp::ChooseParallelCompile(true, false, "0");
++    CHECK(p.ext == gp::ParallelExt::Khr);
++    CHECK(p.threads == 0u);
++    CHECK_FALSE(p.Parallel());
++    CHECK(gp::DescribeParallelCompile(p) == "serial (KHR, POSEIDON_GL_PARALLEL_COMPILE=0)");
++
++    // The fallback: no entry point to call, the batch works the same, serially.
++    p = gp::ChooseParallelCompile(false, false, nullptr);
++    CHECK(p.ext == gp::ParallelExt::None);
++    CHECK_FALSE(p.Parallel());
++    CHECK(gp::DescribeParallelCompile(p) == "serial (no parallel compile extension)");
++    CHECK(gp::ChooseParallelCompile(false, false, "0").ext == gp::ParallelExt::None);
++}
++
++TEST_CASE("World programs: the build issues every compile, link and restore before any status query",
++          "[Graphics][Shaders][ProgramRegistry]")
++{
++    const std::string shaders = ReadTextFile(Gl33Dir() / "EngineGL33_Shaders.cpp");
++    REQUIRE_FALSE(shaders.empty());
++
++    // The GL side's Issue* calls never wait.
++    const std::string api = Body(shaders, "class GlProgramApi final", "\n};\n");
++    REQUIRE_FALSE(api.empty());
++    const size_t firstStatusMethod = api.find("bool CompileStatus(");
++    REQUIRE(firstStatusMethod != std::string::npos);
++    const std::string issues = api.substr(0, firstStatusMethod);
++    CHECK(issues.find("glCompileShader(") != std::string::npos);
++    CHECK(issues.find("glLinkProgram(") != std::string::npos);
++    CHECK(issues.find("glProgramBinary(") != std::string::npos);
++    for (const char* call : kStatusCalls)
++    {
++        CAPTURE(call);
++        CHECK(issues.find(call) == std::string::npos);
++    }
++
++    // Nor do the compile helpers that feed the batch.
++    for (const char* fn : {"static void IssueBatchCompile(", "static void IssueWorldVsCompiles("})
++    {
++        const std::string body = Body(shaders, fn);
++        CAPTURE(fn);
++        REQUIRE_FALSE(body.empty());
++        for (const char* call : kStatusCalls)
++        {
++            CAPTURE(call);
++            CHECK(body.find(call) == std::string::npos);
++        }
++    }
++
++    // InitPixelShaders: threads on first, then every issue (restores, links and
++    // the compiles they pull in), then the overlap work, then the first check.
++    const std::string init = Body(shaders, "void EngineGL33::InitPixelShaders()");
++    REQUIRE_FALSE(init.empty());
++    const size_t threads = init.find("EnableParallelShaderCompile();");
++    const size_t restore = init.find("first.AddBinary(");
++    const size_t link = init.find("issueLink(first, set, v, i)");
++    const size_t overlap = init.find("InitLightingResources();");
++    const size_t check = init.find("finishBatch(first);");
++    REQUIRE(threads != std::string::npos);
++    REQUIRE(restore != std::string::npos);
++    REQUIRE(link != std::string::npos);
++    REQUIRE(overlap != std::string::npos);
++    REQUIRE(check != std::string::npos);
++    CHECK(threads < restore);
++    CHECK(restore < overlap);
++    CHECK(link < overlap);
++    CHECK(overlap < check);
++    // The lambdas the issue loop calls are defined above it; no status call
++    // runs between the first issue and the first check outside Finish.
++    const std::string issuePhase = init.substr(restore, check - restore);
++    for (const char* call : kStatusCalls)
++    {
++        CAPTURE(call);
++        CHECK(issuePhase.find(call) == std::string::npos);
++    }
++    const size_t issueShaders = init.find("auto issueShaders = [&](gp::ProgramBatch& batch)");
++    const size_t finishLambda = init.find("auto finishBatch = [&](gp::ProgramBatch& batch)");
++    const size_t linkLambda = init.find("auto issueLink = [&](gp::ProgramBatch& batch, int set, int v, int i)");
++    REQUIRE(issueShaders != std::string::npos);
++    REQUIRE(finishLambda != std::string::npos);
++    REQUIRE(linkLambda != std::string::npos);
++    const std::string compiles = init.substr(issueShaders, finishLambda - issueShaders);
++    const size_t linkEnd = init.find("    };", linkLambda);
++    REQUIRE(linkEnd != std::string::npos);
++    const std::string links = init.substr(linkLambda, linkEnd - linkLambda);
++    for (const char* call : kStatusCalls)
++    {
++        CAPTURE(call);
++        CHECK(compiles.find(call) == std::string::npos);
++        CHECK(links.find(call) == std::string::npos);
++    }
++    // A refused binary links in a second batch, finished on its own.
++    CHECK(init.find("issueLink(second, set, v, i)") != std::string::npos);
++    CHECK(init.find("finishBatch(second);") > init.find("issueLink(second, set, v, i)"));
++    // The failures are logged with the messages the tip logged.
++    CHECK(shaders.find("\"GL33: Shader compile error [{}]: {}\"") != std::string::npos);
++    CHECK(shaders.find("\"GL33: Program link error [{}]: {}\"") != std::string::npos);
++    // The bench (bench_report.py bootcache_report) reads this line.
++    CHECK(init.find("\"GL33: world programs: {} restored, {} linked, {:.1f} ms (") != std::string::npos);
++
++    // The parallel switch calls an entry point only when the driver has it.
++    const std::string enable = Body(shaders, "Poseidon::gl33programs::ParallelCompile EnableParallelShaderCompile()");
++    REQUIRE_FALSE(enable.empty());
++    CHECK(enable.find("GLAD_GL_KHR_parallel_shader_compile && glMaxShaderCompilerThreadsKHR") != std::string::npos);
++    CHECK(enable.find("GLAD_GL_ARB_parallel_shader_compile && glMaxShaderCompilerThreadsARB") != std::string::npos);
++    CHECK(enable.find("if (p.ext == gp::ParallelExt::Khr)") < enable.find("glMaxShaderCompilerThreadsKHR(p.threads);"));
++    CHECK(enable.find("else if (p.ext == gp::ParallelExt::Arb)") <
++          enable.find("glMaxShaderCompilerThreadsARB(p.threads);"));
++
++    // The cache file is written on a worker, through a temporary file, and
++    // every reader and the deinit wait for that write.
++    CHECK(Body(shaders, "bool LoadShaderCacheFile(").find("WaitForShaderCacheWrite();") != std::string::npos);
++    CHECK(Body(shaders, "void EngineGL33::DeinitPixelShaders()").find("WaitForShaderCacheWrite();") !=
++          std::string::npos);
++    const std::string write = Body(shaders, "void WriteShaderCacheFile(");
++    CHECK(write.find("path + \".tmp\"") != std::string::npos);
++    CHECK(write.find("std::filesystem::rename(tmp, path, ec);") != std::string::npos);
++    REQUIRE_FALSE(write.empty());
++    for (const char* call : {"glGet", "glProgram", "glBind", "glCreate", "glDelete"}) // no GL on the worker
++    {
++        CAPTURE(call);
++        CHECK(write.find(call) == std::string::npos);
++    }
++}
+diff --git a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_world_program_dedupe.cpp b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_world_program_dedupe.cpp
+index 134fe82c..6a2fa60f 100644
+--- a/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_world_program_dedupe.cpp
++++ b/arma_CWR/tests/unit/engine/Poseidon/Graphics/test_world_program_dedupe.cpp
+@@ -175,22 +175,18 @@ TEST_CASE("World programs: the backend links 36, deletes each once and skips sam
+     // The loops run over (set, vs, ps) only.
+     CHECK(init.find("NPixelShaderSpecular") == std::string::npos);
+     CHECK(init.find("NPixelShaderModes") == std::string::npos);
+-    // Every restore and every link is issued before its first status query.
+-    const size_t lastRestore = init.rfind("BeginRestoreProgramFromCache(");
+-    const size_t firstRestoreStatus = init.find("FinishRestoreProgramFromCache(");
++    // Every restore and every link is issued before its first status query
++    // (the program batch; test_program_registry.cpp pins the details).
++    const size_t lastRestore = init.rfind("first.AddBinary(");
++    const size_t firstStatus = init.find("finishBatch(first);");
+     REQUIRE(lastRestore != std::string::npos);
+-    REQUIRE(firstRestoreStatus != std::string::npos);
+-    CHECK(lastRestore < firstRestoreStatus);
+-    const size_t lastLink = init.rfind("BeginLinkProgramRetrievable(");
+-    const size_t firstLinkStatus = init.find("FinishLinkProgramRetrievable(");
+-    REQUIRE(lastLink != std::string::npos);
+-    REQUIRE(firstLinkStatus != std::string::npos);
+-    CHECK(lastLink < firstLinkStatus);
++    REQUIRE(firstStatus != std::string::npos);
++    CHECK(lastRestore < firstStatus);
+     CHECK(init.find("GL_LINK_STATUS") == std::string::npos);
+     // Samplers and blocks are bound once per program.
+     CHECK(CountOf(init, "bindProgramSamplersAndBlocks(prog);") == 1);
+     // The vertex shaders compile only on the link path, not in InitVertexShaders.
+-    CHECK(init.find("EnsureWorldVsCompiled();") != std::string::npos);
++    CHECK(init.find("IssueWorldVsCompiles(batch, shaderSlots);") != std::string::npos);
+     const std::string initVs = FunctionBody(shaders, "void EngineGL33::InitVertexShaders()");
+     REQUIRE_FALSE(initVs.empty());
+     CHECK(initVs.find("CompileGLShader(") == std::string::npos);

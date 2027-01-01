@@ -1616,6 +1616,22 @@ void NetworkServer::Unban(const char* idOrIp)
     }
 }
 
+void NetworkServer::FireSyncSend(int kind, const AutoArray<char>& data, int to)
+{
+    FireSyncMessage msg;
+    msg._kind = kind;
+    msg._data = data;
+    for (int i = 0; i < _players.Size(); i++)
+    {
+        const NetworkPlayerInfo& info = _players[i];
+        if (info.dpid == _botClient || info.state < NGSPlay || (to >= 0 && info.dpid != to))
+        {
+            continue;
+        }
+        SendMsg(info.dpid, &msg, NMFGuaranteed);
+    }
+}
+
 void NetworkServer::ChatToAllPlayers(RString message)
 {
     RefArray<NetworkObject> dummy;

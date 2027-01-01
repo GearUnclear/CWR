@@ -1,0 +1,12 @@
+# Garagon engine lane, kjVersion 4: glow band look 3 on the banded test unit UDGarFinTest (creature A with seven bands down its back).
+# Written by gen_look3_tests.py. Needs a kjVersion 4 binary (dist\gar-rwdi or a swapped dist\kaiju-rwdi)
+# and the mount @kj_dedushka;@gar_engine. Run:
+#   run-tri.ps1 -Test experiments/kaiju/garagon/engine/tests/gar_look3.test.sqf -Tag garlook3
+#       -GameDir <dist dir> -OutDir <notes>\runs\...
+# Quiet: nobody is armed, nobody fires, --nosound.
+tags = ["kaiju", "experiment", "garagon", "engine"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/garagon/engine/tests/GarFinLab.Eden"
+timeout = 1200
+assert_timeout = 120
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@kj_dedushka;@gar_engine"]

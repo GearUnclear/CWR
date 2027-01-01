@@ -147,6 +147,15 @@ void AmmoType::Load(const ParamEntry& par)
 
     _tracerColor = GetPackedColor(ParClass("tracerColor"));
     _tracerColorR = GetPackedColor(ParClass("tracerColorR"));
+    // (UD fire lane: which rounds start fires, FireIgnite.hpp; read only by it)
+    if (const ParamEntry* e = par.FindEntry("udTracer"))
+    {
+        _udTracer = static_cast<float>(*e);
+    }
+    if (const ParamEntry* e = par.FindEntry("udIncendiary"))
+    {
+        _udIncendiary = static_cast<float>(*e);
+    }
 
     RString simName = ParClass("simulation");
     _simulation = AmmoNone;

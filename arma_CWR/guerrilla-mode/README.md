@@ -15,6 +15,8 @@ hybrid (native core + event-driven scripts); the old all-SQS spine sections
 are kept there marked SUPERSEDED.
 Modding contracts: [`FACTION-PACKS.md`](FACTION-PACKS.md) (ship a roster) and
 [`ISLAND-PACKS.md`](ISLAND-PACKS.md) (ship an island).
+Optional town hiring proposal: [`REALISTIC-RECRUITING.md`](REALISTIC-RECRUITING.md)
+(design only; includes the Astra critique loop and implementation gates).
 
 **Core requirement (delivered as data, Phase 1.5):** factions and islands are
 **swappable at new-game**. Island facts (zones, positions, tuning, the civilian
@@ -224,6 +226,7 @@ core/                 THE shared script core (installed to <GameDir>\gmcore)
     civilians.sqs     town population cache + kill queue + panic FSM
     civilian_interaction*.sqs  solicit/extort actions + visit-local opinion/fear
     shakedown.sqs     occupier street theatre + resentment ticker
+    aid.sqs           aid posts + the supply run (+ aid_action.sqs dispatcher)
 
 config/               THE global faction library (installed to <GameDir>\bin)
   guerrilla-factions.hpp  CfgGuerrillaFactions: the vanilla WEST/EAST/GUER
@@ -267,17 +270,24 @@ cmake --preset win-x64-clang-rwdi           # configure (Linux: linux-x64-clang-
 cmake --build build/win-x64-clang-rwdi      # build the engine + game + tools
 ```
 
-Compiled apps stage into `dist/win-x64-clang-rwdi/`.
+Compiled apps stage into `dist/x64-win-rwdi/`.
 
-### Acquire the (free) Demo game data
-Game data is **not** in this repo. Get the free **Steam CWA Demo, app id
-`4819000`**, and point Trident at it (recommended gitignored layout
-`packages/Demo`). On this machine two packages already exist: the full 1.99
-install `D:\Arma_CWA\ARMA Cold War Assault [Classic]` (the default
-`OFPR_DATA_DIR`) and the official remaster Demo at
-`D:\Arma_CWA\Arma Cold War Assault Demo [Remaster]`; pass the latter per run with
-`tri test --data-dir "…Demo [Remaster]"`. The Demo package is a content subset —
-see the Tests section for why the Demo-world Guerrilla tests don't run on it yet.
+### Game data
+Game data is **not** in this repo. UD targets the full official Remaster
+(Steam app 65790), used through a setup-prepared *shadow* copy, never the Steam
+folder itself: `tools/runtime/new-remaster-shadow.ps1` builds one from the
+Steam `Remastered` install, then `setup-guerrilla.ps1` prepares it (see
+[`FRESH-INSTALL.md`](FRESH-INSTALL.md)). The launch and install scripts find
+it through `Get-UDDefaultDataDir` in `tools/runtime/UDDataDir.psm1`:
+`$env:UD_DATA_DIR`, else the target of `packages\RemasterUD`, else
+`tmp\remaster-shadow-67` (the one on this machine) or `tmp\remaster-shadow`.
+The Classic 1.99 install `D:\Arma_CWA\ARMA Cold War Assault [Classic]` is
+unsupported: setup and the launchers refuse it, and existing `.trident.env`
+files are not rewritten, so replace a Classic path explicitly. The official remaster
+Demo at `D:\Arma_CWA\Arma Cold War Assault Demo [Remaster]` is not a gameplay
+target; it stays for the stock-menu and multiplayer test pins and as a
+reference binary (see the Tests section for why the Demo-world Guerrilla tests
+don't run on it).
 
 ---
 
@@ -285,7 +295,7 @@ see the Tests section for why the Demo-world Guerrilla tests don't run on it yet
 
 **Unpacked (dev / testing — no packing needed).** The engine and the Trident
 harness both load a mission straight from its folder. Copy
-`guerrilla-mode/mission/Guerrilla.Demo` into your user `Missions/` directory
+`guerrilla-mode/mission/Guerrilla.Abel` into the prepared shadow's `Missions/` directory
 (or point the game's `--test-mission` at it) and launch it. It needs the
 shared core beside it: `guerrilla-mode/core` copied to `<GameDir>\gmcore`, or
 just run the installer below, which does both.
@@ -309,8 +319,8 @@ without the core boots into a mission with no managers, and without the
 library the cyclers offer only what that island declares itself):
 
 ```powershell
-guerrilla-mode\install-missions.ps1                 # default D:\Arma_CWA\ARMA Cold War Assault [Classic]
-guerrilla-mode\install-missions.ps1 -GameDir <dir>  # any other install
+guerrilla-mode\install-missions.ps1                 # default: the prepared Remaster shadow (Get-UDDefaultDataDir)
+guerrilla-mode\install-missions.ps1 -GameDir <dir>  # another prepared full Remaster shadow
 ```
 
 Idempotent: re-run it after editing a template, the core **or the faction
@@ -407,13 +417,16 @@ marker colors).
 
 ## Tests
 
-The [human gameplay test suite](HUMAN-TESTS.md) provides 43 guided cases in
+The [human gameplay test suite](HUMAN-TESTS.md) provides 44 guided cases in
 Showcase, using the same runtime core and Abel configuration as Guerrilla.
 It includes civilian interactions, occupation incidents, assailants, traffic,
 logistics, soldier/AI behavior and campaign persistence. Select **HUMAN TESTS**
 before running staged demos; see the guide for prerequisites, separate test
 sessions, the explicit enemy-road fixture and the new-game content matrix.
 Its automated runner tests verify the suite plumbing, not human acceptance.
+The planned Malden test lab for the Gate-Zero blockers is in
+[`GATE-ZERO-TEST-MISSION-PLAN.md`](GATE-ZERO-TEST-MISSION-PLAN.md) (plan only;
+the mission is not built yet).
 
 The native systems carry unit coverage over their pure cores
 (`ZoneRegistry::EvaluateTick`, `AlertMachine::EvaluateAlert`,
@@ -425,7 +438,8 @@ ctest --test-dir build/win-x64-clang-rwdi -R PoseidonTests --output-on-failure
 
 The Trident integration suite is fully migrated to the `gm*` command surface
 (the retired `GM_ZONES`/`zones.sqs` spine survives only in comments). The
-`guerrilla_native_*` twins run against the full 1.99 install (`full_cwa`), and
+`guerrilla_native_*` twins retain the `full_cwa` tag and should use the prepared
+full Remaster shadow (execution on that data is still pending), and
 `guerrilla_sinai_swap` + `ui/guerrilla_new_game_e2e` additionally need @LoBo
 (`lobo`, repaired once with `PoseidonTools mod doctor <@LoBo> --fix`) and the
 `install-missions.ps1` install. `guerrilla_sinai_swap` mounts @LoBo alone and

@@ -1,0 +1,10 @@
+{
+ "take": "gest_probe",
+ "head": 15,
+ "fps": 60,
+ "w": 1280,
+ "h": 720,
+ "blocking": true,
+ "mission": "D:/Arma_CWA_worktrees/gest-build/arma_CWR/experiments/characters/gestures/mission/GestCold.Cain",
+ "clips": []
+}

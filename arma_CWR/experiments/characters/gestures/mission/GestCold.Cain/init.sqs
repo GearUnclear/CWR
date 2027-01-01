@@ -1,0 +1,4 @@
+; Bonfire trailer kit base shoot mission: the Guerrilla template's bootstrap (the shared script core at
+; <GameDir>\gmcore, so the native gm* services run as in a campaign). Shoot staging lives in the take's
+; .test.sqf and in mission-local .sqs files; nothing else starts here.
+[] exec "\gmcore\init.sqs"

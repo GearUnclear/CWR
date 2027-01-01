@@ -1,0 +1,31 @@
+; hen_hop.sqs: [object, [k1, k2, ...], dz, n] exec "hen_hop.sqs". Written by gen_hen_tests.py.
+; Waits for HL_ARMED, then hops the object dz metres straight up for n simulated frames at the frames
+; HL_ARMF + k (HL_ARMF = triFrameCount when the take was armed), with setPosASL, then puts it back exactly.
+; Logs HH|up|i|frame|time|posASL and HH|down|... (the frame the script ran in).
+_o = _this select 0
+_ks = _this select 1
+_dz = _this select 2
+_n = _this select 3
+_i = 0
+_ku = 0
+_p0 = getPosASL _o
+@HL_ARMED
+#wait
+? _i >= (count _ks) : goto "done"
+? (triFrameCount - HL_ARMF) >= (_ks select _i) : goto "up"
+~0.001
+goto "wait"
+#up
+_o setPosASL [_p0 select 0, _p0 select 1, (_p0 select 2) + _dz]
+_ku = triFrameCount
+logInfo format ["HH|up|%1|%2|%3|%4", _i, triFrameCount, time, getPosASL _o]
+#hold
+~0.001
+? (triFrameCount - _ku) < _n : goto "hold"
+_o setPosASL _p0
+logInfo format ["HH|down|%1|%2|%3|%4", _i, triFrameCount, time, getPosASL _o]
+_i = _i + 1
+goto "wait"
+#done
+logInfo format ["HH|done|%1|%2", triFrameCount, time]
+exit

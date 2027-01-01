@@ -1,0 +1,316 @@
+; ============================================================================
+;  aid.sqs  -  humanitarian aid posts and the supply run (issue #52)
+; ----------------------------------------------------------------------------
+;  Two CITY zones per campaign get an aid worker: a stationed civilian with a
+;  small static camp. He hands out abstract consignments (a counter, no item
+;  classes). The player carries them into another town, weapon stowed, and
+;  hands them over in an abstract scene for town support. It is the
+;  non-violent way to raise support in a town the occupier still garrisons.
+;
+;  OWNS: GM_AID_* / gmAid*, the aid workers and their camps, the per-town
+;        cooldown ledger. Support goes through GM_fnSupportAdd only.
+;        gmResources: a small "-" once the player is flush (GM_AID_FLUSH),
+;        the third "-" writer next to recruit.sqs and market.sqs.
+;  READS: gmZone*, gmPlayerPresence, GM_CIV_GROUPS/GM_CIV_GROUP_ZONE,
+;        GM_PANIC_ZONES, GM_PLAYER_GROUPS, GM_PSEUDO_GROUPS, the CIV faction
+;        descriptor (civClass<N>, optional aidPropCount + aidProp<N>).
+;  The aid worker must NEVER enter GM_CIV_GROUPS: that cache despawns,
+;  panics and walks its groups about (civilians.sqs, REGISTRATION REFUSAL).
+;
+;  KILLING AN AID WORKER closes his post for the rest of the campaign. Each
+;  death is charged exactly ONCE, through one of two routes:
+;    * the player's side (or a pseudo team blamed on it): every CITY loses
+;      GM_AID_KILL_SUP. Nothing is posted to gmCivKilled, so the post's own
+;      town does not pay the local civilian penalty on top;
+;    * anyone else: one ordinary gmCivKilled record, so civilians.sqs applies
+;      its usual local loss, resentment and panic. No island-wide loss.
+;  The killer is classified when the killed-EH fires, not at the drain, so a
+;  killer who dies in between still counts.
+;
+;  Persistence: zone names, positions, flags and times are plain globals.
+;  Units, their killed-EH, the camps, the markers and the player's actions
+;  come back with the world. GM_AID_DEAD is what keeps a closed post closed:
+;  a missing body is rebuilt only while its post is still open.
+;  Tunables are plain globals read at USE time (tests override them).
+;  DIALECT: SQS. A mid-line ; is a STATEMENT SEPARATOR, not a comment.
+; ============================================================================
+
+@GM_LIB_READY
+
+; ---- no-op rule: the civilians.sqs probe (no CIV descriptor / no CITY) ------
+? (gmFactionValue ["CIV", "civClassCount"]) == "" : exit
+GM_AID_CLASSN = ["CIV", "civClassCount", 0] call GM_fnFactionNum
+? GM_AID_CLASSN < 1 : exit
+gmAidPool = []; gmAidRest = []; gmAidI = 0; while {gmAidI < gmZoneCount} do {gmAidZ = gmZone gmAidI; if ((gmAidZ select GM_Z_TYPE) == "CITY") then {if ((gmAidZ select GM_Z_OWNER) == gmOccupierSide) then {gmAidPool = gmAidPool + [gmAidZ select GM_Z_NAME]} else {gmAidRest = gmAidRest + [gmAidZ select GM_Z_NAME]}}; gmAidI = gmAidI + 1}
+? ((count gmAidPool) + (count gmAidRest)) < 1 : exit
+
+; ===========================================================================
+;  TUNABLES
+; ===========================================================================
+;   GM_AID_TICK        manager tick (s)
+;   GM_AID_POSTS       aid posts per campaign (never two in one town)
+;   GM_AID_REVEAL_R    a post goes on the map within this range (m); the same
+;                      distance the engine reveals the town itself at
+;   GM_AID_REACH       talking distance to the aid worker (m)
+;   GM_AID_CAP         consignments the player can carry
+;   GM_AID_FLUSH       consignments are free below this treasury ...
+;   GM_AID_COST        ... and cost this many R at or above it
+;   GM_AID_CENTRE_R    hand-over range around a town centre (m) ...
+;   GM_AID_CROWD_R     ... or this close to one of the town's civilians (m)
+;   GM_AID_SCENE_T     length of the hand-over scene (s)
+;   GM_AID_SCENE_R     walking further than this stops the scene (m)
+;   GM_AID_SUP         support per consignment, before the need scale
+;   GM_AID_NEED_OCC / _HELD / _PANIC  need scale: occupier-held town, town
+;                      already held, and the bonus for a terrorised town
+;   GM_AID_COOLDOWN    s before the same town takes aid again
+;   GM_AID_WITNESS_R   occupier soldiers within this range notice (m)
+;   GM_AID_HEAT        Heat a noticed hand-over raises in the town
+;   GM_AID_BREAK       chance that a noticed hand-over also breaks cover
+;   GM_AID_KILL_SUP    support EVERY town loses when the player's side kills
+;                      an aid worker
+GM_AID_TICK       = 1
+GM_AID_POSTS      = 2
+GM_AID_REVEAL_R   = 1500
+GM_AID_REACH      = 5
+GM_AID_CAP        = 3
+GM_AID_FLUSH      = 500
+GM_AID_COST       = 10
+GM_AID_CENTRE_R   = 60
+GM_AID_CROWD_R    = 10
+GM_AID_SCENE_T    = 15
+GM_AID_SCENE_R    = 5
+GM_AID_SUP        = 5
+GM_AID_NEED_OCC   = 1.5
+GM_AID_NEED_HELD  = 0.5
+GM_AID_NEED_PANIC = 0.5
+GM_AID_COOLDOWN   = 900
+GM_AID_WITNESS_R  = 100
+GM_AID_HEAT       = 10
+GM_AID_BREAK      = 0.25
+GM_AID_KILL_SUP   = -10
+
+; ---- state -------------------------------------------------------------------
+;   GM_AID_ZONES/POS/NPC/DEAD/SEEN  the posts, parallel: zone NAME, [x,y,z] or
+;                      [], aid worker handle, closed for good, on the map
+;   gmAidKilled        killed-EH queue: [post, "PLAYER"|"OTHER", victim, killer]
+;   GM_AID_CD_ZONES / GM_AID_CD_UNTIL  supplied towns: zone NAME + expiry
+;   gmAidCarried       consignments on the player (lost when he dies)
+;   gmAidReq           clicked action id, -1 = none (aid_action.sqs writes it)
+;   gmAidTakeAct/Lbl, gmAidGiveAct/Lbl  the two mounted actions + their labels
+;   GM_AID_SCENE, gmAidSc*  the running hand-over: zone name, start, spot, noticed
+GM_AID_ZONES = []
+GM_AID_POS   = []
+GM_AID_NPC   = []
+GM_AID_DEAD  = []
+GM_AID_SEEN  = []
+gmAidKilled  = []
+GM_AID_CD_ZONES = []
+GM_AID_CD_UNTIL = []
+gmAidCarried = 0
+gmAidReq     = -1
+gmAidTakeAct = -1
+gmAidTakeLbl = ""
+gmAidGiveAct = -1
+gmAidGiveLbl = ""
+GM_AID_SCENE = false
+gmAidScZone  = ""
+gmAidScT0    = 0
+gmAidScAt    = [0, 0, 0]
+gmAidScSeen  = false
+gmAidTicks   = 0
+
+; ---- draw the towns: occupier-held ones first, each town at most once --------
+#pick
+? (count GM_AID_ZONES) >= GM_AID_POSTS : goto "picked"
+? (count gmAidPool) < 1 : gmAidPool = gmAidRest; gmAidRest = []
+? (count gmAidPool) < 1 : goto "picked"
+gmAidR = random (count gmAidPool); gmAidR = gmAidR - (gmAidR mod 1)
+? gmAidR >= (count gmAidPool) : gmAidR = 0
+gmAidN = gmAidPool select gmAidR
+gmAidPool = gmAidPool - [gmAidN]
+GM_AID_ZONES = GM_AID_ZONES + [gmAidN]
+GM_AID_POS = GM_AID_POS + [[]]
+GM_AID_NPC = GM_AID_NPC + [objNull]
+GM_AID_DEAD = GM_AID_DEAD + [false]
+GM_AID_SEEN = GM_AID_SEEN + [false]
+goto "pick"
+#picked
+
+; ===========================================================================
+;  HELPERS  (single-line code values; synchronous; gmAid* scratch)
+; ===========================================================================
+GM_AID_SIDE = (gmFactionValue ["CIV", "side"]) call GM_fnSideFromString
+gmAidC = createCenter GM_AID_SIDE
+
+; --- GM_AID_fnKillerClass( [killer] ) -> "PLAYER" | "OTHER" --------------------
+GM_AID_fnKillerClass = {gmAidKk = _this select 0; gmAidKc = "OTHER"; if (not (isNull gmAidKk)) then {if ((gmAidKk == aP) or (gmAidKk == (vehicle aP)) or ((group gmAidKk) in GM_PLAYER_GROUPS) or ((group gmAidKk) in GM_PSEUDO_GROUPS) or ((format ["%1", side gmAidKk]) == gmResistanceSide)) then {gmAidKc = "PLAYER"}}; gmAidKc}
+
+; --- GM_AID_fnKilledEH : the killed-EH body, _this = [victim, killer] -----------
+GM_AID_fnKilledEH = {gmAidKilled = gmAidKilled + [[GM_AID_NPC find (_this select 0), [_this select 1] call GM_AID_fnKillerClass, _this select 0, _this select 1]]}
+
+; --- GM_AID_fnBody( [post, pos] ) -> unit ----------------------------------------
+;   One civilian in a group of his own. createUnit looks for a free spot near
+;   pos, so he never stands inside a wall. No killed-EH yet: a rejected trial
+;   body must not count as a death.
+GM_AID_fnBody = {gmAidBi = _this select 0; gmAidNew = objNull; gmAidBg = createGroup GM_AID_SIDE; (gmFactionValue ["CIV", format ["civClass%1", (gmAidBi mod GM_AID_CLASSN) + 1]]) createUnit [_this select 1, gmAidBg, "gmAidNew = this", 0.5, "PRIVATE"]; gmAidNew}
+
+; --- GM_AID_fnPost( [post] ) -------------------------------------------------------
+;   Puts the aid worker on his post. The first call also picks the spot (dry,
+;   at least 8 m off the road, 30/45/60 m from the centre on bearings the
+;   dealers do not use; else the centre itself) and builds the camp. A later
+;   call (body lost in a load) reuses the spot and leaves the camp alone.
+;   2 m above datum is clear of the sea surface (1.1 m).
+GM_AID_fnPost = {gmAidPi = _this select 0; gmAidPz = gmZoneIndex (GM_AID_ZONES select gmAidPi); gmAidPu = objNull; if (gmAidPz >= 0) then {gmAidPc = (gmZone gmAidPz) select GM_Z_POS; if ((count (GM_AID_POS select gmAidPi)) > 0) then {gmAidPu = [gmAidPi, GM_AID_POS select gmAidPi] call GM_AID_fnBody} else {gmAidPk = 0; while {(gmAidPk < 24) and (isNull gmAidPu)} do {gmAidPd = 30; if (gmAidPk >= 8) then {gmAidPd = 45}; if (gmAidPk >= 16) then {gmAidPd = 60}; gmAidPp = [(gmAidPc select 0) + gmAidPd * (sin (22.5 + 45 * gmAidPk)), (gmAidPc select 1) + gmAidPd * (cos (22.5 + 45 * gmAidPk)), 0]; gmAidPr = gmRoadNearest gmAidPp; gmAidPo = true; if ((count gmAidPr) > 0) then {gmAidPo = (gmAidPr distance gmAidPp) >= 8}; if (gmAidPo) then {gmAidPu = [gmAidPi, gmAidPp] call GM_AID_fnBody; if (not (isNull gmAidPu)) then {if (((getPosASL gmAidPu) select 2) < 2) then {deleteVehicle gmAidPu; gmAidPu = objNull}}}; gmAidPk = gmAidPk + 1}; if (isNull gmAidPu) then {gmAidPu = [gmAidPi, gmAidPc] call GM_AID_fnBody}; if (not (isNull gmAidPu)) then {GM_AID_POS set [gmAidPi, getPos gmAidPu]; [gmAidPi] call GM_AID_fnCamp}}; if (not (isNull gmAidPu)) then {GM_AID_NPC set [gmAidPi, gmAidPu]; gmAidPu addEventHandler ["killed", GM_AID_fnKilledEH]; gmAidPu disableAI "MOVE"; gmAidPu disableAI "TARGET"; gmAidPu disableAI "AUTOTARGET"; gmAidPu setBehaviour "SAFE"; (group gmAidPu) allowFleeing 0}}}
+
+; --- GM_AID_fnCamp( [post] ) : the static props named by the CIV descriptor ---------
+;   Unknown classes and an absent aidPropCount just mean no camp.
+GM_AID_fnCamp = {gmAidQp = GM_AID_POS select (_this select 0); gmAidQn = ["CIV", "aidPropCount", 0] call GM_fnFactionNum; gmAidQi = 1; while {gmAidQi <= gmAidQn} do {gmAidQc = gmFactionValue ["CIV", format ["aidProp%1", gmAidQi]]; if (gmClassExists gmAidQc) then {gmAidQv = gmAidQc createVehicle [(gmAidQp select 0) + 8 * (sin (120 * gmAidQi)), (gmAidQp select 1) + 8 * (cos (120 * gmAidQi)), 0]}; gmAidQi = gmAidQi + 1}}
+
+; --- GM_AID_fnDeath( [post, class, victim, killer] ) --------------------------------
+;   The one place a death is charged; the DEAD flag makes it once per post.
+;   The ordinary record carries the town centre, so the consumer's range gate
+;   (3D, see GM_AID_fnTownHere) cannot drop it in a hill town.
+GM_AID_fnDeath = {gmAidDi = _this select 0; if (gmAidDi >= 0) then {if (not (GM_AID_DEAD select gmAidDi)) then {GM_AID_DEAD set [gmAidDi, true]; gmAidDn = GM_AID_ZONES select gmAidDi; gmAidDz = gmZoneIndex gmAidDn; if (GM_AID_SEEN select gmAidDi) then {(format ["gmAid_%1", gmAidDi]) setMarkerText format ["Aid post closed (%1)", gmAidDn]; (format ["gmAid_%1", gmAidDi]) setMarkerColor "ColorBlack"}; if ((_this select 1) == "PLAYER") then {gmAidDj = 0; while {gmAidDj < gmZoneCount} do {if (((gmZone gmAidDj) select GM_Z_TYPE) == "CITY") then {[gmAidDj, GM_AID_KILL_SUP] call GM_fnSupportAdd}; gmAidDj = gmAidDj + 1}; if ((not (isNil "GM_fnPanicStart")) and (gmAidDz >= 0)) then {[gmAidDz] call GM_fnPanicStart}; gmJournalNote ["We killed the aid worker. Every town will hear of it. The post is gone.", gmAidDn, "danger"]; hint format ["The aid worker in %1 is dead by our hand.\nThe post is closed and every town on the island turns from us.", gmAidDn]} else {gmAidDp = GM_AID_POS select gmAidDi; if (gmAidDz >= 0) then {gmAidDp = (gmZone gmAidDz) select GM_Z_POS}; gmCivKilled = gmCivKilled + [[_this select 2, _this select 3, gmAidDp, gmAidDz]]; gmJournalNote ["The aid worker is dead. The post is gone.", gmAidDn, "warn"]}}}}
+
+; --- GM_AID_fnNearPost -> index of the nearest open post within reach, -1 -----------
+GM_AID_fnNearPost = {gmAidNr = -1; gmAidNd = GM_AID_REACH; gmAidNi = 0; while {gmAidNi < (count GM_AID_NPC)} do {gmAidNu = GM_AID_NPC select gmAidNi; if ((not (GM_AID_DEAD select gmAidNi)) and (not (isNull gmAidNu))) then {if ((alive gmAidNu) and ((aP distance gmAidNu) <= gmAidNd)) then {gmAidNd = aP distance gmAidNu; gmAidNr = gmAidNi}}; gmAidNi = gmAidNi + 1}; gmAidNr}
+
+; --- GM_AID_fnTownHere -> zone index of the town that can take aid here, -1 ----------
+;   At the centre, or beside one of that town's civilians. A town with an open
+;   aid post of its own is served already: the run has to go somewhere.
+;   The centre is flattened first: zone positions carry the ground elevation,
+;   getPos carries height above ground, and array distance is 3D.
+GM_AID_fnTownHere = {gmAidTz = (getPos aP) call GM_fnZoneNearestCity; if (gmAidTz >= 0) then {gmAidTn = (gmZone gmAidTz) select GM_Z_NAME; gmAidTo = ((getPos aP) distance [((gmZone gmAidTz) select GM_Z_POS) select 0, ((gmZone gmAidTz) select GM_Z_POS) select 1, 0]) <= GM_AID_CENTRE_R; gmAidTi = 0; while {(not gmAidTo) and (gmAidTi < (count GM_CIV_GROUPS))} do {if ((GM_CIV_GROUP_ZONE select gmAidTi) == gmAidTn) then {{if ((alive _x) and ((aP distance _x) <= GM_AID_CROWD_R)) then {gmAidTo = true}} forEach (units (GM_CIV_GROUPS select gmAidTi))}; gmAidTi = gmAidTi + 1}; gmAidTi = GM_AID_ZONES find gmAidTn; if (gmAidTi >= 0) then {if (not (GM_AID_DEAD select gmAidTi)) then {gmAidTo = false}}; if (not gmAidTo) then {gmAidTz = -1}}; gmAidTz}
+
+; --- GM_AID_fnWait( zoneName ) -> seconds until the town takes aid again --------------
+GM_AID_fnWait = {gmAidWi = GM_AID_CD_ZONES find _this; gmAidWs = 0; if (gmAidWi >= 0) then {gmAidWs = (GM_AID_CD_UNTIL select gmAidWi) - time; if (gmAidWs < 0) then {gmAidWs = 0}}; gmAidWs}
+
+; --- GM_AID_fnGain( [zoneIdx, consignments] ) -> support the hand-over is worth --------
+GM_AID_fnGain = {gmAidGz = gmZone (_this select 0); gmAidGs = 1; if ((gmAidGz select GM_Z_OWNER) == gmOccupierSide) then {gmAidGs = GM_AID_NEED_OCC}; if ((gmAidGz select GM_Z_OWNER) == gmResistanceSide) then {gmAidGs = GM_AID_NEED_HELD}; if ((gmAidGz select GM_Z_NAME) in GM_PANIC_ZONES) then {gmAidGs = gmAidGs + GM_AID_NEED_PANIC}; (_this select 1) * GM_AID_SUP * gmAidGs}
+
+; --- GM_AID_fnHandOver( [zoneIdx, consignments] ) -> support actually gained -----------
+GM_AID_fnHandOver = {gmAidHz = _this select 0; gmAidHn = (gmZone gmAidHz) select GM_Z_NAME; gmAidHo = (gmZone gmAidHz) select GM_Z_SUPPORT; gmAidHs = ([gmAidHz, _this call GM_AID_fnGain] call GM_fnSupportAdd) - gmAidHo; gmAidHi = GM_AID_CD_ZONES find gmAidHn; if (gmAidHi < 0) then {GM_AID_CD_ZONES = GM_AID_CD_ZONES + [gmAidHn]; GM_AID_CD_UNTIL = GM_AID_CD_UNTIL + [time + GM_AID_COOLDOWN]} else {GM_AID_CD_UNTIL set [gmAidHi, time + GM_AID_COOLDOWN]}; gmAidHs}
+
+; --- GM_AID_fnWitnesses( pos ) -> live occupier soldiers close enough to notice ---------
+GM_AID_fnWitnesses = {gmAidVn = 0; {if ((alive _x) and ((format ["%1", side _x]) == gmOccupierSide)) then {gmAidVn = gmAidVn + 1}} forEach (nearestObjects [_this, ["Man"], GM_AID_WITNESS_R]); gmAidVn}
+
+GM_AID_READY = true
+
+; ============================================================================
+;  MAIN LOOP  (deaths -> posts -> facts -> request -> menu -> scene)
+; ============================================================================
+#loop
+~GM_AID_TICK
+gmAidTicks = gmAidTicks + 1
+? not (alive aP) : gmAidCarried = 0
+
+; ---------- 1) deaths: one atomic drain ----------------------------------------
+gmAidBatch = gmAidKilled + []; gmAidKilled = []
+{_x call GM_AID_fnDeath} forEach gmAidBatch
+
+; ---------- 2) posts: a dead body the EH missed, a missing body, the map marker --
+gmAidI = 0
+#posts
+? gmAidI >= (count GM_AID_ZONES) : goto "postsdone"
+? GM_AID_DEAD select gmAidI : goto "postnext"
+? isNull (GM_AID_NPC select gmAidI) : [gmAidI] call GM_AID_fnPost
+? isNull (GM_AID_NPC select gmAidI) : goto "postnext"
+? not (alive (GM_AID_NPC select gmAidI)) : [gmAidI, "OTHER", GM_AID_NPC select gmAidI, objNull] call GM_AID_fnDeath; goto "postnext"
+? GM_AID_SEEN select gmAidI : goto "postnext"
+? (aP distance (GM_AID_NPC select gmAidI)) > GM_AID_REVEAL_R : goto "postnext"
+GM_AID_SEEN set [gmAidI, true]
+gmAidM = format ["gmAid_%1", gmAidI]
+gmAidMk = createMarker [gmAidM, GM_AID_POS select gmAidI]
+gmAidM setMarkerType "Dot"
+gmAidM setMarkerColor "ColorGreen"
+gmAidM setMarkerText format ["Aid post (%1)", GM_AID_ZONES select gmAidI]
+gmJournalNote ["Aid workers have set up here. They give food and medicine to anyone who will carry it to another town.", GM_AID_ZONES select gmAidI, "plain"]
+#postnext
+gmAidI = gmAidI + 1
+goto "posts"
+#postsdone
+
+; ---------- 3) facts of this tick: on foot, weapon stowed, no scene running ------
+gmAidCalm = (alive aP) and ((vehicle aP) == aP) and (not (gmPlayerPresence select 3))
+gmAidCost = 0
+? gmResources >= GM_AID_FLUSH : gmAidCost = GM_AID_COST
+gmAidTakeNow = ""
+gmAidGiveNow = ""
+? GM_AID_SCENE or (not gmAidCalm) : goto "facts"
+gmAidAt = [] call GM_AID_fnNearPost
+? (gmAidAt >= 0) and (gmAidCarried < GM_AID_CAP) : gmAidTakeNow = format ["Take aid consignment (%1 R)", gmAidCost]
+? ((gmAidTakeNow != "") and (gmAidCost == 0)) : gmAidTakeNow = "Take aid consignment (free)"
+? gmAidCarried < 1 : goto "facts"
+gmAidTown = [] call GM_AID_fnTownHere
+? gmAidTown >= 0 : gmAidGiveNow = format ["Distribute aid (%1 carried)", gmAidCarried]
+#facts
+
+; ---------- 4) request: valid only if this tick would still offer the action ----
+gmAidR = gmAidReq
+gmAidReq = -1
+? (gmAidR >= 0) and (gmAidR == gmAidTakeAct) and (gmAidTakeNow != "") : goto "take"
+? (gmAidR >= 0) and (gmAidR == gmAidGiveAct) and (gmAidGiveNow != "") : goto "give"
+
+; ---------- 5) menu: remount an action only when its label changes ---------------
+? gmAidTakeNow == gmAidTakeLbl : goto "takemounted"
+? gmAidTakeAct >= 0 : aP removeAction gmAidTakeAct
+gmAidTakeAct = -1
+? gmAidTakeNow != "" : gmAidTakeAct = aP addAction [gmAidTakeNow, "\gmcore\scripts\aid_action.sqs"]
+gmAidTakeLbl = gmAidTakeNow
+#takemounted
+? gmAidGiveNow == gmAidGiveLbl : goto "givemounted"
+? gmAidGiveAct >= 0 : aP removeAction gmAidGiveAct
+gmAidGiveAct = -1
+? gmAidGiveNow != "" : gmAidGiveAct = aP addAction [gmAidGiveNow, "\gmcore\scripts\aid_action.sqs"]
+gmAidGiveLbl = gmAidGiveNow
+#givemounted
+? GM_AID_SCENE : goto "scene"
+goto "loop"
+
+; ============================================================================
+;  take one consignment
+; ============================================================================
+#take
+gmResources = gmResources - gmAidCost
+gmAidCarried = gmAidCarried + 1
+hint format ["Aid consignment taken: %1 of %2.\nCarry it to another town, weapon put away, and hand it out at the centre.", gmAidCarried, GM_AID_CAP]
+goto "loop"
+
+; ============================================================================
+;  hand-over scene  (abstract: stand, face, a timer, text - no animations)
+; ============================================================================
+#give
+gmAidN = (gmZone gmAidTown) select GM_Z_NAME
+gmAidS = gmAidN call GM_AID_fnWait
+? gmAidS > 0 : gmAidS = gmAidS / 60; gmAidS = gmAidS - (gmAidS mod 1) + 1; hint format ["%1 has been supplied. Come back in %2 min.", gmAidN, gmAidS]; goto "loop"
+GM_AID_SCENE = true
+gmAidScZone = gmAidN
+gmAidScT0 = time
+gmAidScAt = getPos aP
+gmAidScSeen = false
+; civilians close by stop and look; the next wander pass moves them on
+gmAidJ = 0; while {gmAidJ < (count GM_CIV_GROUPS)} do {{if ((alive _x) and ((aP distance _x) <= 25)) then {doStop _x; _x doWatch aP}} forEach (units (GM_CIV_GROUPS select gmAidJ)); gmAidJ = gmAidJ + 1}
+hint "You hand out food and medicine. Stay here and keep your weapon away."
+goto "loop"
+
+#scene
+? (not gmAidCalm) or (((getPos aP) distance gmAidScAt) > GM_AID_SCENE_R) : GM_AID_SCENE = false; hint "You stop before the aid is handed out."; goto "loop"
+gmAidZi = gmZoneIndex gmAidScZone
+? gmAidZi < 0 : GM_AID_SCENE = false; goto "loop"
+; one look per scene, half way through: occupier soldiers nearby take it for
+; agitation. The town heats up for certain; the cover break is a roll.
+? gmAidScSeen or ((time - gmAidScT0) < (GM_AID_SCENE_T / 2)) : goto "sceneend"
+gmAidScSeen = true
+? (gmAidScAt call GM_AID_fnWitnesses) < 1 : goto "sceneend"
+gmZoneSet [gmAidZi, "heatRaise", GM_AID_HEAT]
+hint "Soldiers are watching who takes the aid, and who brought it."
+? (random 1) < GM_AID_BREAK : gmBreakUndercover "aid"
+#sceneend
+? (time - gmAidScT0) < GM_AID_SCENE_T : goto "loop"
+GM_AID_SCENE = false
+gmAidS = [gmAidZi, gmAidCarried] call GM_AID_fnHandOver
+gmAidCarried = 0
+gmAidS = gmAidS + 0.5; gmAidS = gmAidS - (gmAidS mod 1)
+hint format ["The people of %1 take the aid. Support +%2.", gmAidScZone, gmAidS]
+gmJournalNote ["Brought food and medicine. They will remember who came.", gmAidScZone, "good"]
+goto "loop"

@@ -1872,6 +1872,19 @@ bool NetworkManager::RemoteExec(RString name, const AutoArray<char>& params, int
     return false;
 }
 
+void NetworkManager::FireSync(int kind, const AutoArray<char>& data, int to)
+{
+    // the server's fire speaks from the server to its clients; a client's to the server
+    if (_server)
+    {
+        _server->FireSyncSend(kind, data, to);
+    }
+    else if (_client)
+    {
+        _client->FireSync(kind, data);
+    }
+}
+
 bool NetworkManager::RemoteExecRemove(RString jipKey)
 {
     if (_client)

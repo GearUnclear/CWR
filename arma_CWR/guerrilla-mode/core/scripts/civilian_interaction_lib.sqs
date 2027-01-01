@@ -4,7 +4,7 @@
 ; GM_fnSupportAdd, treasury through GM_fnResourcesAdd. Called only locally.
 ; Profile: [body, zone NAME, baseline opinion, opinion, fear, updatedAt, nextAsk, paid].
 ; Bodies are validated against the ambient roster, never against classnames:
-; dealers, companions, guards and future NGO contacts cannot enter this cache.
+; dealers, companions, guards and aid workers (aid.sqs) cannot enter this cache.
 ; Restored body refs are kept if valid, otherwise pruned. Only zone support
 ; is a durable campaign fact; no island-wide personal census is constructed.
 @GM_LIB_READY

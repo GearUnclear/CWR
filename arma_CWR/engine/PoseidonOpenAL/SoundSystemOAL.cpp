@@ -291,6 +291,7 @@ IWave* SoundSystemOAL::CreateWaveFromMemory(const void* data, size_t size, const
     wave->_is3D = is3D;
     wave->_createdAs3D = is3D;
     wave->_stream = stream;
+    wave->_pcmCacheable = false; // one pause name for every memory wave: never cache by it
     wave->LoadHeader();
     return wave;
 }

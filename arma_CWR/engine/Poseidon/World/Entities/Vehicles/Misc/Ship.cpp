@@ -48,6 +48,7 @@ void ShipType::Load(const ParamEntry& par)
     base::Load(par);
 
     _turret.Load(par >> "Turret");
+    _turret.ApplyLimitOverride(par);
 }
 
 void ShipType::InitShape()
@@ -1628,7 +1629,7 @@ void Ship::FireWeaponEffects(int weapon, const Magazine* magazine, EntityAI* tar
         {
             case AmmoShotBullet:
                 _mGunClouds.Start(0.1);
-                _mGunFire.Start(0.1, 0.4, true);
+                _mGunFire.Start(0.1, 0.4, true, mode->_ammo->hit);
                 _mGunFireFrames = 1;
                 _mGunFireTime = Glob.uiTime;
                 int newPhase;

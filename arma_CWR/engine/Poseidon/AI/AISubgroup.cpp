@@ -9,6 +9,7 @@
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
 
 #include <Poseidon/World/Terrain/Roads.hpp>
+#include <Poseidon/World/Simulation/FireSpreadWorld.hpp>
 #include <Poseidon/UI/Locale/StringtableExt.hpp>
 
 #include <Poseidon/Network/Network.hpp>
@@ -2423,7 +2424,17 @@ float AISubgroup::GetFieldCost(int x, int z)
         }
     }
 
-    cost *= LandGrid;                                    // cost = time for distance == LandGrid
+    cost *= LandGrid; // cost = time for distance == LandGrid
+    // (flee2) the fire's hot ground on the field (FireSpreadWorld.hpp
+    // HotFieldCost): a long route goes round it; 1 with no fire near
+    if (firespread::HotGroundLive())
+    {
+        const float fire = firespread::HotFieldCost(x, z, LandGrid);
+        if (fire > 1.0f)
+        {
+            cost *= fire;
+        }
+    }
     float costExposure = cost * CalculateExposure(x, z); // dammage (in $) per time cost
 
     return cost + COEF_EXPOSURE * costExposure;
