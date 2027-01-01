@@ -2155,12 +2155,7 @@ void CStaticMap::OnDraw(float alpha)
     const float zoomOut = input.GetAction(UAMapZoomOut, false);
     if (zoomIn > 0 || zoomOut > 0)
     {
-        float dt = Glob.uiTime - _zoomLast;
-        _zoomLast = Glob.uiTime;
-        if (Glob.uiTime - _zoomStart < 0.5)
-        {
-            dt *= 0.5;
-        }
+        const float dt = _zoomHold.Step(Glob.uiTime);
         if (_interpolator)
         {
             ClearAnimation();
@@ -2169,8 +2164,7 @@ void CStaticMap::OnDraw(float alpha)
     }
     else
     {
-        _zoomStart = Glob.uiTime;
-        _zoomLast = Glob.uiTime;
+        _zoomHold.Release(Glob.uiTime);
     }
 
     unsigned key = _mouseKey;

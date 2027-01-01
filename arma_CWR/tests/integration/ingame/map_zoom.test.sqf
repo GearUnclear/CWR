@@ -31,4 +31,21 @@ triKeyUp 87
 _s2 = triMapGetScale
 triAssertEq [_s2, _s0]
 
+// Holding the key while the map is hidden must not zoom by the whole hidden time when
+// the map is drawn again (issue #152); the hold then zooms normally from there.
+triMapSetScale _s0
+triSimFrames 2
+triShowMap 0
+triSimFrames 2
+triKeyDown 14
+triSimFrames 60
+triShowMap 1
+triSimFrames 2
+_s3 = triMapGetScale
+triAssertGt [_s3, _s0 * 0.9]
+triSimFrames 20
+triKeyUp 14
+_s4 = triMapGetScale
+triAssertLt [_s4, _s3]
+
 triEndTest
