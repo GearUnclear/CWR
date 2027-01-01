@@ -1,0 +1,561 @@
+{
+ "format": "ded-anim-timing/1",
+ "rest": "dedushka_rest.json",
+ "height_m": 39.16,
+ "leg_m": 16.194844938323733,
+ "frame": "[right, forward, up] metres from the unit's position, unit facing forward",
+ "turn_rate_rad_s": 0.2,
+ "clips": [
+  {
+   "move": "DedIdle",
+   "file": "\\uddedushka\\anim\\ded_idle.rtm",
+   "secs": 12.0,
+   "looped": true,
+   "keys": 48,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "breath_in",
+     "phase": 0.125,
+     "t": 1.5,
+     "key": 6.0,
+     "pos": [
+      0.64,
+      2.6,
+      25.88
+     ]
+    },
+    {
+     "name": "breath_in",
+     "phase": 0.625,
+     "t": 7.5,
+     "key": 30.0,
+     "pos": [
+      1.42,
+      2.62,
+      25.88
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedWalk",
+   "file": "\\uddedushka\\anim\\ded_walk.rtm",
+   "secs": 7.0,
+   "looped": true,
+   "keys": 50,
+   "step_m": 15.3851,
+   "events": [
+    {
+     "name": "foot_r_down",
+     "phase": 0.18,
+     "t": 1.26,
+     "key": 9.0,
+     "pos": [
+      6.5,
+      5.22,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_l_up",
+     "phase": 0.32,
+     "t": 2.24,
+     "key": 16.0,
+     "pos": [
+      -7.2,
+      -6.1,
+      0.31
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.68,
+     "t": 4.76,
+     "key": 34.0,
+     "pos": [
+      -7.2,
+      3.92,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_r_up",
+     "phase": 0.82,
+     "t": 5.74,
+     "key": 41.0,
+     "pos": [
+      6.5,
+      -4.62,
+      0.0
+     ]
+    }
+   ],
+   "speed_m_s": 2.1979,
+   "slowest": 0.6
+  },
+  {
+   "move": "DedTurnL",
+   "file": "\\uddedushka\\anim\\ded_turnl.rtm",
+   "secs": 6.0,
+   "looped": true,
+   "keys": 50,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_r_down",
+     "phase": 0.18,
+     "t": 1.08,
+     "key": 9.0,
+     "pos": [
+      5.91,
+      2.71,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.68,
+     "t": 4.08,
+     "key": 34.0,
+     "pos": [
+      -6.3,
+      -3.62,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedTurnR",
+   "file": "\\uddedushka\\anim\\ded_turnr.rtm",
+   "secs": 6.0,
+   "looped": true,
+   "keys": 50,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_l_down",
+     "phase": 0.18,
+     "t": 1.08,
+     "key": 9.0,
+     "pos": [
+      -7.05,
+      1.77,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.68,
+     "t": 4.08,
+     "key": 34.0,
+     "pos": [
+      6.14,
+      -2.16,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedRoar",
+   "file": "\\uddedushka\\anim\\ded_roar.rtm",
+   "secs": 9.0,
+   "looped": false,
+   "keys": 90,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "head_down",
+     "phase": 0.2667,
+     "t": 2.4,
+     "key": 24.0,
+     "pos": [
+      14.01,
+      8.75,
+      22.92
+     ]
+    },
+    {
+     "name": "roar_start",
+     "phase": 0.3778,
+     "t": 3.4,
+     "key": 34.0,
+     "pos": [
+      14.01,
+      11.08,
+      28.56
+     ]
+    },
+    {
+     "name": "roar_full",
+     "phase": 0.5,
+     "t": 4.5,
+     "key": 45.0,
+     "pos": [
+      13.51,
+      10.36,
+      36.38
+     ]
+    },
+    {
+     "name": "roar_end",
+     "phase": 0.7889,
+     "t": 7.1,
+     "key": 71.0,
+     "pos": [
+      13.7,
+      11.22,
+      33.91
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamRise",
+   "file": "\\uddedushka\\anim\\ded_beamrise.rtm",
+   "secs": 6.5,
+   "looped": false,
+   "keys": 52,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "ribs_start",
+     "phase": 0.6615,
+     "t": 4.3,
+     "key": 34.4,
+     "pos": [
+      0.96,
+      1.18,
+      27.52
+     ]
+    },
+    {
+     "name": "ribs_open",
+     "phase": 1.0,
+     "t": 6.5,
+     "key": 52.0,
+     "pos": [
+      0.97,
+      1.17,
+      27.53
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamHold",
+   "file": "\\uddedushka\\anim\\ded_beamhold.rtm",
+   "secs": 2.4,
+   "looped": true,
+   "keys": 36,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "furnace",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      0.97,
+      1.17,
+      27.53
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamLower",
+   "file": "\\uddedushka\\anim\\ded_beamlower.rtm",
+   "secs": 7.5,
+   "looped": false,
+   "keys": 52,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "ribs_closed",
+     "phase": 0.2933,
+     "t": 2.2,
+     "key": 15.25,
+     "pos": [
+      0.97,
+      1.7,
+      26.99
+     ]
+    },
+    {
+     "name": "lowest",
+     "phase": 0.6,
+     "t": 4.5,
+     "key": 31.2,
+     "pos": [
+      11.52,
+      8.58,
+      32.96
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedStomp",
+   "file": "\\uddedushka\\anim\\ded_stomp.rtm",
+   "secs": 8.0,
+   "looped": false,
+   "keys": 112,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_l_up",
+     "phase": 0.25,
+     "t": 2.0,
+     "key": 28.0,
+     "pos": [
+      -7.2,
+      -1.0,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_top",
+     "phase": 0.5625,
+     "t": 4.5,
+     "key": 63.0,
+     "pos": [
+      -7.2,
+      0.43,
+      6.8
+     ]
+    },
+    {
+     "name": "impact",
+     "phase": 0.6875,
+     "t": 5.5,
+     "key": 77.0,
+     "pos": [
+      -7.2,
+      5.48,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_l_home",
+     "phase": 0.975,
+     "t": 7.8,
+     "key": 109.2,
+     "pos": [
+      -7.2,
+      -1.0,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedSwat",
+   "file": "\\uddedushka\\anim\\ded_swat.rtm",
+   "secs": 9.0,
+   "looped": false,
+   "keys": 80,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "arm_raised",
+     "phase": 0.3,
+     "t": 2.7,
+     "key": 24.0,
+     "pos": [
+      -20.5,
+      -4.44,
+      41.34
+     ]
+    },
+    {
+     "name": "sweep_00",
+     "phase": 0.3222,
+     "t": 2.9,
+     "key": 25.78,
+     "pos": [
+      -20.5,
+      -4.44,
+      41.34
+     ]
+    },
+    {
+     "name": "sweep_01",
+     "phase": 0.3639,
+     "t": 3.275,
+     "key": 29.11,
+     "pos": [
+      -21.03,
+      -2.86,
+      41.56
+     ]
+    },
+    {
+     "name": "sweep_02",
+     "phase": 0.4056,
+     "t": 3.65,
+     "key": 32.44,
+     "pos": [
+      -21.75,
+      1.99,
+      41.99
+     ]
+    },
+    {
+     "name": "sweep_03",
+     "phase": 0.4472,
+     "t": 4.025,
+     "key": 35.78,
+     "pos": [
+      -20.65,
+      9.75,
+      42.1
+     ]
+    },
+    {
+     "name": "sweep_04",
+     "phase": 0.4889,
+     "t": 4.4,
+     "key": 39.11,
+     "pos": [
+      -15.92,
+      18.19,
+      41.47
+     ]
+    },
+    {
+     "name": "sweep_05",
+     "phase": 0.5306,
+     "t": 4.775,
+     "key": 42.44,
+     "pos": [
+      -8.06,
+      24.15,
+      40.29
+     ]
+    },
+    {
+     "name": "sweep_06",
+     "phase": 0.5722,
+     "t": 5.15,
+     "key": 45.78,
+     "pos": [
+      0.1,
+      26.34,
+      39.16
+     ]
+    },
+    {
+     "name": "sweep_07",
+     "phase": 0.6139,
+     "t": 5.525,
+     "key": 49.11,
+     "pos": [
+      5.86,
+      26.03,
+      38.48
+     ]
+    },
+    {
+     "name": "sweep_08",
+     "phase": 0.6556,
+     "t": 5.9,
+     "key": 52.44,
+     "pos": [
+      8.02,
+      25.54,
+      38.23
+     ]
+    },
+    {
+     "name": "arm_down",
+     "phase": 0.9778,
+     "t": 8.8,
+     "key": 78.22,
+     "pos": [
+      -3.5,
+      8.99,
+      11.31
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedFlinch",
+   "file": "\\uddedushka\\anim\\ded_flinch.rtm",
+   "secs": 2.6,
+   "looped": false,
+   "keys": 48,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "deepest",
+     "phase": 0.1538,
+     "t": 0.4,
+     "key": 7.38,
+     "pos": [
+      11.47,
+      6.15,
+      35.44
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedDormant",
+   "file": "\\uddedushka\\anim\\ded_dormant.rtm",
+   "secs": 16.0,
+   "looped": true,
+   "keys": 24,
+   "step_m": -0.0,
+   "events": []
+  },
+  {
+   "move": "DedDying",
+   "file": "\\uddedushka\\anim\\ded_die.rtm",
+   "secs": 5.0,
+   "looped": false,
+   "keys": 12,
+   "step_m": 0.0,
+   "events": []
+  }
+ ],
+ "poses": {
+  "normal": {
+   "furnace": [
+    0.97,
+    2.73,
+    25.71
+   ],
+   "head_top": [
+    11.52,
+    6.21,
+    35.36
+   ],
+   "mouth": [
+    14.01,
+    10.56,
+    27.49
+   ]
+  },
+  "tall": {
+   "furnace": [
+    0.97,
+    1.17,
+    27.53
+   ],
+   "head_top": [
+    11.52,
+    0.52,
+    37.63
+   ],
+   "mouth": [
+    14.01,
+    8.65,
+    33.77
+   ]
+  }
+ }
+}

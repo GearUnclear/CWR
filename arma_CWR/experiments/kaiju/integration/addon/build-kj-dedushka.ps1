@@ -2,21 +2,25 @@
 #   addons\uddedushka.pbo  every creature of creatures.json: its model, its own generated clips, and one
 #                          merged config (a moves class and a vehicle class with `class Kaiju` traits each)
 #   addons\kjbeam.pbo      the drawn parts of the beam (the beam feature's addon, built here from a copy)
-#   addons\kj_roar.pbo     ONE of the two shared sound sets (the switch is -Sound)
+#   addons\kj_roar.pbo     the shared sound set (the switch is -Sound)
 #   addons\<voice>.pbo     a creature's own voice, when creatures.json names a pbo that exists
 # Mount it alone: --mods-dir ".." --mod "@kj_dedushka". Never beside @uddedushka, @kj_anim, @kj_brain,
 # @kj_crush, @kj_final_*, @kj_roar or @kj_roar_vst (same addon names). Windows PowerShell 5.1 or later.
 # No game is started.
 #
-#   powershell -NoProfile -File build-kj-dedushka.ps1 [-Creatures a,d,proxy] [-Sound vst|first]
-#       [-SoundOnly] [-OutDir <folder>] [-NoInstall] [-NoProbe]
+#   powershell -NoProfile -File build-kj-dedushka.ps1 [-Creatures a,d] [-Sound first|vst]
+#       [-RegenClips] [-Tools <PoseidonTools.exe>] [-SoundOnly] [-OutDir <folder>] [-NoInstall] [-NoProbe]
 #
 # [garagon] A creature entry may name its own addon and mount (creatures.json "addon", "mount"). Garagon
 # (entry g) lives in addon udgaragon and is installed SELF-CONTAINED into <git root>\tmp\@udgaragon:
 #   addons\udgaragon.pbo, addons\kjbeam.pbo, addons\kj_roar.pbo
 #   powershell -NoProfile -File build-kj-dedushka.ps1 -Creatures g
 # @udgaragon and @kj_dedushka share the addon names kjbeam and kj_roar: never mount both at once.
-# With no -Creatures only the entries of @kj_dedushka are built (a, d, proxy), exactly as before.
+# With no -Creatures only the entries of @kj_dedushka are built (a, d). The box stand-in (proxy) has its own
+# mount, tmp\@kj_proxy, and its model is not in the repo: proxy\build_proxy.py makes it.
+#
+# Everything a, d and g need is in the repo: models\<creature>\ (model, joint file, textures, clips) and
+# features\roar\addon\kj_roar\ (sounds). See README.md in experiments\kaiju.
 #
 # A creature is a DATA ENTRY in creatures.json beside this script (class, model build folder, voice).
 # THE ONE STEP for a new or changed model: point its entry's "build" at the model's build folder (the
@@ -26,11 +30,15 @@
 # [garagon] The model may also be <model>.p3d (garagon.p3d) and the textures stage\<addon>\*.paa.
 #
 # -Creatures   which entries to build, by key (default: every entry whose mount is @kj_dedushka).
-# -Sound       vst   = the REAPER and VST set (tmp\@kj_roar_vst), the default until the owner chooses;
-#              first = the first, numerical set (tmp\@kj_roar).
+# -Sound       first = the set synthesised from nothing by features\roar\addon\synth_sounds.py, in the repo
+#              (the default);
+#              vst   = the REAPER and VST set, read from tmp\@kj_roar_vst. It is not in the repo: the terms
+#              of the instruments it was played on have not been checked. With the first set a creature that
+#              names its own voice falls back to the shared roar.
+# -RegenClips  run the clip generators again instead of using the finished clips of models\<creature>\anim.
+#              The result is the same files, byte for byte.
 # -SoundOnly   only swap the shared sound pbo in the mount (no rebuild).
-# -OutDir      every built file. Default kaiju-notes\integration\build (Garagon: his entry's outDir,
-#              kaiju-notes\garagon\integration\build). Nothing binary goes into the repo.
+# -OutDir      every built file. Default <git root>\tmp\kaiju-build\<mount> (tmp is ignored by git).
 # -GeometryFloor  the collision shape of every creature starts this share of its height above the ground
 #              (default 0.17, about 7 m; never under 6 m): nothing on the ground can shove it. 0 = as built.
 # -ModDir      (alias -Mount) the mod folder to install into. Default <git root>\tmp\<the entries' mount>.
@@ -45,7 +53,8 @@
 # The feature folders, the pipeline's files and the other mounts are only read.
 param(
     [string[]]$Creatures = @(),
-    [ValidateSet('vst', 'first')][string]$Sound = 'vst',
+    [ValidateSet('vst', 'first')][string]$Sound = 'first',
+    [switch]$RegenClips,
     [switch]$SoundOnly,
     [string]$OutDir = '',
     [switch]$NoInstall,
@@ -55,8 +64,8 @@ param(
     [string]$CreaturesFile = '',
     [string]$KjAnimDir = '',
     [string]$DataDir = '',
-    [string]$Tools = 'D:\Arma_CWA\arma_CWR\dist\x64-win-rwdi\PoseidonTools.exe',
-    [string]$MoveCheck = 'D:\Arma_CWA_worktrees\cryptid-notes\anim\moves\check_moves.py',
+    [string]$Tools = '',
+    [string]$MoveCheck = '',
     [string]$Python = 'python'
 )
 $ErrorActionPreference = 'Stop'
@@ -65,11 +74,18 @@ $here = $PSScriptRoot
 $gitRoot = [IO.Path]::GetFullPath((Join-Path $here '..\..\..\..\..'))
 $kaijuDir = [IO.Path]::GetFullPath((Join-Path $here '..\..'))     # arma_CWR\experiments\kaiju
 $defaultMount = '@kj_dedushka'
+if (-not $Tools) {
+    # the newest engine build of this checkout
+    $Tools = Get-ChildItem -Path (Join-Path $gitRoot 'arma_CWR\dist\*\PoseidonTools.exe') -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $Tools) { throw 'no PoseidonTools.exe under arma_CWR\dist: build the engine first, or pass -Tools <path>' }
+}
+if (-not $MoveCheck) { $MoveCheck = Join-Path $gitRoot 'arma_CWR\experiments\cryptid\anim\check_moves.py' }
 if (-not $DataDir) { $DataDir = Join-Path $gitRoot 'tmp\remaster-shadow-kaiju' }
 if (-not $CreaturesFile) { $CreaturesFile = Join-Path $here 'creatures.json' }
 if (-not $KjAnimDir) { $KjAnimDir = Join-Path $here '..\kj\anim' }
-$free = (Get-PSDrive D).Free / 1GB
-if ($free -lt 15) { Write-Host ("stopping: D: has {0:N1} GB free (floor 15)" -f $free); exit 126 }
+$free = (Get-Item -LiteralPath $gitRoot).PSDrive.Free / 1GB
+if ($free -lt 2) { Write-Host ("stopping: the drive has {0:N1} GB free (floor 2)" -f $free); exit 126 }
 $utf8 = New-Object Text.UTF8Encoding($false)
 
 function Invoke-Logged([string]$log, [string]$exe, [string[]]$argv, [switch]$AllowFail) {
@@ -110,7 +126,7 @@ if (-not $ModDir) { $ModDir = Join-Path $gitRoot ("tmp\" + $mountName) }
 $isDefaultMount = ([IO.Path]::GetFullPath($ModDir).TrimEnd('\') -eq [IO.Path]::GetFullPath((Join-Path $gitRoot "tmp\$defaultMount")).TrimEnd('\'))
 if (-not $OutDir) {
     $o = @($list | ForEach-Object { Get-Field $_ 'outDir' '' } | Where-Object { $_ } | Sort-Object -Unique)
-    $OutDir = if ($o.Count -ge 1) { $o[0] -replace '/', '\' } else { 'D:\Arma_CWA_worktrees\kaiju-notes\integration\build' }
+    $OutDir = if ($o.Count -ge 1) { $o[0] -replace '/', '\' } else { Join-Path $gitRoot "tmp\kaiju-build\$(Split-Path $ModDir -Leaf)" }
 }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 [void][IO.Directory]::CreateDirectory($OutDir)
@@ -119,10 +135,16 @@ $packName = Split-Path $ModDir -Leaf
 
 # ---- the shared sound set: one switch ----------------------------------------------------------
 $soundSrc = @{
-    vst   = @((Join-Path $gitRoot 'tmp\@kj_roar_vst\addons\kj_roar.pbo'), 'D:\Arma_CWA_worktrees\kaiju-notes\features\sound-vst\build\@kj_roar_vst\addons\kj_roar.pbo')
-    first = @((Join-Path $gitRoot 'tmp\@kj_roar\addons\kj_roar.pbo'), 'D:\Arma_CWA_worktrees\kaiju-notes\features\roar\build\@kj_roar\addons\kj_roar.pbo')
+    vst   = @(Join-Path $gitRoot 'tmp\@kj_roar_vst\addons\kj_roar.pbo')
+    first = @(Join-Path $OutDir 'kj_roar.pbo')
 }
 function Install-Sound {
+    if ($Sound -eq 'first') {
+        # packed here from the committed config and sounds
+        $snd = Join-Path $kaijuDir 'features\roar\addon\kj_roar'
+        if (Test-Path -LiteralPath $soundSrc.first[0]) { Remove-Item -LiteralPath $soundSrc.first[0] -Force }
+        Invoke-Logged (Join-Path $OutDir 'sound-pack.log') $Tools @('pbo', 'pack', $snd, $soundSrc.first[0])
+    }
     $src = $soundSrc[$Sound] | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $src) { throw "no kj_roar.pbo for the '$Sound' sound set (looked in: $($soundSrc[$Sound] -join ', '))" }
     [void][IO.Directory]::CreateDirectory($mount)
@@ -150,7 +172,7 @@ $plan = @()
 foreach ($c in $list) {
     $addon = Get-Field $c 'addon' 'uddedushka'
     $stage = Join-Path $OutDir "stage\$addon"
-    $build = ($c.build -replace '/', '\')
+    $build = Resolve-KaijuPath $c.build
     $rest = Join-Path $build 'dedushka_rest.json'
     $p3d = Join-Path $build 'dedushka.p3d'
     if (-not (Test-Path -LiteralPath $p3d) -and (Test-Path -LiteralPath (Join-Path $build "$($c.model).p3d"))) { $p3d = Join-Path $build "$($c.model).p3d" }
@@ -165,7 +187,7 @@ foreach ($c in $list) {
     if (Test-Path -LiteralPath $animDir) { Remove-Item -LiteralPath $animDir -Recurse -Force }
     $animFrom = Get-Field $c 'animFrom' ''
     $animGen = Get-Field $c 'animGen' ''
-    if ($animFrom) {
+    if ($animFrom -and -not $RegenClips) {
         # [garagon] a finished clip folder (the anim lane's published set)
         $animFrom = Resolve-KaijuPath $animFrom
         if (-not (Test-Path -LiteralPath (Join-Path $animFrom 'ded_anim_timing.json'))) { throw "creature $($c.key): no clip set at $animFrom" }
@@ -353,7 +375,7 @@ if (-not $NoInstall) {
         if ((Get-Field $c 'tailStandin' $false) -and -not ([IO.File]::ReadAllText($dst) -match 'KJ_animTailPath')) {
             # [garagon] a stand-in tail path (the clips have no tail sweep): the tip of a short thick tail
             # swinging low from his right side round behind him to his left, over the stand-in clip
-            $h = [double]((Get-Content -LiteralPath (Join-Path ($c.build -replace '/', '\') 'dedushka_export.json') -Raw | ConvertFrom-Json).bounds.max[2])
+            $h = [double]((Get-Content -LiteralPath (Join-Path (Resolve-KaijuPath $c.build) 'dedushka_export.json') -Raw | ConvertFrom-Json).bounds.max[2])
             $secs = 8.0
             $m = [regex]::Match([IO.File]::ReadAllText($dst), '\["DedStomp", ([0-9.]+),')
             if ($m.Success) { $secs = [double]$m.Groups[1].Value }

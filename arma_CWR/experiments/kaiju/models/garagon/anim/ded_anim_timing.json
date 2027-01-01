@@ -1,0 +1,1394 @@
+{
+ "format": "ded-anim-timing/1",
+ "creature": "garagon",
+ "rest": "dedushka_rest.json",
+ "height_m": 39.76,
+ "leg_m": 14.512654554043884,
+ "frame": "[right, forward, up] metres from the unit's position, unit facing forward",
+ "turn_rate_rad_s": 0.09349978135683908,
+ "clips": [
+  {
+   "move": "DedIdle",
+   "file": "\\uddedushka\\anim\\ded_idle.rtm",
+   "secs": 10.5,
+   "looped": true,
+   "keys": 32,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "breath_in",
+     "phase": 0.0833,
+     "t": 0.875,
+     "key": 2.67,
+     "pos": [
+      -0.48,
+      6.78,
+      31.47
+     ]
+    },
+    {
+     "name": "breath_in",
+     "phase": 0.4167,
+     "t": 4.375,
+     "key": 13.33,
+     "pos": [
+      -0.84,
+      6.77,
+      31.46
+     ]
+    },
+    {
+     "name": "breath_in",
+     "phase": 0.75,
+     "t": 7.875,
+     "key": 24.0,
+     "pos": [
+      1.35,
+      6.72,
+      31.48
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedWalk",
+   "file": "\\uddedushka\\anim\\ded_walk.rtm",
+   "secs": 4.8,
+   "looped": true,
+   "keys": 58,
+   "step_m": 15.0932,
+   "events": [
+    {
+     "name": "foot_l_up",
+     "phase": 0.1228,
+     "t": 0.589,
+     "key": 7.12,
+     "pos": [
+      -10.04,
+      -3.05,
+      0.64
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.4828,
+     "t": 2.317,
+     "key": 28.0,
+     "pos": [
+      -10.04,
+      6.8,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_r_up",
+     "phase": 0.6228,
+     "t": 2.989,
+     "key": 36.12,
+     "pos": [
+      10.04,
+      -3.05,
+      0.64
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.9828,
+     "t": 4.717,
+     "key": 57.0,
+     "pos": [
+      10.04,
+      6.8,
+      0.0
+     ]
+    }
+   ],
+   "speed_m_s": 3.1444,
+   "slowest": 0.6
+  },
+  {
+   "move": "DedTurnL",
+   "file": "\\uddedushka\\anim\\ded_turnl.rtm",
+   "secs": 5.6,
+   "looped": true,
+   "keys": 36,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_l_up",
+     "phase": 0.17,
+     "t": 0.952,
+     "key": 6.12,
+     "pos": [
+      -10.04,
+      1.81,
+      0.5
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.56,
+     "t": 3.136,
+     "key": 20.16,
+     "pos": [
+      -10.04,
+      1.97,
+      0.1
+     ]
+    },
+    {
+     "name": "foot_r_up",
+     "phase": 0.62,
+     "t": 3.472,
+     "key": 22.32,
+     "pos": [
+      9.6,
+      -3.45,
+      0.52
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.86,
+     "t": 4.816,
+     "key": 30.96,
+     "pos": [
+      10.04,
+      1.97,
+      0.03
+     ]
+    }
+   ],
+   "turn_deg": 30.0,
+   "turn_window_s": [
+    1.4,
+    2.8
+   ],
+   "turn_rate_deg_s": 21.429
+  },
+  {
+   "move": "DedTurnR",
+   "file": "\\uddedushka\\anim\\ded_turnr.rtm",
+   "secs": 5.6,
+   "looped": true,
+   "keys": 36,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_r_up",
+     "phase": 0.17,
+     "t": 0.952,
+     "key": 6.12,
+     "pos": [
+      10.04,
+      1.81,
+      0.5
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.56,
+     "t": 3.136,
+     "key": 20.16,
+     "pos": [
+      10.04,
+      1.97,
+      0.1
+     ]
+    },
+    {
+     "name": "foot_l_up",
+     "phase": 0.62,
+     "t": 3.472,
+     "key": 22.32,
+     "pos": [
+      -9.6,
+      -3.45,
+      0.52
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.86,
+     "t": 4.816,
+     "key": 30.96,
+     "pos": [
+      -10.04,
+      1.97,
+      0.03
+     ]
+    }
+   ],
+   "turn_deg": -30.0,
+   "turn_window_s": [
+    1.4,
+    2.8
+   ],
+   "turn_rate_deg_s": 21.429
+  },
+  {
+   "move": "DedRoar",
+   "file": "\\uddedushka\\anim\\ded_roar.rtm",
+   "secs": 8.5,
+   "looped": false,
+   "keys": 44,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "head_down",
+     "phase": 0.2353,
+     "t": 2.0,
+     "key": 10.35,
+     "pos": [
+      0.0,
+      8.05,
+      28.67
+     ]
+    },
+    {
+     "name": "roar_start",
+     "phase": 0.3529,
+     "t": 3.0,
+     "key": 15.53,
+     "pos": [
+      0.0,
+      6.84,
+      36.36
+     ]
+    },
+    {
+     "name": "roar_full",
+     "phase": 0.4588,
+     "t": 3.9,
+     "key": 20.19,
+     "pos": [
+      -0.91,
+      3.89,
+      40.23
+     ]
+    },
+    {
+     "name": "roar_end",
+     "phase": 0.7765,
+     "t": 6.6,
+     "key": 34.16,
+     "pos": [
+      0.32,
+      5.53,
+      38.58
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamRise",
+   "file": "\\uddedushka\\anim\\ded_beamrise.rtm",
+   "secs": 6.6,
+   "looped": false,
+   "keys": 50,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "wave1",
+     "phase": 0.1515,
+     "t": 1.0,
+     "key": 7.58,
+     "pos": [
+      -3.32,
+      4.87,
+      33.51
+     ]
+    },
+    {
+     "name": "wave2",
+     "phase": 0.3333,
+     "t": 2.2,
+     "key": 16.67,
+     "pos": [
+      3.28,
+      3.94,
+      34.01
+     ]
+    },
+    {
+     "name": "wave3",
+     "phase": 0.5152,
+     "t": 3.4,
+     "key": 25.76,
+     "pos": [
+      -2.71,
+      3.2,
+      34.4
+     ]
+    },
+    {
+     "name": "inhale_start",
+     "phase": 0.5455,
+     "t": 3.6,
+     "key": 27.27,
+     "pos": [
+      -2.91,
+      2.07,
+      34.87
+     ]
+    },
+    {
+     "name": "inhale_full",
+     "phase": 0.7273,
+     "t": 4.8,
+     "key": 36.36,
+     "pos": [
+      -0.08,
+      -0.63,
+      33.6
+     ]
+    },
+    {
+     "name": "thrust",
+     "phase": 0.8409,
+     "t": 5.55,
+     "key": 42.05,
+     "pos": [
+      0.0,
+      12.06,
+      33.72
+     ]
+    },
+    {
+     "name": "snap_done",
+     "phase": 0.9091,
+     "t": 6.0,
+     "key": 45.45,
+     "pos": [
+      -0.01,
+      12.18,
+      33.66
+     ]
+    },
+    {
+     "name": "fire_ready",
+     "phase": 1.0,
+     "t": 6.6,
+     "key": 50.0,
+     "pos": [
+      0.0,
+      12.02,
+      33.74
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamHold",
+   "file": "\\uddedushka\\anim\\ded_beamhold.rtm",
+   "secs": 2.4,
+   "looped": true,
+   "keys": 24,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "furnace",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      0.0,
+      11.8,
+      33.77
+     ]
+    },
+    {
+     "name": "shoved",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      0.07,
+      9.25,
+      26.58
+     ]
+    },
+    {
+     "name": "driven",
+     "phase": 0.25,
+     "t": 0.6,
+     "key": 6.0,
+     "pos": [
+      0.21,
+      9.03,
+      26.12
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedBeamLower",
+   "file": "\\uddedushka\\anim\\ded_beamlower.rtm",
+   "secs": 6.5,
+   "looped": false,
+   "keys": 28,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "jaw_shut",
+     "phase": 0.2154,
+     "t": 1.4,
+     "key": 6.03,
+     "pos": [
+      -1.03,
+      10.23,
+      30.7
+     ]
+    },
+    {
+     "name": "ribs_closed",
+     "phase": 0.2154,
+     "t": 1.4,
+     "key": 6.03,
+     "pos": [
+      -1.03,
+      10.23,
+      30.7
+     ]
+    },
+    {
+     "name": "head_shake",
+     "phase": 0.2308,
+     "t": 1.5,
+     "key": 6.46,
+     "pos": [
+      -0.4,
+      11.42,
+      38.09
+     ]
+    },
+    {
+     "name": "lowest",
+     "phase": 0.4,
+     "t": 2.6,
+     "key": 11.2,
+     "pos": [
+      0.6,
+      11.19,
+      36.48
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedStomp",
+   "file": "\\uddedushka\\anim\\ded_stomp.rtm",
+   "secs": 7.5,
+   "looped": false,
+   "keys": 56,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_r_up",
+     "phase": 0.2267,
+     "t": 1.7,
+     "key": 12.69,
+     "pos": [
+      10.04,
+      1.97,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_top",
+     "phase": 0.52,
+     "t": 3.9,
+     "key": 29.12,
+     "pos": [
+      10.04,
+      2.85,
+      6.95
+     ]
+    },
+    {
+     "name": "impact",
+     "phase": 0.6333,
+     "t": 4.75,
+     "key": 35.47,
+     "pos": [
+      10.04,
+      6.06,
+      0.53
+     ]
+    },
+    {
+     "name": "foot_r_home",
+     "phase": 0.9333,
+     "t": 7.0,
+     "key": 52.27,
+     "pos": [
+      10.04,
+      1.97,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedSwat",
+   "file": "\\uddedushka\\anim\\ded_swat.rtm",
+   "secs": 7.5,
+   "looped": false,
+   "keys": 48,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "arm_raised",
+     "phase": 0.3333,
+     "t": 2.5,
+     "key": 16.0,
+     "pos": [
+      17.04,
+      -15.24,
+      41.61
+     ]
+    },
+    {
+     "name": "sweep_00",
+     "phase": 0.3733,
+     "t": 2.8,
+     "key": 17.92,
+     "pos": [
+      17.0,
+      -15.09,
+      41.65
+     ]
+    },
+    {
+     "name": "sweep_01",
+     "phase": 0.395,
+     "t": 2.962,
+     "key": 18.96,
+     "pos": [
+      16.74,
+      -13.41,
+      42.46
+     ]
+    },
+    {
+     "name": "sweep_02",
+     "phase": 0.4167,
+     "t": 3.125,
+     "key": 20.0,
+     "pos": [
+      16.1,
+      -8.65,
+      44.98
+     ]
+    },
+    {
+     "name": "sweep_03",
+     "phase": 0.4383,
+     "t": 3.287,
+     "key": 21.04,
+     "pos": [
+      13.54,
+      -0.82,
+      47.91
+     ]
+    },
+    {
+     "name": "sweep_04",
+     "phase": 0.46,
+     "t": 3.45,
+     "key": 22.08,
+     "pos": [
+      7.59,
+      7.73,
+      47.95
+     ]
+    },
+    {
+     "name": "sweep_05",
+     "phase": 0.4817,
+     "t": 3.612,
+     "key": 23.12,
+     "pos": [
+      -0.92,
+      13.4,
+      43.55
+     ]
+    },
+    {
+     "name": "sweep_06",
+     "phase": 0.5033,
+     "t": 3.775,
+     "key": 24.16,
+     "pos": [
+      -7.82,
+      14.44,
+      37.7
+     ]
+    },
+    {
+     "name": "sweep_07",
+     "phase": 0.525,
+     "t": 3.937,
+     "key": 25.2,
+     "pos": [
+      -11.63,
+      13.67,
+      34.18
+     ]
+    },
+    {
+     "name": "sweep_08",
+     "phase": 0.5467,
+     "t": 4.1,
+     "key": 26.24,
+     "pos": [
+      -13.56,
+      13.14,
+      33.11
+     ]
+    },
+    {
+     "name": "arm_down",
+     "phase": 0.96,
+     "t": 7.2,
+     "key": 46.08,
+     "pos": [
+      10.43,
+      17.13,
+      16.82
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedFlinch",
+   "file": "\\uddedushka\\anim\\ded_flinch.rtm",
+   "secs": 3.8,
+   "looped": false,
+   "keys": 38,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "deepest",
+     "phase": 0.1053,
+     "t": 0.4,
+     "key": 4.0,
+     "pos": [
+      0.72,
+      0.75,
+      43.62
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.3026,
+     "t": 1.15,
+     "key": 11.5,
+     "pos": [
+      10.04,
+      -0.35,
+      0.0
+     ]
+    },
+    {
+     "name": "foot_r_home",
+     "phase": 0.7895,
+     "t": 3.0,
+     "key": 30.0,
+     "pos": [
+      10.04,
+      1.97,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedDormant",
+   "file": "\\uddedushka\\anim\\ded_dormant.rtm",
+   "secs": 16.0,
+   "looped": true,
+   "keys": 14,
+   "step_m": -0.0,
+   "events": []
+  },
+  {
+   "move": "GarTailSweep",
+   "file": "\\uddedushka\\anim\\gar_tailsweep.rtm",
+   "secs": 7.5,
+   "looped": false,
+   "keys": 44,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "tail_wound",
+     "phase": 0.2933,
+     "t": 2.2,
+     "key": 12.91,
+     "pos": [
+      -6.37,
+      -12.83,
+      0.67
+     ]
+    },
+    {
+     "name": "tail_00",
+     "phase": 0.3333,
+     "t": 2.5,
+     "key": 14.67,
+     "pos": [
+      -6.37,
+      -12.83,
+      0.67
+     ]
+    },
+    {
+     "name": "tail_01",
+     "phase": 0.3593,
+     "t": 2.695,
+     "key": 15.81,
+     "pos": [
+      -6.31,
+      -12.94,
+      0.65
+     ]
+    },
+    {
+     "name": "tail_02",
+     "phase": 0.3853,
+     "t": 2.89,
+     "key": 16.95,
+     "pos": [
+      -5.33,
+      -14.34,
+      0.5
+     ]
+    },
+    {
+     "name": "tail_03",
+     "phase": 0.4113,
+     "t": 3.085,
+     "key": 18.1,
+     "pos": [
+      -1.07,
+      -16.83,
+      0.25
+     ]
+    },
+    {
+     "name": "tail_04",
+     "phase": 0.4373,
+     "t": 3.28,
+     "key": 19.24,
+     "pos": [
+      5.29,
+      -15.26,
+      0.66
+     ]
+    },
+    {
+     "name": "tail_05",
+     "phase": 0.4633,
+     "t": 3.475,
+     "key": 20.39,
+     "pos": [
+      8.22,
+      -10.0,
+      1.55
+     ]
+    },
+    {
+     "name": "tail_06",
+     "phase": 0.4893,
+     "t": 3.67,
+     "key": 21.53,
+     "pos": [
+      8.02,
+      -5.94,
+      2.18
+     ]
+    },
+    {
+     "name": "tail_07",
+     "phase": 0.5153,
+     "t": 3.865,
+     "key": 22.67,
+     "pos": [
+      7.35,
+      -4.05,
+      2.38
+     ]
+    },
+    {
+     "name": "tail_08",
+     "phase": 0.5413,
+     "t": 4.06,
+     "key": 23.82,
+     "pos": [
+      7.23,
+      -3.61,
+      2.34
+     ]
+    },
+    {
+     "name": "tail_09",
+     "phase": 0.5673,
+     "t": 4.255,
+     "key": 24.96,
+     "pos": [
+      7.12,
+      -3.54,
+      2.36
+     ]
+    },
+    {
+     "name": "tail_10",
+     "phase": 0.5933,
+     "t": 4.45,
+     "key": 26.11,
+     "pos": [
+      7.07,
+      -3.52,
+      2.37
+     ]
+    },
+    {
+     "name": "tail_home",
+     "phase": 0.9733,
+     "t": 7.3,
+     "key": 42.83,
+     "pos": [
+      0.83,
+      -16.91,
+      0.41
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarBeat",
+   "file": "\\uddedushka\\anim\\gar_beat.rtm",
+   "secs": 4.0,
+   "looped": false,
+   "keys": 26,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "planted",
+     "phase": 0.1,
+     "t": 0.4,
+     "key": 2.6,
+     "pos": [
+      -0.44,
+      7.42,
+      31.61
+     ]
+    },
+    {
+     "name": "roar_start",
+     "phase": 0.2,
+     "t": 0.8,
+     "key": 5.2,
+     "pos": [
+      -2.61,
+      6.25,
+      33.19
+     ]
+    },
+    {
+     "name": "roar_full",
+     "phase": 0.3625,
+     "t": 1.45,
+     "key": 9.42,
+     "pos": [
+      -5.16,
+      4.21,
+      37.15
+     ]
+    },
+    {
+     "name": "roar_end",
+     "phase": 0.5875,
+     "t": 2.35,
+     "key": 15.28,
+     "pos": [
+      -4.75,
+      5.46,
+      36.15
+     ]
+    },
+    {
+     "name": "settled",
+     "phase": 0.9875,
+     "t": 3.95,
+     "key": 25.68,
+     "pos": [
+      0.04,
+      7.24,
+      33.92
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarBeamHoldL",
+   "file": "\\uddedushka\\anim\\gar_beamhold_l.rtm",
+   "secs": 2.4,
+   "looped": true,
+   "keys": 24,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "furnace",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      -5.49,
+      11.21,
+      33.77
+     ]
+    },
+    {
+     "name": "shoved",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      -3.37,
+      9.1,
+      26.61
+     ]
+    },
+    {
+     "name": "driven",
+     "phase": 0.25,
+     "t": 0.6,
+     "key": 6.0,
+     "pos": [
+      -3.44,
+      8.93,
+      26.19
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarBeamHoldR",
+   "file": "\\uddedushka\\anim\\gar_beamhold_r.rtm",
+   "secs": 2.4,
+   "looped": true,
+   "keys": 24,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "furnace",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      5.49,
+      11.21,
+      33.77
+     ]
+    },
+    {
+     "name": "shoved",
+     "phase": 0.0,
+     "t": 0.0,
+     "key": 0.0,
+     "pos": [
+      3.5,
+      9.03,
+      26.58
+     ]
+    },
+    {
+     "name": "driven",
+     "phase": 0.25,
+     "t": 0.6,
+     "key": 6.0,
+     "pos": [
+      3.78,
+      8.66,
+      26.06
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarWalkStart",
+   "file": "\\uddedushka\\anim\\gar_walkstart.rtm",
+   "secs": 2.6,
+   "looped": false,
+   "keys": 30,
+   "step_m": 2.977,
+   "events": [
+    {
+     "name": "foot_r_up",
+     "phase": 0.3,
+     "t": 0.78,
+     "key": 9.0,
+     "pos": [
+      10.04,
+      0.88,
+      0.62
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.9682,
+     "t": 2.517,
+     "key": 29.05,
+     "pos": [
+      10.04,
+      6.63,
+      0.02
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarWalkStop",
+   "file": "\\uddedushka\\anim\\gar_walkstop.rtm",
+   "secs": 4.8,
+   "looped": false,
+   "keys": 40,
+   "step_m": 12.1162,
+   "events": [
+    {
+     "name": "foot_l_down",
+     "phase": 0.4828,
+     "t": 2.317,
+     "key": 19.31,
+     "pos": [
+      -10.04,
+      8.24,
+      0.17
+     ]
+    },
+    {
+     "name": "foot_r_up",
+     "phase": 0.5228,
+     "t": 2.509,
+     "key": 20.91,
+     "pos": [
+      10.04,
+      0.01,
+      0.62
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.8,
+     "t": 3.84,
+     "key": 32.0,
+     "pos": [
+      10.04,
+      4.39,
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarTurnL",
+   "file": "\\uddedushka\\anim\\gar_turnl.rtm",
+   "secs": 4.4,
+   "looped": false,
+   "keys": 28,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_l_up",
+     "phase": 0.17,
+     "t": 0.748,
+     "key": 4.76,
+     "pos": [
+      -10.04,
+      1.81,
+      0.47
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.56,
+     "t": 2.464,
+     "key": 15.68,
+     "pos": [
+      -10.05,
+      1.97,
+      0.18
+     ]
+    },
+    {
+     "name": "foot_r_up",
+     "phase": 0.62,
+     "t": 2.728,
+     "key": 17.36,
+     "pos": [
+      10.17,
+      -0.84,
+      0.53
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.86,
+     "t": 3.784,
+     "key": 24.08,
+     "pos": [
+      10.04,
+      1.97,
+      0.12
+     ]
+    }
+   ],
+   "turn_deg": 15.0,
+   "turn_window_s": [
+    1.1,
+    2.2
+   ],
+   "turn_rate_deg_s": 13.636
+  },
+  {
+   "move": "GarTurnR",
+   "file": "\\uddedushka\\anim\\gar_turnr.rtm",
+   "secs": 4.4,
+   "looped": false,
+   "keys": 28,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "foot_r_up",
+     "phase": 0.17,
+     "t": 0.748,
+     "key": 4.76,
+     "pos": [
+      10.04,
+      1.81,
+      0.47
+     ]
+    },
+    {
+     "name": "foot_r_down",
+     "phase": 0.56,
+     "t": 2.464,
+     "key": 15.68,
+     "pos": [
+      10.05,
+      1.97,
+      0.18
+     ]
+    },
+    {
+     "name": "foot_l_up",
+     "phase": 0.62,
+     "t": 2.728,
+     "key": 17.36,
+     "pos": [
+      -10.17,
+      -0.84,
+      0.53
+     ]
+    },
+    {
+     "name": "foot_l_down",
+     "phase": 0.86,
+     "t": 3.784,
+     "key": 24.08,
+     "pos": [
+      -10.04,
+      1.97,
+      0.12
+     ]
+    }
+   ],
+   "turn_deg": -15.0,
+   "turn_window_s": [
+    1.1,
+    2.2
+   ],
+   "turn_rate_deg_s": 13.636
+  },
+  {
+   "move": "GarRoarEnd",
+   "file": "\\uddedushka\\anim\\gar_roarend.rtm",
+   "secs": 5.8,
+   "looped": false,
+   "keys": 34,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "gather",
+     "phase": 0.1379,
+     "t": 0.8,
+     "key": 4.69,
+     "pos": [
+      -0.75,
+      7.95,
+      30.47
+     ]
+    },
+    {
+     "name": "roar_start",
+     "phase": 0.1983,
+     "t": 1.15,
+     "key": 6.74,
+     "pos": [
+      -2.55,
+      6.61,
+      32.56
+     ]
+    },
+    {
+     "name": "roar_full",
+     "phase": 0.3276,
+     "t": 1.9,
+     "key": 11.14,
+     "pos": [
+      -4.9,
+      3.61,
+      37.77
+     ]
+    },
+    {
+     "name": "roar_end",
+     "phase": 0.6207,
+     "t": 3.6,
+     "key": 21.1,
+     "pos": [
+      -2.91,
+      3.8,
+      37.19
+     ]
+    },
+    {
+     "name": "spent",
+     "phase": 0.8621,
+     "t": 5.0,
+     "key": 29.31,
+     "pos": [
+      -0.05,
+      7.87,
+      32.62
+     ]
+    }
+   ]
+  },
+  {
+   "move": "GarEndHold",
+   "file": "\\uddedushka\\anim\\gar_endhold.rtm",
+   "secs": 5.0,
+   "looped": true,
+   "keys": 26,
+   "step_m": -0.0,
+   "events": [
+    {
+     "name": "breath_in",
+     "phase": 0.125,
+     "t": 0.625,
+     "key": 3.25,
+     "pos": [
+      -0.73,
+      7.16,
+      29.89
+     ]
+    },
+    {
+     "name": "breath_out",
+     "phase": 0.375,
+     "t": 1.875,
+     "key": 9.75,
+     "pos": [
+      -0.64,
+      9.77,
+      29.93
+     ]
+    },
+    {
+     "name": "breath_in",
+     "phase": 0.625,
+     "t": 3.125,
+     "key": 16.25,
+     "pos": [
+      0.53,
+      7.17,
+      29.89
+     ]
+    },
+    {
+     "name": "breath_out",
+     "phase": 0.875,
+     "t": 4.375,
+     "key": 22.75,
+     "pos": [
+      1.17,
+      9.65,
+      29.76
+     ]
+    }
+   ]
+  },
+  {
+   "move": "DedDying",
+   "file": "\\uddedushka\\anim\\ded_die.rtm",
+   "secs": 6.5,
+   "looped": false,
+   "keys": 64,
+   "step_m": 0.0,
+   "events": []
+  }
+ ],
+ "poses": {
+  "normal": {
+   "furnace": [
+    0.0,
+    7.24,
+    33.91
+   ],
+   "head_top": [
+    0.0,
+    6.08,
+    41.7
+   ],
+   "mouth": [
+    0.0,
+    7.24,
+    33.91
+   ],
+   "throat": [
+    0.0,
+    7.7,
+    30.59
+   ],
+   "tail_root": [
+    0.0,
+    -7.79,
+    12.91
+   ]
+  },
+  "tall": {
+   "furnace": [
+    0.0,
+    12.02,
+    33.74
+   ],
+   "head_top": [
+    0.0,
+    9.53,
+    41.21
+   ],
+   "mouth": [
+    0.0,
+    12.02,
+    33.74
+   ],
+   "throat": [
+    0.0,
+    9.61,
+    26.64
+   ]
+  }
+ }
+}

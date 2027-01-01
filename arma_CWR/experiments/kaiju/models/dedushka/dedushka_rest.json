@@ -1,0 +1,206 @@
+{
+ "anim": {
+  "arm_back": 5.0,
+  "arm_out_l": 3.0,
+  "arm_out_p": 5.0,
+  "fall_crumple": 1,
+  "fall_depth": 8.84,
+  "hand_clearance": 0.25,
+  "hang_swing": 1.6,
+  "heel_off": 19.0,
+  "hunch": 0,
+  "toe_droop": 9.0
+ },
+ "format": "ud-rtm-rest/1",
+ "height_m": 41.17,
+ "note": "Dedushka candidate A iteration 3, measured from the model by build.py. File space: x = his left, y = up, z = back. The .blend is built facing +Y with +X his right (turn it 180 degrees to rig). Finishing round: anim settings and claw points added by finish_model.py.",
+ "pivots": {
+  "ded_hang1": [
+   -0.0,
+   23.564,
+   4.332
+  ],
+  "ded_hang2": [
+   0.21,
+   33.925,
+   -4.922
+  ],
+  "ded_jaw": [
+   0.505,
+   35.31,
+   -9.874
+  ],
+  "ded_rib_l": [
+   6.638,
+   27.731,
+   -3.069
+  ],
+  "ded_rib_r": [
+   -6.638,
+   27.731,
+   -3.069
+  ],
+  "hlava": [
+   0.9,
+   37.2,
+   -9.8
+  ],
+  "hrudnik": [
+   -0.0,
+   27.539,
+   4.654
+  ],
+  "krk": [
+   -0.0,
+   36.0,
+   -3.2
+  ],
+  "lbiceps": [
+   9.0,
+   33.2,
+   -2.8
+  ],
+  "lchodidlo": [
+   6.4,
+   2.7,
+   2.0
+  ],
+  "lholen": [
+   7.2,
+   8.4,
+   -1.5
+  ],
+  "lloket": [
+   12.548,
+   20.688,
+   -1.366
+  ],
+  "lprsty": [
+   6.9,
+   0.75,
+   -2.6
+  ],
+  "lrameno": [
+   6.4,
+   34.2,
+   -1.9
+  ],
+  "lruka": [
+   11.75,
+   10.549,
+   -7.268
+  ],
+  "lstehno": [
+   3.8,
+   17.4,
+   2.8
+  ],
+  "pbiceps": [
+   -9.0,
+   33.2,
+   -2.8
+  ],
+  "pchodidlo": [
+   -5.9,
+   2.7,
+   -0.05
+  ],
+  "pholen": [
+   -6.7,
+   8.4,
+   -3.55
+  ],
+  "ploket": [
+   -12.548,
+   21.1,
+   -1.0
+  ],
+  "pprsty": [
+   -6.4,
+   0.75,
+   -4.65
+  ],
+  "prameno": [
+   -6.4,
+   34.2,
+   -1.9
+  ],
+  "pruka": [
+   -11.75,
+   11.3,
+   -6.6
+  ],
+  "pstehno": [
+   -3.8,
+   17.4,
+   2.8
+  ],
+  "zebra": [
+   -0.0,
+   19.5,
+   3.0
+  ]
+ },
+ "points": {
+  "claw_l": [
+   13.144,
+   0.699,
+   -7.0
+  ],
+  "claw_r": [
+   -9.556,
+   1.627,
+   -6.2
+  ],
+  "foot_l": [
+   6.65,
+   0.0,
+   -0.3
+  ],
+  "foot_r": [
+   -6.15,
+   0.0,
+   -2.35
+  ],
+  "furnace": [
+   -0.0,
+   27.285,
+   -5.336
+  ],
+  "hand_l": [
+   11.45,
+   7.859,
+   -8.098
+  ],
+  "hand_r": [
+   -11.45,
+   8.7,
+   -7.35
+  ],
+  "head_top": [
+   2.426,
+   39.876,
+   -12.043
+  ],
+  "heel_l": [
+   6.4,
+   0.0,
+   6.1
+  ],
+  "heel_r": [
+   -5.9,
+   0.0,
+   4.05
+  ],
+  "mouth": [
+   1.198,
+   31.572,
+   -13.606
+  ]
+ },
+ "root": [
+  -0.0,
+  17.4,
+  2.8
+ ]
+}

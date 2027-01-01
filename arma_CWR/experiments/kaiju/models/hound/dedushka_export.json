@@ -1,0 +1,1699 @@
+{
+ "blend": "",
+ "obj": "dedushka_D.obj",
+ "warnings": [
+  "LOD geometry: added 14 ComponentNN selections",
+  "LOD firegeometry: added 22 ComponentNN selections"
+ ],
+ "mode": "finished",
+ "objects": [
+  "dedushka_D_lod0"
+ ],
+ "yaw_deg": 180.0,
+ "bounds": {
+  "min": [
+   -15.087,
+   -12.56,
+   0.0
+  ],
+  "max": [
+   13.361,
+   9.053,
+   39.16
+  ]
+ },
+ "height_m": 39.16,
+ "depth_forward_m": 12.56,
+ "weights_from": "weights_d.json",
+ "weights_worst_match_m": 1e-05,
+ "pieces": 221,
+ "weight_fixes": [
+  "root of pstehno in bricho: 28 vertices re-weighted (1 pieces), parent weight 0.0 -> 13.5",
+  "root of lstehno in bricho: 28 vertices re-weighted (1 pieces), parent weight 0.0 -> 13.3",
+  "root of lbiceps in lrameno: 23 vertices re-weighted (1 pieces), parent weight 0.0 -> 9.7",
+  "root of pbiceps in prameno: 24 vertices re-weighted (1 pieces), parent weight 0.0 -> 11.8",
+  "root of ded_tail1 in bricho: 12 vertices re-weighted (1 pieces), parent weight 0.0 -> 6.1"
+ ],
+ "skin": "bones: ['bricho', 'ded_hang1', 'ded_hang2', 'ded_jaw', 'ded_rib_l', 'ded_rib_r', 'ded_tail1', 'ded_tail2', 'ded_tail3', 'hlava', 'hrudnik', 'krk', 'lbiceps', 'lchodidlo', 'lholen', 'lloket', 'lprsty', 'lrameno', 'lruka', 'lstehno', 'pbiceps', 'pchodidlo', 'pholen', 'ploket', 'pprsty', 'prameno', 'pruka', 'pstehno', 'zebra']",
+ "vertices_by_bone_count": {
+  "1": 7621,
+  "2": 823,
+  "3": 0,
+  "4": 0
+ },
+ "wounds": [
+  {
+   "centre_file": [
+    -1.11,
+    26.41,
+    -2.31
+   ],
+   "half_width_m": 4.0,
+   "half_height_m": 7.34,
+   "widen": 0.28,
+   "heighten": 0.08,
+   "vertices_moved": 2785,
+   "furthest_m": 1.21,
+   "rim_vertices": 84,
+   "which": "front"
+  },
+  {
+   "centre_file": [
+    3.89,
+    23.89,
+    3.08
+   ],
+   "half_width_m": 1.19,
+   "half_height_m": 3.16,
+   "widen": 0.5,
+   "heighten": 0.06,
+   "vertices_moved": 425,
+   "furthest_m": 0.66,
+   "rim_vertices": 22,
+   "which": "others"
+  },
+  {
+   "centre_file": [
+    -6.32,
+    27.08,
+    2.55
+   ],
+   "half_width_m": 2.08,
+   "half_height_m": 2.51,
+   "widen": 0.5,
+   "heighten": 0.06,
+   "vertices_moved": 487,
+   "furthest_m": 1.13,
+   "rim_vertices": 24,
+   "which": "others"
+  },
+  {
+   "centre_file": [
+    -2.74,
+    31.86,
+    2.31
+   ],
+   "half_width_m": 1.75,
+   "half_height_m": 5.89,
+   "widen": 0.5,
+   "heighten": 0.06,
+   "vertices_moved": 762,
+   "furthest_m": 0.97,
+   "rim_vertices": 40,
+   "which": "others"
+  }
+ ],
+ "stick_vertices": 74,
+ "fall": {
+  "trunk_forward_depth_m": 8.71,
+  "lift_m": 6.06
+ },
+ "rest_json": "dedushka_rest.json",
+ "mip_anchor_at": [
+  -1.76,
+  4.8,
+  17.04
+ ],
+ "mip_anchor_rays_hit": "14 of 14",
+ "lod_detail": [
+  {
+   "fullbright_faces": 436,
+   "shared_vertices": 0,
+   "anchors": 5,
+   "material_runs": 5,
+   "triangles": 15306,
+   "vertices": 8603
+  },
+  {
+   "fullbright_faces": 163,
+   "shared_vertices": 0,
+   "anchors": 0,
+   "material_runs": 2,
+   "triangles": 2600,
+   "vertices": 1462
+  },
+  {
+   "fullbright_faces": 179,
+   "shared_vertices": 0,
+   "anchors": 0,
+   "material_runs": 2,
+   "triangles": 1016,
+   "vertices": 596
+  },
+  {
+   "fullbright_faces": 99,
+   "shared_vertices": 0,
+   "anchors": 0,
+   "material_runs": 2,
+   "triangles": 446,
+   "vertices": 270
+  }
+ ],
+ "lod0_split_vertices_estimate": 11575,
+ "furnace_split_y_file_z": 0.55,
+ "hulls": [
+  {
+   "hull": "pelvis",
+   "bone": "bricho",
+   "volume_m3": 525.4,
+   "low_m": 13.98,
+   "high_m": 22.21,
+   "in_collision": true,
+   "collision_low_m": 13.98
+  },
+  {
+   "hull": "furnace",
+   "bone": "hrudnik",
+   "volume_m3": 1675.2,
+   "low_m": 19.35,
+   "high_m": 35.58,
+   "in_collision": true,
+   "collision_low_m": 19.6
+  },
+  {
+   "hull": "chest",
+   "bone": "hrudnik",
+   "volume_m3": 996.6,
+   "low_m": 18.06,
+   "high_m": 34.4,
+   "in_collision": true,
+   "collision_low_m": 18.06
+  },
+  {
+   "hull": "neck",
+   "bone": "krk",
+   "volume_m3": 215.9,
+   "low_m": 28.89,
+   "high_m": 37.46,
+   "in_collision": true,
+   "collision_low_m": 28.89
+  },
+  {
+   "hull": "head",
+   "bone": "hlava",
+   "volume_m3": 231.3,
+   "low_m": 23.73,
+   "high_m": 36.04,
+   "in_collision": true,
+   "collision_low_m": 23.73
+  },
+  {
+   "hull": "jaw",
+   "bone": "ded_jaw",
+   "volume_m3": 247.9,
+   "low_m": 20.1,
+   "high_m": 32.88,
+   "in_collision": true,
+   "collision_low_m": 20.1
+  },
+  {
+   "hull": "deadhead",
+   "bone": "ded_hang1",
+   "volume_m3": 330.8,
+   "low_m": 24.66,
+   "high_m": 40.38,
+   "in_collision": true,
+   "collision_low_m": 24.66
+  },
+  {
+   "hull": "arm_l",
+   "bone": "lbiceps",
+   "volume_m3": 160.3,
+   "low_m": 23.01,
+   "high_m": 33.71,
+   "in_collision": true,
+   "collision_low_m": 23.01
+  },
+  {
+   "hull": "arm_r",
+   "bone": "pbiceps",
+   "volume_m3": 54.8,
+   "low_m": 22.47,
+   "high_m": 30.1,
+   "in_collision": true,
+   "collision_low_m": 22.47
+  },
+  {
+   "hull": "forearm_l",
+   "bone": "lloket",
+   "volume_m3": 112.3,
+   "low_m": 12.25,
+   "high_m": 24.8,
+   "in_collision": false
+  },
+  {
+   "hull": "forearm_r",
+   "bone": "ploket",
+   "volume_m3": 29.2,
+   "low_m": 14.88,
+   "high_m": 23.1,
+   "in_collision": false
+  },
+  {
+   "hull": "hand_l",
+   "bone": "lruka",
+   "volume_m3": 34.0,
+   "low_m": 6.97,
+   "high_m": 12.21,
+   "in_collision": false
+  },
+  {
+   "hull": "hand_r",
+   "bone": "pruka",
+   "volume_m3": 14.8,
+   "low_m": 10.82,
+   "high_m": 15.0,
+   "in_collision": false
+  },
+  {
+   "hull": "thigh_l",
+   "bone": "lstehno",
+   "volume_m3": 120.2,
+   "low_m": 11.97,
+   "high_m": 20.23,
+   "in_collision": true,
+   "collision_low_m": 11.97
+  },
+  {
+   "hull": "thigh_r",
+   "bone": "pstehno",
+   "volume_m3": 83.6,
+   "low_m": 12.98,
+   "high_m": 20.76,
+   "in_collision": true,
+   "collision_low_m": 12.98
+  },
+  {
+   "hull": "shin_l",
+   "bone": "lholen",
+   "volume_m3": 146.6,
+   "low_m": 3.62,
+   "high_m": 15.62,
+   "in_collision": true,
+   "collision_low_m": 8.54
+  },
+  {
+   "hull": "shin_r",
+   "bone": "pholen",
+   "volume_m3": 32.4,
+   "low_m": 7.74,
+   "high_m": 14.01,
+   "in_collision": true,
+   "collision_low_m": 7.74
+  },
+  {
+   "hull": "hock_r",
+   "bone": "pchodidlo",
+   "volume_m3": 22.4,
+   "low_m": 1.27,
+   "high_m": 8.61,
+   "in_collision": false
+  },
+  {
+   "hull": "foot_l",
+   "bone": "lchodidlo",
+   "volume_m3": 118.8,
+   "low_m": 0.0,
+   "high_m": 2.26,
+   "in_collision": false
+  },
+  {
+   "hull": "paw_r",
+   "bone": "pprsty",
+   "volume_m3": 22.2,
+   "low_m": 0.02,
+   "high_m": 2.09,
+   "in_collision": false
+  },
+  {
+   "hull": "tail1",
+   "bone": "ded_tail1",
+   "volume_m3": 15.1,
+   "low_m": 11.72,
+   "high_m": 17.23,
+   "in_collision": true,
+   "collision_low_m": 11.72
+  },
+  {
+   "hull": "tail2",
+   "bone": "ded_tail2",
+   "volume_m3": 3.5,
+   "low_m": 7.67,
+   "high_m": 12.11,
+   "in_collision": false
+  }
+ ],
+ "geometry_floor_m": 6.66,
+ "geometry_radius_as_fitted_m": 24.606,
+ "geometry_radius_m": 20.43,
+ "geometry_lowest_m": 10.51,
+ "combat": {
+  "legs_up_m": 20.1,
+  "head_point": "ded_head",
+  "head_r_m": 5.14,
+  "head_right_fwd_up": [
+   11.71,
+   8.84,
+   29.84
+  ],
+  "furnace_r_m": 7.54
+ },
+ "memory": [
+  {
+   "point": "zamerny",
+   "bone": "hrudnik",
+   "at_file": [
+    -0.975,
+    25.713,
+    -2.732
+   ],
+   "to_surface_m": 1.88
+  },
+  {
+   "point": "osa mireni",
+   "bone": "bricho",
+   "at_file": [
+    -1.762,
+    23.036,
+    4.796
+   ],
+   "to_surface_m": 1.4
+  },
+  {
+   "point": "osa otaceni",
+   "bone": "hrudnik",
+   "at_file": [
+    -5.3,
+    32.8,
+    -4.6
+   ],
+   "to_surface_m": 2.4
+  },
+  {
+   "point": "pilot",
+   "bone": "hlava",
+   "at_file": [
+    -11.809,
+    31.549,
+    -7.792
+   ],
+   "to_surface_m": 0.78
+  },
+  {
+   "point": "stopaL",
+   "bone": "lchodidlo",
+   "at_file": [
+    7.2,
+    0.05,
+    1.0
+   ],
+   "to_surface_m": 0.08
+  },
+  {
+   "point": "stopaP",
+   "bone": "pprsty",
+   "at_file": [
+    -6.5,
+    0.05,
+    -0.3
+   ],
+   "to_surface_m": 0.18
+  },
+  {
+   "point": "zbran",
+   "bone": "zbran",
+   "at_file": [
+    -10.3,
+    12.4,
+    -1.5
+   ],
+   "to_surface_m": 0.04
+  },
+  {
+   "point": "zbran",
+   "bone": "zbran",
+   "at_file": [
+    -10.3,
+    12.4,
+    -3.5
+   ],
+   "to_surface_m": 1.08
+  },
+  {
+   "point": "roura",
+   "bone": "roura",
+   "at_file": [
+    -1.6,
+    25.7,
+    7.1
+   ],
+   "to_surface_m": 1.06
+  },
+  {
+   "point": "roura",
+   "bone": "roura",
+   "at_file": [
+    -1.6,
+    27.7,
+    7.1
+   ],
+   "to_surface_m": 2.09
+  },
+  {
+   "point": "pruka",
+   "bone": "granat",
+   "at_file": [
+    -10.3,
+    12.4,
+    -1.5
+   ],
+   "to_surface_m": 0.04
+  },
+  {
+   "point": "lruka",
+   "bone": "granat2",
+   "at_file": [
+    3.5,
+    10.4,
+    -6.4
+   ],
+   "to_surface_m": 0.09
+  },
+  {
+   "point": "ded_furnace",
+   "bone": "hrudnik",
+   "at_file": [
+    -0.975,
+    25.713,
+    -2.732
+   ],
+   "to_surface_m": 1.88
+  },
+  {
+   "point": "ded_furnace_dir",
+   "bone": "hrudnik",
+   "at_file": [
+    -0.975,
+    25.713,
+    -3.732
+   ],
+   "to_surface_m": 2.23
+  },
+  {
+   "point": "ded_mouth",
+   "bone": "hlava",
+   "at_file": [
+    -14.013,
+    27.487,
+    -10.562
+   ],
+   "to_surface_m": 0.14
+  },
+  {
+   "point": "doplnovani",
+   "bone": "hrudnik",
+   "at_file": [
+    -0.975,
+    24.713,
+    -2.732
+   ],
+   "to_surface_m": 2.55
+  },
+  {
+   "point": "doplnovani2",
+   "bone": "hrudnik",
+   "at_file": [
+    -0.975,
+    23.713,
+    -2.732
+   ],
+   "to_surface_m": 2.46
+  },
+  {
+   "point": "ded_head",
+   "bone": "hlava",
+   "at_file": [
+    -11.707,
+    29.835,
+    -8.841
+   ],
+   "to_surface_m": 0.57
+  },
+  {
+   "point": "ded_head_top",
+   "bone": "hlava",
+   "at_file": [
+    -11.515,
+    35.36,
+    -6.215
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_hand_l",
+   "bone": "lruka",
+   "at_file": [
+    3.5,
+    10.4,
+    -6.4
+   ],
+   "to_surface_m": 0.09
+  },
+  {
+   "point": "ded_hand_r",
+   "bone": "pruka",
+   "at_file": [
+    -10.3,
+    12.4,
+    -1.5
+   ],
+   "to_surface_m": 0.04
+  },
+  {
+   "point": "ded_sole_l",
+   "bone": "lchodidlo",
+   "at_file": [
+    7.2,
+    0.05,
+    1.0
+   ],
+   "to_surface_m": 0.08
+  },
+  {
+   "point": "ded_sole_r",
+   "bone": "pprsty",
+   "at_file": [
+    -6.5,
+    0.05,
+    -0.3
+   ],
+   "to_surface_m": 0.18
+  },
+  {
+   "point": "ded_knee_l",
+   "bone": "lholen",
+   "at_file": [
+    7.6,
+    13.9,
+    1.4
+   ],
+   "to_surface_m": 1.7
+  },
+  {
+   "point": "ded_knee_r",
+   "bone": "pholen",
+   "at_file": [
+    -6.0,
+    12.6,
+    -0.7
+   ],
+   "to_surface_m": 1.01
+  },
+  {
+   "point": "ded_heel_l",
+   "bone": "lchodidlo",
+   "at_file": [
+    6.8,
+    0.05,
+    3.1
+   ],
+   "to_surface_m": 0.28
+  },
+  {
+   "point": "ded_toe_l",
+   "bone": "lprsty",
+   "at_file": [
+    8.261,
+    0.05,
+    -4.442
+   ],
+   "to_surface_m": 0.05
+  },
+  {
+   "point": "ded_claw_l",
+   "bone": "lruka",
+   "at_file": [
+    4.213,
+    7.286,
+    -5.057
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_heel_r",
+   "bone": "pprsty",
+   "at_file": [
+    -6.4,
+    0.05,
+    0.9
+   ],
+   "to_surface_m": 0.8
+  },
+  {
+   "point": "ded_toe_r",
+   "bone": "pprsty",
+   "at_file": [
+    -6.687,
+    0.05,
+    -1.675
+   ],
+   "to_surface_m": 0.02
+  },
+  {
+   "point": "ded_claw_r",
+   "bone": "pruka",
+   "at_file": [
+    -9.964,
+    11.18,
+    -0.383
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_jaw_tip",
+   "bone": "ded_jaw",
+   "at_file": [
+    -9.758,
+    20.386,
+    -11.282
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_tail_tip",
+   "bone": "ded_tail3",
+   "at_file": [
+    -7.51,
+    7.792,
+    5.348
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_deadhead",
+   "bone": "ded_hang1",
+   "at_file": [
+    8.11,
+    25.029,
+    -8.817
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_eye_r",
+   "bone": "hlava",
+   "at_file": [
+    -12.989,
+    31.35,
+    -9.193
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "ded_eye_l",
+   "bone": "hlava",
+   "at_file": [
+    -10.165,
+    30.145,
+    -10.699
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "pchodidlo",
+   "bone": "pchodidlo",
+   "at_file": [
+    -7.0,
+    7.4,
+    4.5
+   ],
+   "to_surface_m": 0.65
+  },
+  {
+   "point": "lchodidlo",
+   "bone": "lchodidlo",
+   "at_file": [
+    6.65,
+    2.3,
+    2.25
+   ],
+   "to_surface_m": 1.21
+  },
+  {
+   "point": "pprsty",
+   "bone": "pprsty",
+   "at_file": [
+    -6.4,
+    1.95,
+    1.25
+   ],
+   "to_surface_m": 0.3
+  },
+  {
+   "point": "lprsty",
+   "bone": "lprsty",
+   "at_file": [
+    7.5,
+    0.7,
+    0.1
+   ],
+   "to_surface_m": 0.15
+  },
+  {
+   "point": "lholen",
+   "bone": "lholen",
+   "at_file": [
+    7.6,
+    13.9,
+    1.4
+   ],
+   "to_surface_m": 1.7
+  },
+  {
+   "point": "pholen",
+   "bone": "pholen",
+   "at_file": [
+    -6.0,
+    12.6,
+    -0.7
+   ],
+   "to_surface_m": 1.01
+  },
+  {
+   "point": "pstehno",
+   "bone": "pstehno",
+   "at_file": [
+    -4.6,
+    19.6,
+    4.4
+   ],
+   "to_surface_m": 0.16
+  },
+  {
+   "point": "lstehno",
+   "bone": "lstehno",
+   "at_file": [
+    0.7,
+    16.9,
+    3.9
+   ],
+   "to_surface_m": 1.4
+  },
+  {
+   "point": "bricho",
+   "bone": "bricho",
+   "at_file": [
+    -1.762,
+    17.036,
+    4.796
+   ],
+   "to_surface_m": 0.0
+  },
+  {
+   "point": "zebra",
+   "bone": "zebra",
+   "at_file": [
+    -1.5,
+    20.8,
+    4.0
+   ],
+   "to_surface_m": 0.68
+  },
+  {
+   "point": "hrudnik",
+   "bone": "hrudnik",
+   "at_file": [
+    -1.6,
+    22.7,
+    3.1
+   ],
+   "to_surface_m": 0.07
+  },
+  {
+   "point": "krk",
+   "bone": "krk",
+   "at_file": [
+    -5.3,
+    32.8,
+    -4.6
+   ],
+   "to_surface_m": 2.4
+  },
+  {
+   "point": "prameno",
+   "bone": "prameno",
+   "at_file": [
+    -6.1,
+    31.0,
+    -2.6
+   ],
+   "to_surface_m": 1.01
+  },
+  {
+   "point": "lrameno",
+   "bone": "lrameno",
+   "at_file": [
+    0.5,
+    33.0,
+    -4.0
+   ],
+   "to_surface_m": 0.83
+  },
+  {
+   "point": "hlava",
+   "bone": "hlava",
+   "at_file": [
+    -9.9,
+    31.8,
+    -6.6
+   ],
+   "to_surface_m": 0.32
+  },
+  {
+   "point": "pbiceps",
+   "bone": "pbiceps",
+   "at_file": [
+    -7.5,
+    30.0,
+    -2.4
+   ],
+   "to_surface_m": 1.22
+  },
+  {
+   "point": "lbiceps",
+   "bone": "lbiceps",
+   "at_file": [
+    2.5,
+    32.8,
+    -4.0
+   ],
+   "to_surface_m": 0.48
+  },
+  {
+   "point": "ploket",
+   "bone": "ploket",
+   "at_file": [
+    -9.5,
+    23.4,
+    -0.0
+   ],
+   "to_surface_m": 0.88
+  },
+  {
+   "point": "lloket",
+   "bone": "lloket",
+   "at_file": [
+    6.4,
+    24.6,
+    -0.6
+   ],
+   "to_surface_m": 1.41
+  },
+  {
+   "point": "pruka",
+   "bone": "pruka",
+   "at_file": [
+    -10.2,
+    15.4,
+    -2.7
+   ],
+   "to_surface_m": 0.78
+  },
+  {
+   "point": "lruka",
+   "bone": "lruka",
+   "at_file": [
+    4.0,
+    13.0,
+    -5.7
+   ],
+   "to_surface_m": 0.94
+  },
+  {
+   "point": "ded_jaw",
+   "bone": "ded_jaw",
+   "at_file": [
+    -9.71,
+    30.939,
+    -6.15
+   ],
+   "to_surface_m": 0.23
+  },
+  {
+   "point": "ded_rib_l",
+   "bone": "ded_rib_l",
+   "at_file": [
+    3.176,
+    27.203,
+    -1.518
+   ],
+   "to_surface_m": 0.53
+  },
+  {
+   "point": "ded_rib_r",
+   "bone": "ded_rib_r",
+   "at_file": [
+    -6.098,
+    24.981,
+    -0.553
+   ],
+   "to_surface_m": 1.34
+  },
+  {
+   "point": "ded_tail1",
+   "bone": "ded_tail1",
+   "at_file": [
+    -2.7,
+    17.2,
+    7.4
+   ],
+   "to_surface_m": 0.84
+  },
+  {
+   "point": "ded_tail2",
+   "bone": "ded_tail2",
+   "at_file": [
+    -5.7,
+    12.1,
+    7.3
+   ],
+   "to_surface_m": 0.35
+  },
+  {
+   "point": "ded_tail3",
+   "bone": "ded_tail3",
+   "at_file": [
+    -7.1,
+    9.9,
+    6.5
+   ],
+   "to_surface_m": 0.25
+  },
+  {
+   "point": "ded_hang1",
+   "bone": "ded_hang1",
+   "at_file": [
+    0.336,
+    36.683,
+    -5.037
+   ],
+   "to_surface_m": 1.2
+  },
+  {
+   "point": "ded_hang2",
+   "bone": "ded_hang2",
+   "at_file": [
+    -7.837,
+    30.887,
+    -6.988
+   ],
+   "to_surface_m": 0.12
+  }
+ ],
+ "p3d": "dedushka.p3d",
+ "lods": [
+  {
+   "resolution": 1.0,
+   "name": "1",
+   "points": 8603,
+   "faces": 8286,
+   "selections": [
+    "bricho",
+    "ded_hang1",
+    "ded_hang2",
+    "ded_jaw",
+    "ded_rib_l",
+    "ded_rib_r",
+    "ded_tail1",
+    "ded_tail2",
+    "ded_tail3",
+    "hlava",
+    "hrudnik",
+    "krk",
+    "lbiceps",
+    "lchodidlo",
+    "lholen",
+    "lloket",
+    "lprsty",
+    "lruka",
+    "lstehno",
+    "pbiceps",
+    "pchodidlo",
+    "pholen",
+    "ploket",
+    "pprsty",
+    "pruka",
+    "pstehno",
+    "zebra",
+    "lrameno",
+    "prameno"
+   ],
+   "textures": [
+    "uddedushka\\dd_armhead.paa",
+    "uddedushka\\dd_furnace.paa",
+    "uddedushka\\dd_legs_l.paa",
+    "uddedushka\\dd_legs_r.paa",
+    "uddedushka\\dd_torso.paa"
+   ],
+   "properties": [
+    [
+     "lodnoshadow",
+     "1"
+    ]
+   ],
+   "mass": null
+  },
+  {
+   "resolution": 19.58,
+   "name": "19.58",
+   "points": 1462,
+   "faces": 2600,
+   "selections": [
+    "hrudnik",
+    "bricho",
+    "zebra",
+    "hlava",
+    "krk",
+    "lruka",
+    "lloket",
+    "lbiceps",
+    "pruka",
+    "ploket",
+    "pbiceps",
+    "lstehno",
+    "lchodidlo",
+    "lholen",
+    "pprsty",
+    "pholen",
+    "pstehno",
+    "pchodidlo",
+    "ded_tail3",
+    "ded_tail2",
+    "ded_tail1",
+    "ded_hang1",
+    "lprsty"
+   ],
+   "textures": [
+    "uddedushka\\dd_f1g.paa",
+    "uddedushka\\dd_f1h.paa"
+   ],
+   "properties": [
+    [
+     "lodnoshadow",
+     "1"
+    ]
+   ],
+   "mass": null
+  },
+  {
+   "resolution": 31.33,
+   "name": "31.33",
+   "points": 596,
+   "faces": 1016,
+   "selections": [
+    "hrudnik",
+    "bricho",
+    "zebra",
+    "hlava",
+    "krk",
+    "lruka",
+    "lloket",
+    "lbiceps",
+    "ploket",
+    "pruka",
+    "pbiceps",
+    "lstehno",
+    "lchodidlo",
+    "lholen",
+    "pprsty",
+    "pholen",
+    "pstehno",
+    "pchodidlo",
+    "ded_tail3",
+    "ded_tail2",
+    "ded_tail1",
+    "ded_hang1",
+    "lprsty"
+   ],
+   "textures": [
+    "uddedushka\\dd_f2g.paa",
+    "uddedushka\\dd_f2h.paa"
+   ],
+   "properties": [
+    [
+     "lodnoshadow",
+     "1"
+    ]
+   ],
+   "mass": null
+  },
+  {
+   "resolution": 45.03,
+   "name": "45.03",
+   "points": 270,
+   "faces": 446,
+   "selections": [
+    "hrudnik",
+    "zebra",
+    "bricho",
+    "hlava",
+    "krk",
+    "lruka",
+    "lloket",
+    "lbiceps",
+    "pruka",
+    "ploket",
+    "pbiceps",
+    "lstehno",
+    "lchodidlo",
+    "lholen",
+    "lprsty",
+    "pholen",
+    "pstehno",
+    "pchodidlo",
+    "pprsty",
+    "ded_tail2",
+    "ded_tail3",
+    "ded_tail1",
+    "ded_hang1"
+   ],
+   "textures": [
+    "uddedushka\\dd_f3g.paa",
+    "uddedushka\\dd_f3h.paa"
+   ],
+   "properties": [],
+   "mass": null
+  },
+  {
+   "resolution": 10000000000000.0,
+   "name": "geometry",
+   "points": 112,
+   "faces": 168,
+   "selections": [
+    "bricho",
+    "ded_hull_pelvis",
+    "hrudnik",
+    "ded_hull_furnace",
+    "ded_hull_chest",
+    "krk",
+    "ded_hull_neck",
+    "hlava",
+    "ded_hull_head",
+    "ded_jaw",
+    "ded_hull_jaw",
+    "ded_hang1",
+    "ded_hull_deadhead",
+    "lbiceps",
+    "ded_hull_arm_l",
+    "pbiceps",
+    "ded_hull_arm_r",
+    "lstehno",
+    "ded_hull_thigh_l",
+    "pstehno",
+    "ded_hull_thigh_r",
+    "lholen",
+    "ded_hull_shin_l",
+    "pholen",
+    "ded_hull_shin_r",
+    "ded_tail1",
+    "ded_hull_tail1",
+    "Component01",
+    "Component02",
+    "Component03",
+    "Component04",
+    "Component05",
+    "Component06",
+    "Component07",
+    "Component08",
+    "Component09",
+    "Component10",
+    "Component11",
+    "Component12",
+    "Component13",
+    "Component14"
+   ],
+   "textures": [
+    ""
+   ],
+   "properties": [
+    [
+     "autocenter",
+     "0"
+    ]
+   ],
+   "mass": 20000000.000000026
+  },
+  {
+   "resolution": 1000000000000000.0,
+   "name": "memory",
+   "points": 65,
+   "faces": 0,
+   "selections": [
+    "zamerny",
+    "hrudnik",
+    "osa mireni",
+    "bricho",
+    "osa otaceni",
+    "pilot",
+    "hlava",
+    "stopaL",
+    "lchodidlo",
+    "stopaP",
+    "pprsty",
+    "zbran",
+    "roura",
+    "pruka",
+    "granat",
+    "lruka",
+    "granat2",
+    "ded_furnace",
+    "ded_furnace_dir",
+    "ded_mouth",
+    "doplnovani",
+    "doplnovani2",
+    "ded_head",
+    "ded_head_top",
+    "ded_hand_l",
+    "ded_hand_r",
+    "ded_sole_l",
+    "ded_sole_r",
+    "ded_knee_l",
+    "lholen",
+    "ded_knee_r",
+    "pholen",
+    "ded_heel_l",
+    "ded_toe_l",
+    "lprsty",
+    "ded_claw_l",
+    "ded_heel_r",
+    "ded_toe_r",
+    "ded_claw_r",
+    "ded_jaw_tip",
+    "ded_jaw",
+    "ded_tail_tip",
+    "ded_tail3",
+    "ded_deadhead",
+    "ded_hang1",
+    "ded_eye_r",
+    "ded_eye_l",
+    "pchodidlo",
+    "pstehno",
+    "lstehno",
+    "zebra",
+    "krk",
+    "prameno",
+    "lrameno",
+    "pbiceps",
+    "lbiceps",
+    "ploket",
+    "lloket",
+    "ded_rib_l",
+    "ded_rib_r",
+    "ded_tail1",
+    "ded_tail2",
+    "ded_hang2"
+   ],
+   "textures": [],
+   "properties": [],
+   "mass": null
+  },
+  {
+   "resolution": 2000000000000000.0,
+   "name": "landcontact",
+   "points": 1,
+   "faces": 0,
+   "selections": [],
+   "textures": [],
+   "properties": [],
+   "mass": null
+  },
+  {
+   "resolution": 5000000000000000.0,
+   "name": "hitpoints",
+   "points": 13,
+   "faces": 0,
+   "selections": [
+    "hlava",
+    "hrudnik",
+    "telo",
+    "bricho",
+    "lbiceps",
+    "ruce",
+    "lloket",
+    "lstehno",
+    "nohy",
+    "lholen",
+    "lchodidlo",
+    "pbiceps",
+    "ploket",
+    "pstehno",
+    "pholen",
+    "pchodidlo"
+   ],
+   "textures": [],
+   "properties": [],
+   "mass": null
+  },
+  {
+   "resolution": 7000000000000000.0,
+   "name": "firegeometry",
+   "points": 176,
+   "faces": 264,
+   "selections": [
+    "bricho",
+    "ded_hull_pelvis",
+    "ded_hit_body",
+    "hrudnik",
+    "ded_hull_furnace",
+    "ded_hit_furnace",
+    "ded_hull_chest",
+    "krk",
+    "ded_hull_neck",
+    "ded_hit_head",
+    "hlava",
+    "ded_hull_head",
+    "ded_jaw",
+    "ded_hull_jaw",
+    "ded_hang1",
+    "ded_hull_deadhead",
+    "lbiceps",
+    "ded_hull_arm_l",
+    "ded_hit_arms",
+    "pbiceps",
+    "ded_hull_arm_r",
+    "lloket",
+    "ded_hull_forearm_l",
+    "ploket",
+    "ded_hull_forearm_r",
+    "lruka",
+    "ded_hull_hand_l",
+    "pruka",
+    "ded_hull_hand_r",
+    "lstehno",
+    "ded_hull_thigh_l",
+    "ded_hit_legs",
+    "pstehno",
+    "ded_hull_thigh_r",
+    "lholen",
+    "ded_hull_shin_l",
+    "pholen",
+    "ded_hull_shin_r",
+    "pchodidlo",
+    "ded_hull_hock_r",
+    "lchodidlo",
+    "ded_hull_foot_l",
+    "pprsty",
+    "ded_hull_paw_r",
+    "ded_tail1",
+    "ded_hull_tail1",
+    "ded_tail2",
+    "ded_hull_tail2",
+    "Component01",
+    "Component02",
+    "Component03",
+    "Component04",
+    "Component05",
+    "Component06",
+    "Component07",
+    "Component08",
+    "Component09",
+    "Component10",
+    "Component11",
+    "Component12",
+    "Component13",
+    "Component14",
+    "Component15",
+    "Component16",
+    "Component17",
+    "Component18",
+    "Component19",
+    "Component20",
+    "Component21",
+    "Component22"
+   ],
+   "textures": [
+    ""
+   ],
+   "properties": [],
+   "mass": null
+  }
+ ],
+ "textures": [
+  {
+   "png": "dedushka_d_legs_r.png",
+   "paa": "dd_legs_r.paa",
+   "material": "dedushka_d_legs_r",
+   "size": [
+    4096,
+    4096
+   ],
+   "fullbright": false
+  },
+  {
+   "png": "dedushka_d_legs_l.png",
+   "paa": "dd_legs_l.paa",
+   "material": "dedushka_d_legs_l",
+   "size": [
+    4096,
+    4096
+   ],
+   "fullbright": false
+  },
+  {
+   "png": "dedushka_d_torso.png",
+   "paa": "dd_torso.paa",
+   "material": "dedushka_d_torso",
+   "size": [
+    4096,
+    4096
+   ],
+   "fullbright": false
+  },
+  {
+   "png": "dedushka_d_armhead.png",
+   "paa": "dd_armhead.paa",
+   "material": "dedushka_d_armhead",
+   "size": [
+    4096,
+    4096
+   ],
+   "fullbright": false
+  },
+  {
+   "png": "dedushka_d_furnace.png",
+   "paa": "dd_furnace.paa",
+   "material": "dedushka_d_glow",
+   "size": [
+    2048,
+    2048
+   ],
+   "fullbright": true
+  },
+  {
+   "png": "dd_f1h.png",
+   "paa": "dd_f1h.paa",
+   "material": "dd_f1h",
+   "size": [
+    1024,
+    1024
+   ],
+   "fullbright": false,
+   "far_lod": 1
+  },
+  {
+   "png": "dd_f1g.png",
+   "paa": "dd_f1g.paa",
+   "material": "dd_f1g_glow",
+   "size": [
+    256,
+    256
+   ],
+   "fullbright": true,
+   "far_lod": 1
+  },
+  {
+   "png": "dd_f2h.png",
+   "paa": "dd_f2h.paa",
+   "material": "dd_f2h",
+   "size": [
+    512,
+    512
+   ],
+   "fullbright": false,
+   "far_lod": 2
+  },
+  {
+   "png": "dd_f2g.png",
+   "paa": "dd_f2g.paa",
+   "material": "dd_f2g_glow",
+   "size": [
+    128,
+    128
+   ],
+   "fullbright": true,
+   "far_lod": 2
+  },
+  {
+   "png": "dd_f3h.png",
+   "paa": "dd_f3h.paa",
+   "material": "dd_f3h",
+   "size": [
+    256,
+    256
+   ],
+   "fullbright": false,
+   "far_lod": 3
+  },
+  {
+   "png": "dd_f3g.png",
+   "paa": "dd_f3g.paa",
+   "material": "dd_f3g_glow",
+   "size": [
+    64,
+    64
+   ],
+   "fullbright": true,
+   "far_lod": 3
+  }
+ ],
+ "far": [
+  {
+   "lod": 1,
+   "resolution": 19.58,
+   "triangles": 2600,
+   "vertices": 1362,
+   "voxel_m": 0.3,
+   "claw_blades": 23,
+   "furnace_faces": 163,
+   "sheets": {
+    "hide": {
+     "faces": 2437,
+     "texels": 547114,
+     "sheet_px": 1024
+    },
+    "glow": {
+     "faces": 163,
+     "texels": 43859,
+     "sheet_px": 256
+    }
+   },
+   "bones": [
+    "bricho",
+    "ded_hang1",
+    "ded_tail1",
+    "ded_tail2",
+    "ded_tail3",
+    "hlava",
+    "hrudnik",
+    "krk",
+    "lbiceps",
+    "lchodidlo",
+    "lholen",
+    "lloket",
+    "lprsty",
+    "lruka",
+    "lstehno",
+    "pbiceps",
+    "pchodidlo",
+    "pholen",
+    "ploket",
+    "pprsty",
+    "pruka",
+    "pstehno",
+    "zebra"
+   ]
+  },
+  {
+   "lod": 2,
+   "resolution": 31.33,
+   "triangles": 1016,
+   "vertices": 550,
+   "voxel_m": 0.4,
+   "claw_blades": 13,
+   "furnace_faces": 179,
+   "sheets": {
+    "hide": {
+     "faces": 837,
+     "texels": 139549,
+     "sheet_px": 512
+    },
+    "glow": {
+     "faces": 179,
+     "texels": 14174,
+     "sheet_px": 128
+    }
+   },
+   "bones": [
+    "bricho",
+    "ded_hang1",
+    "ded_tail1",
+    "ded_tail2",
+    "ded_tail3",
+    "hlava",
+    "hrudnik",
+    "krk",
+    "lbiceps",
+    "lchodidlo",
+    "lholen",
+    "lloket",
+    "lprsty",
+    "lruka",
+    "lstehno",
+    "pbiceps",
+    "pchodidlo",
+    "pholen",
+    "ploket",
+    "pprsty",
+    "pruka",
+    "pstehno",
+    "zebra"
+   ]
+  },
+  {
+   "lod": 3,
+   "resolution": 45.03,
+   "triangles": 446,
+   "vertices": 253,
+   "voxel_m": 0.5,
+   "claw_blades": 7,
+   "furnace_faces": 99,
+   "sheets": {
+    "hide": {
+     "faces": 347,
+     "texels": 35771,
+     "sheet_px": 256
+    },
+    "glow": {
+     "faces": 99,
+     "texels": 3650,
+     "sheet_px": 64
+    }
+   },
+   "bones": [
+    "bricho",
+    "ded_hang1",
+    "ded_tail1",
+    "ded_tail2",
+    "ded_tail3",
+    "hlava",
+    "hrudnik",
+    "krk",
+    "lbiceps",
+    "lchodidlo",
+    "lholen",
+    "lloket",
+    "lprsty",
+    "lruka",
+    "lstehno",
+    "pbiceps",
+    "pchodidlo",
+    "pholen",
+    "ploket",
+    "pprsty",
+    "pruka",
+    "pstehno",
+    "zebra"
+   ]
+  }
+ ]
+}

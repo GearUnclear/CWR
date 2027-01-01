@@ -1,5 +1,5 @@
 # Starts the kaiju game for a person to PLAY the Dedushka demo by hand: a normal visible window,
-# WITH sound, on the kaiju Remaster shadow, with tmp\@kj_dedushka mounted, straight into
+# WITH sound, on a full Remaster shadow, with tmp\@kj_dedushka mounted, straight into
 # DedushkaDemo.Eden with KJD_manual = true (every beat and every camera on the action menu).
 # Windows PowerShell 5.1 or later.
 #
@@ -14,6 +14,10 @@
 #            that mount's addons, udgaragon, kjbeam and kj_roar, in its addOns[]).
 # -Time      dusk (the mission's own 19:10), day (12:00) or night (23:30).
 # -Width, -Height  the window (default 1600 x 900, the size every test ran at).
+# -GameDir   the engine build (folder of PoseidonGame.exe). Default arma_CWR\dist\kaiju-rwdi when it is
+#            there, else arma_CWR\dist\x64-win-rwdi.
+# -DataDir   the Remaster shadow. Default tmp\remaster-shadow-kaiju when it is there, else the repo's
+#            usual shadow (tools\runtime\UDDataDir.psm1).
 # -Mortal    leave the player killable (default: the player cannot be hurt, as in every test run;
 #            see "What to expect").
 #
@@ -43,7 +47,7 @@
 #   the game (exit code 2), and so does the end of the mission or the player's death. That is why
 #   the player is made unhurtable by default (as the tests do); -Mortal turns that off.
 # - Close it with the window's close button or Alt+F4, or from another shell by its pid:
-#   powershell -NoProfile -File D:\Arma_CWA\arma_CWR\tools\stop-owned-games.ps1 -Pid <pid>
+#   powershell -NoProfile -File arma_CWR\tools\stop-owned-games.ps1 -Pid <pid>
 # - Logs of a hand-play run: <git root>\tmp\kj-play\logs\play-<stamp>.log (engine log; the KJ lines
 #   are the script set's), .stdout.log and .stderr.log beside it.
 # - It does not take the kaiju test turn (the mutex UD-kaiju-tri): if an agent's hidden kaiju test
@@ -70,15 +74,17 @@ param(
     [ValidateSet('dusk', 'day', 'night')][string]$Time = 'dusk',
     [int]$Width = 1600,
     [int]$Height = 900,
+    [string]$GameDir = '',
+    [string]$DataDir = '',
     [switch]$Mortal,
     [switch]$DryRun,
     [switch]$Proof,
-    [string]$ProofDir = 'D:\Arma_CWA_worktrees\kaiju-notes\finishing\retest',
+    [string]$ProofDir = '',
     [int]$ProofSec = 240,
     [int]$MaxWaitSec = 7200,
-    [string]$Wrapper = 'D:\Arma_CWA\tmp\tri-hidden-desktop.ps1',
-    [string]$StopOwned = 'D:\Arma_CWA\arma_CWR\tools\stop-owned-games.ps1',
-    [string]$OwnerHold = 'D:\Arma_CWA_worktrees\graphics-remaster\tmp\perf-squad\queue\OWNER-HOLD.txt',
+    [string]$Wrapper = '',
+    [string]$StopOwned = '',
+    [string]$OwnerHold = '',
     # internal, set by -Proof on the inner call
     [switch]$Silent,
     [switch]$Probe,
@@ -87,11 +93,23 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $gitRoot = [IO.Path]::GetFullPath((Join-Path $here '..\..\..\..'))
-# [garagon] 2026-11-22: the main checkout no longer carries tools\stop-owned-games.ps1 (the proof stopped
-# at "missing"); this worktree has its own copy (same script, -Pid / -DataDir), used when the default is gone.
-if (-not (Test-Path -LiteralPath $StopOwned)) { $own = Join-Path $gitRoot 'arma_CWR\tools\stop-owned-games.ps1'; if (Test-Path -LiteralPath $own) { $StopOwned = $own } }
-$exe = Join-Path $gitRoot 'arma_CWR\dist\kaiju-rwdi\PoseidonGame.exe'
-$shadow = Join-Path $gitRoot 'tmp\remaster-shadow-kaiju'
+if (-not $StopOwned) { $StopOwned = Join-Path $gitRoot 'arma_CWR\tools\stop-owned-games.ps1' }
+if (-not $Wrapper) { $Wrapper = Join-Path $gitRoot 'tmp\tri-hidden-desktop.ps1' }
+if (-not $ProofDir) { $ProofDir = Join-Path $gitRoot 'tmp\kj-play-proof' }
+if (-not $OwnerHold) { $OwnerHold = Join-Path $gitRoot 'tmp\OWNER-HOLD.txt' }
+if (-not $GameDir) {
+    $GameDir = Join-Path $gitRoot 'arma_CWR\dist\kaiju-rwdi'
+    if (-not (Test-Path -LiteralPath $GameDir)) { $GameDir = Join-Path $gitRoot 'arma_CWR\dist\x64-win-rwdi' }
+}
+$exe = Join-Path $GameDir 'PoseidonGame.exe'
+if (-not $DataDir) {
+    $DataDir = Join-Path $gitRoot 'tmp\remaster-shadow-kaiju'
+    if (-not (Test-Path -LiteralPath $DataDir)) {
+        Import-Module (Join-Path $gitRoot 'arma_CWR\tools\runtime\UDDataDir.psm1') -Force
+        $DataDir = Get-UDDefaultDataDir
+    }
+}
+$shadow = [IO.Path]::GetFullPath($DataDir)
 $modsDir = Join-Path $gitRoot 'tmp'
 # [garagon] Garagon has his own self-contained mount (never mounted beside @kj_dedushka)
 $mountName = if ($Creature -eq 'G') { '@udgaragon' } else { '@kj_dedushka' }
@@ -102,8 +120,8 @@ $srcKj = Join-Path $here 'kj'
 foreach ($f in @($exe, (Join-Path $shadow 'BIN'), (Join-Path $mount ('addons\' + $mainPbo)), (Join-Path $srcMission 'mission.sqm'), (Join-Path $srcKj 'start.sqs'))) {
     if (-not (Test-Path -LiteralPath $f)) { Write-Host "missing: $f"; exit 2 }
 }
-$free = (Get-PSDrive D).Free / 1GB
-if ($free -lt 15) { Write-Host ("stopping: D: has {0:N1} GB free (floor 15)" -f $free); exit 126 }
+$free = (Get-Item -LiteralPath $gitRoot).PSDrive.Free / 1GB
+if ($free -lt 2) { Write-Host ("stopping: the drive has {0:N1} GB free (floor 2)" -f $free); exit 126 }
 $class = switch ($Creature) { 'D' { 'UDDedushkaHound' } 'G' { 'UDGaragon' } default { 'UDDedushka' } }
 $playRoot = Join-Path $gitRoot $(if ($Probe) { 'tmp\kj-play-proof' } else { 'tmp\kj-play' })
 $copy = Join-Path $playRoot 'DedushkaDemo.Eden'
@@ -228,7 +246,7 @@ function Read-Shared([string]$path) {
 try {
     Write-Host ("[{0}] kaiju turn taken" -f (Get-Date -Format HH:mm:ss))
     # the launcher itself, in hand-play mode, on the hidden desktop
-    $inner = 'powershell -NoProfile -File ' + (Quote-Arg $PSCommandPath) + " -Creature $Creature -Time $Time -Width $Width -Height $Height" +
+    $inner = 'powershell -NoProfile -File ' + (Quote-Arg $PSCommandPath) + " -Creature $Creature -Time $Time -Width $Width -Height $Height -GameDir " + (Quote-Arg $GameDir) + ' -DataDir ' + (Quote-Arg $shadow) +
         $(if ($Mortal) { ' -Mortal' } else { '' }) + ' -Silent -Probe -LogDir ' + (Quote-Arg $runDir)
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = (Get-Command powershell.exe).Source

@@ -1,31 +1,43 @@
 # Builds the kj_roar addon (Dedushka's sounds) from nothing: synthesises every
 # sound, checks each file with the engine's own loader, writes mp3 previews for
-# the owner, packs kj_roar.pbo and copies it to the mount folder.
+# listening, packs kj_roar.pbo and copies it to the mount folder.
 # Windows PowerShell 5.1 or later. No game is started.
 #
 #   powershell -NoProfile -File build-kj-roar.ps1 [-OutDir <folder>] [-NoInstall] [-NoSynth]
 #
+# The finished sounds are in the repo (kj_roar\snd), and build-kj-dedushka.ps1 packs
+# them from there. This script is for changing them: copy <OutDir>\snd\*.wss over
+# kj_roar\snd when the new take is the one to keep.
+#
 # -OutDir    every built file (wav masters, wss, pbo, logs). Default:
-#            kaiju-notes\features\roar\build. Nothing binary goes into the repo.
-# -Previews  where the mp3 previews go. Default: kaiju-notes\features\roar\previews.
+#            <git root>\tmp\kaiju-build\roar.
+# -Previews  where the mp3 previews go. Default: <OutDir>\previews.
 # -NoSynth   reuse the masters already in <OutDir>\wav.
 # -NoInstall do not copy the pbo to <git root>\tmp\@kj_roar (the mount folder,
 #            gitignored, beside the Remaster shadow and @uddedushka; a test
 #            mounts it with --mods-dir ".." --mod "@uddedushka;@kj_roar").
 param(
-    [string]$OutDir = 'D:\Arma_CWA_worktrees\kaiju-notes\features\roar\build',
-    [string]$Previews = 'D:\Arma_CWA_worktrees\kaiju-notes\features\roar\previews',
+    [string]$OutDir = '',
+    [string]$Previews = '',
     [switch]$NoSynth,
     [switch]$NoInstall,
     [string]$ModDir = '',
-    [string]$Tools = 'D:\Arma_CWA\arma_CWR\dist\x64-win-rwdi\PoseidonTools.exe',
-    [string]$Ffmpeg = 'C:\ffmpeg\bin\ffmpeg.exe',
+    [string]$Tools = '',
+    [string]$Ffmpeg = 'ffmpeg',
     [string]$Python = 'python'
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 # <git root>\arma_CWR\experiments\kaiju\features\roar\addon -> <git root>
 $gitRoot = [IO.Path]::GetFullPath((Join-Path $here '..\..\..\..\..\..'))
+if (-not $Tools) {
+    # the newest engine build of this checkout
+    $Tools = Get-ChildItem -Path (Join-Path $gitRoot 'arma_CWR\dist\*\PoseidonTools.exe') -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $Tools) { throw 'no PoseidonTools.exe under arma_CWR\dist: build the engine first, or pass -Tools <path>' }
+}
+if (-not $OutDir) { $OutDir = Join-Path $gitRoot 'tmp\kaiju-build\roar' }
+if (-not $Previews) { $Previews = Join-Path $OutDir 'previews' }
 if (-not $ModDir) { $ModDir = Join-Path $gitRoot 'tmp\@kj_roar' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 [void][IO.Directory]::CreateDirectory($OutDir)
@@ -64,7 +76,7 @@ $check | Out-File -FilePath (Join-Path $OutDir 'inspect.log') -Encoding utf8
 
 # 3. Previews for the owner's ears (agents cannot hear): one mp3 per sound,
 # and one file with all of them in order, a second of silence between.
-if (Test-Path -LiteralPath $Ffmpeg) {
+if (Get-Command $Ffmpeg -ErrorAction SilentlyContinue) {
     $order = @('roar', 'roar_far', 'step', 'step_far', 'furnace', 'beam_charge', 'beam', 'beam_loop', 'exhale', 'static', 'birds')
     $i = 1
     $list = @()

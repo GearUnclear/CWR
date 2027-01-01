@@ -1,0 +1,253 @@
+{
+ "anim": {
+  "fall_crumple": 1,
+  "fall_depth": 6.06,
+  "hang_swing": 1.5,
+  "heel_off": 18.0,
+  "hunch": 0,
+  "stomp_foot": "l",
+  "swat_arm": "l",
+  "tail_lift": 16.0,
+  "tail_sway": 2.4,
+  "tail_whip": 7.0,
+  "tall_arm_swing": 6.0,
+  "toe_droop": 8.0
+ },
+ "d_axes": {
+  "dead_head_snout": [
+   0.1945,
+   -0.9727,
+   -0.1265
+  ],
+  "dead_head_up": [
+   0.5445,
+   0.2143,
+   -0.8109
+  ],
+  "head_forward": [
+   -0.5736,
+   -0.515,
+   -0.637
+  ],
+  "head_right": [
+   -0.818,
+   0.4024,
+   0.4111
+  ],
+  "head_up": [
+   0.0446,
+   0.7568,
+   -0.6521
+  ],
+  "head_yaw_pitch_roll_deg": [
+   -42.0,
+   -31.0,
+   -28.0
+  ],
+  "jaw_hinge": [
+   -0.9299,
+   0.3672,
+   0.021
+  ]
+ },
+ "format": "ud-rtm-rest/1",
+ "height_m": 39.16,
+ "note": "Dedushka candidate D iteration 3, measured from the model by build.py. File space: x = his left, y = up, z = back, metres. The .blend is built facing +Y with +X his right (turn it 180 degrees about Z to rig). His right leg is digitigrade: pchodidlo is the hock joint, pprsty the ball of the paw. ded_hang1 is the dead lizard head, ded_hang2 the collar chain. Finishing round: anim settings and claw points added by finish_model.py.",
+ "parents": {
+  "ded_hang1": "lrameno"
+ },
+ "pivots": {
+  "ded_hang1": [
+   0.336,
+   36.683,
+   -5.037
+  ],
+  "ded_hang2": [
+   -7.837,
+   30.887,
+   -6.988
+  ],
+  "ded_jaw": [
+   -9.71,
+   30.939,
+   -6.15
+  ],
+  "ded_rib_l": [
+   3.176,
+   27.203,
+   -1.518
+  ],
+  "ded_rib_r": [
+   -6.098,
+   24.981,
+   -0.553
+  ],
+  "ded_tail1": [
+   -2.7,
+   17.2,
+   7.4
+  ],
+  "ded_tail2": [
+   -5.7,
+   12.1,
+   7.3
+  ],
+  "ded_tail3": [
+   -7.1,
+   9.9,
+   6.5
+  ],
+  "hlava": [
+   -9.9,
+   31.8,
+   -6.6
+  ],
+  "hrudnik": [
+   -1.6,
+   22.7,
+   3.1
+  ],
+  "krk": [
+   -5.3,
+   32.8,
+   -4.6
+  ],
+  "lbiceps": [
+   2.5,
+   32.8,
+   -4.0
+  ],
+  "lchodidlo": [
+   6.65,
+   2.3,
+   2.25
+  ],
+  "lholen": [
+   7.6,
+   13.9,
+   1.4
+  ],
+  "lloket": [
+   6.4,
+   24.6,
+   -0.6
+  ],
+  "lprsty": [
+   7.5,
+   0.7,
+   0.1
+  ],
+  "lrameno": [
+   0.5,
+   33.0,
+   -4.0
+  ],
+  "lruka": [
+   4.0,
+   13.0,
+   -5.7
+  ],
+  "lstehno": [
+   0.7,
+   16.9,
+   3.9
+  ],
+  "pbiceps": [
+   -7.5,
+   30.0,
+   -2.4
+  ],
+  "pchodidlo": [
+   -7.0,
+   7.4,
+   4.5
+  ],
+  "pholen": [
+   -6.0,
+   12.6,
+   -0.7
+  ],
+  "ploket": [
+   -9.5,
+   23.4,
+   -0.0
+  ],
+  "pprsty": [
+   -6.4,
+   1.95,
+   1.25
+  ],
+  "prameno": [
+   -6.1,
+   31.0,
+   -2.6
+  ],
+  "pruka": [
+   -10.2,
+   15.4,
+   -2.7
+  ],
+  "pstehno": [
+   -4.6,
+   19.6,
+   4.4
+  ],
+  "zebra": [
+   -1.5,
+   20.8,
+   4.0
+  ]
+ },
+ "points": {
+  "foot_l": [
+   7.2,
+   0.0,
+   1.0
+  ],
+  "foot_r": [
+   -6.5,
+   0.0,
+   -0.3
+  ],
+  "furnace": [
+   -0.975,
+   25.713,
+   -2.732
+  ],
+  "hand_l": [
+   3.5,
+   10.4,
+   -6.4
+  ],
+  "hand_r": [
+   -10.3,
+   12.4,
+   -1.5
+  ],
+  "head_top": [
+   -11.515,
+   35.36,
+   -6.215
+  ],
+  "heel_l": [
+   6.8,
+   0.0,
+   3.1
+  ],
+  "heel_r": [
+   -6.4,
+   0.0,
+   0.9
+  ],
+  "mouth": [
+   -14.013,
+   27.487,
+   -10.562
+  ]
+ },
+ "root": [
+  -1.762,
+  17.036,
+  4.796
+ ]
+}

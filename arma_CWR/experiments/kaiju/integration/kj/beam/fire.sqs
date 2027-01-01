@@ -150,7 +150,7 @@ KJ_beamC_seg = "KJBeamSeg"
 KJ_beamC_lights = ["KJBeamGlowA", "KJBeamGlowB", "KJBeamGlowC", "KJBeamGlowD"]
 KJ_beamC_hit = "KJBeamGlowHit"
 KJ_beamC_dim = "KJBeamGlowRed"
-; [garagon] THE SPINE BREATH (the creature's class says kjBreath = "spine": Garagon). Classic Toho:
+; [garagon] THE SPINE BREATH (the creature's class says kjBreath = "spine": Garagon). The classic monster film way:
 ; the fins light in waves from the tail to the head while he charges (kj\fx\fins.sqs reads
 ; KJ_beamCharge), then a THICK, slow, theatrical beam leaves his mouth: the fat blue-white
 ; KJBreathSeg with its soft wide sheath, a longer charge to hold three waves, a slower sweep, a

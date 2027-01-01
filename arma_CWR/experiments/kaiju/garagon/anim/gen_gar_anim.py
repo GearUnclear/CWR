@@ -532,7 +532,7 @@ def clip_walk(rig, prof, n):
                 pose[k + ".pitch"] = -4.0 * math.sin(math.pi * min(u / 0.7, 1.0)) ** 2
                 pose[k + ".roll"] = side * 3.0 * math.sin(math.pi * travel) ** 2
             pose[k + ".z"] = -fwd + centre[s]
-        # The Toho suit walk. The shoulders throw the weight over the stepping side (they lead), the hips
+        # The suit walk. The shoulders throw the weight over the stepping side (they lead), the hips
         # roll and swing after them; weight dwells over each foot, then is thrown across.
         sl = prof["shoulder_lead"]
         over = flat(math.cos(TAU * (p - 0.02)), e)                  # the hips: + = over the left foot

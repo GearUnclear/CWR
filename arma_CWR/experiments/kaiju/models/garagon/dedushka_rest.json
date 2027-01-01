@@ -1,0 +1,200 @@
+{
+ "anim": {
+  "fall_crumple": 1,
+  "fall_depth": 5.94
+ },
+ "creature": "garagon",
+ "format": "ud-rtm-rest/1",
+ "height_m": 39.76,
+ "height_with_fins_m": 44.02,
+ "note": "Garagon from build_garagon.py (garagon\\art). Built facing -Y in Blender, so no yaw turn. furnace = mouth (the breath leaves the mouth); throat = the weak spot under the jaw. Finished by garagon\\model\\finish_garagon.py: anim fall settings, claw, tail tip and breath points.",
+ "pivots": {
+  "ded_jaw": [
+   0.0,
+   33.393,
+   -4.215
+  ],
+  "ded_tail1": [
+   0.0,
+   12.2,
+   8.0
+  ],
+  "ded_tail2": [
+   0.0,
+   10.0,
+   12.8
+  ],
+  "ded_tail3": [
+   -0.3,
+   7.2,
+   17.0
+  ],
+  "hlava": [
+   0.0,
+   34.6,
+   -2.72
+  ],
+  "hrudnik": [
+   0.0,
+   22.942,
+   1.2
+  ],
+  "krk": [
+   0.0,
+   30.1,
+   -1.2
+  ],
+  "lbiceps": [
+   9.6,
+   28.158,
+   -2.0
+  ],
+  "lchodidlo": [
+   9.437,
+   2.6,
+   0.455
+  ],
+  "lholen": [
+   9.4,
+   8.0,
+   -3.0
+  ],
+  "lloket": [
+   12.6,
+   19.8,
+   -6.8
+  ],
+  "lprsty": [
+   10.647,
+   1.1,
+   -4.396
+  ],
+  "lrameno": [
+   3.8,
+   29.692,
+   -0.4
+  ],
+  "lruka": [
+   9.9,
+   14.4,
+   -11.6
+  ],
+  "lstehno": [
+   6.0,
+   13.2,
+   2.2
+  ],
+  "pbiceps": [
+   -9.6,
+   28.158,
+   -2.0
+  ],
+  "pchodidlo": [
+   -9.437,
+   2.6,
+   0.455
+  ],
+  "pholen": [
+   -9.4,
+   8.0,
+   -3.0
+  ],
+  "ploket": [
+   -12.6,
+   19.8,
+   -6.8
+  ],
+  "pprsty": [
+   -10.647,
+   1.1,
+   -4.396
+  ],
+  "prameno": [
+   -3.8,
+   29.692,
+   -0.4
+  ],
+  "pruka": [
+   -9.9,
+   14.4,
+   -11.6
+  ],
+  "pstehno": [
+   -6.0,
+   13.2,
+   2.2
+  ],
+  "zebra": [
+   0.0,
+   17.4,
+   2.4
+  ]
+ },
+ "points": {
+  "breath": [
+   0.0,
+   31.968,
+   -10.388
+  ],
+  "foot_l": [
+   10.042,
+   0.0,
+   -1.97
+  ],
+  "foot_r": [
+   -10.042,
+   0.0,
+   -1.97
+  ],
+  "furnace": [
+   0.0,
+   31.968,
+   -10.388
+  ],
+  "hand_l": [
+   9.6,
+   10.6,
+   -15.8
+  ],
+  "hand_r": [
+   -9.6,
+   10.6,
+   -15.8
+  ],
+  "head_top": [
+   0.0,
+   39.762,
+   -9.223
+  ],
+  "heel_l": [
+   8.494,
+   0.0,
+   4.24
+  ],
+  "heel_r": [
+   -8.494,
+   0.0,
+   4.24
+  ],
+  "mouth": [
+   0.0,
+   31.968,
+   -10.388
+  ],
+  "tail_tip": [
+   -0.827,
+   3.601,
+   21.023
+  ],
+  "throat": [
+   0.0,
+   27.812,
+   -10.159
+  ]
+ },
+ "root": [
+  0.0,
+  13.6,
+  3.0
+ ]
+}

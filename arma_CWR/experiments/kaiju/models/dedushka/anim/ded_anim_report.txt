@@ -1,0 +1,62 @@
+Dedushka animation set, offline checks
+joint file: dedushka_rest.json
+height 41.2 m, leg 17.27 m, rest spine lean 17.9 deg
+optional bones with a joint: ded_jaw, ded_rib_l, ded_rib_r, ded_hang1, ded_hang2
+settings: {"arm_back": 5.0, "arm_out_l": 3.0, "arm_out_p": 5.0, "body_lag": 0.028, "die_secs": 5.0, "dormant_secs": 16.0, "duty": 0.64, "fall_crumple": 1, "fall_depth": 8.84, "flinch_secs": 2.6, "foot_drop": 0.055, "foot_lift": 0.105, "hand_clearance": 0.25, "hang_swing": 1.6, "heel_off": 19.0, "hold_secs": 2.4, "hunch": 0, "idle_secs": 12.0, "idle_turn_rate": 0.03, "key_step_max": 13.5, "knee_flex": 0.965, "lower_secs": 7.5, "pelvis_back": 0.065, "rise_secs": 6.5, "roar_secs": 9.0, "stomp_foot": "p", "stomp_height": 0.42, "stomp_reach": 0.4, "stomp_secs": 8.0, "stride": 0.95, "swat_arm": "p", "swat_secs": 9.0, "swat_up": 22.0, "sway": 0.2, "tail_lift": 0.0, "tail_sway": 1.0, "tail_whip": 0.0, "tall": 14.30295727667307, "tall_arch": 4.0, "tall_arm_out": 15.0, "tall_arm_swing": -7.0, "toe_droop": 9.0, "turn_rate": 0.2, "turn_secs": 6.0, "walk_blend": 1.0, "walk_secs": 7.0, "walk_slowest": 0.6, "walk_turn_rate": 0.05}
+
+DedIdle  (RTM_0101 33 bones, 49 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 12.0 s, loop)
+    largest key step 1.9 deg, fastest bone 8 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3057 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 0.9, hand_l 0.8, hand_p 0.7, foot_l 0.0, foot_p 0.0
+DedWalk  (RTM_0101 33 bones, 51 phases, times 0.0..1.0, step (0.0, 0.0, -16.4108), 7.0 s, loop)
+    largest key step 10.8 deg, fastest bone 77 deg/s, pelvis lowered for reach 0.000 m, leg stretch -1.1323 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 5.1, hand_l 6.5, hand_p 6.4, foot_l 12.5, foot_p 12.5
+    planted foot slide over a stance: 0.0000 m
+DedTurnL  (RTM_0101 33 bones, 51 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 6.0 s, loop)
+    largest key step 7.5 deg, fastest bone 62 deg/s, pelvis lowered for reach 0.000 m, leg stretch -1.9310 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 2.2, hand_l 1.4, hand_p 1.5, foot_l 7.1, foot_p 7.0
+    planted foot slide over a stance: 0.0005 m
+DedTurnR  (RTM_0101 33 bones, 51 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 6.0 s, loop)
+    largest key step 7.5 deg, fastest bone 62 deg/s, pelvis lowered for reach 0.000 m, leg stretch -1.8304 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 2.3, hand_l 1.4, hand_p 1.4, foot_l 7.1, foot_p 7.0
+    planted foot slide over a stance: 0.0005 m
+DedRoar  (RTM_0101 33 bones, 91 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 9.0 s, one shot)
+    largest key step 8.2 deg, fastest bone 82 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.1317 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 16.1, hand_l 10.2, hand_p 10.1, foot_l 0.0, foot_p 0.0
+    start is 0.000 m from its reference pose, end 0.000 m
+DedBeamRise  (RTM_0101 33 bones, 53 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 6.5 s, one shot)
+    largest key step 4.0 deg, fastest bone 32 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3163 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 2.8, hand_l 5.5, hand_p 5.1, foot_l 0.0, foot_p 0.0
+    start is 0.000 m from its reference pose, end 0.000 m
+DedBeamHold  (RTM_0101 33 bones, 37 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 2.4 s, loop)
+    largest key step 0.9 deg, fastest bone 13 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3163 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 0.9, hand_l 1.6, hand_p 1.5, foot_l 0.0, foot_p 0.0
+DedBeamLower  (RTM_0101 33 bones, 53 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 7.5 s, one shot)
+    largest key step 4.7 deg, fastest bone 32 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3163 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 6.6, hand_l 6.5, hand_p 6.1, foot_l 0.0, foot_p 0.0
+    start is 0.000 m from its reference pose, end 0.000 m
+DedStomp  (RTM_0101 33 bones, 114 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 8.0 s, one shot)
+    1 keys added where a bone turned more than 13.5 deg between two keys (114 keys written, uneven times)
+    largest key step 12.3 deg, fastest bone 344 deg/s, pelvis lowered for reach 0.376 m, leg stretch -0.0537 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 9.2, hand_l 9.0, hand_p 9.3, foot_l 0.0, foot_p 17.8
+    start is 0.000 m from its reference pose, end 0.003 m
+DedSwat  (RTM_0101 33 bones, 81 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 9.0 s, one shot)
+    largest key step 12.4 deg, fastest bone 110 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3163 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 4.3, hand_l 4.2, hand_p 44.1, foot_l 0.0, foot_p 0.0
+    start is 0.000 m from its reference pose, end 0.013 m
+DedFlinch  (RTM_0101 33 bones, 49 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 2.6 s, one shot)
+    largest key step 3.7 deg, fastest bone 68 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.3163 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 3.7, hand_l 6.0, hand_p 5.9, foot_l 0.0, foot_p 0.0
+    start is 0.000 m from its reference pose, end 0.000 m
+DedDormant  (RTM_0101 33 bones, 25 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 16.0 s, loop)
+    largest key step 2.0 deg, fastest bone 3 deg/s, pelvis lowered for reach 0.000 m, leg stretch -2.6343 m, lowest sole 0.000 m
+    fastest points, m/s: head_top 0.1, hand_l 0.8, hand_p 0.1, foot_l 0.0, foot_p 0.0
+the fall: on his chest, lifted 8.84 m (the trunk's forward depth; his whole reach is 16.70 m); lying, mouth and crown are 0.47 m up, the lower hand 0.85 m, the furnace point 4.07 m
+DedDying  (RTM_0101 33 bones, 13 phases, times 0.0..1.0, step (0.0, 0.0, 0.0), 5.0 s, one shot)
+DedDead  (RTM_0101 33 bones, 1 phases, times 0.0..0.0, step (0.0, 0.0, 0.0))
+
+normal carriage: top of head 39.9 m, furnace [0.0, 5.34, 27.29]
+tall (beam):     top of head 43.8 m, furnace [0.0, 4.41, 29.15]
+walk: 16.41 m per cycle in 7.0 s = 2.34 m/s (8.4 km/h); slowest 1.41 m/s
+matrices in all clips: 23661 (the engine's RTM cache holds 32000)
+
+all offline checks passed

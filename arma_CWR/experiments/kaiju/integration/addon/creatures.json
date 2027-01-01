@@ -6,8 +6,8 @@
     "  class        the CfgVehicles class a mission makes",
     "  model        file stem of its P3D in the pbo (also its CfgModels class)",
     "  moves        its own moves class (generated from the shared moves_dedushka.hpp)",
-    "  build        a finished model build: dedushka.p3d, dedushka_rest.json (the joint file),",
-    "               dedushka_export.json and stage/uddedushka/*.paa",
+    "  build        a finished model build: its P3D, dedushka_rest.json (the joint file),",
+    "               dedushka_export.json and stage/<addon>/*.paa. A path relative to experiments\\kaiju",
     "  sounds       its own voice: shared sound class -> the class this creature uses instead. A class the mounted",
     "               sound set does not have falls back to the shared one (KJ_Hurt, the cry at a hard hit, to silence)",
     "  voicePbo     optional: a pbo with more sound classes for it, copied into the mount when the file exists",
@@ -15,10 +15,10 @@
     "  addon        its addon (CfgPatches class, pbo name, texture and clip prefix), default uddedushka",
     "  mount        the mod folder under <git root>\\tmp it is installed into, default @kj_dedushka. A build with",
     "               no -Creatures builds only the entries of @kj_dedushka; -Creatures g builds g into its own mount",
-    "  outDir       where its build output goes (default kaiju-notes\\integration\\build)",
+    "  outDir       where its build output goes (default <git root>\\tmp\\kaiju-build\\<mount>)",
     "  animGen      its clip generator (same CLI as gen_ded_anim.py: --rest <joint file> --out <dir>), a path",
     "               relative to experiments\\kaiju; default integration\\addon\\gen_ded_anim.py",
-    "  animFrom     a finished clip folder to use instead of running a generator",
+    "  animFrom     a finished clip folder to use instead of running a generator (-RegenClips runs it anyway)",
     "  standinClips {clip: clip} a clip the generator did not make is copied from another (stand-in only)",
     "  tailStandin  true: a stand-in tail path is added to its timing table when the clips have none",
     "  movesExtra   extra states for its moves class (relative to experiments\\kaiju); a clip folder with",
@@ -26,7 +26,7 @@
     "  cfg          extra entries of its CfgVehicles class, read by the kj script set (kj\\init.sqf)",
     "  kaiju        changes to its `class Kaiju` trait block (null leaves a trait out)",
     "  heightPoint  a joint-file point whose height is its kjHeight (default: the top of its bounds)",
-    "  (Garagon stand-in, before the model existed: build = kaiju-notes/garagon/integration/standin/g, animGen = \"\")"
+    "The proxy entry is the box stand-in of the first tests. Its model is not in the repo: proxy/build_proxy.py makes it."
   ],
   "creatures": [
     {
@@ -35,7 +35,8 @@
       "displayName": "Dedushka",
       "model": "dedushka",
       "moves": "CfgMovesDedushka",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/finishing/models/build/a",
+      "build": "models/dedushka",
+      "animFrom": "models/dedushka/anim",
       "sounds": {
         "KJ_Roar": "KJ_RoarBear1",
         "KJ_RoarFar": "KJ_RoarBear1Far",
@@ -50,7 +51,8 @@
       "displayName": "Dedushka (the Hound)",
       "model": "dedhound",
       "moves": "CfgMovesDedHound",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/finishing/models/build/d",
+      "build": "models/hound",
+      "animFrom": "models/hound/anim",
       "sounds": {
         "KJ_Roar": "KJ_RoarDog1",
         "KJ_RoarFar": "KJ_RoarDog1Far",
@@ -65,7 +67,8 @@
       "displayName": "Dedushka (stand-in)",
       "model": "dedproxy",
       "moves": "CfgMovesDedProxy",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/pipeline/build",
+      "mount": "@kj_proxy",
+      "build": "../../../tmp/kaiju-proxy",
       "sounds": {
         "KJ_Hurt": "KJ_RoarBear3",
         "KJ_HurtFar": "KJ_RoarBear3Far"
@@ -81,8 +84,8 @@
       "heightPoint": "head_top",
       "addon": "udgaragon",
       "mount": "@udgaragon",
-      "outDir": "D:/Arma_CWA_worktrees/kaiju-notes/garagon/integration/build",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/garagon/model/build/g",
+      "build": "models/garagon",
+      "animFrom": "models/garagon/anim",
       "animGen": "garagon/anim/gen_gar_anim.py",
       "standinClips": { "gar_tailsweep.rtm": "ded_stomp.rtm" },
       "tailStandin": true,

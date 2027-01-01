@@ -263,3 +263,116 @@ arma_CWR/guerrilla-mode/udanim/addon/udanim/config.cpp   # our udanim add-on con
 # ---------------------------------------------------------------------------
 arma_CWR/experiments/characters/priest/addon/udpriest/config.cpp   # our priest add-on config
 arma_CWR/experiments/characters/gestures/addon/udgest/config.cpp   # our gesture add-on config
+
+# ---------------------------------------------------------------------------
+# UD's own creatures (owner's order 2026-12-31). Models, textures, clips and
+# sounds made from nothing by this project's scripts; no Bohemia, LoBo or
+# downloaded bytes. Where each came from: the README.md of each folder.
+# ---------------------------------------------------------------------------
+# Kaiju: Dedushka
+arma_CWR/experiments/kaiju/models/dedushka/dedushka.p3d                      # our model
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_armshead.paa  # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f1g.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f1h.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f2g.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f2h.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f3g.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_f3h.paa       # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_furnace.paa   # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_legs_l.paa    # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_legs_r.paa    # our texture
+arma_CWR/experiments/kaiju/models/dedushka/stage/uddedushka/da_torso.paa     # our texture
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_beamhold.rtm             # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_beamlower.rtm            # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_beamrise.rtm             # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_dead.rtm                 # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_die.rtm                  # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_dormant.rtm              # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_flinch.rtm               # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_idle.rtm                 # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_roar.rtm                 # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_stomp.rtm                # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_swat.rtm                 # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_turnl.rtm                # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_turnr.rtm                # our animation
+arma_CWR/experiments/kaiju/models/dedushka/anim/ded_walk.rtm                 # our animation
+# Kaiju: the Hound
+arma_CWR/experiments/kaiju/models/hound/dedhound.p3d                     # our model
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_armhead.paa  # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f1g.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f1h.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f2g.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f2h.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f3g.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_f3h.paa      # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_furnace.paa  # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_legs_l.paa   # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_legs_r.paa   # our texture
+arma_CWR/experiments/kaiju/models/hound/stage/uddedushka/dd_torso.paa    # our texture
+arma_CWR/experiments/kaiju/models/hound/anim/ded_beamhold.rtm            # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_beamlower.rtm           # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_beamrise.rtm            # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_dead.rtm                # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_die.rtm                 # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_dormant.rtm             # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_flinch.rtm              # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_idle.rtm                # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_roar.rtm                # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_stomp.rtm               # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_swat.rtm                # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_turnl.rtm               # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_turnr.rtm               # our animation
+arma_CWR/experiments/kaiju/models/hound/anim/ded_walk.rtm                # our animation
+# Kaiju: Garagon
+arma_CWR/experiments/kaiju/models/garagon/garagon.p3d                    # our model
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_arms.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_f1h.paa    # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_f2h.paa    # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_f3h.paa    # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin1.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin2.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin3.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin4.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin5.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin6.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_fin7.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_head.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_legl.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_legr.paa   # our texture
+arma_CWR/experiments/kaiju/models/garagon/stage/udgaragon/gar_torso.paa  # our texture
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_beamhold.rtm          # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_beamlower.rtm         # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_beamrise.rtm          # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_dead.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_die.rtm               # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_dormant.rtm           # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_flinch.rtm            # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_idle.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_roar.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_stomp.rtm             # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_swat.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_turnl.rtm             # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_turnr.rtm             # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/ded_walk.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_beamhold_l.rtm        # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_beamhold_r.rtm        # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_beat.rtm              # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_endhold.rtm           # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_roarend.rtm           # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_tailsweep.rtm         # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_turnl.rtm             # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_turnr.rtm             # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_walkstart.rtm         # our animation
+arma_CWR/experiments/kaiju/models/garagon/anim/gar_walkstop.rtm          # our animation
+# Kaiju sounds, synthesised by kaiju/features/roar/addon/synth_sounds.py
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/beam.wss         # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/beam_charge.wss  # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/beam_loop.wss    # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/birds.wss        # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/exhale.wss       # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/furnace.wss      # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/roar.wss         # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/roar_far.wss     # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/static.wss       # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/step.wss         # our synthesised sound
+arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/step_far.wss     # our synthesised sound

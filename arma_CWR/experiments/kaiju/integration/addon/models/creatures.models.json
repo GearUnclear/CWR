@@ -11,7 +11,7 @@
       "displayName": "Dedushka",
       "model": "dedushka",
       "moves": "CfgMovesDedushka",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/finishing/models/build/a",
+      "build": "models/dedushka",
       "sounds": {
         "KJ_Roar": "KJ_RoarBear1",
         "KJ_RoarFar": "KJ_RoarBear1Far",
@@ -26,7 +26,7 @@
       "displayName": "Dedushka (the Hound)",
       "model": "dedhound",
       "moves": "CfgMovesDedHound",
-      "build": "D:/Arma_CWA_worktrees/kaiju-notes/finishing/models/build/d",
+      "build": "models/hound",
       "sounds": {
         "KJ_Roar": "KJ_RoarDog1",
         "KJ_RoarFar": "KJ_RoarDog1Far",
