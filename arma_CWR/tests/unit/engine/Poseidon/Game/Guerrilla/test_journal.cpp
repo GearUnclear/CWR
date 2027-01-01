@@ -734,7 +734,7 @@ TEST_CASE("Journal pages - every page renders from inputs and reads as a dossier
     // RESISTANCE STRENGTH: the ladder, ground, organisation stubs, all typed
     const std::string res = html.Text("GM_FACTION");
     CHECK(res.find("War level 2 of 10.") != std::string::npos);
-    CHECK(res.find("Island held: 25%. Level 3 at 40%; the ladder runs 20, 40, 55, 70, 85.") != std::string::npos);
+    CHECK(res.find("Island held: 33%. Level 3 at 40%; the ladder runs 20, 40, 55, 70, 85.") != std::string::npos);
     CHECK(res.find("The occupier steps up at WL 3, WL 5: better troops, heavier vehicles, sharper eyes.") !=
           std::string::npos);
     CHECK(res.find("Towns: 1 risen, 1 rising, 1 neutral, 1 occupied, 1 unscouted.") != std::string::npos);

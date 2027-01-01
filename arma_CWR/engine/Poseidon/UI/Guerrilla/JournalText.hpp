@@ -54,7 +54,7 @@ struct Derived
     int holding = 0;
     int wounded = 0;
     AutoArray<RString> holdingZones;
-    int heldPct = 0;
+    int heldPct = 0; // zones we hold / all zones, the Camp included: the share escalation.sqs ladders on
 };
 bool Nearer(const JournalZoneRow* a, const JournalZoneRow* b);
 Derived Derive(const JournalPageInputs& in);
