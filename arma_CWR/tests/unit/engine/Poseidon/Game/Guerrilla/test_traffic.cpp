@@ -2185,6 +2185,18 @@ TEST_CASE("Traffic - roadside recovery clock", "[game][guerrilla]")
     REQUIRE_FALSE(Traffic::ReleasedStale(1e9f, never)); // 0 = the distance rules alone
 }
 
+TEST_CASE("Traffic - loaded released-row policy (issue #55)", "[game][guerrilla][save][load]")
+{
+    REQUIRE(Traffic::KeepLoadedReleased(true, 0, false));
+    REQUIRE(Traffic::KeepLoadedReleased(true, 2, true));
+    // the hull went before the save: the corpses and the group still need
+    // the row, it is the last thing that remembers them
+    REQUIRE(Traffic::KeepLoadedReleased(false, 1, false));
+    REQUIRE(Traffic::KeepLoadedReleased(false, 0, true));
+    // nothing left to clean up
+    REQUIRE_FALSE(Traffic::KeepLoadedReleased(false, 0, false));
+}
+
 TEST_CASE("Traffic - the coroner's names and the diag block", "[game][guerrilla]")
 {
     SECTION("every verdict has a distinct name, none reads unknown")
