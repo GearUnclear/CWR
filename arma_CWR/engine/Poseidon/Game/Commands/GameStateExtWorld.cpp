@@ -228,7 +228,7 @@ void CreateUnit(AIGroup* group, RString type, Vector3Par position, RString init,
         GetNetworkManager().CreateObject(group->MainSubgroup());
     }
     GetNetworkManager().CreateObject(unit);
-    if (!group->Leader())
+    if (!group->HasSelectedLeader())
     {
         center->SelectLeader(group);
     }

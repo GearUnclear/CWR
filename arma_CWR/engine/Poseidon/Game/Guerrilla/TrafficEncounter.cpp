@@ -731,8 +731,8 @@ void Traffic::SurrenderBail(int index, Vector3Par playerPos, AutoArray<TrafficEv
         PackedBoolArray one;
         one.Set(unit->ID() - 1, true);
         grp->IssueCommand(mv, one); // doMove idiom
-        // the solo Move pulled him into a command subgroup, and a fresh one
-        // constructs as SpeedNormal: the sprint must reach that subgroup
+        // the solo Move pulled him into a command subgroup, at the speed mode the
+        // group had until now: the sprint must reach that subgroup
         if (AISubgroup* sub = unit->GetSubgroup())
         {
             sub->SetSpeedMode(SpeedFull);

@@ -35,6 +35,28 @@
 namespace Poseidon
 {
 
+static bool IsMissionMove(const Command& cmd)
+{
+    return cmd._message == Command::Move && cmd._context == Command::CtxMission;
+}
+
+void AIGroup::SetSpeedMode(SpeedMode speed)
+{
+    for (int i = 0; i < NSubgroups(); i++)
+    {
+        AISubgroup* subgrp = GetSubgroup(i);
+        if (!subgrp)
+        {
+            continue;
+        }
+        const Command* cmd = subgrp->GetCommand();
+        if (subgrp == MainSubgroup() || (cmd && IsMissionMove(*cmd)))
+        {
+            subgrp->SetSpeedMode(speed);
+        }
+    }
+}
+
 void AIGroup::IssueCommand(Command& cmd, PackedBoolArray list)
 {
     if (list.IsEmpty())
@@ -303,6 +325,13 @@ void AIGroup::IssueCommand(Command& cmd, PackedBoolArray list)
             }
         }
         subgrp->AvoidRefresh(false);
+
+        // a subgroup starts at SpeedNormal: a scripted move goes at the speed the group was
+        // given. Player and automatic orders keep the subgroup's own speed.
+        if (IsMissionMove(cmd) && MainSubgroup())
+        {
+            subgrp->SetSpeedMode(MainSubgroup()->GetSpeedMode());
+        }
 
         // send command to subgroup
         subgrp->ReceiveCommand(cmd);

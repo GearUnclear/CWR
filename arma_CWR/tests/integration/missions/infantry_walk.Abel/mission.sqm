@@ -1,0 +1,39 @@
+version=11;
+class Mission
+{
+    addOns[]={};
+    randomSeed=12345;
+    class Intel { viewDistance=900; month=7; day=5; hour=12; minute=0; };
+    class Groups
+    {
+        items=2;
+        class Item0
+        {
+            side="WEST";
+            class Vehicles
+            {
+                items=1;
+                class Item0
+                {
+                    position[]={7880,0,9590}; azimut=0; id=0; side="WEST";
+                    vehicle="SoldierWB"; player="PLAYER COMMANDER"; leader=1; skill=0.6;
+                };
+            };
+        };
+        class Item1
+        {
+            side="WEST";
+            class Vehicles
+            {
+                items=4;
+                class Item0 { position[]={7900,0,9600}; azimut=0; id=1; side="WEST"; vehicle="SoldierWB"; leader=1; skill=0.6; init="iwA1 = this"; };
+                class Item1 { position[]={7903,0,9597}; azimut=0; id=2; side="WEST"; vehicle="SoldierWB"; skill=0.6; };
+                class Item2 { position[]={7906,0,9594}; azimut=0; id=3; side="WEST"; vehicle="SoldierWB"; skill=0.6; };
+                class Item3 { position[]={7909,0,9591}; azimut=0; id=4; side="WEST"; vehicle="SoldierWB"; skill=0.6; };
+            };
+        };
+    };
+};
+class Intro {};
+class OutroWin {};
+class OutroLoose {};
