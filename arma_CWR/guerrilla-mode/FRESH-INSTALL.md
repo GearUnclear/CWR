@@ -31,7 +31,7 @@ without `.exe`. The setup scripts require PowerShell 7 on either platform.
 
 Keep the game folder and LoBo in real directories (no directory junctions or
 symlinks on the path setup writes to). LoBo may be beside the game folder,
-inside it, or elsewhere. The server copy is `mega_nc:/root/mobile-dev/mod_@lobo`;
+inside it, or elsewhere. LoBo will be released soon;
 copy its entire contents, including `deps/@LoBo_Deps`, to your chosen LoBo
 directory. That includes the recovered 73 Eastings files and the optional
 original download/readme archive.
