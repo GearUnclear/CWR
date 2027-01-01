@@ -92,7 +92,7 @@ int TownFlags::PickFlagSpot(const AutoArray<FlagSpotSample>& samples)
     for (int i = 0; i < samples.Size(); i++)
     {
         const FlagSpotSample& s = samples[i];
-        if (s.onRoad || s.underwater)
+        if (s.onRoad || s.underwater || s.obstructed)
         {
             continue;
         }
@@ -104,6 +104,23 @@ int TownFlags::PickFlagSpot(const AutoArray<FlagSpotSample>& samples)
         }
     }
     return best;
+}
+
+bool TownFlags::ChooseFreeSpot(AutoArray<FlagSpotSample>& samples, FreeSpotResolver* resolve, void* context,
+                               Vector3& out)
+{
+    for (int best = PickFlagSpot(samples); best >= 0; best = PickFlagSpot(samples))
+    {
+        FlagSpotSample& s = samples[best];
+        Vector3 pos(s.x, s.height, s.z);
+        if (resolve(pos, context))
+        {
+            out = pos;
+            return true;
+        }
+        s.obstructed = true;
+    }
+    return false;
 }
 
 RString TownFlags::ResolveFlagTexture(const char* owner, const char* factionFlag)
@@ -174,57 +191,64 @@ static void BuildSamples(Vector3Par center, float zoneArea, AutoArray<FlagSpotSa
     }
 }
 
-bool TownFlags::ComputeSpot(Vector3Par center, float zoneArea, Vector3& out) const
+// the free-position search works on grid cells and knows nothing about the
+// rules the samples were filtered by, so every cell it offers is checked again
+static bool PoleGroundAllowed(Vector3Par pos, void* /*context*/)
 {
-    if (!GLandscape)
+    float surfY = GLOB_LAND->SurfaceY(pos.X(), pos.Z());
+    if (surfY < 0.1f)
     {
         return false;
     }
+    return !GRoadNet || !GRoadNet->IsOnRoad(Vector3(pos.X(), surfY, pos.Z()), TownFlags::RoadClearance);
+}
+
+// TownFlags::FreeSpotResolver over the AI's free-position search; context is
+// the pole entity the search probes with
+static bool ResolvePoleSpot(Vector3& pos, void* context)
+{
+    Vector3 found = pos;
+    Vector3 normal = VUp;
+    if (!AIUnit::FindFreePosition(found, normal, false, static_cast<EntityAI*>(context), PoleGroundAllowed))
+    {
+        return false;
+    }
+    // an accessible start cell next to an obstacle is snapped to the cell
+    // center without asking the callback
+    if (!PoleGroundAllowed(found, nullptr))
+    {
+        return false;
+    }
+    pos = Vector3(found.X(), GLOB_LAND->SurfaceY(found.X(), found.Z()), found.Z());
+    return true;
+}
+
+bool TownFlags::ComputeSpot(Vector3Par center, float zoneArea, EntityAI* pole, Vector3& out) const
+{
     AutoArray<FlagSpotSample> samples;
     BuildSamples(center, zoneArea, samples);
-    int best = PickFlagSpot(samples);
-    if (best < 0)
+    return ChooseFreeSpot(samples, ResolvePoleSpot, pole, out);
+}
+
+Ref<Entity> TownFlags::NewPole() const
+{
+    Ref<Entity> veh = NewNonAIVehicle("FlagCarrier", nullptr);
+    if (!veh || !dyn_cast<EntityAI>(veh.GetRef()))
     {
-        return false;
+        return nullptr;
     }
-    out = Vector3(samples[best].x, samples[best].height, samples[best].z);
-    return true;
+    return veh;
 }
 
 // mirrors VehCreate (GameStateExtWorld.cpp) minus the script-value parsing:
 // FlagCarrier is a Static-kind EntityAI, so it registers as a building and
 // rides the world's building serializer into savegames
-EntityAI* TownFlags::CreatePole(Vector3Par where) const
+void TownFlags::PlacePole(Entity* veh, Vector3Par where) const
 {
-    Ref<Entity> veh = NewNonAIVehicle("FlagCarrier", nullptr);
-    if (!veh)
-    {
-        return nullptr;
-    }
-    EntityAI* vehAI = dyn_cast<EntityAI>(veh.GetRef());
-    if (!vehAI)
-    {
-        return nullptr;
-    }
-
+    float dx, dz;
     Vector3 pos = where;
-    Vector3 normal = VUp;
-    if (AIUnit::FindFreePosition(pos, normal, false, vehAI))
-    {
-        // collision resolution may shove the pole; the original sample is
-        // road-checked, so never trade it for a spot in the road
-        if (GRoadNet && GRoadNet->IsOnRoad(pos, RoadClearance))
-        {
-            pos = where;
-            normal = VUp;
-        }
-        else
-        {
-            float dx, dz;
-            pos[1] = GLOB_LAND->SurfaceYAboveWater(pos[0], pos[2], &dx, &dz);
-            normal = Vector3(-dx, 1, -dz);
-        }
-    }
+    pos[1] = GLOB_LAND->SurfaceYAboveWater(pos[0], pos[2], &dx, &dz);
+    Vector3 normal(-dx, 1, -dz);
 
     Matrix3 dir;
     Matrix4 transform;
@@ -252,7 +276,6 @@ EntityAI* TownFlags::CreatePole(Vector3Par where) const
             GetNetworkManager().CreateVehicle(veh, VLTVehicle, "", -1);
         }
     }
-    return vehAI;
 }
 
 void TownFlags::SyncStates()
@@ -299,25 +322,14 @@ void TownFlags::Simulate(float deltaT)
         }
         FlagState& s = _states[i];
 
-        if (!s.placed)
-        {
-            Vector3 spot;
-            if (!ComputeSpot(z->pos, registry.Tuning().zoneArea, spot))
-            {
-                if (!s.warned)
-                {
-                    LOG_WARN(Core, "TownFlags: no off-road dry flag spot near zone '{}'", (const char*)z->name);
-                    s.warned = true;
-                }
-                continue;
-            }
-            s.pos = spot;
-            s.placed = true;
-        }
-
         if (!s.pole.GetLink())
         {
-            EntityAI* pole = CreatePole(s.pos);
+            if (s.noSpot)
+            {
+                continue;
+            }
+            Ref<Entity> veh = NewPole();
+            EntityAI* pole = veh ? dyn_cast<EntityAI>(veh.GetRef()) : nullptr;
             if (!pole)
             {
                 // degrade non-fatal (asset-targeting policy): a package
@@ -330,6 +342,19 @@ void TownFlags::Simulate(float deltaT)
                 }
                 continue;
             }
+            // a known spot (savegame, deleted pole) is kept while it is still
+            // free; otherwise the town is sampled afresh
+            Vector3 spot = s.pos;
+            if (!(s.placed && ResolvePoleSpot(spot, pole)) &&
+                !ComputeSpot(z->pos, registry.Tuning().zoneArea, pole, spot))
+            {
+                LOG_WARN(Core, "TownFlags: no free off-road dry flag spot near zone '{}'", (const char*)z->name);
+                s.noSpot = true;
+                continue;
+            }
+            PlacePole(veh, spot);
+            s.pos = spot;
+            s.placed = true;
             s.pole = pole;
             s.appliedTexture = RString();
             LOG_INFO(Core, "TownFlags: flagpole for zone '{}' at [{:.0f},{:.0f}]", (const char*)z->name, s.pos.X(),
