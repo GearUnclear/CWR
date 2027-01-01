@@ -6,15 +6,15 @@
   <img src="site/assets/img/readme/beach-helicopters.jpg" alt="A guerrilla fighter with a shotgun on his back watches two attack helicopters come in over the sea at sunset in Uslu dur!" width="100%">
 </p>
 
-**Uslu dur!** (UD) is a free, unofficial mod for *Arma: Cold War Assault Remastered*, the new edition of the game first released in 2001 as *Operation Flashpoint*. It adds a persistent open-world guerrilla campaign for one player. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost.
+**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war for one player. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost. The name is Turkish for something like "Behave yourself!", which is what the occupier would like you to do.
 
-The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name is Turkish and means something like "Behave yourself!"
+The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks.
 
-> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. You will need your own copy of the [full Remaster on Steam](https://store.steampowered.com/app/65790). You can already [build UD from source](#getting-started), although setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
+> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. UD runs only on the full Remaster, the new edition of the game, so you will need your own copy [from Steam](https://store.steampowered.com/app/65790). You can already [build UD from source](#getting-started), although setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
 
 <p align="center">
-  <a href="#guerrilla-mode-a-single-player-resistance-campaign">Guerrilla Mode</a> |
-  <a href="#graphics-new-lighting-and-volumetric-clouds">Graphics</a> |
+  <a href="#guerrilla-mode">Guerrilla Mode</a> |
+  <a href="#graphics">Graphics</a> |
   <a href="#coming-soon">Coming soon</a> |
   <a href="#for-modders-add-your-own-factions-and-islands">For modders</a> |
   <a href="#full-feature-list">All features</a> |
@@ -22,21 +22,21 @@ The engine is open source and much of it has been reworked, with new lighting, v
   <a href="#questions-people-ask">Questions</a>
 </p>
 
-## Guerrilla Mode: a single-player resistance campaign
+## Guerrilla Mode
 
-Guerrilla Mode is an insurgency that you run from the ground, as one of the fighters. At the start of a campaign you choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
+Guerrilla Mode is the campaign you play in UD, and you fight in it as one of the resistance. At the start of a campaign you choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
 
 ### Going undercover among civilians
 
 <img src="site/assets/img/readme/undercover-guard.jpg" alt="Undercover in Guerrilla Mode: an unarmed man in a white shirt walks down a village street past a soldier with a rifle on his back" width="100%">
 
-In civilian clothes and without a weapon, you can walk through an occupied town and the soldiers will leave you alone, unless they already know your face. You can even try it with a rifle on your back, as long as nobody sees you from behind or comes too close. If you are caught, the soldiers who saw you will remember your face, but every squad has to find out for itself. A squad that is wiped out can no longer point you out to anyone, so you have to decide quickly whether to run or to finish the fight. The next patrol down the road may still take you for a local.
+In civilian clothes and without a weapon, you can walk through an occupied town and the soldiers will leave you alone, unless they already know your face. You can even try it with a rifle on your back, as long as nobody sees you from behind or comes too close. If you are caught, the soldiers who saw you will remember your face, but every squad has to find out for itself. The next patrol down the road may still take you for a local.
 
 ### Winning over the towns
 
 <img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers working in a hay field stand up one after another with rifles in their hands" width="100%">
 
-The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine. To hand them out you have to stand among the people there for a while with your weapon put away, and any soldier who sees you may work out who you are. Once enough people support you, it will rise up when your fighters come in and clear out the last soldiers.
+The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, it will rise up when your fighters come in and clear out the last soldiers.
 
 The army also turns people against itself. Its soldiers stop civilians in the street to check their papers, and sometimes they shoot one in front of everyone. The town is frightened at first, but later that anger turns into support for you.
 
@@ -53,17 +53,15 @@ The army also turns people against itself. Its soldiers stop civilians in the st
   </tr>
 </table>
 
-To take a military post, you have to clear out the soldiers and then stay inside until it is yours. A single one left alive in there is enough to stop you, so you may be searching for him while nearby bases are already sending help.
+The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Hunting down its named commanders, such as "The Land Thief", takes them out of the war for good.
 
-The army wants its ground back as well. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Hunting down its named commanders, such as "The Land Thief", takes them out of the war for good.
+You can lose people for good too. Your companion is with you from the first day, gains rank and skill, earns nicknames along the way, and if they die, nobody replaces them.
 
-You can lose people for good too. Your companion is with you from the first day, gains rank and earns nicknames along the way, and if they die, nobody replaces them.
+## Graphics
 
-## Graphics: new lighting and volumetric clouds
+![Large white and grey clouds over green fields, trees and a small farmhouse in low sunlight](site/assets/img/readme/volumetric-clouds.jpg)
 
-![Volumetric clouds, white and grey, over green fields, trees and a small farmhouse in low sunlight](site/assets/img/readme/volumetric-clouds.jpg)
-
-UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. It matters in a fight as well, because enemies cannot see through fog that you cannot see through. If you prefer the original look, you can switch back in the options.
+UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. The fog matters in a fight as well, because enemies cannot see through it when you cannot. If you prefer the original look, you can switch back in the options.
 
 All pictures on this page are in-game, from UD.
 
@@ -102,7 +100,7 @@ Fires spread with the wind through grass, brush and trees. Soldiers are hurt by 
 
 ## For modders: add your own factions and islands
 
-Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. If you want to go further, the whole engine is here as well. It is a C++ engine for military simulation, with soldiers, vehicles and aircraft on large open islands, and you can study and change it under the GPL.
+Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. If you want to go further, the whole C++ engine is here as well, and you can study and change it under the GPL.
 
 ## Full feature list
 
@@ -111,7 +109,7 @@ Everything in this list is in the source today. Open a group to read more about 
 <details>
 <summary>Campaigns, saves and the journal</summary>
 
-Every new campaign starts with a few choices. You pick the island, the army that occupies it, the people who resist and the town you start in, and any available faction works on any available island, on either side. You also choose your own character from a list with a 3D preview, and decide whether your side dresses as fighters or as civilians.
+Every new campaign starts with a few choices. Besides the island and the two sides, you pick the town you start in, and any available faction works on any available island, on either side. You also choose your own character from a list with a 3D preview, and decide whether your side dresses as fighters or as civilians.
 
 When you save, the campaign keeps its zones, troops, companion, money and history, so you can come back to the same war later. The map screen has a journal where you can look up events, goals, supplies, people and places, and it includes a handbook for when you forget how something works. Each campaign also writes its own history of the occupation with the real place names of the island, and gives your companion and the enemy commanders faces and life stories.
 
@@ -167,7 +165,7 @@ Its named commanders are a sniper, an elite officer and a tank commander, if tha
 <details>
 <summary>Money, recruits and your headquarters</summary>
 
-The ground you hold brings in money, and your towns give you manpower. You spend both at your headquarters, where you can recruit fighters and specialists, and you can also pay to train your squad. Your one companion gains rank and skill as you fight.
+The ground you hold brings in money, and your towns give you manpower. You spend both at your headquarters, where you can recruit fighters and specialists, and you can also pay to train your squad.
 
 Many of your weapons will come from the enemy. Once you have taken enough of one weapon from dead garrison soldiers, your fighters can use it freely. Dealers in the towns sell weapons and vehicles as well, and can deliver them to your headquarters.
 
@@ -302,14 +300,6 @@ pwsh -File ./play-guerrilla.ps1 `
 > **Before you delete this game folder,** remove the folder links inside it with `cmd /c rmdir <link>`. A delete that follows a link would reach your Steam files.
 
 ## Questions people ask
-
-### Do I need the original game?
-
-Yes. UD does not include the game's data, so you need your own copy of the full [Remaster on Steam](https://store.steampowered.com/app/65790). The older 1.99 version and the free demo do not work with UD.
-
-### Can I download it now?
-
-Not yet. UD is free, and a packaged release with an installer is planned. Until then you have to build UD from source, and you also need LoBo Reloaded, which is not out yet.
 
 ### Is it single-player or multiplayer?
 
