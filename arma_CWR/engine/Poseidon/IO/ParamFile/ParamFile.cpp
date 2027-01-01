@@ -2091,6 +2091,14 @@ void ParamClass::Update(const ParamClass& source)
                     AccessDenied("**Update**");
                     return;
                 }
+                else if (dynamic_cast<ParamValueInt*>(dstEntry))
+                {
+                    // an int entry would round the value: replace it with a
+                    // float entry, in place so the entry order is kept
+                    const int index = FindIndex(srcEntry.GetName());
+                    dstEntry = new ParamValueFloat(srcEntry.GetName());
+                    _entries[index] = dstEntry;
+                }
                 dstEntry->SetValue((float)srcEntry);
             }
             else if (dynamic_cast<const ParamValueInt*>(&srcEntry))

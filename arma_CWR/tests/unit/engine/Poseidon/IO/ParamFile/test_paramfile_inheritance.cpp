@@ -475,6 +475,42 @@ TEST_CASE("ParamFile - Override on merge", "[paramfile][merge][override]")
     REQUIRE(pf1.FindEntry("value")->GetInt() == 200);
 }
 
+TEST_CASE("ParamFile - Fractional override of an integer survives a merge", "[paramfile][merge][override]")
+{
+    // A literal parses as int or float by how it is written, so `x = 3;`
+    // overridden by `x = 2.5;` changes the entry's type. Update() used to write
+    // the float into the existing int entry, which rounded it.
+    ParamFile dst;
+    const char* dstText = "class C { first=1; x=3; last=7; }; top=1;";
+    QIStream dstIn(dstText, strlen(dstText));
+    dst.Parse(dstIn);
+
+    ParamFile src;
+    const char* srcText = "class C { x=2.5; }; top=0.25;";
+    QIStream srcIn(srcText, strlen(srcText));
+    src.Parse(srcIn);
+
+    dst.Update(src);
+
+    REQUIRE((float)(dst >> "top") == 0.25f);
+    const ParamEntry& cls = dst >> "C";
+    REQUIRE((float)(cls >> "x") == 2.5f);
+    REQUIRE((cls >> "x").IsFloatValue());
+    // replaced in place: same entry count and order, neighbours untouched
+    REQUIRE(cls.GetEntryCount() == 3);
+    REQUIRE(strcmp(cls.GetEntry(1).GetName(), "x") == 0);
+    REQUIRE((int)(cls >> "first") == 1);
+    REQUIRE((int)(cls >> "last") == 7);
+
+    // a later integer override still lands
+    ParamFile again;
+    const char* againText = "class C { x=4; };";
+    QIStream againIn(againText, strlen(againText));
+    again.Parse(againIn);
+    dst.Update(again);
+    REQUIRE((float)(dst >> "C" >> "x") == 4.0f);
+}
+
 TEST_CASE("ParamFile - Add entries on merge", "[paramfile][merge][add]")
 {
     ParamFile pf1;
