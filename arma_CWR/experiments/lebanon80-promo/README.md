@@ -174,6 +174,40 @@ Each rule came from footage that failed it. A take that breaks one is shot again
     on the owner's desktop. Never stop games globally; a leftover is stopped with
     `tools/stop-owned-games.ps1 -DataDir <shadow>`.
 
+## First-person takes
+
+tri walks the first-person player with a raised weapon through the ordinary forward key (issue #226). The
+helpers are in `promolib.py`, and `fp()` in `gen_promo.py` (c70) shows them in use:
+
+    t.c('PC_RUN = false; PC_CAM cameraEffect ["terminate", "back"]; player selectWeapon (primaryWeapon player)')
+    fp_face(t, 320)                  # turn him, and keep him turned
+    fp_walk(t)                       # hold W, wait until he is really moving
+    record(t, 'cNN_...', 8, gate=dict(x='none', hz=False))
+    fp_stop(t, 20)                   # release W; the take fails if he covered less than 20 m
+
+What holds him still, and what does not:
+
+- **A raised weapon does not.** With the rifle up (`getMove player` reads `combat`) he runs from the first
+  frames after `triKeyDown 26`.
+- **Raising the weapon does, for about 2 s.** This is how the game plays too: with the rifle on his back, the
+  raise roots him to the spot and the forward key is ignored until it ends. The key is still down then, so
+  he walks off without a second press. `fp_walk` waits it out, so the clip starts on the move.
+- **The mission camera does.** While a `cameraEffect` runs the engine ignores the player's movement keys. Terminate
+  it first. The key may go down earlier; it counts as soon as the camera ends.
+- **The settle does not.** The key stays held through `triPauseGame`, `triSettleScene` and the recorder.
+
+Two more traps:
+
+- **`setDir` alone does not turn him.** While the mouse is the turning control, the aim keeps its place in the
+  world and the body turns back toward it: `setDir 90` ended at 60, and c70's old `setDir 290` at 328.
+  `fp_face` taps look-centre (numpad 5) first, which makes the keyboard the turning control; one `setDir` then
+  holds until the mouse moves.
+- **The rifle swinging up in c71 is recoil, not the weapon raise.** One scripted `player fire` with the AK-47
+  lifts the muzzle about 0.7 m and takes 0.9 s to settle, while `getMove` stays `combat`. `fpfire.sqs` fires
+  faster than that, so the rifle pumps for the whole clip. For a level rifle leave about 1 s between shots.
+
+`tests/integration/ingame/controls/first_person_walk.test.sqf` checks all of this on stock data, apart from the recoil and the settle.
+
 ## Edit and music
 
     python audio/separate.py <source.wav> <stems dir>          # stems, 32-bit float at the source rate

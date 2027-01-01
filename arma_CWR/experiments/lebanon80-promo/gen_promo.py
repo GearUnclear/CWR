@@ -26,7 +26,7 @@ Moving men: kjSteer walking (psPatrol, about 1.6 m/s); a doMove makes them jog. 
 """
 import sys
 
-from promolib import THIRD, TWO3, T, cam, footer, header, q, record, settle, time_of_day, write
+from promolib import THIRD, TWO3, T, cam, footer, fp_face, fp_stop, fp_walk, header, q, record, settle, time_of_day, write
 
 IDF_PATROL = '["LoBoGolaniWBo", "LoBoGolaniWB", "LoBoGolaniWMG", "LoBoGolaniWB", "LoBoGolaniWLAW", "LoBoGolaniWB"]'
 HEZ_SQUAD = '["LoBo_HizballahLeader", "LoBo_HizballahRifle4", "LoBo_HizballahMG1", "LoBo_Hizballah_RPG", "LoBo_HizballahRifle1", "LoBo_HizballahRifle4"]'
@@ -434,14 +434,15 @@ def fp():
     header(t, 10, 20, overcast=0.2, fog=0.0, view=2000, player_pos=[10520, 9180, 0])
     t.c(NO_TRAFFIC)
     clear_civs(t, [10450, 9250, 0])
-    t.c('player setDir 290; PC_RUN = false; PC_CAM cameraEffect ["terminate", "back"]; player selectWeapon (primaryWeapon player)')
-    wait_s(t, 5)
+    t.c('PC_RUN = false; PC_CAM cameraEffect ["terminate", "back"]; player selectWeapon (primaryWeapon player)')
+    fp_face(t, 320)  # the way the squad goes
+    wait_s(t, 4)
     t.c('fSq = [east, ["LoBo_HizballahRifle4", "LoBo_HizballahMG1", "LoBo_Hizballah_RPG", "LoBo_HizballahRifle1"], [10528, 9176, 0], 320, 0.7] call psInf; fSq setBehaviour "AWARE"; _i = 0; { _x setPos ([[10520, 9180, 0], 320, 4 + 3 * (random 3), -8 + 5 * _i] call psOff); _i = _i + 1 } forEach (units fSq); [fSq, [10350, 9340, 0], 320, 4, 6, PS_WALKRATE] call psSteer')
     wait_s(t, 1)
     t.c('hint ""')
-    t.a('triKeyDown 26')
+    fp_walk(t)
     record(t, 'c70_day_fp_advance_with_squad', 8, note='first person: advancing through the olive grove with a Hizballah squad', gate=dict(x='none', hz=False))
-    t.a('triKeyUp 26')
+    fp_stop(t, 20)
     t.c('fSq call psDelGrp')
     # a firefight: an IDF section dug in 90 m north-west; nobody is hurt (allowDammage false), the fire is real
     t.c('fI = [west, %s, [10460, 9262, 0], 140, 0.7] call psInf; { _x allowDammage false; _x setUnitPos "MIDDLE"; _x disableAI "MOVE" } forEach (units fI); fI setCombatMode "RED"; fI setBehaviour "COMBAT"' % IDF_PATROL)

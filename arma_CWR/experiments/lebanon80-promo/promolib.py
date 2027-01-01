@@ -229,6 +229,46 @@ def record(t, name, seconds, pre=None, note='', gate=None, do_settle=True, sym=F
     t.a('PC_RUN = false')
 
 
+KEY_FORWARD = 26  # SDL scancodes of the default keys: W, and numpad 5 (look centre)
+KEY_LOOK_CENTRE = 93
+
+
+def fp_face(t, heading):
+    """turns the first-person player to heading (degrees or an SQF expression) and keeps him there; the take
+    FAILS if he does not hold it. While the mouse is the turning control, setDir alone does not hold: the aim
+    stays where it was in the world and the body turns back toward it (30 to 40 degrees off in the probes).
+    A tap on look-centre makes the keyboard the turning control, the aim then follows the body and one setDir
+    holds until the mouse moves. Call it after the mission camera has ended."""
+    t.a('triKeyDown %d' % KEY_LOOK_CENTRE)
+    t.a('triSimFrames 3')
+    t.a('triKeyUp %d' % KEY_LOOK_CENTRE)
+    t.a('triSimFrames 3')
+    t.a('prFd = %s' % q(heading))
+    t.a('player setDir prFd')
+    t.a('triSimFrames 30')
+    t.a('triAssertNear [cos ((getDir player) - prFd), 1, 0.001]')
+
+
+def fp_walk(t):
+    """holds the forward key and waits until the first-person player is really walking, so the clip starts on
+    the move. He walks at once with the weapon up; a weapon that is still being raised holds him about 2 s
+    first, and a running cameraEffect holds him until it ends. The take FAILS if he never gets 1 m (tri
+    retries the check until assert_timeout, 15 minutes here, before it gives up). The key stays down through
+    settle() and record(): end with fp_stop."""
+    t.a('prW0 = getPos player')
+    t.a('triKeyDown %d' % KEY_FORWARD)
+    t.a('prTw = time')
+    t.a('triSimUntil { ((player distance prW0) > 1) || (time > prTw + 8) }')
+    t.a('triAssertGt [player distance prW0, 1]')
+
+
+def fp_stop(t, metres):
+    """releases the forward key; the take FAILS if he covered less than metres since fp_walk."""
+    t.a('triKeyUp %d' % KEY_FORWARD)
+    t.log('fp walked %1 m', 'player distance prW0')
+    t.a('triAssertGt [player distance prW0, %g]' % metres)
+
+
 def footer(t):
     t.a('PC_QUIT = true')
     t.c('prStep = triSetFixedStep 0')
