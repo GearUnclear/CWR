@@ -597,8 +597,8 @@ void Traffic::ExecuteEncounterAction(int index, const TrafficEncounter& before, 
             {
                 // the player walked away before the driver bailed: the stop
                 // is called off.  At the destination the car returns to
-                // TSArrived (no duplicate arrived event, the cower-resume
-                // precedent)
+                // TSArrived; arrivalCounted keeps the arrived event and the
+                // park roll to exactly one (the cower-resume precedent)
                 e.state = atDest ? TSArrived : TSDriving;
                 e.stateTime = 0;
                 e.stallTime = 0;
@@ -797,9 +797,9 @@ void Traffic::ExecuteLoadRestore(TrafficEntry& e, Transport* veh)
             }
             else if (e.state == TSDriving)
             {
-                // stopped at its destination: back to TSArrived so the main
-                // tick does not fire a second arrived event or re-roll the
-                // park (the cower-resume precedent)
+                // stopped at its destination: back to TSArrived; the saved
+                // arrivalCounted tells the main tick whether the arrived
+                // event and the park roll are still due
                 e.state = TSArrived;
             }
             break;
