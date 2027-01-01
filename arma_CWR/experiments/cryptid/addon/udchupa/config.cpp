@@ -2,8 +2,9 @@
 // into Guerrilla Mode). Packed by ../build-udchupa.ps1 into udchupa.pbo; the
 // pbo file name is the path prefix, so its files resolve as \udchupa\...
 //
-// The model keeps the 25 stock man bone selections and the stock rest pose,
-// so the stock CfgMovesMC animations (inherited from Civilian) drive it.
+// The creature has its own skeleton (art/chupa_rig.py) and plays only its own
+// clips, through its own moves class CfgMovesChupa (moves_chupa.hpp). The
+// game's own man animations do not fit it.
 // No forward declarations anywhere: `class X;` aborts this parser, so the
 // base chains are re-declared empty, which merges onto the originals.
 
@@ -11,24 +12,15 @@
 #define protected 1
 #define public    2
 
-// Custom horror moves (CfgMovesChupa, class UDChupacabraAnim). Off by default
-// so the stock-moves creature keeps working until the RTMs exist. Turn it on
-// with build-udchupa.ps1 -CustomMoves, which defines this and inlines
-// moves_chupa.hpp into the staged config (no #include inside the pbo).
-// #define UDCHUPA_CUSTOM_MOVES
-#ifdef UDCHUPA_CUSTOM_MOVES
+// The build script puts the file in the place of this line, so the packed pbo
+// never relies on #include.
 #include "moves_chupa.hpp"
-#endif
 
 class CfgPatches
 {
     class udchupa
     {
-#ifdef UDCHUPA_CUSTOM_MOVES
         units[] = {"UDChupacabra", "UDChupacabraAnim"};
-#else
-        units[] = {"UDChupacabra"};
-#endif
         weapons[] = {};
         requiredVersion = 1.30;
         // Civilian, Man and CfgModels >> Man live in the base config (no owner
@@ -62,7 +54,12 @@ class CfgVehicles
         scope = public;
         side = 3;                       // civilian by default; a script may put it in any group
         displayName = "Chupacabra";
-        model = "\udchupa\chupacabra";  // moves stays CfgMovesMC from Civilian
+        model = "\udchupa\chupacabra";
+        moves = "CfgMovesChupa";
+        // km/h. Caps the AI's wanted speed (SoldierOldAI.cpp:1786-1789) and
+        // scales LIMITED (0.22x, AISubgroup.cpp:2289-2296). Above the rush
+        // and gallop clip speeds so the AI never asks them to slow down.
+        maxSpeed = 30;
         hiddenSelections[] = {};
         // Tougher than a man (Man armor = 3), not a tank: about two rifle
         // hits to the body.
@@ -73,17 +70,6 @@ class CfgVehicles
         weapons[] = {};
         magazines[] = {};
     };
-#ifdef UDCHUPA_CUSTOM_MOVES
-    // The same creature on its own move set. A separate class, so the
-    // stock-moves UDChupacabra and its spawn test stay as they are.
-    class UDChupacabraAnim : UDChupacabra
-    {
-        displayName = "Chupacabra (horror moves)";
-        moves = "CfgMovesChupa";
-        // km/h. Caps the AI's wanted speed (SoldierOldAI.cpp:1786-1789) and
-        // scales LIMITED (0.22x, AISubgroup.cpp:2289-2296). Above the rush
-        // and gallop clip speeds so the AI never asks them to slow down.
-        maxSpeed = 30;
-    };
-#endif
+    // The older name of the same creature; missions and tests still use it.
+    class UDChupacabraAnim : UDChupacabra {};
 };

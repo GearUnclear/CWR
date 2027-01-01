@@ -3,7 +3,7 @@
     python gen_chupa_anim_tests.py [--wall SECONDS]
 
 Each test boots experiments/cryptid/ChupaModel.Eden with the @udchupa mod
-built by ../addon/build-udchupa.ps1 -CustomMoves and spawns UDChupacabraAnim
+built by ../addon/build-udchupa.ps1 and spawns UDChupacabraAnim
 on the Everon airfield edge in daylight. Nobody is armed, nobody fires.
 
 Frame bursts: triScreenshot needs a literal label and one statement per
@@ -19,7 +19,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 TOML = """# {title} (experiment, kept out of tests/integration). Needs
-# ../addon/build-udchupa.ps1 -CustomMoves (UDChupacabraAnim, CfgMovesChupa)
+# ../addon/build-udchupa.ps1 (UDChupacabraAnim, CfgMovesChupa)
 # and a data dir in the same tmp folder as @udchupa, like
 # tests/integration/scripting/cryptid_model_spawn. Written by
 # gen_chupa_anim_tests.py. Run with --render gl33, quiet, no gunfire.
@@ -265,8 +265,8 @@ def clips_test(wall):
 
 
 # --------------------------------------------------------------------------
-# Joint close-ups in motion, for the mesh A/B (stock mesh against the
-# joint-fix mesh): the stalk's knee crease, the gallop's wrists and ankles,
+# Joint close-ups in motion, for comparing two versions of the
+# mesh: the stalk's knee crease, the gallop's wrists and ankles,
 # the crawl's elbows, the scuttle's neck, the feed's wrists, the shoulders on
 # the pounce and the recoil. Forced as in the clips test.
 # --------------------------------------------------------------------------

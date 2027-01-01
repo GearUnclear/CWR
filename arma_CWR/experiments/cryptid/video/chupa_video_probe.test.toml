@@ -1,5 +1,5 @@
 # Chupacabra video probe (experiment, kept out of tests/integration). Needs
-# ../addon/build-udchupa.ps1 -CustomMoves (UDChupacabraAnim) and a data dir
+# ../addon/build-udchupa.ps1 (UDChupacabraAnim) and a data dir
 # in the same tmp folder as @udchupa. Written by gen_chupa_video.py. Run with
 # --render gl33, quiet, no gunfire.
 tags = ["cryptid", "experiment", "visual"]

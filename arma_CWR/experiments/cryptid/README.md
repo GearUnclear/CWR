@@ -3,30 +3,36 @@
 A fast, lethal night creature for Uslu dur!: it stalks through trees, rushes, and kills. It is an experiment:
 it runs from its own missions and is not in Guerrilla Mode.
 
-**The model and its 19 animations are not in the repo yet.** The parts listed below are.
+Its model, texture and animations are in the repo, and the creature has its own skeleton, with its joints placed on
+its own body, from the long hocks to the hunched neck.
 
 | Class | What it is |
 | --- | --- |
-| `UDChupacabra` | The model on the game's own movements |
-| `UDChupacabraAnim` | The same with its own animations (only in a build with `-CustomMoves`) |
+| `UDChupacabra` | The creature, with its own model and its own movements |
+| `UDChupacabraAnim` | The same creature under its older name, kept for the missions and tests that use it |
 
 ## What is here
 
 | Folder | Content |
 | --- | --- |
-| `art/textures/` | The creature's texture, PNG and PAA |
+| `art/` | The model (P3D and Blender file), its joints (`chupa_rig.py`), the scripts that build and paint it, and the texture |
+| `anim/clips/` | The 19 animation clips |
+| `anim/gen_chupa_anim.py`, `anim/gen/` | The generator that makes the clips and measures them |
 | `addon/` | Config, moves and build script |
 | `anim/check_moves.py` | Checks a moves class against the engine's rules, without the game |
 | `Cryptid.Eden`, `ChupaModel.Eden`, `video/` | Missions, behaviour scripts and tests |
 
 ## Build
 
-With the model and clips at hand, and an engine build of this repo (for `PoseidonTools.exe`), from the repo root:
+With an engine build of this repo (for `PoseidonTools.exe`), from the repo root:
 
-    powershell -NoProfile -File arma_CWR\experiments\cryptid\addon\build-udchupa.ps1 -CustomMoves -ArtDir <folder> -AnimDir <folder>
+    powershell -NoProfile -File arma_CWR\experiments\cryptid\addon\build-udchupa.ps1
 
-`-ArtDir` holds `chupacabra.p3d` and `textures\chupa_co.paa`; `-AnimDir` holds the `.rtm` files. This makes
-`tmp\@udchupa`.
+This makes `tmp\@udchupa` from the files here and nothing else.
+
+To change the creature, edit the scripts and add `-Rebuild`. That builds the model again in Blender 4.3 and the
+clips in Python (with numpy and scipy). For a new skin, also run `art/paint/bake_texel_data.py` in Blender and
+then `art/paint/paint_chupa.py`, and convert the PNG with `PoseidonTools image convert`.
 
 ## Try the behaviour without the model
 
@@ -37,10 +43,15 @@ the trees, with another civilian in the field as the victim.
 
 ## Origin and licence
 
-The texture is original work by the Uslu dur! project, painted by its own Python script with no outside images. The
-configs and scripts were written for this project and refer to stock game classes by name. All of it is under the
-same licence as the rest of the repo (`arma_CWR/LICENSE`). The project claims no rights in Bohemia Interactive's
-names.
+| Files | Origin |
+| --- | --- |
+| `art/chupacabra.p3d`, `chupacabra.blend`, `chupacabra_rest.json` | Built in Blender by our Python scripts (`art/build_chupacabra.py`) on joints set by hand in `art/chupa_rig.py` |
+| `art/textures/` | Painted by `art/paint/paint_chupa.py`, with no outside images |
+| `anim/clips/*.rtm` | Keyed by `anim/gen_chupa_anim.py` on the same joints, from poses and timings written for this creature |
+| Configs, scripts, missions | Written for this project. They refer to stock game classes by name. |
+
+The bones carry the names the engine looks for in a man. All of it is under the same licence as the rest of the
+repo (`arma_CWR/LICENSE`). The project claims no rights in Bohemia Interactive's names.
 
 ## Still experimental
 

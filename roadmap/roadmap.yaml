@@ -2505,9 +2505,10 @@ items:
       UD's own creatures, each with its own model, textures and animations:
       the chupacabra (arma_CWR/experiments/cryptid) and the three kaiju
       (arma_CWR/experiments/kaiju), which share one behaviour script set and
-      the engine's kj* commands. The kaiju build from the repo alone; the
-      chupacabra's model and clips are held back. They run from their own missions; putting them into Guerrilla Mode is
+      the engine's kj* commands. All of them build from the
+      repo alone. They run from their own missions; putting them into Guerrilla Mode is
       not started.
     log:
       - "2026-12-31: the kaiju's models, textures, clips and synthesised sounds added to the repo; until now only the sources were there. The sound set played on commercial instruments stays out until its licence terms are checked."
       - "2026-12-31: the chupacabra's model and clips are not in the repo yet."
+      - "2026-12-31: the chupacabra's model, texture and 19 clips added. The creature has its own skeleton, and its addon builds from the repo alone. Problem hit: the dead body hung above the ground on one claw, which only showed in the game; the generator now lays the trunk down first."

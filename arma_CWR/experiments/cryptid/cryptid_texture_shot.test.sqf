@@ -76,15 +76,15 @@ triSetView ([] call ctView)
 triSimFrames 6
 triScreenshot "07_side_left"
 // -- close-ups ---------------------------------------------------------------
-if (true) then { ctA = -20; ctR = 1.7; ctH = 1.75; ctT = 1.62 }
+if (true) then { ctA = -20; ctR = 2.4; ctH = 1.35; ctT = 1.15 }
 triSetView ([] call ctView)
 triSimFrames 6
 triScreenshot "08_head_front"
-if (true) then { ctA = 80; ctR = 1.7; ctH = 1.7; ctT = 1.62 }
+if (true) then { ctA = 60; ctR = 2.2; ctH = 1.3; ctT = 1.15 }
 triSetView ([] call ctView)
 triSimFrames 6
 triScreenshot "09_head_profile"
-if (true) then { ctA = 170; ctR = 1.9; ctH = 1.7; ctT = 1.35 }
+if (true) then { ctA = 170; ctR = 2.2; ctH = 1.7; ctT = 1.1 }
 triSetView ([] call ctView)
 triSimFrames 6
 triScreenshot "10_spines_back"

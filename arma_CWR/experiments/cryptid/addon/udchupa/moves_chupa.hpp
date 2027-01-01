@@ -1,16 +1,12 @@
 // CfgMovesChupa: the chupacabra's own move set (experiment, not wired into
-// Guerrilla Mode). Included by config.cpp only when UDCHUPA_CUSTOM_MOVES is
-// defined; build-udchupa.ps1 -CustomMoves inlines it into the staged config,
-// so the packed pbo never relies on #include.
-//
-// Contract for the clips: anim\moves\SPEC.md in the cryptid notes folder.
-// Engine facts and citations: anim\moves\NOTES.md beside it.
+// Guerrilla Mode). build-udchupa.ps1 puts this file into the staged config.
+// The clips come from ../../anim/gen_chupa_anim.py.
 //
 // Why it looks like this (short):
 // - The engine names the skeleton after the moves class (SoldierOld.cpp:389),
 //   so this class gets its own skeleton "CfgMovesChupa". Bones come from the
-//   RTM headers by name (RtAnimation.cpp:531-535), so the stock bone names
-//   keep the stock-skeleton mesh and the new clips lined up.
+//   RTM headers by name (RtAnimation.cpp:531-535), so the
+//   model's selections and the clips only have to use the same names.
 // - States is a fresh class: only its OWN entries become moves
 //   (SoldierOld.cpp:393-397, ParamFile.hpp:281), so inheriting the stock
 //   States would not add anything. Never write "class X : X" in this file:
@@ -310,7 +306,7 @@ class CfgMovesChupa : CfgMovesMC
         legs = "legsDefault";
         head = "headDefault";
         duty = -1;
-        // Footstep sound edges stay at the Default 0.5 / 1.0 (SPEC.md).
+        // Footstep sound edges stay at the Default 0.5 / 1.0.
         soundEnabled = 0;
         relSpeedMin = 1;
         relSpeedMax = 1;
@@ -612,7 +608,7 @@ class CfgMovesChupa : CfgMovesMC
 
     // Phase-synced blends within each gait family (all pairs, both ways).
     // A blend keeps the current phase (interpolationRestart = 0), so the
-    // clips of one family must share their foot timing (SPEC.md).
+    // clips of one family must share their foot timing.
     class Interpolations
     {
         chupaUp[] = {CHUPA_COST, "ChupaIdle", "ChupaStalkF", "ChupaTurnL", "ChupaTurnR", "ChupaLope", "ChupaRush", "ChupaGallopUp"};

@@ -1,0 +1,159 @@
+{
+ "format": "ud-rtm-rest/1",
+ "note": "The chupacabra's own joints, written by art/chupa_rig.py.",
+ "parents": {
+  "bricho": null,
+  "hlava": "krk",
+  "hrudnik": "zebra",
+  "krk": "hrudnik",
+  "lbiceps": "lrameno",
+  "lchodidlo": "lholen",
+  "lholen": "lstehno",
+  "lloket": "lbiceps",
+  "lprsty": "lchodidlo",
+  "lrameno": "hrudnik",
+  "lruka": "lloket",
+  "lstehno": "lzadek",
+  "lzadek": "bricho",
+  "pbiceps": "prameno",
+  "pchodidlo": "pholen",
+  "pholen": "pstehno",
+  "ploket": "pbiceps",
+  "pprsty": "pchodidlo",
+  "prameno": "hrudnik",
+  "pruka": "ploket",
+  "pstehno": "pzadek",
+  "pzadek": "bricho",
+  "roura": "hrudnik",
+  "zbran": "pruka",
+  "zebra": "bricho"
+ },
+ "pivots": {
+  "bricho": [
+   0.0,
+   1.07,
+   0.05
+  ],
+  "hlava": [
+   0.0,
+   1.69,
+   0.035
+  ],
+  "hrudnik": [
+   0.0,
+   1.29,
+   0.035
+  ],
+  "krk": [
+   0.0,
+   1.5,
+   0.05
+  ],
+  "lbiceps": [
+   0.128,
+   1.475,
+   0.022
+  ],
+  "lchodidlo": [
+   0.205,
+   0.205,
+   0.05
+  ],
+  "lholen": [
+   0.126,
+   0.595,
+   -0.012
+  ],
+  "lloket": [
+   0.156,
+   1.095,
+   0.012
+  ],
+  "lprsty": [
+   0.228,
+   0.04,
+   -0.07
+  ],
+  "lrameno": [
+   0.06,
+   1.475,
+   0.06
+  ],
+  "lruka": [
+   0.196,
+   0.835,
+   0.008
+  ],
+  "lstehno": [
+   0.078,
+   0.945,
+   0.035
+  ],
+  "lzadek": [
+   0.0,
+   1.07,
+   0.05
+  ],
+  "pbiceps": [
+   -0.128,
+   1.475,
+   0.022
+  ],
+  "pchodidlo": [
+   -0.205,
+   0.205,
+   0.05
+  ],
+  "pholen": [
+   -0.126,
+   0.595,
+   -0.012
+  ],
+  "ploket": [
+   -0.156,
+   1.095,
+   0.012
+  ],
+  "pprsty": [
+   -0.228,
+   0.04,
+   -0.07
+  ],
+  "prameno": [
+   -0.06,
+   1.475,
+   0.06
+  ],
+  "pruka": [
+   -0.196,
+   0.835,
+   0.008
+  ],
+  "pstehno": [
+   -0.078,
+   0.945,
+   0.035
+  ],
+  "pzadek": [
+   0.0,
+   1.07,
+   0.05
+  ],
+  "roura": [
+   0.0,
+   1.29,
+   0.035
+  ],
+  "zbran": [
+   -0.196,
+   0.835,
+   0.008
+  ],
+  "zebra": [
+   0.0,
+   1.15,
+   0.035
+  ]
+ },
+ "space": "file space: x = its left, y = up, z = back; ground at y = 0"
+}

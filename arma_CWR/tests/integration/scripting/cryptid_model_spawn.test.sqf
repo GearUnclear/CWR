@@ -2,12 +2,12 @@
 //  Chupacabra model spawn (experiment; mission experiments/cryptid/ChupaModel.Eden,
 //  mod @udchupa from experiments/cryptid/addon/build-udchupa.ps1).
 //  First in-game load of an MLOD written by the Blender exporter: the runtime
-//  loader (LODShape::Load / Shape::LoadTagged), the creature's rest space on
-//  the stock man skeleton, and how the stock CfgMovesMC moves read on it.
+//  loader (LODShape::Load / Shape::LoadTagged), the creature on its own
+//  skeleton, and how its own moves (CfgMovesChupa) read on it.
 //  Hard asserts: the UDChupacabra unit is created, alive, and walks and runs
 //  (it moves). The poses (crouch, prone, crawl) are logged as CHUPA lines and
-//  photographed, not asserted: Civilian's moves have no crouch action, so the
-//  crouch is a forced switchMove and may not hold.
+//  photographed, not asserted: the crouch is a forced switchMove and may not
+//  hold.
 //  Daylight (10:00), quiet: no weapons on anyone, nobody fires.
 //  Screenshots: tmp/tri/<id>/cryptid_model_spawn/*.png, camera a few metres
 //  off the creature, re-aimed before every shot.
@@ -60,20 +60,20 @@ triSimFrames 3
 triScreenshot "03_walk_side"
 triAssert [(chupa distance chStart) > 1]
 // -- crouch: setUnitPos knows only Up/Down/Auto here and Civilian's actions
-//    have no crouch, so force the stock kneel state and hold the AI still ----
+//    have no crouch, so force its own crouch state and hold the AI still ----
 chupa stop true
 chupa disableAI "MOVE"
 if (true) then { t0 = time }
 triSimUntil { time > t0 + 1 }
-chupa switchMove "Crouch"
+chupa switchMove "ChupaCrouch"
 if (true) then { t0 = time }
 triSimUntil { time > t0 + 1.5 }
-logInfo format ["CHUPA switchMove Crouch move %1", getMove chupa]
+logInfo format ["CHUPA switchMove ChupaCrouch move %1", getMove chupa]
 triSetView ([] call chView)
 triSimFrames 3
 triScreenshot "04_crouch_34"
 // -- prone and crawl ----------------------------------------------------------
-chupa switchMove "Civil"
+chupa switchMove "ChupaIdle"
 chupa enableAI "MOVE"
 chupa stop false
 chupa setUnitPos "DOWN"

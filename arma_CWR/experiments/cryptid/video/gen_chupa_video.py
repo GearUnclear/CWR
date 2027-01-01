@@ -4,7 +4,7 @@
     python gen_chupa_video.py shots        # the film's shots
 
 Each test boots experiments/cryptid/video/ChupaVideo.Eden with @udchupa
-(build-udchupa.ps1 -CustomMoves) on Everon at 13:00, light overcast. Nobody
+(build-udchupa.ps1) on Everon at 13:00, light overcast. Nobody
 is armed, nobody fires.
 
 Stepped capture: the world is frozen between frames (setAccTime 0) and each
@@ -22,7 +22,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 TOML = """# {title} (experiment, kept out of tests/integration). Needs
-# ../addon/build-udchupa.ps1 -CustomMoves (UDChupacabraAnim) and a data dir
+# ../addon/build-udchupa.ps1 (UDChupacabraAnim) and a data dir
 # in the same tmp folder as @udchupa. Written by gen_chupa_video.py. Run with
 # --render gl33, quiet, no gunfire.
 tags = ["cryptid", "experiment", "visual"]
