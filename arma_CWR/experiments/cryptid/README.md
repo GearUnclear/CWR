@@ -6,6 +6,8 @@ it runs from its own missions and is not in Guerrilla Mode.
 Its model, texture and animations are in the repo, and the creature has its own skeleton, with its joints placed on
 its own body, from the long hocks to the hunched neck.
 
+![The chupacabra from the front, side, back and at an angle, with a close-up of its long toothed head](art/chupacabra-views.jpg)
+
 | Class | What it is |
 | --- | --- |
 | `UDChupacabra` | The creature, with its own model and its own movements |
@@ -57,3 +59,6 @@ repo (`arma_CWR/LICENSE`). The project claims no rights in Bohemia Interactive's
 
 - Under the AI it never uses its slow gaits.
 - It has no pursuit steering of its own, so it can lose a victim that turns sharply.
+- Its toes dip up to 6 mm into the ground when it crawls.
+- When it dies, the body comes to rest with one leg in the air.
+- Its eyes do not glow in the dark yet.

@@ -379,6 +379,7 @@ arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/step_far.wss     # ou
 # Chupacabra
 arma_CWR/experiments/cryptid/art/textures/chupa_co.paa                # our texture
 arma_CWR/experiments/cryptid/art/textures/chupa_co.png                # our texture
+arma_CWR/experiments/cryptid/art/chupacabra-views.jpg  # render of our own model, made in Blender from art/chupacabra.blend
 arma_CWR/experiments/cryptid/art/chupacabra.p3d                       # our model
 arma_CWR/experiments/cryptid/anim/clips/chupa_crawl.rtm               # our animation
 arma_CWR/experiments/cryptid/anim/clips/chupa_crawl_turnl.rtm         # our animation
