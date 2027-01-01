@@ -75,6 +75,26 @@ int VsyncToInterval(GraphicsConfig::VsyncMode v)
     return 1;
 }
 
+// The volumetric clouds follow the Quality Preset; a custom set of tiers has
+// the clouds of its object detail.
+int CloudQualityFor(const GraphicsConfig& cfg)
+{
+    switch (cfg.qualityPreset)
+    {
+        case GraphicsConfig::PresetLow:
+            return remaster::kCloudsLow;
+        case GraphicsConfig::PresetMedium:
+            return remaster::kCloudsMedium;
+        case GraphicsConfig::PresetCustom:
+            return cfg.objectLod <= GraphicsConfig::TierLow
+                       ? remaster::kCloudsLow
+                       : (cfg.objectLod == GraphicsConfig::TierMedium ? remaster::kCloudsMedium
+                                                                      : remaster::kCloudsHigh);
+        default:
+            return remaster::kCloudsHigh;
+    }
+}
+
 // The config last pushed by ApplyGraphicsConfigToEngine.
 std::optional<GraphicsConfig> s_appliedConfig;
 } // namespace
@@ -152,6 +172,8 @@ void ApplyGraphicsConfigToEngine(const GraphicsConfig& cfg)
         look.sunGlare = cfg.sunGlare;
         look.groundCover = cfg.groundCover;
         look.surfStyle = static_cast<int>(cfg.surfStyle);
+        look.volumetricClouds = cfg.volumetricClouds;
+        look.cloudQuality = CloudQualityFor(cfg);
         GEngine->SetLookOptions(look);
     }
     gUserFpsCap = cfg.fpsCap;

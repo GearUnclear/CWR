@@ -757,6 +757,8 @@ void EngineGL33::PostFog(const PostFrame& f)
     const float nightW = Smooth(0.1f, 0.8f, m.night);
     const float nightAir[3] = {ToLinear(_fogColor.R()) * kFogNightAirShare, ToLinear(_fogColor.G()) * kFogNightAirShare,
                                ToLinear(_fogColor.B()) * kFogNightAirShare};
+    float nightGlow[3];
+    NightAirGlow(nightGlow);
 
     // The mist banks drift with the ground wind (and slowly in a calm).
     float drift[2] = {_fog.drift[0], _fog.drift[1]};
@@ -832,6 +834,8 @@ void EngineGL33::PostFog(const PostFrame& f)
         Set4(prog, "fogLightK", m.sun, m.sky, m.g, m.lights);
         Set4(prog, "fogWind", drift[0], drift[1], m.hazeNearTo, m.hazeNearKeep);
         Set4(prog, "fogNightAir", nightAir[0], nightAir[1], nightAir[2], nightW);
+        Set4(prog, "fogNightGlow", nightGlow[0] * kFogNightAirShare, nightGlow[1] * kFogNightAirShare,
+             nightGlow[2] * kFogNightAirShare, 0.0f);
     };
     auto bindShared = [&]()
     {

@@ -10,6 +10,8 @@
 #include <Poseidon/World/Scene/LandFitCache.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/Core/Global.hpp>
+#include <Poseidon/IO/Serialization/ParamArchive.hpp>
+#include <Poseidon/Network/Network.hpp>
 #include <Random/randomGen.hpp>
 #include <Poseidon/Game/OperMap.hpp>
 #include <Poseidon/Graphics/Rendering/Draw/SpecLods.hpp>
@@ -20,6 +22,8 @@
 
 #include <Poseidon/Core/TaskPool.hpp>
 
+#include <algorithm>
+#include <cstdlib>
 #include <vector>
 #include <limits.h>
 #include <stdint.h>
@@ -494,7 +498,9 @@ void Weather::SetOvercast(Landscape* land, float overcast)
     const WeatherBasic* WeatherBasics = GetWeatherBasics(NWeathers);
 
     saturate(overcast, 0, 1);
-    if (fabs(_overcastSetClouds - overcast) > 0.001)
+    // (A coarser step than this showed: the volumetric clouds grew by a jump every
+    // few seconds of a change of weather, not a little each frame.)
+    if (fabs(_overcastSetClouds - overcast) > 0.00001)
     {
         // LOG_DEBUG(World, "overcastClouds {:.3f}->{:.3f}",_overcastSetClouds,overcast);
         //  find nearest before and nearest after
@@ -577,10 +583,64 @@ void Weather::SetFog(Landscape* land, float fog)
     _fogSet = fog;
 }
 
+Poseidon::remaster::CloudPlace Landscape::CloudFieldPlace() const
+{
+    // POSEIDON_XP_CLOUDS_PLACE=0: the one place every mission had, so that
+    // stills compare with older ones.
+    static const bool placed = []
+    {
+        const char* v = std::getenv("POSEIDON_XP_CLOUDS_PLACE");
+        return !(v && v[0] == '0');
+    }();
+    double pos = _weather._fieldPos;
+    if (!_weather._cloudsHeld && GWorld && GWorld->GetMode() == GModeNetware)
+    {
+        if (const MissionHeader* header = GetNetworkManager().GetMissionHeader())
+        {
+            const int ms = static_cast<int>(Poseidon::Foundation::GlobalTickCount() - header->start);
+            pos = 0.001 * std::max(ms, 0) * Poseidon::remaster::kCloudFieldGameSpeed;
+        }
+    }
+    return Poseidon::remaster::CloudPlaceFor(pos, placed ? _weather._fieldSeed : 0u);
+}
+
+void Landscape::StartCloudField()
+{
+    // (A joined game's mission has a file name of its own on each PC: its
+    // header has the one they share.)
+    const char* mission = Glob.header.filename;
+    if (const MissionHeader* header = GetNetworkManager().GetMissionHeader())
+        mission = header->fileName;
+    _weather._fieldPos = 0.0;
+    _weather._fieldSeed = Poseidon::remaster::CloudPlaceSeed(Glob.header.worldname, mission, Glob.clock.GetYear(),
+                                                             static_cast<int>(Glob.clock.GetTimeInYear() / OneDay));
+}
+
+LSError Landscape::SerializeCloudField(ParamArchive& ar)
+{
+    // An older save has neither: its clouds start as a new mission's. (An older
+    // game does not look for them.)
+    float pos = static_cast<float>(_weather._fieldPos);
+    int seed = static_cast<int>(_weather._fieldSeed);
+    PARAM_CHECK(ar.Serialize("cloudFieldPos", pos, 1, 0.0f))
+    PARAM_CHECK(ar.Serialize("cloudFieldSeed", seed, 1, 0))
+    if (ar.IsLoading() && ar.GetPass() == ParamArchive::PassFirst)
+    {
+        StartCloudField();
+        if (seed != 0)
+            _weather._fieldSeed = static_cast<uint32_t>(seed);
+        _weather._fieldPos = pos;
+    }
+    return LSOK;
+}
+
 void Weather::MoveClouds(float deltaT)
 {
     if (!_cloudsHeld)
+    {
         _cloudsPos += _cloudsSpeed * deltaT;
+        _fieldPos += _cloudsSpeed * deltaT;
+    }
 
     // simulate rain
     float maxRain = _overcastSetClouds * 1.5 - 1;

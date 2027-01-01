@@ -122,7 +122,7 @@ std::vector<std::string> Lines(const std::string& text)
     return out;
 }
 
-std::string ReadFile(const std::string& path)
+std::string ReadTextFile(const std::string& path)
 {
     std::ifstream f(path, std::ios::binary);
     std::stringstream ss;
@@ -279,7 +279,7 @@ TEST_CASE("triPerfRing writes the CPU ring as CSV under TRI_OUTPUT_DIR", "[tri][
         p.EndFrame(draws);
     }
     CHECK(Text(TriPerfRing(nullptr, Pair(2.0f, "noon fields"))) == "OK:2");
-    const std::vector<std::string> csv = Lines(ReadFile(out.dir + "/perfring-noon_fields.csv"));
+    const std::vector<std::string> csv = Lines(ReadTextFile(out.dir + "/perfring-noon_fields.csv"));
     REQUIRE(csv.size() == 3);
     CHECK(LastField(csv[1]) == "8");
     CHECK(LastField(csv[2]) == "9");
@@ -300,7 +300,7 @@ TEST_CASE("triGpuRing writes the GPU ring as CSV under TRI_OUTPUT_DIR", "[tri][p
     t.Submit(f.stamps, f.recorded);
     ring.Push(t);
     CHECK(Text(TriGpuRing(nullptr, Pair(0.0f, "a"))) == "OK:1");
-    const std::vector<std::string> csv = Lines(ReadFile(out.dir + "/gpuring-a.csv"));
+    const std::vector<std::string> csv = Lines(ReadTextFile(out.dir + "/gpuring-a.csv"));
     REQUIRE(csv.size() == 2);
     CHECK(csv[1] == "0,7.000,4.500,2.500,1.000,1.000,1.000");
     ring.Reset();
@@ -349,7 +349,7 @@ TEST_CASE("triBuildId answers the build provenance baked in at build time", "[tr
 TEST_CASE("capture_lib logs build= on every mode and shot line", "[tri][perf][triBuildId]")
 {
     const auto root = std::filesystem::path(TESTS_ROOT_DIR).parent_path();
-    const std::string lib = ReadFile((root / "tests" / "rendering" / "captures" / "capture_lib.sqf").string());
+    const std::string lib = ReadTextFile((root / "tests" / "rendering" / "captures" / "capture_lib.sqf").string());
     REQUIRE_FALSE(lib.empty());
     CHECK(lib.find("capBuild = triBuildId;") != std::string::npos);
     CHECK(lib.find("event=mode;mode=%2;lit=%3;detail=%4;settle=%5;%6;build=%7") != std::string::npos);
@@ -481,12 +481,12 @@ TEST_CASE("tri hands TRI_POSEIDON_CACHE_DIR to the game as its cache dir", "[tri
     // Trident (Rust) cannot run here; check the launch sites read the shared
     // helper, so no launch path keeps the per-launch cache dir by itself.
     const auto root = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "engine" / "Trident" / "src";
-    const std::string mod = ReadFile((root / "scenarios" / "mod.rs").string());
+    const std::string mod = ReadTextFile((root / "scenarios" / "mod.rs").string());
     CHECK(mod.find("std::env::var(\"TRI_POSEIDON_CACHE_DIR\")") != std::string::npos);
     for (const char* rel : {"main.rs", "scenarios/integration.rs", "scenarios/multi.rs", "scenarios/stress.rs"})
     {
         INFO(rel);
-        const std::string src = ReadFile((root / rel).string());
+        const std::string src = ReadTextFile((root / rel).string());
         REQUIRE_FALSE(src.empty());
         CHECK(src.find("poseidon_cache_dir(") != std::string::npos);
         CHECK(src.find("(\"POSEIDON_CACHE_DIR\", user_dir") == std::string::npos);

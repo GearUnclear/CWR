@@ -1,0 +1,2 @@
+; Shared Guerrilla campaign core (aid supply run fixture).
+[] exec "\gmcore\init.sqs"

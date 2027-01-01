@@ -16,7 +16,8 @@
 //      5. forget again, slung, observer closed to 15 m in FRONT: inside the
 //         notice radius nothing stays hidden - compromised (status 2);
 //      6. per-group isolation: a second East group parked ~610 m away at the
-//         Outpost never learns any of it while group A's compromise stands.
+//         Outpost never learns any of it while group A's compromise stands;
+//      7. gmUndercover = 1 arms the layer exactly like true.
 //
 //  Staging notes: both observer groups run combat mode BLUE (never fire) with
 //  MOVE disabled, and the player is damage-shielded - perception is the only
@@ -150,6 +151,19 @@ triSimUntil { gmUndercoverStatus == 2 }
 // group B at the Outpost and its garrison untouched
 triAssertEq [gmUndercoverStatus, 2]
 triAssertEq [gmUndercoverWitnesses, 1]
+
+// ---- phase 7: gmUndercover = 1 arms the layer like true ----------------------
+// the observer still stands inside the notice radius, so the fresh exposure
+// after the forget can only come from a live layer
+// (witnesses, not status: with the layer off the vanilla stolen-vehicle idiom
+// rates the captive player TSideUnknown, so gmUndercoverStatus rests at 1)
+gmUndercover = false
+triSimFrames 10
+gmUndercoverForget
+triSimFrames 60
+triAssertEq [gmUndercoverWitnesses, 0]
+gmUndercover = 1
+triSimUntil { gmUndercoverStatus == 2 }
 
 player allowDammage true
 triEndTest

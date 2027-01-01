@@ -91,6 +91,7 @@ void HelicopterType::Load(const ParamEntry& par)
     base::Load(par);
 
     _turret.Load(par >> "Turret");
+    _turret.ApplyLimitOverride(par);
 
     _enableSweep = par >> "enableSweep";
 

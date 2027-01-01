@@ -1,0 +1,16 @@
+; everon cold open timeline: [[t, "code"], ...] exec "co_tl.sqs" with CO_OFF (video seconds already gone) and
+; CO_T0 (game time of video second CO_OFF). Each event runs at CO_T0 + (t - CO_OFF); earlier ones run at once.
+_a = _this
+_i = 0
+_gen = CO_GEN
+#l
+? _i >= (count _a) : goto "e"
+_ev = _a select _i
+@ (time >= CO_T0 + ((_ev select 0) - CO_OFF)) || (_gen != CO_GEN)
+? _gen != CO_GEN : goto "e"
+call compile (_ev select 1)
+logInfo format ["PROMO co ev %1 vt %2 at %3 clip %4 frame %5", _i, _ev select 0, time, PC_CLIP, PC_FN]
+_i = _i + 1
+goto "l"
+#e
+exit

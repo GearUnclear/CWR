@@ -5,6 +5,7 @@
 #include <Poseidon/AI/Path/AITypes.hpp>
 #include <Poseidon/Foundation/Containers/BankArray.hpp>
 #include <Poseidon/World/Entities/Vehicles/Vehicle.hpp>
+#include <Poseidon/Graphics/Remaster/CloudField.hpp>
 #include <Poseidon/Graphics/Remaster/Wetness.hpp>
 
 namespace Poseidon { class TaskPool; }
@@ -294,8 +295,11 @@ class Weather
 	float _fogSet;
 	float _cloudsPos;
     bool _cloudsHeld; // captures: the sky clouds hold still (Landscape::HoldClouds)
-		
-	Ref<Texture> _sky;
+    // The volumetric clouds' own: set at a mission's start, kept in the save.
+    double _fieldPos = 0.0;
+    uint32_t _fieldSeed = 0;
+
+    Ref<Texture> _sky;
 	float _cloudsAlpha;
 	float _cloudsBrightness;
 	float _cloudsSpeed;
@@ -837,9 +841,16 @@ class Landscape: public SerializeClass
     {
         _weather._cloudsHeld = held;
         if (held)
-            _weather._cloudsPos = pos;
+            _weather._cloudsPos = pos, _weather._fieldPos = pos;
     }
-	float SkyThrough() const {return _weather._skyThrough;}
+    // The volumetric clouds' drift and place (CloudField.hpp). In a multiplayer
+    // game the drift is the mission's elapsed time, the same on every PC.
+    Poseidon::remaster::CloudPlace CloudFieldPlace() const;
+    // A mission begins (or begins again): no drift yet, and the place its
+    // island, name and date give it.
+    void StartCloudField();
+    LSError SerializeCloudField(ParamArchive& ar);
+    float SkyThrough() const {return _weather._skyThrough;}
 	float CloudsAlpha() const {return _weather._cloudsAlpha;}
 	float CloudsBrightness() const {return _weather._cloudsBrightness;}
 		

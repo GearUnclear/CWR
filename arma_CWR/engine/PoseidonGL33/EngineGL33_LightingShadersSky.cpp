@@ -36,6 +36,9 @@ vec3 skySunRadiance() { return litNight.w > 0.0 ? vec3(0.0) : litSun.rgb; }
 uniform sampler2D xpClouds; // unit 17 (kXpCloudsUnit)
 #endif
 vec4 xpCloudsToward(vec3 d) {
+#ifdef CLOUD_AIR
+    return g_airCloud; // the flying camera's pass (kCloudAirMain) has read them
+#endif
     vec3 R = litSkyRight.xyz;
     vec3 U = litSkyUp.xyz;
     float fz = dot(d, litSkyFwd.xyz);
@@ -67,9 +70,13 @@ vec3 skyIrradiance(vec3 n) {
 // flat band. Away from the sun this is exactly the classic fog colour.
 vec3 fogColorToward(vec3 rel) {
     if (litFogSun.w < 0.5) return fogColor.rgb;
-    float c = max(dot(rel * inversesqrt(max(dot(rel, rel), 1e-12)), skySunDir()), 0.0);
+    float c = dot(rel * inversesqrt(max(dot(rel, rel), 1e-12)), skySunDir());
     float c2 = c * c;
-    return min(fogColor.rgb + litFogSun.rgb * (c2 * c2 * c2), max(litFogCap.rgb, fogColor.rgb));
+    float glow = c > 0.0 ? c2 * c2 * c2 : 0.0;
+    // At night with the cloud field the last of the dusk, far wider (skyNightField's
+    // toward cubed, in display steps).
+    if (litFogCap.w > 0.0) glow = mix(glow, (0.5 + 0.5 * c) * (0.5 + 0.5 * c), litFogCap.w);
+    return min(fogColor.rgb + litFogSun.rgb * glow, max(litFogCap.rgb, fogColor.rgb));
 }
 
 // ---- The sky table (feature switch atmosphere) ------------------------------
@@ -473,14 +480,39 @@ const float kCamDeckFromSin = 0.12;
 const float kCamDeckFullSin = 0.3;
 const float kCamDeckRainDark = 0.4;
 
+// The night sky behind the cloud field's clouds (the sky table is off then):
+// classic, the original dome's brightness without its painted clouds, in a night blue
+// that deepens toward the zenith, and the field's clouds over it.
+const float kNightAir = 0.6; // EngineGL33_CloudField.cpp: the night sky's own light over the original's
+const float kNightDusk = 9.0; // the dusk's last band over the night sky's own light
+vec3 skyNightField(vec3 d, vec3 classic) {
+    vec3 c = toLinear(clamp(classic, 0.0, 1.0));
+    if (litCamera.x > 0.5)
+        c = max(dot(c, kLuma), kNightAir * dot(litZenith.rgb, kLuma)) * mix(vec3(0.80, 0.98, 1.45), vec3(0.45, 0.68, 1.35), sqrt(clamp(d.y, 0.0, 1.0)));
+    // The last of the dusk: a band along the sun's horizon, teal over amber,
+    // gone when the sun is 15 degrees down.
+    if (litCamera.x > 0.5) {
+        vec2 h = d.xz * inversesqrt(max(dot(d.xz, d.xz), 1e-6)), s = skySunDir().xz;
+        float toward = 0.5 + 0.5 * dot(h, s * inversesqrt(max(dot(s, s), 1e-6)));
+        float y = max(d.y, 0.0);
+        vec3 band = vec3(0.35, 0.95, 1.50) * (exp(-y / 0.28) - 0.75 * exp(-y / 0.10)) + vec3(4.6, 1.7, 0.10) * exp(-y / 0.12);
+        c += band * (kNightDusk * dot(litZenith.rgb, kLuma) * smoothstep(-15.0, -8.0, skySunElevation()) * (0.12 + 0.88 * toward * toward * toward));
+    }
+    vec4 v = xpCloudsToward(d);
+    return toDisplay(c * v.a + v.rgb);
+}
+
 vec3 shadeSkyDome(vec4 t0, vec3 classic) {
-    t0 = camCloudTexel(t0);
+    bool field = litXpClouds.x > 1.5; // the cloud field draws every cloud: the painted ones go
+    // What is left of the painted sky is its one mean colour (the fog's), the
+    // haze behind the field's clouds; so nothing of it is read.
+    t0 = field ? vec4(litFogCap.rgb, 1.0) : camCloudTexel(t0);
     vec3 d = vWorldRel * inversesqrt(max(dot(vWorldRel, vWorldRel), 1e-12));
     float lumT = dot(t0.rgb, kLuma);
     float bg = lumT;
     vec3 bgC = t0.rgb;
     float rowSum = lumT;
-    for (int k = 1; k < 12; ++k) {
+    for (int k = 1; k < 12 && !field; ++k) {
         vec3 s = texture(tex0, vec2(vUV0.x + float(k) / 12.0, vUV0.y)).rgb;
         float ls = dot(s, kLuma);
         rowSum += ls;
@@ -489,7 +521,8 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
             bgC = s;
         }
     }
-    float local = clamp((lumT - bg - litAtmo.w) / max(kSkyCloudWhite - bg, 0.08), 0.0, 1.0);
+    if (field) rowSum = 12.0 * lumT;
+    float local = field ? 0.0 : clamp((lumT - bg - litAtmo.w) / max(kSkyCloudWhite - bg, 0.08), 0.0, 1.0);
     // The volumetric clouds take the painted thick broken cloud's place (where
     // the density map's broken cloud, the deck left out, reaches litXpClouds.y
     // to .z, as the march's cover does, squared: thin cover gives the march
@@ -500,7 +533,7 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
     // The march's clouds go over it below.
     bool xpVol = litXpClouds.x > 0.5;
     float cloud = max(local, litAtmo.y);
-    if (xpVol) {
+    if (xpVol && !field) {
         vec4 xm = textureLod(skyDensity, vUV0, 0.0);
         float cb = xm.r * (0.75 + 0.25 * xm.b) * (1.0 - xm.g * (1.0 - smoothstep(0.35, 0.75, litSky.w)));
         float sw = smoothstep(litXpClouds.y, litXpClouds.z, cb);
@@ -543,7 +576,8 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
     // cloud and on the sky behind it alike (the map also finds the faint bluish
     // streaks the mask leaves as sky).
     if (litSky.x > 0.0) {
-        vec4 lc = litCloudTermsDome(vUV0);
+        // (Under the field there is no painted cloud to light.)
+        vec4 lc = field ? vec4(1.0, 0.0, 0.0, 0.0) : litCloudTermsDome(vUV0);
         a = litCloudLight(a, lc);
         cloudLin = litCloudLight(cloudLin, lc);
     }
@@ -581,7 +615,8 @@ vec3 shadeSkyDome(vec4 t0, vec3 classic) {
     // Under the photoreal camera the night the table fades into is the
     // original dome's brightness in a night blue (its dusk red under the
     // physical twilight turned the blue hour's zenith mauve).
-    if (litCamera.x > 0.5) classic = toDisplay(dot(toLinear(classic), kLuma) * vec3(0.62, 0.86, 1.6));
+    if (field) classic = litAtmo.x < 1.0 ? skyNightField(d, classic) : classic;
+    else if (litCamera.x > 0.5) classic = toDisplay(dot(toLinear(classic), kLuma) * vec3(0.62, 0.86, 1.6));
     return mix(classic, disp, litAtmo.x);
 }
 

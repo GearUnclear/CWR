@@ -866,6 +866,7 @@ class EngineGL33 : public Engine
     void EndRemasterSky() override;
     bool RemasterSkyPending() const override;
     bool VolumetricCloudsDrawn() const override;
+    bool DrawGogglesClouds() override;
     std::string RemasterSkyCheck(int texels) override;
     // --- The remastered sea (EngineGL33_Sea.cpp) ---
     void BeginSea(Texture* otherFrame, float otherWeight) override;
@@ -989,6 +990,7 @@ class EngineGL33 : public Engine
     // The rig's sky light on an up-facing surface (the photoreal camera's sky
     // clouds read it).
     Color _lightRigSky = Color(0, 0, 0, 1);
+    Color _lightRigMoon = Color(0, 0, 0, 1);
     float _lightRigExposure = 1.0f;
     // The air pass (EngineGL33_PostAir.cpp): this frame's medium and which
     // of its parts run (their switches and gates), set with the gates at the
@@ -1247,10 +1249,43 @@ class EngineGL33 : public Engine
     // result (or the white stand-in) and sets the slot for the sky pass's mode.
     void RunXpClouds(bool domeTable);
     void BindXpClouds(bool on);
+    void InitXpClouds(); // the cloud field's programs and worker
     void DeinitXpClouds();
     // The extra clouds position the time-lapse adds (POSEIDON_XP_CLOUDS_TIMELAPSE:
     // that many units per second of simulation time; 0 when unset).
     float XpCloudsTimelapse() const;
+    // The 3D scene's viewport in the render target: x, y, width, height.
+    void WorldViewport(int rect[4]) const;
+    // The cloud field (EngineGL33_CloudField.cpp): the volumetric clouds that
+    // stand in the world, which the three functions above hand over to unless
+    // POSEIDON_XP_CLOUDS_FIELD=0 asks for the first ones.
+    static bool CloudFieldOn();
+    // Whether any volumetric clouds are wanted: the setting (SetCloudOptions),
+    // under POSEIDON_XP_CLOUDS.
+    static bool CloudsWanted();
+    // The settings' choice: the clouds or the painted sky, and the quality (0
+    // low, 1 medium, 2 high).
+    void SetCloudOptions(bool wanted, int quality);
+    void InitCloudField(); // builds the programs, starts the noise on a worker
+    void PumpCloudField(); // at each frame's end: the next piece of the noise onto the card, until all is there
+    // Whether the field's clouds stay on after the sky table has gone out.
+    bool CloudFieldNightOn() const;
+    // The fog colour of such a night: the colour of the sky over it; and what
+    // the fog takes on toward the dusk (into the rig's sun glow, display).
+    void NightFogColor();
+    float NightFogGlow(float rgb[3], float cap[3]) const;
+    void NightAirGlow(float rgb[3]) const;
+    void DeinitCloudField();
+    void RunCloudField(bool domeTable);
+    void BindCloudField(bool on);
+    bool CloudFieldDrawn() const;
+    // EV the camera takes off under the field's closed layer.
+    float CloudFieldEv(float skyThrough) const;
+    // The shadowed share of the ground under the field's clouds; negative
+    // while they are not drawn.
+    float CloudFieldShadowShareAt(float skyThrough, float sunElevationDeg) const;
+    // The sun's light on a cloud at this height (m; linear, as litAtmoCloudSun).
+    void XpCloudSunAt(float height, float rgb[3]) const;
     // The canopy (EngineGL33_Canopy.cpp): the stand-ins on units 10 and 15, the
     // canopy texture (uploaded whole, or the rectangles that changed), the GPU
     // build of the sun-visibility map when the sun or the camera moved, the
@@ -1556,6 +1591,10 @@ class EngineGL33 : public Engine
     // depth, and into each slice of the translucent fog volume (true when it was).
     struct PostFrame;
     bool PreFogCopyBack(unsigned int tex, const PostFrame& f);
+    // The clouds over the finished opaque world for a flying camera, before
+    // smoke and glass (FogBeforeTranslucents). src: that world as fogged.
+    bool CloudsOverWorldWanted(bool thisSky = false) const;
+    void CloudsOverWorld(unsigned int src, const PostFrame& f);
     // The photoreal camera (feature switch photoLight;
     // EngineGL33_Camera.cpp, Graphics/Remaster/PhotoCamera.hpp): the physical
     // rig's inputs, the metered and adapted exposure, the white balance, and

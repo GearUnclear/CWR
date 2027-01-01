@@ -1,0 +1,112 @@
+// Bonfire trailer kit: PromoBase.Cain, the base shoot mission (built by kit\build_missions.py).
+// no Guerrilla template for Kolgujev: a minimal Guerrilla description.ext written by build_missions.py.
+// addOns[] activates every stock addon a shoot may stage (no @LoBo): a class whose owner addon is not
+// active builds half a unit ("Access denied ... owner addon is not activated"). The player is a captive,
+// unhurtable resistance rifleman parked at the Camp zone; the shoot camera never uses him.
+version=11;
+class Mission
+{
+	randomSeed=20261130;
+	addOns[]=
+	{
+		"udgest",
+		"uddedushka",
+		"kjbeam",
+		"kj_roar",
+		"udhen",
+		"BIS_Resistance",
+		"BIS_WeaponPack",
+		"Hunter",
+		"Kozlice",
+		"6G30",
+		"AH64",
+		"BISCamel",
+		"BMP2",
+		"Bizon",
+		"BRDM",
+		"Flags1",
+		"G36a",
+		"Kolo",
+		"LaserGuided",
+		"Bradley",
+		"Mini",
+		"MM1",
+		"Steyr",
+		"XMS",
+		"Ch47D",
+		"HMMWV",
+		"OH58",
+		"Su25",
+		"Trabant",
+		"Vulcan"
+	};
+	addOnsAuto[]=
+	{
+		"udgest",
+		"BIS_Resistance",
+		"BIS_WeaponPack",
+		"Hunter",
+		"Kozlice",
+		"6G30",
+		"AH64",
+		"BISCamel",
+		"BMP2",
+		"Bizon",
+		"BRDM",
+		"Flags1",
+		"G36a",
+		"Kolo",
+		"LaserGuided",
+		"Bradley",
+		"Mini",
+		"MM1",
+		"Steyr",
+		"XMS",
+		"Ch47D",
+		"HMMWV",
+		"OH58",
+		"Su25",
+		"Trabant",
+		"Vulcan"
+	};
+	class Intel
+	{
+		viewDistance=3000;
+		month=6;
+		day=16;
+		hour=18;
+		minute=0;
+	};
+	class Groups
+	{
+		items=1;
+		class Item0
+		{
+			side="GUER";
+			class Vehicles
+			{
+				items=1;
+				class Item0
+				{
+					position[]={11800.00,5.00,10450.00};
+					azimut=0.000000;
+					id=0;
+					side="GUER";
+					vehicle="SoldierGB";
+					player="PLAYER COMMANDER";
+					leader=1;
+					skill=0.600000;
+				};
+			};
+		};
+	};
+};
+class Intro
+{
+};
+class OutroWin
+{
+};
+class OutroLoose
+{
+};

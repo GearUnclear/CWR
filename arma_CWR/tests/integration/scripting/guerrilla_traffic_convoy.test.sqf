@@ -35,6 +35,9 @@ gmZoneSet [gtCamp, "owner", gmOccupierSide]
 triAssertEq [(gmZone gtCamp) select 2, gmOccupierSide]
 
 gtPos = (gmZone gtVil) select 8
+// a patrol that recognises him shoots; his death ends the mission and the game
+// quits, which tri reports as "command timed out"
+player allowDammage false
 player setPos [gtPos select 0, gtPos select 1, 0]
 triSimFrames 5
 

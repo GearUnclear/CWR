@@ -45,11 +45,22 @@ class TurretType
 
 	TurretType();
 	void Load(const ParamEntry &cfg);
+	// UD: after Load, apply the CfgUDTurretLimits entry named after this vehicle class
+	// (exact class name, no inheritance). The stock CfgVehicles tree is access-locked
+	// (CfgVehicles >> All carries access = 3), so a config overlay cannot rewrite a
+	// vehicle's Turret >> minElev; this table is how UD retunes a mount's arc.
+	void ApplyLimitOverride(const ParamEntry &vehicleCfg);
 	void InitShape(const ParamEntry &cfg, LODShape *shape);
 
 	int GetBodySelection(int level) const {return _body.GetSelection(level);}
 	int GetGunSelection(int level) const {return _gun.GetSelection(level);}
 };
+
+// Reads `root >> CfgUDTurretLimits >> vehicleClass`. Each of minElev / maxElev (degrees)
+// that the entry carries is written to the out parameter; the others are left untouched.
+// Returns true when the entry exists and carries at least one of the two keys.
+bool FindTurretLimitOverride(const ParamEntry &root, const char *vehicleClass,
+	float &minElevDeg, float &maxElevDeg);
 
 class Turret
 {

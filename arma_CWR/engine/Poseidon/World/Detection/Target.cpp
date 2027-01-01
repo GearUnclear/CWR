@@ -1001,7 +1001,7 @@ void EntityAI::TrackTargets(TargetList& res, AIUnit* unit, int canSee, bool init
                 bool checked = sensorSideAccuracy >= 1.5f;
                 if (center->IsFriendly(tSide) || tSide == TCivilian)
                 {
-                    if (sensorSideAccuracy >= 1.35f && center->IsEnemy(ai->GetTargetSide()))
+                    if (sensorSideAccuracy >= StolenVehicleSideAccuracy && center->IsEnemy(ai->GetTargetSide()))
                     {
                         // stolen vehicle moving in friendly markings — treat as unknown until side is confirmed
                         tSide = TSideUnknown;

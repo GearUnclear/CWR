@@ -292,6 +292,8 @@ bool GraphicsConfig::Load(const std::string& path)
         groundCover = (int)*e != 0;
     if (auto* e = cfg.FindEntry("surfStyle"))
         surfStyle = static_cast<SurfStyle>((int)*e);
+    if (auto* e = cfg.FindEntry("volumetricClouds"))
+        volumetricClouds = (int)*e != 0;
     if (auto* e = cfg.FindEntry("brightness"))
         brightness = (float)*e;
     if (auto* e = cfg.FindEntry("gamma"))
@@ -321,6 +323,7 @@ bool GraphicsConfig::Save(const std::string& path) const
     cfg.Add("sunGlare", sunGlare ? 1 : 0);
     cfg.Add("groundCover", groundCover ? 1 : 0);
     cfg.Add("surfStyle", static_cast<int>(surfStyle));
+    cfg.Add("volumetricClouds", volumetricClouds ? 1 : 0);
     cfg.Add("brightness", brightness);
     cfg.Add("gamma", gamma);
     cfg.Add("version", version);

@@ -138,9 +138,9 @@ UCVerdict EvaluateUndercoverVehicleRule(const UCVehicleObservation& obs, const U
         saturateMax(outBoostedAccuracy, tuning.undercoverIdentifyAccuracy);
         return UCExposed;
     }
-    // ...the vanilla stolen-vehicle idiom stays active (Target.cpp:942 -
-    //    friendly markings, hostile crew reads TSideUnknown at >= 1.35)...
-    if (obs.sideAccuracy >= 1.35f)
+    // ...the vanilla stolen-vehicle idiom stays active (EntityAI::TrackTargets
+    //    - friendly markings, hostile crew reads TSideUnknown)...
+    if (obs.sideAccuracy >= StolenVehicleSideAccuracy)
     {
         return UCSuspect;
     }
@@ -193,6 +193,16 @@ void UndercoverSystem::LoadFromParams(const ParamEntry* zonesCfg)
 // cache sync
 // ---------------------------------------------------------------------------
 
+bool ReadUndercoverGlobal(const GameState& gstate)
+{
+    GameValue value = gstate.VarGet("gmundercover");
+    if (value.GetType() == GameScalar)
+    {
+        return (float)value != 0.0f;
+    }
+    return value.GetType() == GameBool && (GameBoolType)value;
+}
+
 void UndercoverSystem::SyncCaches()
 {
     _active = false;
@@ -209,15 +219,14 @@ void UndercoverSystem::SyncCaches()
         AIUnit* unit = player && !player->IsDammageDestroyed() ? player->CommanderUnit() : nullptr;
         if (unit && unit->GetCaptive())
         {
-            // undercover global is script-owned; nil == false.  War level
-            // defaults to 1 when undefined (matches init.sqs / GarrisonCache)
+            // war level defaults to 1 when undefined (matches init.sqs /
+            // GarrisonCache)
             bool undercover = false;
             float warLevel = 1.0f;
             GameState* gstate = world->GetGameState();
             if (gstate)
             {
-                GameValue ucValue = gstate->VarGet("gmundercover");
-                undercover = ucValue.GetType() == GameBool && (GameBoolType)ucValue;
+                undercover = ReadUndercoverGlobal(*gstate);
                 GameValue wlValue = gstate->VarGet("gmwarlevel");
                 if (wlValue.GetType() == GameScalar)
                 {
@@ -289,9 +298,13 @@ bool UndercoverSystem::IsCompromised(const Target& target) const
 // still shows on the back proxy in the civilian moves, so it counts as slung.
 UCWeaponShow ClassifyWeaponShow(const Man& man)
 {
-    bool hasLongGun = man.FindWeaponType(MaskSlotPrimary | MaskSlotSecondary) >= 0;
-    bool hasAnyWeapon = hasLongGun || man.FindWeaponType(MaskSlotHandGun) >= 0;
-    switch (man.GetActUpDegree())
+    return ClassifyWeaponShow(man.GetActUpDegree(), man.FindWeaponType(MaskSlotPrimary | MaskSlotSecondary) >= 0,
+                              man.FindWeaponType(MaskSlotHandGun) >= 0);
+}
+
+UCWeaponShow ClassifyWeaponShow(int manPos, bool hasLongGun, bool hasHandGun)
+{
+    switch (manPos)
     {
         case ManPosWeapon:
         case ManPosLying:
@@ -302,7 +315,7 @@ UCWeaponShow ClassifyWeaponShow(const Man& man)
         case ManPosHandGunStand:
             // a raised-weapon pose with nothing carried (transient right
             // after weapon removal) shows empty hands, not a weapon
-            if (hasAnyWeapon)
+            if (hasLongGun || hasHandGun)
             {
                 return UCWInHands;
             }
@@ -313,7 +326,8 @@ UCWeaponShow ClassifyWeaponShow(const Man& man)
         case ManPosBinocStand:
         case ManPosNoWeapon:
         case ManPosLyingNoWeapon:
-        default:
+        case ManPosDead:
+        default: // an upDegree outside ManPos (the value comes from config)
             // holstered pistol / binocs alone stay concealed by design
             return hasLongGun ? UCWSlung : UCWNone;
     }
@@ -526,6 +540,10 @@ void UndercoverSystem::MarkAllWitnessesCompromised(RString reason)
             continue;
         }
         bool marked = false;
+        // FindTarget, not the FindTargetAll of Status / WitnessCount, on
+        // purpose: it skips records that are not IsKnown, so only a group that
+        // knows the subject right now becomes a witness.  The queries look at
+        // every record because a compromise outlives the contact.
         Target* t = grp->FindTarget(subject);
         if (t && !t->destroyed && !t->ucCompromised)
         {
@@ -618,6 +636,8 @@ int UndercoverSystem::Status() const
         {
             continue;
         }
+        // FindTargetAll: a compromise counts even while the contact is lost
+        // (see MarkAllWitnessesCompromised for the FindTarget counterpart)
         const Target* t = grp->FindTargetAll(subject);
         const Target* tv = vehicle ? grp->FindTargetAll(vehicle) : nullptr;
         if ((t && !t->destroyed && IsCompromised(*t)) || (tv && !tv->destroyed && IsCompromised(*tv)))

@@ -1897,7 +1897,10 @@ void Landscape::DrawSky(Scene& scene)
         sun->StarsVisibility());
     if (starsVisibility >= 0.1)
     {
+        // The volumetric clouds hide the stars behind them (a no-op without them).
+        GEngine->BeginRemasterSky(RemasterSky::Stars);
         _starsObject->DrawPoints(0, ClipAll & ~ClipBack | ClipUser0, *_starsObject);
+        GEngine->EndRemasterSky();
     }
     scene.GetCamera()->CancelUserClip();
 
@@ -1906,7 +1909,9 @@ void Landscape::DrawSky(Scene& scene)
     GEngine->BeginRemasterSky(RemasterSky::Sun);
     _sunObject->Draw(0, ClipAll & ~ClipBack, *_sunObject);
     GEngine->EndRemasterSky();
+    GEngine->BeginRemasterSky(RemasterSky::Moon);
     _moonObject->Draw(0, ClipAll & ~ClipBack, *_moonObject);
+    GEngine->EndRemasterSky();
 }
 
 // there are three separate clouds levels
@@ -1925,7 +1930,7 @@ void Landscape::DrawClouds(Scene& scene)
 {
     // The volumetric clouds (POSEIDON_XP_CLOUDS) take the painted sheets'
     // place in this frame's sky.
-    if (GEngine->VolumetricCloudsDrawn())
+    if (GEngine->VolumetricCloudsDrawn() || GEngine->DrawGogglesClouds())
     {
         return;
     }

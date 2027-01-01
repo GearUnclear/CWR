@@ -1,14 +1,16 @@
 <#
 .SYNOPSIS
-    Installs the Guerrilla Mode faction and HQ classes, the shared script core
-    and the mission templates into the game data directory.
+    Installs the Guerrilla Mode faction and HQ classes, UD's vehicle MG arc
+    table, the shared script core and the mission templates into the game
+    data directory.
 
 .DESCRIPTION
     Installs three things, in this order:
 
       1. the GLOBAL CONFIG LIBRARIES, guerrilla-mode/config ->
-         <GameDir>\bin\guerrilla-factions.hpp and guerrilla-hq.hpp, pulled in by
-         <GameDir>\bin\config-extra.cpp
+         <GameDir>\bin\guerrilla-factions.hpp, guerrilla-hq.hpp and
+         ud-turret-limits.hpp (CfgUDTurretLimits, the vehicle MG arcs), pulled
+         in by <GameDir>\bin\config-extra.cpp
       2. the SHARED SCRIPT CORE, guerrilla-mode/core -> <GameDir>\gmcore\
       3. every guerrilla-mode/mission/<Prefix>.<World> template ->
          <GameDir>\Missions\
@@ -80,8 +82,7 @@
     shadow, chosen by Get-UDDefaultDataDir (tools/runtime/UDDataDir.psm1):
     $env:UD_DATA_DIR, else the real target of packages\RemasterUD, else
     D:\Arma_CWA\tmp\remaster-shadow-67 or D:\Arma_CWA\tmp\remaster-shadow.
-    Only when none exists does it fall back, with a warning, to the legacy
-    D:\Arma_CWA\ARMA Cold War Assault [Classic]. Never the Steam folder: on
+    Missing or unsupported data is refused; Classic 1.99 is no longer supported. Never the Steam folder: on
     the Remaster, run setup-guerrilla.ps1 once first, since it backs up
     Bohemia's bin\config-extra.cpp before this script appends to it.
 
@@ -109,11 +110,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '../tools/runtime/InstallTree.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '../tools/runtime/UDDataDir.psm1') -Force
 if (-not $GameDir) {
-    Import-Module (Join-Path $PSScriptRoot '../tools/runtime/UDDataDir.psm1') -Force
     $GameDir = Get-UDDefaultDataDir -EngineRoot (Split-Path -Parent $PSScriptRoot)
     Write-Output "GameDir not given; using the default $GameDir"
 }
+$GameDir = Assert-UDRemasterDataDir -DataDir $GameDir
 $GameDir = [IO.Path]::GetFullPath($GameDir)
 Assert-PlainPath $GameDir
 
@@ -128,7 +130,7 @@ if (-not (Test-Path -LiteralPath $missionRoot -PathType Container)) {
 
 # ---- helpers --------------------------------------------------------------
 # Every path API below is the literal .NET one: a data dir may be named like
-# "...[Classic]", and the bracket pair is a character class to PowerShell's
+# "...[Remaster]", and the bracket pair is a character class to PowerShell's
 # own path globbing, so Get-ChildItem -Path / New-Item -Path silently find
 # nothing there. -LiteralPath and [System.IO.*] are the safe forms.
 
@@ -231,9 +233,10 @@ function Get-PboWorldEntries {
 # ---- 1. the global faction library -> <GameDir>\bin ------------------------
 $configRoot = Join-Path $PSScriptRoot 'config'
 $extraSrc = Join-Path $configRoot 'config-extra.cpp'
-foreach ($src in @((Join-Path $configRoot 'guerrilla-factions.hpp'), (Join-Path $configRoot 'guerrilla-hq.hpp'), $extraSrc)) {
+foreach ($src in @((Join-Path $configRoot 'guerrilla-factions.hpp'), (Join-Path $configRoot 'guerrilla-hq.hpp'),
+        (Join-Path $configRoot 'ud-turret-limits.hpp'), $extraSrc)) {
     if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
-        throw "Faction library source not found: $src"
+        throw "Config library source not found: $src"
     }
 }
 
@@ -245,7 +248,7 @@ if (-not $binDir) {
     throw "No bin\ (or BIN\) directory in $GameDir - cannot install the global faction library"
 }
 
-foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
     $libSrc = Join-Path $configRoot $library
     $libDest = Join-Path $binDir $library
     $libExisting = Resolve-ChildFile -Parent $binDir -Name $library
@@ -269,7 +272,7 @@ if (-not $extraDest) {
     [System.IO.File]::Copy($extraSrc, $extraDest, $false)
     Write-Output ("Created: {0} (with the Guerrilla includes)" -f $extraDest)
 } else {
-    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp')) {
+    foreach ($library in @('guerrilla-factions.hpp', 'guerrilla-hq.hpp', 'ud-turret-limits.hpp')) {
         $includeLine = '#include "' + $library + '"'
         $extraText = [System.IO.File]::ReadAllText($extraDest)
         if ($extraText -match ('(?m)^\s*#include\s*"' + [regex]::Escape($library) + '"')) {
@@ -351,7 +354,7 @@ Write-Output ("Worlds: {0} found ({1} pbo header(s) scanned in {2} dir(s))" -f $
 $destRoot = Join-Path $GameDir 'Missions'
 if (-not (Test-Path -LiteralPath $destRoot -PathType Container)) {
     # [System.IO.Directory]::CreateDirectory is fully literal: New-Item -Path
-    # would treat the bracketed data-dir parent ([Classic]) as a glob and fail.
+    # would treat the bracketed data-dir parent ([Remaster]) as a glob and fail.
     [void][System.IO.Directory]::CreateDirectory($destRoot)
     Write-Output "Created: $destRoot"
 }

@@ -488,6 +488,7 @@ enum ManPos
 	ManPosNoWeapon, // civilian moves
 	ManPosBinoc, // binocular position
 	ManPosBinocStand, // binocular position (weapon on back)
+	NManPos, // count; keep it right after the last position
 
 	ManPosNormalMin = ManPosLyingNoWeapon,
 	ManPosNormalMax = ManPosNoWeapon

@@ -1,0 +1,8 @@
+# Priest review: BACK and THREE-QUARTER takes at the mark at blue hour, 1x, 1920x1080, fixed step, plus phase stills (priest build experiment, not a regression lane). Written by tests/gen_priest_tests.py --stock; edit that, not this file.
+# Run with tools\run-priest.ps1 -Test zz_stock_priest_review. One game, hidden desktop, --nosound.
+tags = ["experiment", "priest"]
+binary = "PoseidonGame"
+mission = "experiments/characters/priest/mission/PriestProbe.Eden"
+timeout = 2400
+assert_timeout = 600
+extra_args = ["--nosound", "--no-strict", "--width", "1920", "--height", "1080"]

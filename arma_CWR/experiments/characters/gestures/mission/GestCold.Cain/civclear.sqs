@@ -1,0 +1,12 @@
+; Bonfire kit (from the Lebanon80 promo kit): keeps the frame clear of the campaign's town civilians (the native
+; civilian service spawns them in towns; they panic and lie down near soldiers): every second, civilians on foot
+; within CC_R metres of the camera are deleted. Civilians in vehicles are left alone, and so is every unit in
+; CC_KEEP (udHero adds the hero; add your own placed civilians: CC_KEEP set [count CC_KEEP, _unit]).
+; Started by the take header: [] exec "civclear.sqs". CC_R = 0 turns it off.
+? isNil "CC_R" : CC_R = 450
+? isNil "CC_KEEP" : CC_KEEP = []
+#loop
+? PC_QUIT : exit
+? CC_R > 0 : { if ((side _x) == civilian) then { if ((vehicle _x) == _x) then { if (not (_x in CC_KEEP)) then { deleteVehicle _x } } } } forEach (nearestObjects [getPos PC_CAM, ["Man"], CC_R])
+~1
+goto "loop"

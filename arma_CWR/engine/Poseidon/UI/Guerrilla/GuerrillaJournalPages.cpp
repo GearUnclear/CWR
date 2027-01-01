@@ -95,16 +95,6 @@ float ReadScalar(GameState* gstate, const char* name, float fallback, bool* foun
     return (float)value;
 }
 
-bool ReadBool(GameState* gstate, const char* name)
-{
-    if (!gstate)
-    {
-        return false;
-    }
-    GameValue value = gstate->VarGet(name);
-    return value.GetType() == GameBool && (GameBoolType)value;
-}
-
 RString ReadString(GameState* gstate, const char* name)
 {
     if (!gstate)
@@ -247,7 +237,7 @@ JournalPageInputs GatherGuerrillaJournalInputs()
     in.incomeKnown = foundIncome;
     in.incomeHR = ReadScalar(gstate, "gmecohr", 0);
     in.econTickSeconds = ReadScalar(gstate, "gm_econ_tick", 0);
-    in.undercoverArmed = ReadBool(gstate, "gmundercover");
+    in.undercoverArmed = gstate && ReadUndercoverGlobal(*gstate);
     if (in.undercoverArmed)
     {
         in.undercoverStatus = UndercoverSystem::Instance().Status();

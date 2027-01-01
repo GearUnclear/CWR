@@ -16,6 +16,8 @@
 #include <Random/randomGen.hpp>
 
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
+#include <Poseidon/IO/ParamFileExt.hpp>
+#include <Poseidon/Foundation/Framework/Log.hpp>
 
 #include <Poseidon/Network/Network.hpp>
 #include <Poseidon/Game/OperMap.hpp>
@@ -49,6 +51,7 @@ void TankType::Load(const ParamEntry& par)
     base::Load(par);
 
     _mainTurret.Load(par >> "Turret");
+    _mainTurret.ApplyLimitOverride(par);
     _comTurret.Load(par >> "ComTurret");
 }
 
@@ -246,6 +249,60 @@ void TurretType::Load(const ParamEntry& cfg)
     _minTurn = (float)(cfg >> "minTurn") * (H_PI / 180);
     _maxTurn = (float)(cfg >> "maxTurn") * (H_PI / 180);
     GetValue(_servoSound, cfg >> "soundServo");
+}
+
+bool FindTurretLimitOverride(const ParamEntry& root, const char* vehicleClass, float& minElevDeg, float& maxElevDeg)
+{
+    if (!vehicleClass || !*vehicleClass)
+    {
+        return false;
+    }
+    const ParamEntry* table = root.FindEntry("CfgUDTurretLimits");
+    if (!table || !table->IsClass())
+    {
+        return false;
+    }
+    const ParamEntry* entry = table->FindEntry(vehicleClass);
+    if (!entry || !entry->IsClass())
+    {
+        return false;
+    }
+    bool found = false;
+    if (const ParamEntry* minElev = entry->FindEntry("minElev"))
+    {
+        minElevDeg = (float)*minElev;
+        found = true;
+    }
+    if (const ParamEntry* maxElev = entry->FindEntry("maxElev"))
+    {
+        maxElevDeg = (float)*maxElev;
+        found = true;
+    }
+    return found;
+}
+
+void TurretType::ApplyLimitOverride(const ParamEntry& vehicleCfg)
+{
+    const float toDeg = 180.0f / H_PI;
+    float minDeg = _minElev * toDeg;
+    float maxDeg = _maxElev * toDeg;
+    const float oldMinDeg = minDeg;
+    const float oldMaxDeg = maxDeg;
+    if (!FindTurretLimitOverride(Pars, vehicleCfg.GetName(), minDeg, maxDeg))
+    {
+        return;
+    }
+    // FireAngleInRange (Tank, Ship) asserts minElev <= 0 <= maxElev; refuse a row that breaks it.
+    if (minDeg > 0 || maxDeg < 0)
+    {
+        LOG_WARN(Config, "CfgUDTurretLimits >> {}: minElev {} / maxElev {} must straddle 0, ignored",
+                 (const char*)vehicleCfg.GetName(), minDeg, maxDeg);
+        return;
+    }
+    _minElev = minDeg * (H_PI / 180);
+    _maxElev = maxDeg * (H_PI / 180);
+    LOG_INFO(Config, "CfgUDTurretLimits >> {}: elevation {}..{} -> {}..{} deg", (const char*)vehicleCfg.GetName(),
+             oldMinDeg, oldMaxDeg, minDeg, maxDeg);
 }
 
 void TurretType::InitShape(const ParamEntry& cfg, LODShape* shape)

@@ -43,6 +43,7 @@ arma_CWR/guerrilla-mode/config/guerrilla-hq.hpp                          # HQ sc
 arma_CWR/guerrilla-mode/config/lobo-factions.hpp                         # our LoBo faction rosters (34 KB, written here)
 arma_CWR/guerrilla-mode/runtime/classic/bin/remaster.cpp                 # 2 KB Classic sky shim, written here (legacy)
 arma_CWR/guerrilla-mode/runtime/common/bin/STRINGTABLE_UD_AIRCRAFT.utf8.csv # UD aircraft control labels (codex branch)
+arma_CWR/guerrilla-mode/runtime/common/bin/STRINGTABLE_UD_OPTIONS.utf8.csv  # UD-authored Options strings, GPL: the 14 keys Bohemia's shards lack (written here)
 arma_CWR/tools/screenshots/@udshowcase/bin/config.cpp                    # site screenshot support mod
 arma_CWR/experiments/cryptid/addon/udchupa/config.cpp                  # chupacabra creature addon, written here (2026-11)
 arma_CWR/experiments/kaiju/addon/uddedushka/config.cpp                  # kaiju creature addon, written here (2026-11)
@@ -181,6 +182,7 @@ arma_CWR/tests/fixtures/wrp/test_world.wrp
 arma_CWR/tests/integration/ingame/custom_profile_media.test/Sound/tri_profile_ping.wav
 arma_CWR/tests/integration/ingame/custom_profile_media.test/face.paa
 arma_CWR/tests/integration/missions/sound_preload.Demo/description.ext
+arma_CWR/tests/integration/missions/guerrilla_aid.abel/description.ext   # aid-post test mission (#52), written here
 arma_CWR/tests/integration/missions/sound_preload.Demo/sound/say.wav
 arma_CWR/tests/integration/multiplayer/admin_restart.test/jip_basic.Demo.pbo
 arma_CWR/tests/integration/multiplayer/classic_lobby_second_join.test/jip_basic.Demo.pbo
@@ -242,31 +244,22 @@ arma_CWR/thirdparty/guerrilla-fonts/cwr_serif.ttf
 arma_CWR/thirdparty/guerrilla-fonts/cwr_title.ttf
 
 # ---------------------------------------------------------------------------
-# TEMPORARY: removed by the retire-classic-ui follow-up (roadmap item
-# retire-classic-ui). APL-SA Options resources from the Remaster Demo, kept
-# under their own notice while Classic support is retired. Exact paths only;
-# do not add to this group.
+# UD's own vehicle machine-gun elevation table, written by hand in this repo; it
+# starts with class CfgUDTurretLimits so the config-dump rule trips. It holds
+# class names and our own angles only, no Bohemia or LoBo bytes.
 # ---------------------------------------------------------------------------
-arma_CWR/thirdparty/classic-ui/APL-SA_NOTICE.txt
-arma_CWR/thirdparty/classic-ui/README.md
-arma_CWR/thirdparty/classic-ui/STRINGTABLE_OPTIONS.utf8.csv
-arma_CWR/thirdparty/classic-ui/optionsScrollList.hpp
-arma_CWR/thirdparty/classic-ui/optionsScrollListSlots.hpp
-arma_CWR/thirdparty/classic-ui/optionsShell.hpp
-arma_CWR/thirdparty/classic-ui/optionsTemplates.hpp
-arma_CWR/thirdparty/classic-ui/optionsUI.hpp
+arma_CWR/guerrilla-mode/config/ud-turret-limits.hpp   # our turret limit table
 
 # ---------------------------------------------------------------------------
-# Our own creature experiment add-ons (kaiju Dedushka and Garagon, chupacabra,
-# hen), configs written by hand in this repo; they start with class CfgPatches /
-# CfgManActions so the config-dump rule trips. No Bohemia or LoBo bytes.
-# Owner OK 2026-12-09 ("allow whatever sure").
-arma_CWR/experiments/animals/hen/addon/udhen/config.cpp   # our hen add-on config
-arma_CWR/experiments/cryptid/addon/udchupa/config.cpp   # our chupacabra add-on config
-arma_CWR/experiments/kaiju/addon/uddedushka/config.cpp   # our Dedushka kaiju add-on config
-arma_CWR/experiments/kaiju/features/anim/moves_dedushka.hpp   # our Dedushka move set
-arma_CWR/experiments/kaiju/features/beam/addon/kjbeam/config.cpp   # our kaiju beam add-on config
-arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/config.cpp   # our kaiju roar add-on config
-arma_CWR/experiments/kaiju/features/sound-vst/addon/kj_roar/config.cpp   # our kaiju roar (VST render) add-on config
-arma_CWR/experiments/kaiju/garagon/engine/gar_engine/config.cpp   # our Garagon engine add-on config
-arma_CWR/experiments/kaiju/integration/addon/kjbeam/config.cpp   # our kaiju beam integration config
+# UD animation add-on (udanim): config written by hand in this repo, merging our
+# own moves into CfgMovesMC; it opens with class CfgPatches so the config-dump
+# rule trips. No Bohemia or LoBo bytes. Owner OK 2026-12-15 ("Yes, commit them").
+arma_CWR/guerrilla-mode/udanim/addon/udanim/config.cpp   # our udanim add-on config
+
+# ---------------------------------------------------------------------------
+# UD character experiments (priest, soldier gestures): add-on configs written by
+# hand in this repo; the config-dump rule trips on class CfgPatches. The meshes
+# and RTMs are Bohemia-derived and stay out of the repo.
+# ---------------------------------------------------------------------------
+arma_CWR/experiments/characters/priest/addon/udpriest/config.cpp   # our priest add-on config
+arma_CWR/experiments/characters/gestures/addon/udgest/config.cpp   # our gesture add-on config

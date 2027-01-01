@@ -1508,6 +1508,62 @@ TEST_CASE("Volumetric clouds experiment shaders compile under glslang", "[Graphi
     CHECK(CountOf(gl::XpCloudsShaderSource(2), gl::LitConstantsBlock()) == 1);
 }
 
+TEST_CASE("Cloud field shaders compile under glslang", "[Graphics][Shaders][remaster]")
+{
+    // EngineGL33_CloudField.cpp: the march and the cloud shadows (with the
+    // LitConstants block), the resolve, the blocks' neighbourhoods, the two
+    // passes of a flying camera and the goggles', as the engine assembles them.
+    GlslangInit init;
+    int n = 0;
+    for (int i = 0; gl::CloudFieldShaderSource(i); ++i)
+    {
+        CAPTURE(i);
+        std::string log;
+        const bool ok = Compiles(gl::CloudFieldShaderSource(i), EShLangFragment, log);
+        CAPTURE(log);
+        CHECK(ok);
+        ++n;
+    }
+    CHECK(n == 7);
+    CHECK(CountOf(gl::CloudFieldShaderSource(0), gl::LitConstantsBlock()) == 1);
+    CHECK(CountOf(gl::CloudFieldShaderSource(2), gl::LitConstantsBlock()) == 1);
+    CHECK(CountOf(gl::CloudFieldShaderSource(5), gl::LitConstantsBlock()) == 1);
+    // On foot nothing of the flying camera's is compiled in.
+    CHECK(CountOf(gl::CloudFieldShaderSource(0), "#define CLOUD_AIR") == 0);
+    CHECK(CountOf(gl::CloudFieldShaderSource(4), "#define CLOUD_AIR") == 1);
+}
+
+TEST_CASE("Cloud field shaders keep what holds the picture still", "[Graphics][Shaders][remaster]")
+{
+    // Each of these was a fault seen in motion (2026-12-30).
+    for (int i : {0, 4})
+    {
+        CAPTURE(i);
+        const std::string march = gl::CloudFieldShaderSource(i);
+        // Every step outside the clouds goes through the capped stride: an open
+        // one jumped over whole clouds, which came out as torn stripes.
+        CHECK(CountOf(march, "t += cfStride(") == 2);
+        CHECK(CountOf(march, "cfBoil.z * float(") == 1);
+        // One number of sun samples in the whole picture: two of them met by
+        // dither as grain inside the clouds.
+        CHECK(CountOf(march, "min(suns, 3)") == 0);
+        // How far off each cloud is goes out on foot too, for the resolve.
+        const size_t far = march.find("fragFar.xy = vec2(min(tc");
+        REQUIRE(far != std::string::npos);
+        const size_t opened = march.rfind("#ifdef CLOUD_AIR", far);
+        const size_t closed = march.rfind("#endif", far);
+        CHECK((opened == std::string::npos || (closed != std::string::npos && closed > opened)));
+        // Every step reads the two small pictures (cells and tallness, patches),
+        // not the field's four channels: only the high fibres need those.
+        CHECK(CountOf(march, "textureLod(cfCells") == 3);
+        CHECK(CountOf(march, "textureLod(cfPatch") == 1);
+    }
+    const std::string resolve = gl::CloudFieldShaderSource(1);
+    CHECK(CountOf(resolve, "texelFetch(cfLastFar") == 1);
+    CHECK(CountOf(resolve, "uniform vec4 cfOld[6];") == 1);
+    CHECK(CountOf(resolve, "mean - 1.5 * dev, mean + 1.5 * dev") == 1);
+}
+
 TEST_CASE("Post shaders are the pieces their table names", "[Graphics][Shaders][remaster]")
 {
     // The same contract for the post pass: kPostShaders in
@@ -2790,7 +2846,9 @@ TEST_CASE("Remaster sky table: with its blends at zero every draw is the one bef
     CHECK(screen.find("vLitMode = -1.0;") > gate);
     CHECK(CountOf(screen, "vLitMode = ") == 4);
     CHECK(screen.find("bool dome = litSkyFwd.w > 0.5 && litSkyFwd.w < 1.5;") != std::string::npos);
-    CHECK(screen.find("if (dome && (litAtmo.x > 0.0 || litSky.x > 0.0 || litSky.z != 0.0)) {") != std::string::npos);
+    // (The cloud field keeps the dome in mode 2 at night: litXpClouds.x is 0 while it is off.)
+    CHECK(screen.find("if (dome && (litAtmo.x > 0.0 || litSky.x > 0.0 || litSky.z != 0.0 || litXpClouds.x > 1.5)) {") !=
+          std::string::npos);
     // The pre-lit world (and not the sun disk, sky mode 3) takes the table's fog.
     CHECK(screen.find("} else if (litAtmo.z > 0.0 && litSkyFwd.w < 2.5) {") != std::string::npos);
     // The ray from the screen position: NDC from the pixel position the vertex
@@ -3063,7 +3121,9 @@ TEST_CASE("Remaster sky clouds: with their slots at zero every draw is the one b
     // Lit clouds: on the dome only behind litSky.x, and the terms weigh
     // nothing at zero strength.
     const std::string sky = Piece(gl::FragmentPiece::Sky);
-    const size_t lit = sky.find("if (litSky.x > 0.0) {\n        vec4 lc = litCloudTermsDome(vUV0);");
+    const size_t lit =
+        sky.find("if (litSky.x > 0.0) {\n        // (Under the field there is no painted cloud to light.)\n"
+                 "        vec4 lc = field ? vec4(1.0, 0.0, 0.0, 0.0) : litCloudTermsDome(vUV0);");
     REQUIRE(lit != std::string::npos);
     CHECK(lit < sky.find("vec3 disp = mix(skyDisplay(a), skyDisplay(cloudLin), cloud);"));
     CHECK(sky.find("if (t.w <= 0.0) return lin;") != std::string::npos);

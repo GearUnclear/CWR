@@ -1819,9 +1819,9 @@ void EngineGL33::InitPixelShaders()
     if (s_psUBO)
         DeinitPixelShaders();
     // The remastered object program reads 17 samplers with the translucent
-    // fog volume's (kTransFogUnit); a context with fewer fragment units
-    // builds the prelude without it (the translucent draws then take no
-    // volumetric fog).
+    // fog volume's (kTransFogUnit; kTransFogMinUnits, counted by the shader
+    // test); a context with fewer fragment units builds the prelude without
+    // it (the translucent draws then take no volumetric fog).
     {
         GLint units = 0;
         glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);

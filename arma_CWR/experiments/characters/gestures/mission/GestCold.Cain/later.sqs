@@ -1,0 +1,5 @@
+; everon crew: [delay, "code"] exec "later.sqs": runs the code string after delay s (game time) and logs it
+~(_this select 0)
+call compile (_this select 1)
+logInfo format ["PROMO later %1 at %2 clip %3 frame %4", _this select 1, time, PC_CLIP, PC_FN]
+exit

@@ -311,6 +311,9 @@ const char* PostShaderSource(PostShader shader);
 // The volumetric clouds' fragment sources (the experiment POSEIDON_XP_CLOUDS,
 // EngineGL33_XpClouds.cpp): 0 the march, 1 the resolve; null past the end.
 const char* XpCloudsShaderSource(int which);
+// The cloud field's (EngineGL33_CloudField.cpp): 0 the march, 1 the resolve,
+// 2 the cloud shadows; null past the end.
+const char* CloudFieldShaderSource(int which);
 
 // Uniform-buffer binding point of LitConstants (VS = 0, PS = 1, WorldInstances = 2).
 constexpr unsigned int kLitBinding = 3;

@@ -48,6 +48,7 @@ void ShipType::Load(const ParamEntry& par)
     base::Load(par);
 
     _turret.Load(par >> "Turret");
+    _turret.ApplyLimitOverride(par);
 }
 
 void ShipType::InitShape()

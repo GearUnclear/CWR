@@ -22,7 +22,8 @@
 //                           msaaSamples, renderScale, alphaToCoverage,
 //                           multitexturing, lighting, vsync, fpsCap,
 //                           brightness, gamma, shoreWater, lampShadows,
-//                           shadowDetail, sunGlare, groundCover, surfStyle
+//                           shadowDetail, sunGlare, groundCover, surfStyle,
+//                           volumetricClouds
 //
 // Autodetect on first boot: GraphicsConfig::PickPresetFromRam()
 // returns a tier from SDL_GetSystemRAM(); ApplyPresetToTiers fills the
@@ -124,6 +125,7 @@ public:
     bool sunGlare = false;                          // a soft glare round a low sun (off until judged in motion)
     bool groundCover = false;                       // short grass blades near the camera (drawn only, off by default)
     SurfStyle surfStyle = SurfPainted;              // the surf's style while Shore Water is on
+    bool volumetricClouds = true;                   // clouds that stand in the world; off: the original painted sky
     float     brightness       = 1.6f;          // 0.4..1.8
 	float     gamma            = 1.2f;          // 0.5..2.3
 

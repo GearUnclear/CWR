@@ -1,0 +1,80 @@
+// Bonfire trailer kit: PromoBase.Cain. There is no Guerrilla template for Kolgujev, so this is a minimal
+// Guerrilla description in the shape of guerrilla-mode/mission/Guerrilla.Eden: defining CfgGuerrillaZones
+// activates the native systems (ZoneRegistry / AlertMachine / GarrisonCache), and init.sqs boots the shared
+// gmcore like every template. Zones: the Camp at the player start and one occupier outpost; towns are
+// auto-seeded from the island's Names (none on Cain).
+onLoadMission = "Guerrilla Mode - Kolgujev";
+onLoadIntro  = "";
+respawn = 0;
+joinInProgress = 0;
+
+class CfgGuerrillaZones
+{
+    defaultOccupier = "EAST";
+    defaultResistance = "GUER";
+    playerSide = "GUER";
+    seedCities = 1;
+    seedCitySupport = 20;
+    class Zones
+    {
+        class Camp
+        {
+            name = "Camp";
+            type = "CAMP";
+            owner = "RESISTANCE";
+            garrison = 0;
+            support = 100;
+            income = 0;
+            marker = "gmZoneMarker_0";
+            position[] = {11800, 10450, 5};
+        };
+        class Outpost1
+        {
+            name = "Outpost 1";
+            type = "OUTPOST";
+            owner = "OCCUPIER";
+            garrison = 6;
+            income = 25;
+            marker = "gmZoneMarker_1";
+            position[] = {9000, 9000, 40};
+        };
+    };
+};
+
+class CfgGuerrillaFactions
+{
+    class CIV
+    {
+        side = "CIV";
+        civClassCount = 3;
+        civClass1 = "Civilian";
+        civClass2 = "Civilian2";
+        civClass3 = "Civilian3";
+        civVehicles[] = {"Skoda", "SkodaBlue", "SkodaRed", "SkodaGreen", "Rapid", "Trabant", "Mini", "Bus", "Tractor"};
+    };
+};
+
+// ---- Bonfire trailer kit: THE HERO's identity (kit\hero.sqf, kit\HERO.md). Same in every base mission;
+// crews never change it, so the hero is the same man in every scene.
+class CfgIdentities
+{
+    class UDHero
+    {
+        name = "Teodor Brana";
+        face = "Face2";
+        glasses = "None";
+        speaker = "Dan";
+        pitch = 1.0;
+    };
+};
+
+class CfgSounds
+{
+    sounds[] = {co_a_jockey, co_b_shutup, co_a_scream, co_b_yelp, co_b_go, co_a_run};
+    class co_a_jockey { name = "co_a_jockey"; sound[] = {"sound\co_a_jockey.ogg", db+0, 1.0}; titles[] = {}; };
+    class co_b_shutup { name = "co_b_shutup"; sound[] = {"sound\co_b_shutup.ogg", db+0, 1.0}; titles[] = {}; };
+    class co_a_scream { name = "co_a_scream"; sound[] = {"sound\co_a_scream.ogg", db+0, 1.0}; titles[] = {}; };
+    class co_b_yelp { name = "co_b_yelp"; sound[] = {"sound\co_b_yelp.ogg", db+0, 1.0}; titles[] = {}; };
+    class co_b_go { name = "co_b_go"; sound[] = {"sound\co_b_go.ogg", db+0, 1.0}; titles[] = {}; };
+    class co_a_run { name = "co_a_run"; sound[] = {"sound\co_a_run.ogg", db+0, 1.0}; titles[] = {}; };
+};

@@ -1127,6 +1127,7 @@ items:
       - "2026-08-04: closed #19 (e70a940) - the once-per-campaign break latch is gone. Simulate's mark gate is now stateless (in.undercover && in.breakRequested, exposed as BreakShouldMark); every gmBreakUndercover marks all currently-knowing occupier groups, MarkAllWitnessesCompromised's per-group idempotence keeps each group at-most-once, zero-witness breaks stay silent (heard, not identified), and the campaign-first alertHeatBreak/firstEver latch (Phase-3 N-subject scope) is untouched. _breakLatched deleted from Clear/EvaluateAlert/serialization; the breakLatched entry in older saves is simply never read. Unit: the break-latch case became the no-campaign-latch gate case incl. the #19 second-break regression ([guerrilla] 103 cases / 2120 assertions green); integration: guerrilla_native_undercover extended with a second observer gaining its record after break 1 and a second gmBreakUndercover driving gmUndercoverWitnesses to 2 (green, 16 s), guerrilla_undercover_rules green on retry (first attempt hit live interference from a concurrent session on the machine)."
       - "2026-08-08 (5b3f3ee): Undercover.Abel gains a fifth DEBUG action, GOD MODE (allowDamage toggle + damage clear). The exposure arc the sandbox exists to demonstrate kills the player partway through, so walking a whole checkpoint approach by hand meant restarting after every contact."
       - "2026-07-22: closed #24. Root cause was subtler than the issue's reading: a side flip through UpdateTarget can never trip the Fail (the hand-back always runs under the OLD stored side before the write); the real hole is that all three exposure hand-back sites (UpdateTarget / DeleteTarget / RemoveOldExposures in AICenterImplPreview.cpp) re-derive the enemy-vs-unknown category from the CURRENT side + friendship matrix. In every guerrilla mission the civilian center boots with military friendships copied from resistance (friends[East]=0 via BeginArcade), its pre-seeded East targets get booked as ENEMY exposure on the first Think, then ZoneRegistry::ApplyCampaignFriendship welds civ-vs-occupier to 1.0 and each held exposure re-derives as neither enemy nor unknown: one Fail('Illegal exposure') per tracked East unit, exposure dropped without dirtying the enemy map (stale contribution). Fix: AITargetInfo now remembers the booked category (_exposureEnemy, set at both AddNewExposures booking sites, reset with _exposure on load) and every hand-back erases with it unconditionally; the erase only dirties cells for RecalculateExposure, which rebuilds from current sides, so the stale contribution is dropped correctly for ANY later side/friendship state. No unit test (AICenter+AIMap need full world scaffolding); verified e2e: [guerrilla] suite 2017 assertions green, Undercover.Abel smoke 92 s ZERO hits + zero [ERRR] (was 10 hits in first 18 s). Commits list not self-updated (a commit cannot contain its own hash); the fix hash is on the #24 closing comment."
+      - "2026-12-30: #23 hardening on occupier-graphics: one shared reader for gmUndercover (1 now arms the layer like true), the frame-order contract asserted in Debug builds, the 1.35 stolen-vehicle factor named once, and the ManPos partition pinned by tests. guerrilla_undercover_rules, guerrilla_undercover_vehicle and guerrilla_native_undercover pass at --retries 0 on Remaster data. Seen on the way: gmUndercoverStatus can read 1 while the layer is off (older behaviour, not fixed)."
 
   - id: character-outfit-select
     title: "Character select: warrior vs civilian outfit family (player + recruit matching + AI civ ladder)"
@@ -1505,7 +1506,7 @@ items:
   - id: supply-run-ngo
     title: "Supply run: humanitarian aid NGO contacts (2 per island) + non-violent aid distribution for town support (issue #52)"
     phase: phase-2
-    status: planned
+    status: in-progress
     priority: 3
     depends_on: [civilian-ambience-layer, arms-stash-engine]
     gh_issues: [52]
@@ -1523,6 +1524,7 @@ items:
       and a third good for the #27 dealer network. Zero C++.
     log:
       - "2026-08-22: filed. Grew out of a survey of non-violent resistance techniques that fit existing seams (support writer, addAction menus, undercover status/witnesses, the shakedown.sqs abstract-scene rule, the panic-ledger cooldown pattern, gmStash*). Siblings not yet filed: talk-to-civ, flyers, bribes/informants, protest."
+      - "2026-12-30: built and committed on occupier-graphics (5b6dd61c): two aid posts per campaign, supply runs to other towns, a heat risk when seen, consequences for killing the aid worker. Left out: selling cache goods to the post, and posts as shakedown targets. The supply-run and save/reload game tests have not been run on the combined branch yet."
 
   - id: unassociated-assailants
     title: "Unassociated assailants: civilians who fight back + rogue civilians hostile to both sides (issue #42)"
@@ -2338,6 +2340,7 @@ items:
       - "2026-10-23: the per-cell fog jitter of d91a08e0 stopped the pump but the owner saw wind in the dawn valley's mist: the interleaved-gradient offset is a ramp over the cells, so with the frame's golden-ratio step the history residual slid through the fog about one froxel cell (12 px) per frame, held camera or panning, in play and in the captures. An eight-agent Opus swarm with three Fable agents (board graphics-remaster tmp/video/fogwind, not in git) judged motion explicitly: x-t slices, residual travel, a held-camera probe, real-time 60 fps recordings. psFogInject now samples two fixed points of each cell and never jitters, and reads the history at the cell centre through a fixed quarter-cell blur that keeps the approved mist density; the [remaster][fog][Shaders] mirror test now catches both the pump and the travel. Dawn valley, real pan: wind 0.123 to 0.004 in the valley (vanilla 0.007), flicker at vanilla level; held camera at the jitter-frozen floor. The dawn shot was reshot on the overhaul side; the other fog clips still need it. Details: Graphics/Remaster/ITERATIONS.md F2."
       - "2026-10-26: repo cleanup: the lighting worktree, the gfx-, fix- and fix2- scratch worktrees and branch claude/youthful-lovelace-8imbdh were removed; their notes, patches and diffs are on the archive branch archive/local-work-2026-10 (graphics/lighting/, lanes/). The vanilla capture rig is on the branch (b5c839b) and the sea study is tag research/remaster-water-2026-10-17 (at 935cb5e; noted in a5fb553)."
       - "2026-10-27: readied for the fork's main in a 12-lane run on graphics-remaster (a5fb553..). AI sight is cut by all the fog the renderer draws (haze, dust, humid ground air, weather fog with its night boost, valley mist) plus the view-distance edge, in place of the classic tactical fog, from simulation state with default tuning, reciprocal at both ends (54e3a6d). Heavy fog and rain draw and cut sight at least as densely as the classic fog (classic weather floor), AI takes the mist banks at their thickest, and a machine drawing the classic fog (row Classic, remastered shaders not active, or post effects off) gives its AI the classic fog while a dedicated server keeps the default (c18ce49, 9a487c0). The fog is drawn in vehicle interiors and under night vision (4593b84); the world seen through cockpit glass is fogged again (c1e483e, problem hit: glass wrote depth and the interior's own near/far projection was used for the fog). Renderer fixes: post programs deleted on reset incl. the GTAO pair (2864582), post target completeness checked and retried (d7578b4, f1d2589, 4562859), fog apply night-glow unit (b680f98), Schlick clamp (52cf8c7), shadow pass alpha-caster sampler (4533549), cross-platform frame-light test (4599df6). The shadow depth pass pins its own polygon offset (5343929). Comments and test names lost plan-step and process phrasing; the docs moved to arma_CWR/docs/graphics-remaster/ with a short README (b5a3ee2, 60b75d4, 0dee3ab); trailer and voice tooling moved to the video-production branch (fc927e4); capture rig defaults are tree-relative (6a9599e). Derived branches in preparation: graphics-remaster-vanilla (Bohemia 3.05) and graphics-remaster-ce (CWR-CE main). Cost stays open as issue #216."
+      - "2026-12-31: volumetric clouds merged on occupier-graphics (da123f94), on by default with an Options switch. Level with the old sky on the ground, about 0.7 ms a frame more above the clouds (the 0.5 ms goal is missed there). Merging found their textures on the wildfire burnt ground unit (21); they moved to 27 to 32. Open: a straight crease in some heaps, slightly brick-like high cloud, 9 to 10 frames to sharpen after a zoom. Not checked: other cards or resolutions, multiplayer."
 
   - id: remastered-lighting-cost
     title: "Remastered lighting: long views at 60 fps on an RTX 3060 class card"
@@ -2385,7 +2388,7 @@ items:
   - id: retire-classic-ui
     title: "Retire arma_CWR/thirdparty/classic-ui and the guard's temporary allowlist group"
     phase: housekeeping
-    status: planned
+    status: done
     priority: 3
     depends_on: [game-data-guard]
     gh_issues: []
@@ -2399,6 +2402,7 @@ items:
       .githooks/game-data-allowlist.txt. No history rewrite.
     log:
       - "2026-10-26: planned with game-data-guard, which allowlists the classic-ui files only as a temporary exact-path group."
+      - "2026-10-26: landed on remaster-only-runtime (PR #213). classic-ui deleted; the 14 UD-only Options keys (every key absent from the seven Steam Remastered BIN shards) moved to guerrilla-mode/runtime/common/bin/STRINGTABLE_UD_OPTIONS.utf8.csv under GPL; setup no longer installs the APL-SA notice and retires a leftover one with a backup; the guard's temporary group is gone and the new CSV is an exact-path entry."
 
   - id: fire-spread
     title: "Spreading wildland fire (POSEIDON_XP_FIRESPREAD, own branch until its cost is verified)"
@@ -2428,3 +2432,64 @@ items:
       - "2026-11-12: fire sound second pass on the owner's word (the first was poor): the raw fire is now played by Chromaphone 3 and Mini V4 from composed notes and automation in headless REAPER. Traps hit: Chromaphone repeats parameter names and cuts long labels (set by index and position), its bare mallet strike is a one-sample spike."
       - "2026-11-17 to 2026-11-18: a showcase and realism audit led to ten fixes by ten Opus agents (exposure and colour, smoke over flames, per-plant char, a continuous Huygens front with roads, light halo, volume torches, base band and bed, residual flames, no felling, sparks), merged one at a time with determinism, flicker and char follow-ups; then burning wrecks, burning buildings and burnt shells (owner choices: hybrid shell, broken sloped wall tops), per-object smoke columns with a world-pass re-entry fix that took the burning village from 37.8 to 28.2 ms GPU, and a burn-map fix (no lattice on big burns, burnt ground never reverts). Pushed as branch fire-spread."
       - "2026-11-30: merged into occupier-graphics (9f4989d4, with monsters&creatures ee25652d) for the trailer: burn map moved to texture unit 21 and its LitConst slots up by one past the volumetric clouds; tex1 and the decal array declared only by the mains that read them to keep 16 samplers a program. Kaiju beams now light their fires through the lane (kaiju kjBeamFire calling the new firespread::NotifyIgniteArea and NotifyBuildingHeat; the beam spawns no fire of its own while the lane is on). Game gates not run yet."
+
+  - id: vehicle-mg-depression
+    title: "Vehicle machine guns can aim down at close infantry (CfgUDTurretLimits)"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    gh_issues: []
+    commits: []
+    summary: >
+      A stock JeepMG bottoms out at -5 deg, so it fires over a prone man
+      closer than about 14 m. CfgVehicles >> All carries access = 3, so a
+      config overlay cannot rewrite Turret >> minElev; instead the engine
+      reads CfgUDTurretLimits >> <vehicle class> (exact name, no
+      inheritance) when it loads a turreted Tank, Car, Motorcycle, Ship or
+      Helicopter type and replaces the main turret's minElev / maxElev (a
+      row must keep min <= 0 <= max). The table
+      (guerrilla-mode/config/ud-turret-limits.hpp, installed into bin\ by
+      install-missions.ps1 and setup-guerrilla.ps1) covers MG-only mounts:
+      jeeps and HMMWVs -20, pickup DShKs -8, Land Rover 110 -10, M113-family
+      cupolas and APC roof MGs -20, boats -10. Coaxial and tank commander
+      MGs share the cannon's turret and are left alone. First judged not
+      ready for main; on 2026-12-30 the owner chose to include it.
+    log:
+      - "2026-12-09: landed on occupier-graphics (moved from an uncommitted main checkout). PoseidonTests [turret] green; Trident vehicle_mg_depression green on the Remaster shadow: JeepMG fires to -10 deg, 4/4 kills incl. 2/2 prone; M113 to -19.9 deg, 4/4. Open: no per-bearing limit, so pickup DShKs keep -8 over the sides too; several LoBo rows (Jordanian M113s, Zelda, Bardelass, Nagmachon, BoatE, LCM) rest on shared layouts, not a close-range probe."
+  - id: player-rebel-factions
+    title: "Guerrilla: player-created rebel factions, with a White Shirt Rebellion preset (issue #237)"
+    phase: phase-2
+    status: planned
+    priority: 3
+    depends_on: [faction-island-decoupling, character-outfit-select]
+    commits: []
+    gh_issues: [237]
+    summary: >
+      At new game the player can create their own rebel faction (name, fighter
+      look from existing clothing and gear, flag or emblem) that fills every
+      resistance role like a stock faction. Presets ship as data; one is the
+      White Shirt Rebellion, named for the Bonfire trailer accident where
+      extras in the hero's white shirt made the resistance unreadable.
+    log:
+      - "2026-12-08: planned at the owner's request during the Bonfire trailer shoot."
+      - "2026-12-30: trailer round 5 committed on occupier-graphics (5d9ddd1e): two guards share a cigarette (udSmokeHandoff) and the cigarette has its own smoke and ember. The hand-off needs level ground; no repository test covers it."
+  - id: ud-custom-animations
+    title: "Infantry: UD's own animations (guard smoke loop, leader move-up signal)"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    commits: []
+    gh_issues: []
+    summary: >
+      First animations keyed from scratch for UD (no stock RTM bytes), packed as
+      the udanim addon and merged into CfgMovesMC: UDSmokeIn/UDSmoke/UDSmokeOut
+      (a looping guard smoke idle) and UDSignalUp (a leader's over-the-shoulder
+      move-up wave), with guard.sqs and moveup.sqs helpers. Made for checkpoint
+      and garrison guards and for the Bonfire trailer. Not yet installed into
+      Guerrilla Mode; AI leaders do not signal by themselves until a small hook in
+      AIGroup::SendCommand is built; no cigarette prop yet; the leader can only
+      signal with his rifle slung.
+    log:
+      - "2026-12-15: both animations made and tested in game on the video-production engine; the rig reads the stock soldier's joint centres from a local file that is not in the repo."

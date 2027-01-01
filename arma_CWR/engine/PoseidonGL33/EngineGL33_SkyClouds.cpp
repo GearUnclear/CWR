@@ -315,6 +315,9 @@ float EngineGL33::SkyShadowCoverageAt(float skyThrough, float sunElevationDeg) c
 {
     if (!s_clouds.built)
         return -1.0f;
+    const float field = CloudFieldShadowShareAt(skyThrough, sunElevationDeg);
+    if (field >= 0.0f)
+        return field;
     return s_clouds.coverage.At(rm::SkyDeckWeight(skyThrough), sunElevationDeg);
 }
 

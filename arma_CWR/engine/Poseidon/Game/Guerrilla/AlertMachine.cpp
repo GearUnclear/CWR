@@ -492,8 +492,7 @@ void AlertMachine::GatherInputs(AlertTickInputs& in, const ZoneRegistry& registr
     GameState* gstate = world->GetGameState();
     if (gstate)
     {
-        GameValue undercover = gstate->VarGet("gmundercover");
-        in.undercover = undercover.GetType() == GameBool && (GameBoolType)undercover;
+        in.undercover = ReadUndercoverGlobal(*gstate);
     }
 
     if (!in.playerValid)

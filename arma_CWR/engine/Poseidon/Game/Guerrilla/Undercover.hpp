@@ -25,6 +25,7 @@
 #include <Poseidon/Foundation/Types/LLinks.hpp>
 #include <Poseidon/IO/Serialization/SerializeClass.hpp>
 
+class GameState;
 class ParamArchive;
 namespace Poseidon { class AICenter; } // a Poseidon type: a global forward declaration collides with the using-declaration in Core/Types.hpp on Linux clang
 namespace Poseidon { class AIGroup; } // a Poseidon type: a global forward declaration collides with the using-declaration in Core/Types.hpp on Linux clang
@@ -123,6 +124,10 @@ bool UndercoverWeaponSeenStampCurrent(Foundation::Time now, Foundation::Time sta
 // it), anything else unarmed.  Shared with the Traffic commandeer predicate
 // ("weapon in hands aimed at the car").
 UCWeaponShow ClassifyWeaponShow(const Man& man);
+// The partition itself: manPos is a ManPos (Man::GetActUpDegree).  Pure and
+// world-free.  A new ManPos value must be given a side here and in the table
+// in test_undercover.cpp, which stops compiling until it is.
+UCWeaponShow ClassifyWeaponShow(int manPos, bool hasLongGun, bool hasHandGun);
 
 // Vehicle-type class as the rule consumes it (resolved from the type's
 // _typicalSide by the adapter).
@@ -164,6 +169,12 @@ struct UCCompromise
     LSError Serialize(ParamArchive& ar);
 };
 
+// The script-owned gmUndercover global: true, or any nonzero scalar (a mission
+// may write gmUndercover = 1); nil and every other type read false.  Every
+// native reader goes through here, so perception, alert, capture and journal
+// cannot disagree about the same mission value.
+bool ReadUndercoverGlobal(const GameState& gstate);
+
 class UndercoverSystem
 {
   public:
@@ -180,7 +191,9 @@ class UndercoverSystem
 
     // cache sync (called from AlertMachine::Simulate every frame) ------------
     // refreshes _active / subject / subject vehicle / occupier side /
-    // warDetect; self-disables without a real captive undercover player
+    // warDetect; self-disables without a real captive undercover player.
+    // Runs after the AI tick, so TrackTargets sees a change one frame late
+    // (contract at the PerformAI call in World::Simulate)
     void SyncCaches();
 
     // world-facing adapter (EntityAI::TrackTargets) --------------------------
@@ -253,7 +266,9 @@ class UndercoverSystem
     int _occupierSide = -1;      // TargetSide of ZoneRegistry::_occupierSide; -1 unresolved
     float _warDetect = 0;        // gmWarLevel / 10
     bool _everCompromised = false;    // campaign ever had a compromise (serialized)
-    AutoArray<UCCompromise> _pending; // queued witness notifications (serialized)
+    // queued witness notifications (serialized).  Filled from TrackTargets,
+    // drained by the alert tick, no lock: both run on the main thread
+    AutoArray<UCCompromise> _pending;
 };
 
 // Fast-gate global for EntityAI::TrackTargets: true only while the
