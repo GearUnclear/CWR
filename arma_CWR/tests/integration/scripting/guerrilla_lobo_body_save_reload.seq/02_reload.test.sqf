@@ -6,10 +6,10 @@
 //
 //      * the authored SoldierGB and a nil gmSelPlayerClass - so nothing here
 //        can false-pass on leftover state in the shared user dir;
-//      * and the three @LoBo owners report INACTIVE even though @LoBo is
-//        mounted and its fixup preloads name them. Mounting a mod is not
-//        activating its addons, so the post-load "true" below is genuinely
-//        carried by the savegame and not by the mod mount.
+//      * the three @LoBo owners report ACTIVE already, because @lobofixup
+//        preloads them. So this sequence proves the mod body and its loadout
+//        survive, NOT that the save restores the addon grant. The sequence
+//        with a control for that is guerrilla_unlisted_body_save_reload.seq.
 //
 //    Then triLoadGame rehydrates phase 1's world. Two independent things have
 //    to have survived: the unit, which Entity::CreateObject rebuilds from the
@@ -44,11 +44,11 @@ triAssertEq [(typeOf player), "SoldierGB"]
 // "false || false || false" was recording two engine bugs, not a property of
 // mod mounting. See AddonSystem::MergeConfigInto.
 //
-// The consequence for THIS test: this line is no longer the control for DIFF 2
-// below, because a preloaded owner would report active either way. The control
-// that still bites is the one right above - gmSelPlayerClass nil and the
-// authored SoldierGB - plus DIFF 3, which needs the actual mod loadout to
-// rebuild and would fail per-entity if the owners had come back denied.
+// The consequence for THIS test: this line is no control for DIFF 2 below,
+// because a preloaded owner reports active either way. Nor does DIFF 3 cover
+// for it: the loadout is rebuilt before ParseMission resets the addon list.
+// The control that still bites is the one right above, gmSelPlayerClass nil
+// and the authored SoldierGB.
 triAssertEq [(format ["%1 || %2 || %3", (triAddonActive "lobois"), (triAddonActive "loboweapons"), (triAddonActive "loboweapnad")]), "true || true || true"]
 
 // -- restore phase 1's binary save --------------------------------------------
@@ -58,12 +58,12 @@ triSimFrames 3
 // -- DIFF 1: the mod body persisted, rebuilt from the serialized class ---------
 triAssertEq [(format ["%1 || %2", (typeOf player), (side player)]), "LoBoGolaniWB || GUER"]
 
-// -- DIFF 2: the runtime addon grant rode the save -----------------------------
-//    This is the half issue #45 recorded as unverified.
+// -- DIFF 2: the owners are active after the load too. Not evidence that the
+//    grant rode the save (see the baseline); that is pinned by
+//    guerrilla_unlisted_body_save_reload.seq ------------------------------------
 triAssertEq [(format ["%1 || %2 || %3", (triAddonActive "lobois"), (triAddonActive "loboweapons"), (triAddonActive "loboweapnad")]), "true || true || true"]
 
-// -- DIFF 3: and it is not merely listed - the mod loadout rebuilt too, which
-//    is what would fail per-entity if the owners had come back denied ---------
+// -- DIFF 3: the mod loadout rebuilt too --------------------------------------
 triAssertEq [(primaryWeapon player), "LoBo_M4A1_LD_G_Falcon"]
 triAssertIncludes [(format ["%1", (magazines player)]), "JAM_W556_30mag"]
 

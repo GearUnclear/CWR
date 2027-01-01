@@ -1,16 +1,18 @@
-# A MOD-OWNED player body across save/reload, including the runtime addon
-# grant (issue #48 gap 2, and the second-order risk issue #45 flagged and left
-# unverified).
+# A MOD-OWNED player body across save/reload (issue #48 gap 2).
+#
+# This does NOT prove that the save restores the runtime addon grant from issue
+# #45: @lobofixup preloads the LoBo owners, so they read active either way.
+# guerrilla_unlisted_body_save_reload.seq covers that with an addon that is in
+# no preload list.
 #
 # The sibling guerrilla_player_body_save_reload.seq already round-trips a
 # base-game cross-side pick (SoldierWB on Abel). What it cannot reach is the
 # case #45 created: a body whose owner addon is NOT in the template's addOns[]
 # and is only visible because ApplyPlayerOutfitSelection additively granted it
 # at InitVehicles. That grant lives in World::_activeAddons, and a savegame
-# both writes that list (WorldImpl.cpp, "addons") and re-activates it on load -
-# so the claim under test is that the grant survives a genuine cross-process
-# save/reload, and that the unit rebuilds from the serialized class rather than
-# from the vanilla template manifest.
+# both writes that list (WorldImpl.cpp, "addons") and re-activates it on load.
+# The claim under test here is that the unit rebuilds from the serialized class
+# rather than from the vanilla template manifest, in a fresh process.
 #
 # The baseline in phase 02 is what makes the round-trip mean anything: the same
 # process, same mods, freshly launched on untouched Abel, reports the authored

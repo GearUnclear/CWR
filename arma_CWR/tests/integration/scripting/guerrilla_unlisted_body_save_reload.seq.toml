@@ -1,0 +1,23 @@
+# The runtime addon grant across save/reload, with a control that can fail
+# (issue #48; the defect it guards is #51).
+#
+# A CHARACTER body picked in the Guerrilla menu gets its owner addon activated
+# at launch, on top of the mission's addOns[]. The save stores the active list,
+# and World::Serialize has to add it back AFTER ParseMission, which resets the
+# list to the mission manifest plus the CfgAddons preloads. Without that step
+# the body still comes back (the vehicles are built before the reset), so a
+# typeOf check stays green while later use of the addon's classes is denied.
+#
+# guerrilla_lobo_body_save_reload.seq cannot catch that any more: @lobofixup
+# preloads every LoBo owner it reads, so they are active with or without the
+# restore. The addon here, `udunlistedfixture` from the synthetic @udunlisted
+# fixture, is in no preload list and no mission manifest. Phase 02 asserts it
+# is inactive before the load and active after it, then hands the player gear
+# from that addon once the restored world has run on.
+#
+# To check the test still bites: skip the ActivateAddon loop that follows
+# ParseMission(false) in World::Serialize (WorldImpl.cpp). Phase 02 must fail.
+#
+# data_dir "packages/RemasterUD" is the gitignored junction to a setup-prepared
+# Remaster shadow (guerrilla-mode/FRESH-INSTALL.md). No @LoBo needed.
+tags = ["scripting", "guerrilla", "remaster_ud", "save-load", "headless"]
