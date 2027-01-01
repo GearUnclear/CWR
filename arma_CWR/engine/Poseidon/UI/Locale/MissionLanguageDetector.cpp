@@ -2,6 +2,7 @@
 #include <Poseidon/UI/Locale/LanguageRegistry.hpp>
 
 #include <Poseidon/Asset/Formats/Common/CsvReader.hpp>
+#include <Poseidon/IO/Filesystem/Utf8Paths.hpp>
 #include <Poseidon/IO/ParamFile/ParamFile.hpp>
 #include <Poseidon/IO/Streams/QBStream.hpp>
 #include <fmt/format.h>
@@ -114,6 +115,8 @@ std::string NormalizeMissionRelativePath(const std::string& path)
     return normalized;
 }
 
+// Keys and stored names are UTF-8, like every other engine path. std::filesystem's narrow strings use the
+// ANSI codepage on Windows, so go through the Utf8Paths helpers on both the index and the lookup side.
 class LooseMissionFileIndex
 {
   public:
@@ -121,7 +124,7 @@ class LooseMissionFileIndex
     {
         namespace fs = std::filesystem;
         std::error_code ec;
-        fs::path base((const char*)_root);
+        const fs::path base = FilesystemPathFromUtf8((const char*)_root);
         if (!fs::is_directory(base, ec))
             return;
 
@@ -135,7 +138,8 @@ class LooseMissionFileIndex
             if (ec)
                 continue;
 
-            std::string relativeName = relative.generic_string();
+            std::string relativeName = FilesystemPathToUtf8(relative);
+            std::replace(relativeName.begin(), relativeName.end(), '\\', '/');
             _files.try_emplace(NormalizeMissionRelativePath(relativeName), RString(relativeName.c_str()));
         }
     }
@@ -192,7 +196,9 @@ class LooseMissionFileIndex
 
     bool FindRelative(RString relPath, RString* actual) const
     {
-        auto it = _files.find(NormalizeMissionRelativePath((const char*)relPath));
+        // The round trip turns names from ANSI-encoded description.ext files into UTF-8 and leaves UTF-8 alone.
+        const std::string utf8Path = FilesystemPathToUtf8(FilesystemPathFromUtf8((const char*)relPath));
+        auto it = _files.find(NormalizeMissionRelativePath(utf8Path));
         if (it == _files.end())
             return false;
         if (actual)
