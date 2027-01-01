@@ -486,7 +486,8 @@ void ComposeActions(JournalDocument& doc, const ComposeContext& ctx)
     }
     if (in.economyKnown && in.manpower >= 1)
     {
-        Move(false, Fmt("Recruit at the Camp. %d HR in reserve, 1 HR a fighter.", toInt(in.manpower)), RString());
+        Move(false, Fmt("Recruit at the headquarters. %d HR in reserve, 1 HR a fighter.", toInt(in.manpower)),
+             RString());
     }
     if (moves.Size() == 0)
     {

@@ -159,7 +159,7 @@ void FillSampleJournal(Journal& journal)
     journal.AddEntry("Day 1 08:00", "Reached the Camp alone.", "Camp", JKPlain);
     journal.AddEntry("Day 1 16:22", "Liberated. Garrison gone; holding squad in place.", "Outpost", JKGood);
     journal.AddEntry("Day 3 14:02", "Went RED. QRF moving on last known position.", "Airfield", JKDanger);
-    journal.SetObjective("firstRecruit", "Take a first recruit at the Camp (1 HR)", JODone);
+    journal.SetObjective("firstRecruit", "Take a first recruit at the headquarters (1 HR)", JODone);
     journal.SetObjective("hqEstablish", "Set up a headquarters in a town or at the Camp", JOActive);
     journal.SetStatus("Companions", "Petra (CORPORAL)");
     journal.SetStatus("Standard issue", "AK-74, PK");
@@ -1096,7 +1096,7 @@ TEST_CASE("Journal compose - the PR #61 content pins hold at the document level"
         CHECK(Has(objectives, "Hold every base. 1 of 3."));
         CHECK(Has(objectives, "Raise every town. 1 of 5."));
         CHECK(Has(objectives, "Set up a headquarters in a town or at the Camp."));
-        CHECK(Has(objectives, "Done Take a first recruit at the Camp (1 HR)."));
+        CHECK(Has(objectives, "Done Take a first recruit at the headquarters (1 HR)."));
 
         JournalPageInputs held = SampleInputs();
         held.militaryHeld = held.militaryTotal; // every base held: that row moves to Done
@@ -1143,13 +1143,13 @@ TEST_CASE("Journal compose - the PR #61 content pins hold at the document level"
                            "2.4 km NE."));
         CHECK(Has(actions, "Target Seaport. Garrison 6, alert YELLOW. 2.1 km NE."));
         CHECK_FALSE(Has(actions, "Target Airfield")); // a base being secured is not a fresh target
-        CHECK(Has(actions, "Recruit at the Camp. 11 HR in reserve, 1 HR a fighter."));
+        CHECK(Has(actions, "Recruit at the headquarters. 11 HR in reserve, 1 HR a fighter."));
         CHECK(Before(actions, "Break contact", "Go dark"));
         CHECK(Before(actions, "Go dark", "Outpost, heat 55"));
         CHECK(Before(actions, "Outpost, heat 55", "Raise Chapoi"));
         CHECK(Before(actions, "Raise Chapoi", "Finish securing Airfield"));
         CHECK(Before(actions, "Finish securing Airfield", "Target Seaport"));
-        CHECK(Before(actions, "Target Seaport", "Recruit at the Camp"));
+        CHECK(Before(actions, "Target Seaport", "Recruit at the headquarters"));
         CHECK_FALSE(Has(actions, "URGENT"));
         CHECK_FALSE(Has(actions, "Sweep due"));
         const JournalPage& p1 = Page(doc, "GM_ACTIONS");

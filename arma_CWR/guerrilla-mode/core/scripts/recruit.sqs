@@ -84,7 +84,9 @@ gmRecHq = false
 ; journal: starter objective on the map's Plan page (native Journal; flips
 ; DONE on the first recruit below). Set once per campaign - this boot code
 ; never re-runs after a load.
-gmJournalObjective ["firstRecruit", "Take a first recruit at the Camp (1 HR)", "ACTIVE"]
+; It names the headquarters, not the Camp: the menu below mounts at gmHqPos,
+; which a START TOWN or a move puts elsewhere (issue #205).
+gmJournalObjective ["firstRecruit", "Take a first recruit at the headquarters (1 HR)", "ACTIVE"]
 
 #loop
 ~GM_RECRUIT_POLL
