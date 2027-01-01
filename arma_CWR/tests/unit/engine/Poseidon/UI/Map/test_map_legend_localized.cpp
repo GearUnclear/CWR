@@ -82,8 +82,7 @@ TEST_CASE("STRINGTABLE_MAP.utf8.csv ships both legend keys with English fallback
     // shard exists, has the right keys, and the English column is
     // non-empty (the engine falls back to English when a target
     // language column is blank — so English is the floor).
-    const std::filesystem::path csvPath = std::filesystem::path(TESTS_ROOT_DIR).parent_path() / "packages" /
-                                          "Remaster" / "BIN" / "STRINGTABLE_MAP.utf8.csv";
+    const std::filesystem::path csvPath = std::filesystem::path(GAME_DATA_DIR) / "BIN" / "STRINGTABLE_MAP.utf8.csv";
     const std::string src = ReadTextFile(csvPath);
     CAPTURE(csvPath.string());
     REQUIRE_FALSE(src.empty());

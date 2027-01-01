@@ -72,10 +72,6 @@ target_link_libraries(PoseidonFoundationTests PRIVATE
     $<$<BOOL:${WIN32}>:ws2_32>
 )
 
-target_compile_definitions(PoseidonFoundationTests PRIVATE
-    GAME_DATA_DIR="${CMAKE_SOURCE_DIR}/packages/Remaster"
-)
-
 target_include_directories(PoseidonFoundationTests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine
     ${CMAKE_CURRENT_SOURCE_DIR}
