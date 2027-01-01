@@ -1396,3 +1396,103 @@ TEST_CASE("Guerrilla data: a shipped template's own faction block holds only CIV
         REQUIRE(sawCiv);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ready-made rebel presets (issue #237). A preset is an ordinary descriptor
+// plus the bodies it names, so the test loads both the way the engine does:
+// the shipped bin\config-extra.cpp, merged onto a stand-in for the stock
+// classes those bodies inherit.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Guerrilla data: the White Shirt Rebellion wears civilian clothes in every role", "[UI][Guerrilla]")
+{
+    static CPreprocessorFunctions s_preproc;
+    ParamFile::SetDefaultPreprocFunctions(&s_preproc);
+
+    // Only the stock facts the preset leans on (CONFIG.BIN, Remaster 3.05).
+    const char* const kStock = R"(
+class CfgVehicles
+{
+    class All { scope=0; };
+    class AllVehicles: All {};
+    class Land: AllVehicles {};
+    class Man: Land {};
+    class Civilian: Man { scope=2; side=3; model="MC civil"; weapons[]={"Throw","Put"}; magazines[]={}; };
+    class SoldierGFakeC: Civilian { scope=1; side=2; accuracy=2; weapons[]={"AK74"}; magazines[]={"AK74"}; };
+    class Static: All {};
+    class Building: Static {};
+    class Strategic: Building {};
+    class ReammoBox: Strategic {};
+    class WeaponHolder: ReammoBox {};
+    class Camp: Strategic {};
+    class CampEmpty: Camp {};
+};
+)";
+    ParamFile pars;
+    QIStream in(kStock, static_cast<int>(strlen(kStock)));
+    pars.Parse(in);
+    REQUIRE(pars.FindEntry("CfgVehicles") != nullptr);
+
+    ParamFile extra;
+    const std::filesystem::path extraPath = RepoFile("guerrilla-mode/config/config-extra.cpp");
+    REQUIRE(extra.Parse(extraPath.string().c_str()) == LSOK);
+    pars.Update(extra);
+
+    const ParamEntry* vehicles = pars.FindEntry("CfgVehicles");
+    const ParamEntry* factions = pars.FindEntry("CfgGuerrillaFactions");
+    REQUIRE(factions != nullptr);
+    // Both headers share one config: neither may shadow the other's classes.
+    REQUIRE(vehicles->FindEntry("GMHqTent") != nullptr);
+
+    // offered by the cyclers, after the stock rosters
+    const std::vector<RString> picks = GuerrillaListFactions(factions);
+    REQUIRE_FALSE(picks.empty());
+    REQUIRE(Str(picks.back()) == "WhiteShirtRebellion");
+    const ParamEntry* preset = factions->FindEntry("WhiteShirtRebellion");
+    REQUIRE(preset != nullptr);
+    CHECK(Str(preset->ReadValue("displayName", RString())) == "White Shirt Rebellion");
+    CHECK(Str(GuerrillaFactionSide(factions, "WhiteShirtRebellion")) == "GUER");
+    // one outfit, so no WARRIOR/CIVILIAN pair
+    CHECK(Poseidon::GuerrillaOutfitChoices(factions, nullptr, RString("WhiteShirtRebellion")).empty());
+
+    // every body, in every role
+    std::set<std::string> bodies;
+    for (const char* key : {"tiers", "tiersMG", "tiersAT", "tiersMedic", "tiersSniper", "civTier"})
+    {
+        const ParamEntry* ladder = preset->FindEntry(key);
+        INFO(key);
+        REQUIRE(ladder != nullptr);
+        for (int i = 0; i < ladder->GetSize(); i++)
+        {
+            const std::string name = Str(RString((*ladder)[i]));
+            if (!name.empty()) // "" = the tier fields no such role
+            {
+                bodies.insert(name);
+            }
+        }
+    }
+    for (const char* key :
+         {"officer", "holdClass", "recruitFighter", "recruitSpecialist", "companionClass", "playerClassWarrior"})
+    {
+        INFO(key);
+        const std::string name = Str(preset->ReadValue(key, RString()));
+        REQUIRE_FALSE(name.empty());
+        bodies.insert(name);
+    }
+    for (const std::string& name : bodies)
+    {
+        INFO(name);
+        const ParamEntry* body = vehicles->FindEntry(name.c_str());
+        REQUIRE(body != nullptr);
+        CHECK(Str(body->ReadValue("model", RString())) == "MC civil"); // the pale shirt, never a uniform
+        CHECK(body->ReadValue("side", -1) == 2);
+        CHECK(body->ReadValue("scope", 0) == 1);
+        // armed: a rifle or machine gun first, with something to fire from it
+        const ParamEntry* weapons = body->FindEntry("weapons");
+        const ParamEntry* magazines = body->FindEntry("magazines");
+        REQUIRE(weapons != nullptr);
+        REQUIRE(magazines != nullptr);
+        CHECK(Str(RString((*weapons)[0])) != "Throw");
+        CHECK(magazines->GetSize() > 0);
+    }
+}

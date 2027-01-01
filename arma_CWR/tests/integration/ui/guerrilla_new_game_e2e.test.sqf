@@ -28,11 +28,10 @@
 //  install-missions.ps1 now also drops the VANILLA library into
 //  <GameDir>\bin\guerrilla-factions.hpp and includes it from
 //  bin\config-extra.cpp, which the engine merges into Pars LAST. So Pars
-//  carries WEST, EAST and GUER after the @LoBo eight, all three resolvable
-//  on this lane (full CWA 1.99 is mounted), and the occupier ring is
-//  ELEVEN entries: ..., PLO_East, WEST, EAST, GUER, wrap to IDF. The click
-//  sequence below still walks eight and therefore needs three more clicks
-//  before the wrap assert. Update it with the run, not from this comment.
+//  carries WEST, EAST, GUER and the WhiteShirtRebellion preset (issue #237)
+//  after the @LoBo eight, all resolvable on this lane (full CWA 1.99 is
+//  mounted), and the occupier ring is TWELVE entries: ..., PLO_East, WEST,
+//  EAST, GUER, WhiteShirtRebellion, wrap to IDF.
 //
 //  The occupier cycler seeds on the template's defaultOccupier (IDF); the
 //  test walks the full ring once - proving it cycles AND wraps - and ends
@@ -56,7 +55,7 @@ triAssertEq [(triDisplay), 76]
 // -- island list: select Sinai by its CfgWorldList class name ---------------
 triAssertEq [(triSelectListByData [101, "sinai"]), true]
 
-// -- occupier cycler: walk the full eight-entry Sinai ring once (see header),
+// -- occupier cycler: walk the full twelve-entry Sinai ring once (see header),
 //    ending back on the IDF default the launch below depends on -------------
 triAssertEq [(triControlText 150), "OCCUPIER: IDF"]
 triClick 150
@@ -71,13 +70,15 @@ triAssertEq [(triControlText 150), "OCCUPIER: PLO"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: PLO_East"]
 // -- ... then the vanilla library (bin\config-extra.cpp merges LAST into
-//    Pars, so WEST/EAST/GUER follow the @LoBo eight; issue #54 A4) --------
+//    Pars, so WEST/EAST/GUER and the preset follow the @LoBo eight) -------
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: WEST"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: EAST"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: GUER"]
+triClick 150
+triAssertEq [(triControlText 150), "OCCUPIER: WhiteShirtRebellion"]
 triClick 150
 triAssertEq [(triControlText 150), "OCCUPIER: IDF"]
 triAssertEq [(triControlText 151), "RESISTANCE: EgyptFrontier"]
