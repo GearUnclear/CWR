@@ -164,6 +164,74 @@ TEST_CASE("StreamingBuffers constants match the design", "[wave_streaming][confi
     static_assert(StreamingBuffers::kChunkMs == 100);
 }
 
+namespace
+{
+DecodedChunk ChunkAt(int64_t offset)
+{
+    DecodedChunk c;
+    c.streamOffset = offset;
+    c.pcm.assign(8, 0);
+    return c;
+}
+} // namespace
+
+TEST_CASE("StreamingBuffers finds where the audible pass ends in the ring", "[wave_streaming][last_loop]")
+{
+    StreamingBuffers s;
+    CHECK(s.BuffersInAudiblePass() == 0);
+
+    // 3 s clip heard at 2.8 s: the ring already holds the next pass.
+    s.queuedOnSource = {{1, 2800}, {2, 2900}, {3, 0}, {4, 100}};
+    CHECK(s.BuffersInAudiblePass() == 2);
+
+    // Heard from the first chunk on: that is the current pass, not lookahead.
+    s.queuedOnSource = {{1, 0}, {2, 100}, {3, 200}, {4, 300}};
+    CHECK(s.BuffersInAudiblePass() == 4);
+
+    // A clip shorter than one chunk: every buffer is a whole pass.
+    s.queuedOnSource = {{1, 0}, {2, 0}, {3, 0}, {4, 0}};
+    CHECK(s.BuffersInAudiblePass() == 1);
+}
+
+TEST_CASE("StreamingBuffers drops decoded chunks past the last loop", "[wave_streaming][last_loop]")
+{
+    StreamingBuffers s;
+
+    SECTION("a looping stream keeps wrapping until LastLoop")
+    {
+        CHECK(s.AcceptForUpload(ChunkAt(0)));
+        CHECK(s.AcceptForUpload(ChunkAt(100)));
+        CHECK(s.AcceptForUpload(ChunkAt(0)));
+        CHECK_FALSE(s.eofReached.load());
+    }
+
+    SECTION("LastLoop before the first chunk still plays one pass")
+    {
+        s.lastLoop = true;
+        CHECK(s.AcceptForUpload(ChunkAt(0)));
+        CHECK(s.AcceptForUpload(ChunkAt(100)));
+        CHECK_FALSE(s.AcceptForUpload(ChunkAt(0)));
+        CHECK(s.eofReached.load());
+    }
+
+    SECTION("the wrapped chunk and everything after it are dropped")
+    {
+        CHECK(s.AcceptForUpload(ChunkAt(0)));
+        s.lastLoop = true;
+        CHECK(s.AcceptForUpload(ChunkAt(100)));
+        s.queue.Push(ChunkAt(100));
+        CHECK_FALSE(s.AcceptForUpload(ChunkAt(0)));
+        CHECK(s.eofReached.load());
+        CHECK(s.queue.Size() == 0);
+
+        // A decode that was in flight lands late.
+        CHECK_FALSE(s.AcceptForUpload(ChunkAt(100)));
+
+        s.ResetPassState();
+        CHECK(s.AcceptForUpload(ChunkAt(0)));
+    }
+}
+
 TEST_CASE("StreamingBuffers atomic abort flag flips safely across threads", "[wave_streaming][threading]")
 {
     // The destructor sets `aborted = true` and the worker sees it

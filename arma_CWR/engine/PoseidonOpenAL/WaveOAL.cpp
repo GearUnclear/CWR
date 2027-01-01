@@ -382,6 +382,7 @@ void WaveOAL::OpenStreaming()
     _streaming.buffersInFlight = 0;
     _streaming.queue.Clear();
     _streaming.freeBuffers.clear();
+    _streaming.ResetPassState();
 
     // Phase 3g-3: AL resource allocation for the streamed path.
     // alGenBuffers(N) for the ring, alGenSources(1) for the player.
@@ -419,6 +420,30 @@ void WaveOAL::OpenStreaming()
     }
 }
 
+void WaveOAL::RecycleProcessedBuffers()
+{
+    ALint processed = 0;
+    alGetSourcei(_alSource, AL_BUFFERS_PROCESSED, &processed);
+    while (processed-- > 0)
+    {
+        ALuint buf = 0;
+        alSourceUnqueueBuffers(_alSource, 1, &buf);
+        if (buf != 0)
+        {
+            _streaming.freeBuffers.push_back(buf);
+            if (_streaming.buffersInFlight > 0)
+            {
+                --_streaming.buffersInFlight;
+            }
+            if (!_streaming.queuedOnSource.empty())
+            {
+                _streaming.queuedOnSource.pop_front();
+            }
+            _streaming.consumedBytes.fetch_add(_streaming.chunkBytes, std::memory_order_release);
+        }
+    }
+}
+
 bool WaveOAL::PumpDrainUpload()
 {
     return PumpDrainUpload(true);
@@ -443,22 +468,7 @@ bool WaveOAL::PumpDrainUpload(bool kickDecode)
     // played; accumulate its size into consumedBytes so GetCurrentOffsetSeconds
     // reports cumulative position (AL_BYTE_OFFSET on a queued source only reports
     // position within the currently-playing buffer).
-    ALint processed = 0;
-    alGetSourcei(_alSource, AL_BUFFERS_PROCESSED, &processed);
-    while (processed-- > 0)
-    {
-        ALuint buf = 0;
-        alSourceUnqueueBuffers(_alSource, 1, &buf);
-        if (buf != 0)
-        {
-            _streaming.freeBuffers.push_back(buf);
-            if (_streaming.buffersInFlight > 0)
-            {
-                --_streaming.buffersInFlight;
-            }
-            _streaming.consumedBytes.fetch_add(_streaming.chunkBytes, std::memory_order_release);
-        }
-    }
+    RecycleProcessedBuffers();
 
     // (2) Upload any chunks decoded on a previous tick.
     while (!_streaming.freeBuffers.empty())
@@ -467,6 +477,10 @@ bool WaveOAL::PumpDrainUpload(bool kickDecode)
         if (!_streaming.queue.TryPop(chunk))
         {
             break;
+        }
+        if (!_streaming.AcceptForUpload(chunk))
+        {
+            continue; // lookahead past the last loop
         }
         const ALuint buf = _streaming.freeBuffers.back();
         _streaming.freeBuffers.pop_back();
@@ -487,6 +501,7 @@ bool WaveOAL::PumpDrainUpload(bool kickDecode)
         }
         alSourceQueueBuffers(_alSource, 1, &buf);
         ++_streaming.buffersInFlight;
+        _streaming.queuedOnSource.push_back({buf, chunk.streamOffset});
     }
 
     // (3) decision: decode another chunk if there's room and content left. Latch
@@ -795,6 +810,7 @@ void WaveOAL::Unload()
         _streaming.decodeOffsetBytes.store(0, std::memory_order_release);
         _streaming.consumedBytes.store(0, std::memory_order_release);
         _streaming.eofReached.store(false, std::memory_order_release);
+        _streaming.ResetPassState();
     }
     _loaded = false;
     _loadState.store(static_cast<int>(LoadState::NotStarted), std::memory_order_release);
@@ -1167,6 +1183,7 @@ void WaveOAL::DoStop()
             _streaming.decodeOffsetBytes.store(0, std::memory_order_release);
             _streaming.consumedBytes.store(0, std::memory_order_release);
             _streaming.eofReached.store(false, std::memory_order_release);
+            _streaming.ResetPassState();
         }
         else
         {
@@ -1340,6 +1357,7 @@ void WaveOAL::Repeat(int repeat)
     else
     {
         _state.looping = true;
+        _streaming.lastLoop.store(false, std::memory_order_release);
         if (_playing && _alSource)
         {
             DoStop();
@@ -1360,14 +1378,90 @@ void WaveOAL::LastLoop()
     if (!_state.looping)
         return;
     _state.looping = false;
-    if (_alSource && !_isStreamed)
+    if (_isStreamed)
+        EndStreamAtAudiblePass();
+    else if (_alSource)
         alSourcei(_alSource, AL_LOOPING, AL_FALSE);
+}
+
+void WaveOAL::EndStreamAtAudiblePass()
+{
+    // The decoder runs up to 400 ms ahead of the listener, so near the end of
+    // the clip it has already wrapped and the ring holds the start of the next
+    // pass.  Clearing `looping` alone would play that whole extra pass.
+    std::lock_guard<std::recursive_mutex> lk(_sys->_audioMutex);
+
+    // From here the pump drops any chunk that would begin another pass, which
+    // covers chunks still waiting for upload and a decode now in flight.
+    _streaming.lastLoop.store(true, std::memory_order_release);
+
+    if (!_alSource || _streaming.BuffersInAudiblePass() == _streaming.queuedOnSource.size())
+        return; // no lookahead on the source: leave playback untouched
+
+    // AL cannot unqueue buffers that have not played, so the queue has to be
+    // rebuilt without them.  Freeze the source first, then look again: the
+    // listener may have crossed into the next pass meanwhile, and then that
+    // pass is the last one.
+    ALint alState = AL_INITIAL;
+    alGetSourcei(_alSource, AL_SOURCE_STATE, &alState);
+    const bool wasPlaying = alState == AL_PLAYING;
+    if (wasPlaying)
+        alSourcePause(_alSource);
+    RecycleProcessedBuffers();
+    alGetSourcei(_alSource, AL_SOURCE_STATE, &alState); // STOPPED if the ring ran dry before the pause
+
+    const size_t keep = _streaming.BuffersInAudiblePass();
+    if (keep < _streaming.queuedOnSource.size())
+    {
+        // Processed buffers are gone, so this is the position in the front one.
+        ALint offset = 0;
+        alGetSourcei(_alSource, AL_BYTE_OFFSET, &offset);
+
+        alSourceStop(_alSource);
+        alSourcei(_alSource, AL_BUFFER, 0); // detach the whole queue
+        while (_streaming.queuedOnSource.size() > keep)
+        {
+            _streaming.freeBuffers.push_back(_streaming.queuedOnSource.back().id);
+            _streaming.queuedOnSource.pop_back();
+        }
+        for (const auto& queued : _streaming.queuedOnSource)
+        {
+            const ALuint id = queued.id;
+            alSourceQueueBuffers(_alSource, 1, &id);
+        }
+        _streaming.buffersInFlight = static_cast<int>(keep);
+        _streaming.CloseFinalPass();
+
+        // Continue from the same sample.  A paused source goes through play
+        // so that it is paused at the offset again and Resume picks it up.
+        alSourcei(_alSource, AL_BYTE_OFFSET, offset);
+        if (wasPlaying || alState == AL_PAUSED)
+        {
+            alSourcePlay(_alSource);
+            if (!wasPlaying)
+                alSourcePause(_alSource);
+        }
+        else if (_streamPlayIntent && !_paused)
+        {
+            // Uploaded but not started yet.  UpdateStreamingPlayback skips a
+            // stream that is at EOF, so do its deferred start here.
+            alSourcePlay(_alSource);
+            _playing = true;
+            _state.playing = true;
+            _everPlayed = true;
+        }
+    }
+    else if (wasPlaying && alState == AL_PAUSED)
+    {
+        alSourcePlay(_alSource);
+    }
 }
 
 void WaveOAL::PlayUntilStopValue(float time)
 {
     _stopThreshold = time;
     _state.looping = true;
+    _streaming.lastLoop.store(false, std::memory_order_release);
     if (_alSource && !_isStreamed)
         alSourcei(_alSource, AL_LOOPING, AL_TRUE);
 }
