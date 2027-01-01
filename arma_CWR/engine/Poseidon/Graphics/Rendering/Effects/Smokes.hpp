@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Poseidon/World/Entities/Vehicles/Vehicle.hpp>
+#include <Poseidon/Graphics/Rendering/Effects/DecalDepth.hpp>
 #include <Poseidon/Graphics/Rendering/Lighting/CombatLights.hpp>
 #include <Poseidon/IO/ParamFileExt.hpp>
 #include <Poseidon/World/Simulation/Animation/RtAnimation.hpp>
@@ -985,6 +986,8 @@ private:
   RString _OnTimerScript;
   // Script which will be executed before destroying the particle.
   RString _BeforeDestroyScript;
+  // The cap on a billboard's depth pull, in m (DecalDepth.hpp); negative: stock.
+  float _MaxDecalPull = kDecalStockPull;
 public:
   CParticle(
     LODShapeWithShadow *Shape, RString AnimationName, EParticleType PType, float TimerPeriod, float LifeTime,
@@ -1000,6 +1003,8 @@ public:
   void Animate(int level) override;
   void Deanimate(int level) override;
   void Draw(int level, ClipFlags clipFlags, const FrameBase &frame) override;
+  void SetMaxDecalPull(float metres) { _MaxDecalPull = metres; }
+  float MaxDecalPull() const override { return _MaxDecalPull; }
 
 	USE_FAST_ALLOCATOR
 };

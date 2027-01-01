@@ -1,0 +1,10 @@
+# [garagon] Garagon's breath seen from behind at dusk (GearUnclear/CWR#247): the glow at his mouth stays
+# behind his body, and the lit fins light the grass without a flat disc.
+# Experiment, kept out of tests/integration. Needs the mount tmp/@udgaragon. Quiet: nobody fires.
+#   integration/run-kj.ps1 -Name gar_behind -Params garagon
+tags = ["kaiju", "experiment", "integration", "garagon"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 1500
+assert_timeout = 200
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@udgaragon"]

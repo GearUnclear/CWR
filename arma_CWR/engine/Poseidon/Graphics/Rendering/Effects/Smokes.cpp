@@ -3178,13 +3178,12 @@ ParticleDropParse ParseParticleDrop(const GameState* state, const GameArrayType&
     return ParticleDropParse::Ready;
 }
 
-GameValue ParticleDrop(const GameState* state, GameValuePar oper1)
+bool DropParticle(const GameState* state, const GameArrayType& Array, float maxDecalPull)
 {
-    const GameArrayType& Array = oper1;
     ParticleDropRequest request;
     if (ParseParticleDrop(state, Array, request, &LandscapeSurfaceYAboveWater) != ParticleDropParse::Ready)
     {
-        return GameValue();
+        return false;
     }
 
     LODShapeWithShadow* shape = Shapes.New(GetShapeName(Array[0]), false, false);
@@ -3194,9 +3193,17 @@ GameValue ParticleDrop(const GameState* state, GameValuePar oper1)
             new CParticle(shape, Array[1], request.type, Array[3], Array[4], request.position, request.moveVelocity,
                           Array[7], Array[8], Array[9], Array[10], request.size, request.color, request.animationPhase,
                           Array[14], Array[15], Array[16], Array[17]);
+        Particle->SetMaxDecalPull(maxDecalPull);
         GLOB_WORLD->AddCloudlet(Particle);
     }
 
+    return shape != nullptr;
+}
+
+GameValue ParticleDrop(const GameState* state, GameValuePar oper1)
+{
+    const GameArrayType& Array = oper1;
+    DropParticle(state, Array, kDecalStockPull);
     return GameValue();
 }
 } // namespace Poseidon

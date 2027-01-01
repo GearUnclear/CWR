@@ -111,9 +111,28 @@ KJ_beam_fnDropPos = {
     if (KJ_beamDropAGL) then { [_this select 0, _this select 1, (_this select 2) - ([_this select 0, _this select 1] call KJ_beam_fnGround)] } else { _this }
 };
 
-// [pos, size at birth, size at death, life, [r, g, b], alpha]: one fullbright glow sprite.
+// [metres, particle array] call KJ_beam_fnDropNear : `drop`, the sprite brought at most that many metres
+// toward the viewer for its depth test (the engine's kjDrop, API.md). Plain `drop` brings a sprite its whole
+// size nearer, so from behind him the 70 m ignition flash and the wide glow by his mouth drew over his back
+// (GearUnclear/CWR#247). Given its distance ahead of the mouth, a glow never passes the mouth, whatever the
+// view. Without kjDrop: plain `drop`.
+KJ_beam_fnDropNear = {
+    if (isNil "KJ_beamDropNative") then {
+        KJ_beamDropNative = false;
+        if (isNil "KJ_native") then { KJ_native = false };
+        if (KJ_native) then { KJ_beamDropNative = (format ["%1", kjDropVersion]) != (format ["%1", KJ_noSuchVariable_]) };
+        if (KJ_beamDropNative) then { KJ_beam_fnDropEngine = compile "kjDrop _this" };
+        logInfo format ["KJBEAM drop: engine %1", KJ_beamDropNative];
+    };
+    if (KJ_beamDropNative) then { _this call KJ_beam_fnDropEngine } else { drop (_this select 1) };
+};
+
+// [pos, size at birth, size at death, life, [r, g, b], alpha] or the same and [.., metres]: one fullbright
+// glow sprite; metres: KJ_beam_fnDropNear's.
 KJ_beam_fnGlow = {
-    drop ["\kjbeam\kjbeam_glow", "", "Billboard", 1, _this select 3, (_this select 0) call KJ_beam_fnDropPos, [0, 0, 0], 0, 1.275, 1, 0, [_this select 1, _this select 2], [(_this select 4) + [_this select 5], (_this select 4) + [0]], [0], 1, 0, "", ""];
+    private ["_pa"];
+    _pa = ["\kjbeam\kjbeam_glow", "", "Billboard", 1, _this select 3, (_this select 0) call KJ_beam_fnDropPos, [0, 0, 0], 0, 1.275, 1, 0, [_this select 1, _this select 2], [(_this select 4) + [_this select 5], (_this select 4) + [0]], [0], 1, 0, "", ""];
+    if ((count _this) > 6) then { [_this select 6, _pa] call KJ_beam_fnDropNear } else { drop _pa };
 };
 
 // [pos, how many, scatter, speed up, speed sideways]: sparks that rise, drift and die.
@@ -636,7 +655,8 @@ KJ_beam_fnLight = {
 // other (the round 3 piece's crossed alpha planes did: the dark stair-stepped sliver, see build_breath in
 // gen_kjbeam.py). Layers (KJ_beamH_layers): a tight blue-white glow hugging the core, a wider blue glow,
 // a faint wide haze. Each starts a few metres ahead of the mouth so the open mouth stays in sight, and
-// drifts a little along the breath, so it streams out of him.
+// drifts a little along the breath, so it streams out of him. A particle comes no nearer the viewer than the
+// mouth (KJ_beam_fnDropNear), so from behind him his body hides the glow near it.
 KJ_beam_fnHalo = {
     private ["_c", "_a", "_len", "_q", "_dx", "_dy", "_dz", "_l", "_ux", "_uy", "_uz", "_m", "_p", "_j", "_lay", "_step", "_sz", "_col", "_al", "_life", "_sp", "_fl", "_va", "_f", "_w", "_fk"];
     if (isNil "KJ_beamH_layers") then {
@@ -685,7 +705,7 @@ KJ_beam_fnHalo = {
             _p = [(_c select 0) + _ux * _m + (_j - random (2 * _j)) * _w, (_c select 1) + _uy * _m + (_j - random (2 * _j)) * _w, (_c select 2) + _uz * _m + (_j - random (2 * _j)) * _w];
             _sz = (_lay select 2) * (0.85 + random 0.3) * _w;
             _f = _m / _l;
-            drop ["\kjbeam\kjbeam_soft", "", "Billboard", 1, _life, _p call KJ_beam_fnDropPos, [_ux * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 0), _uy * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 1), _uz * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 2)], 0, 1.275, 1, 0, [_sz, (_lay select 3) * (0.85 + random 0.3) * _w], [_col + [_al], _col + [_al * 0.85], _col + [0]], [0], 0, 0, "", ""];
+            [_m, ["\kjbeam\kjbeam_soft", "", "Billboard", 1, _life, _p call KJ_beam_fnDropPos, [_ux * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 0), _uy * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 1), _uz * _fl + (_sp - random (2 * _sp)) * _w + _f * (_va select 2)], 0, 1.275, 1, 0, [_sz, (_lay select 3) * (0.85 + random 0.3) * _w], [_col + [_al], _col + [_al * 0.85], _col + [0]], [0], 0, 0, "", ""]] call KJ_beam_fnDropNear;
             // (the step follows the width, so the narrow part near the mouth stays one smooth glow)
             _m = _m + _step * (0.35 + 0.65 * _w)
         }
@@ -1123,9 +1143,9 @@ KJ_beam_fnLights = {
 // engine lights only his own mesh by day (lightDay), so the ground gets faint fin-blue glow sprites: under the
 // first stretch of the breath out from his feet, and in a pool round where it lands. Each sprite is centred
 // below the ground (KJ_beamT_groundGlow select 4: that share of its size), so the ground hides its lower part and
-// only a low dome of light shows on the grass. Short-lived, redrawn every pass. KJ_beamT_groundGlow: [[metres
-// from his feet where the stretch starts, where it ends, sprites on it], metres across, alpha, seconds, share
-// sunk, [sprites at the impact, metres round it, metres across there]].
+// only a low dome of light shows on the grass; from behind him his legs hide it (KJ_beam_fnDropNear).
+// Short-lived, redrawn every pass. KJ_beamT_groundGlow: [[metres from his feet where the stretch starts, where
+// it ends, sprites on it], metres across, alpha, seconds, share sunk, [sprites at the impact, metres round it, metres across there]].
 KJ_beam_fnGroundGlow = {
     private ["_k", "_c", "_a", "_g", "_kp", "_dx", "_dy", "_l", "_ux", "_uy", "_i", "_m", "_x0", "_y0", "_sz", "_r", "_t", "_col", "_im"];
     _k = _this select 0;
@@ -1147,7 +1167,7 @@ KJ_beam_fnGroundGlow = {
             _x0 = (_kp select 0) + _ux * _m + 3 - random 6;
             _y0 = (_kp select 1) + _uy * _m + 3 - random 6;
             _sz = (_g select 1) * (0.8 + random 0.4);
-            drop ["\kjbeam\kjbeam_soft", "", "Billboard", 1, _g select 3, [_x0, _y0, ([_x0, _y0] call KJ_beam_fnGround) - (_g select 4) * _sz] call KJ_beam_fnDropPos, [0, 0, 0], 0, 1.275, 1, 0, [_sz, _sz], [_col + [0], _col + [_g select 2], _col + [0]], [0], 0, 0, "", ""]
+            [_m, ["\kjbeam\kjbeam_soft", "", "Billboard", 1, _g select 3, [_x0, _y0, ([_x0, _y0] call KJ_beam_fnGround) - (_g select 4) * _sz] call KJ_beam_fnDropPos, [0, 0, 0], 0, 1.275, 1, 0, [_sz, _sz], [_col + [0], _col + [_g select 2], _col + [0]], [0], 0, 0, "", ""]] call KJ_beam_fnDropNear
         };
         _i = _i + 1
     };

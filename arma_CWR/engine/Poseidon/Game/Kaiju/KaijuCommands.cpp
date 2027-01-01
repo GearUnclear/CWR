@@ -11,6 +11,7 @@
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 #include <Poseidon/Core/Global.hpp>
 #include <Poseidon/Game/Commands/GameStateExtCommon.hpp>
+#include <Poseidon/Graphics/Rendering/Effects/ParticleDrop.hpp>
 #include <Poseidon/World/Entities/Infantry/SoldierOld.hpp>
 #include <Poseidon/World/Scene/Camera/Camera.hpp>
 #include <Poseidon/World/Scene/Scene.hpp>
@@ -42,7 +43,8 @@ namespace
 // 8 = the beam as a 99999 degree heat source on what it touches (kjBeamHeat)
 // and on the ground it sweeps (kjBeamGround).
 // (kjBeamTouch, what the drawn beam touches, is asked for by its own nular
-// kjBeamTouchVersion, not by this number: it lands on more than one branch.)
+// kjBeamTouchVersion, not by this number: it lands on more than one branch.
+// So is kjDrop, a `drop` with a capped depth pull, by kjDropVersion.)
 constexpr float kApiVersion = 8.0f;
 
 bool IsNum(GameValuePar v)
@@ -902,6 +904,26 @@ GameValue AimGet(const GameState* state, GameValuePar oper)
     array[5] = bones;
     return value;
 }
+
+GameValue DropVersion(const GameState*)
+{
+    return 1.0f;
+}
+
+// kjDrop [metres, ParticleArray]: `drop ParticleArray`, its billboard brought at
+// most that many metres toward the camera for the depth test (`drop`: its whole
+// size, so a giant's 70 m flash painted over his back; DecalDepth.hpp).
+GameValue DropNear(const GameState*, GameValuePar oper)
+{
+    const GameArrayType& a = oper;
+    if (!GWorld || !GLandscape || a.Size() != 2 || !IsNum(a[0]) || !IsArr(a[1]))
+    {
+        return false;
+    }
+    const float metres = a[0];
+    const GameArrayType& particle = a[1];
+    return DropParticle(nullptr, particle, metres > 0.0f ? metres : 0.0f);
+}
 } // namespace
 
 INIT_MODULE(KaijuCommands, 3)
@@ -940,4 +962,6 @@ INIT_MODULE(KaijuCommands, 3)
     GGameState.NewFunction(GameFunction(GameScalar, "kjBeamGround", BeamGround, GameArray));
     GGameState.NewNularOp(GameNular(GameScalar, "kjBeamTouchVersion", Poseidon::Kaiju::BeamTouchVersion));
     GGameState.NewFunction(GameFunction(GameArray, "kjBeamTouch", Poseidon::Kaiju::BeamTouch, GameArray));
+    GGameState.NewNularOp(GameNular(GameScalar, "kjDropVersion", DropVersion));
+    GGameState.NewFunction(GameFunction(GameBool, "kjDrop", DropNear, GameArray));
 }
