@@ -30,7 +30,10 @@
 #include <Poseidon/Game/Guerrilla/LegendPlacement.hpp> // the injected boss world
 #include <Poseidon/Game/Guerrilla/LegendRegistry.hpp>
 #include <Poseidon/Game/Guerrilla/ZoneRegistry.hpp>
+#include <Poseidon/IO/ParamFile/ParamFile.hpp>
+#include <Poseidon/IO/ParamFileExt.hpp> // ExtParsMission (the zone config)
 #include <Poseidon/IO/Serialization/ParamArchive.hpp>
+#include <Poseidon/IO/Streams/QBStream.hpp>
 
 #include <Evaluator/express.hpp> // GGameState (the DERIVED-mode GM_COMP_* reads)
 
@@ -660,6 +663,77 @@ TEST_CASE("Legend registry - death latches once and writes one danger line", "[g
     CHECK(Journal::Instance().EntryCount() == 1);
     CHECK(registry.Revision() == rev);
     CHECK(registry.Row(r).deathDay == 4);
+}
+
+TEST_CASE("Legend registry - a death is filed where the body fell, not at the previous place",
+          "[game][guerrilla][legends][registry]")
+{
+    // Issue #188: crossing into another zone changes nothing else about the
+    // roster, so the cached place could still be the previous zone when the
+    // death was written down.
+    const char* config = "class CfgGuerrillaZones\n"
+                         "{\n"
+                         "    class Zones\n"
+                         "    {\n"
+                         "        class Houdan { name=\"Houdan\"; type=\"CITY\"; owner=\"NEUTRAL\"; "
+                         "position[]={1000.0, 1000.0, 50.0}; };\n"
+                         "        class Chapoi { name=\"Chapoi\"; type=\"CITY\"; owner=\"NEUTRAL\"; "
+                         "position[]={5000.0, 5000.0, 50.0}; };\n"
+                         "    };\n"
+                         "};\n";
+    {
+        QIStream in(config, strlen(config));
+        ExtParsMission.Parse(in);
+    }
+    ZoneRegistry::Instance().InitMission();
+    Journal::Instance().Clear();
+
+    LegendRegistry registry;
+    Seed(registry);
+    const auto at = [](bool alive, float x, float z)
+    {
+        LegendCompanionSnapshot s = OneCompanion("Petra", 0.0f, alive);
+        s.hasBody.Add(true);
+        s.pos.Add(Vector3(x, 0.0f, z));
+        return s;
+    };
+    registry.PollCompanionsForTest(at(true, 1000.0f, 1000.0f));
+    registry.PollCompanionsForTest(at(true, 1000.0f, 1000.0f));
+    const int r = registry.FindByCompIndex(0);
+    REQUIRE(r >= 0);
+    REQUIRE(Str(registry.Row(r).lastZone) == "Houdan");
+    REQUIRE(Journal::Instance().EntryCount() == 0);
+
+    SECTION("the corpse is the first sight of him in the new zone")
+    {
+        registry.PollCompanionsForTest(at(false, 5000.0f, 5000.0f));
+    }
+    SECTION("the body is gone by the time the death is seen")
+    {
+        const unsigned rev = registry.Revision();
+        const unsigned journalRev = Journal::Instance().Revision();
+        registry.PollCompanionsForTest(at(true, 5000.0f, 5000.0f));
+        // a move is bookkeeping: it must not repaint the open map
+        CHECK(registry.Revision() == rev);
+        CHECK(Journal::Instance().Revision() == journalRev);
+        registry.PollCompanionsForTest(OneCompanion("Petra", 0.0f, false));
+    }
+
+    CHECK(!registry.Row(r).alive);
+    CHECK(CountDeeds(registry.Row(r), LDDeath) == 1);
+    REQUIRE(Journal::Instance().EntryCount() == 1);
+    CHECK(AnyEntryIncludes(Journal::Instance(), "fell near Chapoi"));
+    CHECK(Str(Journal::Instance().Entry(0).zone) == "Chapoi");
+
+    // the place is latched with the death: moving the corpse changes nothing
+    registry.PollCompanionsForTest(at(false, 1000.0f, 1000.0f));
+    CHECK(Str(registry.Row(r).lastZone) == "Chapoi");
+    CHECK(Journal::Instance().EntryCount() == 1);
+
+    // scrub the process-wide state other cases expect to be empty
+    ExtParsMission.Clear();
+    ZoneRegistry::Instance().Clear();
+    Journal::Instance().Clear();
 }
 
 TEST_CASE("Legend registry - survival milestones are deeds only", "[game][guerrilla][legends][registry]")

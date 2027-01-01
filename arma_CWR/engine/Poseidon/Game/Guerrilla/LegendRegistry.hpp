@@ -177,8 +177,9 @@ struct LegendRow
     RString markerName;         // "gmLegend_<id>", written once at spawn
     bool markerPainted = false; // the map marker carries the DEFEATED paint
 
-    // TRANSIENT, never serialized: where the body was last seen while alive, so
-    // the death deed and the death diary line can name a place.
+    // TRANSIENT, never serialized: where the body was last seen, up to and
+    // including the poll that latches the death, so the death deed and the
+    // death diary line can name a place.
     Vector3 lastPos = VZero;
     RString lastZone;
     // TRANSIENT: the post-load re-assert has run over this row this session.
@@ -196,6 +197,9 @@ struct LegendCompanionSnapshot
     AutoArray<float> xp;
     AutoArray<RString> rank; // cross-checked only; the ladder index comes from xp
     AutoArray<bool> alive;
+    // where the body stands or lies; pos means nothing while hasBody is false
+    AutoArray<bool> hasBody;
+    AutoArray<Vector3> pos;
     int day = 1;
     int minuteOfDay = 0;
 };
@@ -330,6 +334,7 @@ class LegendRegistry : public SerializeClass
   private:
     void SeedCampaign();
     void PollCompanions();
+    void RefreshPlaces(const CompanionSnapshot& snapshot);
     // Returns this poll's promotion/award announcement, empty on an unchanged
     // observation or reload. The live caller presents it through the normal hint UI.
     RString ApplySnapshot(const CompanionSnapshot& snapshot, bool live);
