@@ -560,6 +560,72 @@ TEST_CASE("AlertMachine - the ambush floor outlives the disengage window", "[gam
     }
 }
 
+// Issue #169: the stimulus floor is the OCCUPIER garrison's memory of the
+// wreck.  Once the zone changes hands nobody is left to remember it, so it
+// must not hold the new owner's zone in an alarm.
+TEST_CASE("AlertMachine - the ambush floor dies with the zone's owner", "[game][guerrilla]")
+{
+    AlertFixture f;
+    f.Load(kAlertConfig);
+    AutoArray<AlertEventRecord> fired;
+
+    AlertTickInputs in = MakeInputs(f.registry);
+    in.ambushes.Add(MakeAmbush(1200.0f, 1300.0f, TKConvoy, "Outpost"));
+    f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+    REQUIRE(f.machine.GetZoneState(0) == ASRed);
+    in.ambushes.Clear(); // drained: later ticks carry no new stimulus
+
+    // the resistance secures the emptied outpost through the registry's own
+    // capture path, well inside the 120 s floor window
+    f.registry.GetZoneMutable(0)->garrison = 0;
+    f.registry.GetZoneMutable(0)->liveOccupiers = 0;
+    f.registry.GetZoneMutable(0)->capture = 99.0f;
+    ZoneTickInputs zin;
+    zin.playerValid = true;
+    zin.playerX = 1000.0f;
+    zin.playerZ = 1000.0f;
+    zin.guerCount.Resize(f.registry.NZones());
+    zin.occCount.Resize(f.registry.NZones());
+    for (int i = 0; i < f.registry.NZones(); i++)
+    {
+        zin.guerCount[i] = i == 0 ? 1 : 0;
+        zin.occCount[i] = 0;
+    }
+    AutoArray<ZoneEventRecord> zoneFired;
+    f.registry.EvaluateTick(zin, zoneFired);
+    REQUIRE(stricmp(f.registry.GetZone(0)->owner, f.registry.OccupierSide()) != 0);
+
+    SECTION("the captured zone calms on the next alert tick and stays calm")
+    {
+        fired.Clear();
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        REQUIRE(f.machine.GetZoneState(0) == ASGreen);
+        REQUIRE(CountChanged(fired, 0, ASRed, ASGreen) == 1);
+
+        fired.Clear();
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        REQUIRE(f.machine.GetZoneState(0) == ASGreen);
+        REQUIRE(fired.Size() == 0);
+    }
+
+    SECTION("real occupier knowledge still alerts the captured zone")
+    {
+        in.zones[0].knows = 1.0f; // occupiers near the zone see the player
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        REQUIRE(f.machine.GetZoneState(0) == ASYellow); // not the floor's RED
+    }
+
+    SECTION("a retaken zone does not inherit the old floor")
+    {
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        f.registry.GetZoneMutable(0)->owner = f.registry.OccupierSide();
+        fired.Clear();
+        f.machine.EvaluateAlert(in, 5.0f, f.registry, fired);
+        REQUIRE(f.machine.GetZoneState(0) == ASGreen);
+        REQUIRE(fired.Size() == 0);
+    }
+}
+
 TEST_CASE("AlertMachine - gathered knowledge composes with the ambush floor", "[game][guerrilla]")
 {
     AlertFixture f;

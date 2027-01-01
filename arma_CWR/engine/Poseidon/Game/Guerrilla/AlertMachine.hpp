@@ -182,7 +182,8 @@ class AlertMachine
         // wiped-traffic stimulus: the FSM acts on max(gathered knows,
         // stimulusKnows) while the window timer runs, then decays to the
         // gathered value (never force zone state - the FSM recomputes it
-        // from knowledge every tick and would revert a forced write)
+        // from knowledge every tick and would revert a forced write).
+        // Dropped as soon as the occupier no longer owns the zone
         float stimulusKnows = 0;
         float stimulusTimer = 0; // seconds of window left
     };

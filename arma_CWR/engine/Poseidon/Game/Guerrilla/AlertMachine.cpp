@@ -368,6 +368,16 @@ void AlertMachine::EvaluateAlert(const AlertTickInputs& in, float dt, ZoneRegist
         ZoneAlertState& s = _states[i];
         float gathered = i < in.zones.Size() ? in.zones[i].knows : 0.0f;
         float know = gathered;
+        // the floor is the occupier garrison's memory of the wreck: once the
+        // zone changes hands nobody is left there to act on it, and holding
+        // it would QRF a zone the resistance now owns (issue #169).  Checked
+        // here rather than on the capture event so script owner changes and
+        // loaded saves are covered too; live gathered knowledge still counts
+        if (stricmp(registry.GetZone(i)->owner, occ) != 0)
+        {
+            s.stimulusTimer = 0;
+            s.stimulusKnows = 0;
+        }
         // wiped-traffic stimulus floor, decaying with the tick
         if (s.stimulusTimer > 0)
         {
