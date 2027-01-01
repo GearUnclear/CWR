@@ -12,7 +12,7 @@
 // SDL input buffer functions (InputProcessing_sdl.cpp) — shared with the GL33
 // event window so injected events reach the same handlers a real device would.
 extern void SDLInput_BufferKeyEvent(SDL_Scancode sc, bool down, DWORD timestamp);
-extern void SDLInput_BufferMouseButton(int btn, bool down);
+extern void SDLInput_BufferMouseButton(int btn, bool down, Uint64 eventTimeNs);
 extern void SDLInput_BufferMouseMotion(float dx, float dy);
 extern void SDLInput_BufferMouseWheel(float dy);
 extern void SDLInput_BufferUIKeyEvent(SDL_Keycode key, bool down);
@@ -61,7 +61,7 @@ void EngineDummy::HandleEvents()
                     btn = 2;
                 else if (btn == 2)
                     btn = 1;
-                SDLInput_BufferMouseButton(btn, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+                SDLInput_BufferMouseButton(btn, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, event.button.timestamp);
                 break;
             }
             case SDL_EVENT_MOUSE_MOTION:
