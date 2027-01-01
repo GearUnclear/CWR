@@ -790,8 +790,9 @@ class ZoneRegistry : public SerializeClass
     // the 7.3 table: the struck town loses StrikeCut resistance support and
     // StrikeCut occupier standing, gains StrikeHeat heat and is stamped
     // struckUntil = now + StrikeStampSeconds; every OTHER CITY whose centre
-    // lies within StrikeRingRadius of the strike point loses StrikeRingCut of
-    // each.  Both values floor at 0.
+    // lies within StrikeRingRadius of the ring's centre (the struck town's own
+    // centre; see ApplyStrike) loses StrikeRingCut of each.  Both values floor
+    // at 0.
     static constexpr float StrikeCut = 40.0f;
     static constexpr float StrikeRingCut = 10.0f;
     static constexpr float StrikeRingRadius = 2000.0f;
@@ -801,10 +802,13 @@ class ZoneRegistry : public SerializeClass
     // reported fighters outside every zone: the ring only).  The full cut,
     // the heat, the stamp and ZETownStruck (queued into fired) apply only
     // when index is a CITY; a strike on another zone type (a base's opener)
-    // takes the ring only.  pos: the strike point (the ring's centre); VZero
-    // = the zone's centre.  now: mission time (s).  Returns the number of
-    // ring towns cut.  D18 is unchanged: nothing here raises a value, and a
-    // struck town recovers only by the existing presence rules.
+    // takes the ring only.  pos: the strike point.  When index is a CITY the
+    // ring is always measured from that town's centre and pos is ignored, even
+    // when it is not zero (7.3: every town within 2 km of the struck town).
+    // Otherwise pos is the ring's centre; VZero = the zone's centre, or for
+    // index -1 nowhere to strike (returns 0).  now: mission time (s).  Returns
+    // the number of ring towns cut.  D18 is unchanged: nothing here raises a
+    // value, and a struck town recovers only by the existing presence rules.
     int ApplyStrike(int index, Vector3Par pos, float now, AutoArray<ZoneEventRecord>& fired);
     // a CITY inside its strike window (now < struckUntil)
     bool IsStruck(int index, float now) const;
