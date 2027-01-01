@@ -17,7 +17,7 @@
 // - call (unary and binary `args call code` with _this injection)
 // - isNil on global/local names and on code operands
 // - private declaring undefined locals + `private _x = 5` shorthand
-// - code accepted by then / exitWith / do (while and for) / forEach / count
+// - code accepted by then / else / exitWith / do (while and for) / forEach / count
 // - regression: `{...}` literals still evaluate to STRING
 // ============================================================================
 
@@ -209,6 +209,64 @@ TEST_CASE("code drives if-then", "[evaluator][code]")
 
         REQUIRE(v.GetNil());
         REQUIRE(v.GetType() == s.GetType());
+    }
+}
+
+TEST_CASE("code drives if-then-else in every STRING/CODE pairing", "[evaluator][code]")
+{
+    EvaluatorFixture fixture;
+
+    // every branch bumps its own counter, so the test sees which ones ran
+    const std::string thenSource = "gThenRuns = gThenRuns + 1; 10";
+    const std::string elseSource = "gElseRuns = gElseRuns + 1; 20";
+
+    for (const bool thenCompiled : {false, true})
+    {
+        for (const bool elseCompiled : {false, true})
+        {
+            for (const bool arrayForm : {false, true})
+            {
+                for (const bool condition : {false, true})
+                {
+                    const std::string thenBranch = (thenCompiled ? "(compile \"" : "(\"") + thenSource + "\")";
+                    const std::string elseBranch = (elseCompiled ? "(compile \"" : "(\"") + elseSource + "\")";
+                    const std::string branches = arrayForm ? "[" + thenBranch + ", " + elseBranch + "]"
+                                                           : thenBranch + " else " + elseBranch;
+                    const std::string source =
+                        std::string("if (") + (condition ? "true" : "false") + ") then " + branches;
+                    INFO(source);
+
+                    GGameState.EvaluateMultiple("gThenRuns = 0; gElseRuns = 0");
+                    GameValue v = GGameState.Evaluate(source.c_str());
+
+                    CHECK(GGameState.GetLastError() == EvalOK);
+                    CHECK(v.GetType() == GameScalar);
+                    CHECK((float)v == Catch::Approx(condition ? 10.0f : 20.0f));
+                    CHECK((float)GGameState.VarGet("gThenRuns") == Catch::Approx(condition ? 1.0f : 0.0f));
+                    CHECK((float)GGameState.VarGet("gElseRuns") == Catch::Approx(condition ? 0.0f : 1.0f));
+                }
+            }
+        }
+    }
+
+    GGameState.VarDelete("gThenRuns");
+    GGameState.VarDelete("gElseRuns");
+}
+
+TEST_CASE("if-then-else still rejects branches that are neither STRING nor CODE", "[evaluator][code]")
+{
+    EvaluatorFixture fixture;
+
+    for (const char* source : {
+             "if (true) then (compile \"1\" else 2)",
+             "if (true) then (1 else compile \"2\")",
+             "if (true) then [compile \"1\", 2]",
+             "if (false) then [1, compile \"2\"]",
+         })
+    {
+        INFO(source);
+        GGameState.Evaluate(source);
+        CHECK(GGameState.GetLastError() == EvalType);
     }
 }
 
