@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <Poseidon/Foundation/Time/Time.hpp>
 
+#include <cmath>
+
 using Poseidon::Foundation::UITime;
 
 using namespace Poseidon;
@@ -912,6 +914,79 @@ TEST_CASE("MouseState: smoothing low-passes motion across frames", "[input][mous
 
     REQUIRE(frame2 == Catch::Approx(7.5f * 1.5f));
     REQUIRE(frame2 > frame1); // converging toward the steady input
+}
+
+// A steady hand feeds counts in proportion to the frame time, so the smoothed output
+// per second must stay level however the frame times vary (issue #10).
+TEST_CASE("MouseState: smoothing keeps a steady pan steady under frame-time jitter", "[input][mouse][tuning]")
+{
+    MouseState ms;
+    MouseState::CursorAccum cursor;
+    ms.tuning.smoothing = 0.35f; // the shipped in-game default
+    ms.tuning.baseScale = 1.0f;
+
+    const float countsPerSec = 1000.0f;
+    for (int i = 0; i < 200; i++)
+    {
+        const float dt = (i % 2 == 0) ? 0.006f : 0.007f;
+        ms.BufferMotion(countsPerSec * dt, -countsPerSec * dt);
+        ms.Update(cursor, 0, false, UITime(), nullptr, dt);
+        if (i < 100)
+            continue; // let the filter settle
+        CAPTURE(i, dt);
+        REQUIRE(ms.deltaX / dt == Catch::Approx(countsPerSec).epsilon(0.001));
+        REQUIRE(ms.deltaY / dt == Catch::Approx(-countsPerSec).epsilon(0.001));
+    }
+}
+
+TEST_CASE("MouseState: smoothing does not lurch after one slow frame", "[input][mouse][tuning]")
+{
+    MouseState ms;
+    MouseState::CursorAccum cursor;
+    ms.tuning.smoothing = 0.35f;
+    ms.tuning.baseScale = 1.0f;
+
+    const float countsPerSec = 1000.0f;
+    const auto pan = [&](float dt)
+    {
+        ms.BufferMotion(countsPerSec * dt, countsPerSec * dt);
+        ms.Update(cursor, 0, false, UITime(), nullptr, dt);
+    };
+    for (int i = 0; i < 100; i++)
+        pan(0.007f);
+    pan(0.1f); // hitch: 100 counts arrive in one frame
+    REQUIRE(ms.deltaX == Catch::Approx(100.0f).epsilon(0.01));
+    for (int i = 0; i < 10; i++)
+    {
+        pan(0.007f);
+        CAPTURE(i);
+        REQUIRE(ms.deltaX == Catch::Approx(7.0f).epsilon(0.001));
+        REQUIRE(ms.deltaY == Catch::Approx(7.0f).epsilon(0.001));
+    }
+}
+
+TEST_CASE("MouseState: smoothing at a constant frame time is a one-pole filter on counts", "[input][mouse][tuning]")
+{
+    // The response the shipped default was tuned with: filtering the rate must not change
+    // it while the frame time holds still.
+    for (float fps : {30.0f, 60.0f, 144.0f, 240.0f})
+    {
+        MouseState ms;
+        MouseState::CursorAccum cursor;
+        ms.tuning.smoothing = 0.35f;
+        ms.tuning.baseScale = 1.0f;
+
+        const float alpha = 1.0f - std::pow(0.35f, 60.0f / fps);
+        float expected = 0.0f;
+        for (float counts : {0.0f, 1.0f, 0.0f, 2.0f, 12.0f, -5.0f, 0.0f, 0.0f})
+        {
+            ms.BufferMotion(counts, 0.0f);
+            ms.Update(cursor, 0, false, UITime(), nullptr, 1.0f / fps);
+            expected += (counts - expected) * alpha;
+            CAPTURE(fps, counts);
+            REQUIRE(ms.deltaX == Catch::Approx(expected).margin(1e-4));
+        }
+    }
 }
 
 TEST_CASE("MouseState: acceleration amplifies motion, exponent 1 is a no-op", "[input][mouse][tuning]")

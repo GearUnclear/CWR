@@ -251,7 +251,7 @@ void ProcessMouse_SDL(DWORD timeDelta)
     // World::Simulate, resets on mission init, and has whole-ms resolution.  Feeds the
     // FPS-independent mouse smoothing low-pass (the per-frame safety clamp is dt-free).
     // First call passes a negative sentinel; a long gap (menus, loading, hitch) exceeds
-    // the smoother's dt window — both fall back to the raw per-frame retention.
+    // the smoother's dt window — both are smoothed as one reference frame.
     static bool sHaveLastUpdateNs = false;
     static Uint64 sLastUpdateNs = 0;
     const Uint64 nowNs = SDL_GetTicksNS();
