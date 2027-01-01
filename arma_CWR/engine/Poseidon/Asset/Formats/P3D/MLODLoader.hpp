@@ -300,24 +300,24 @@ class MLODLoader
         return vertexToPoint;
     }
 
+    // Material name of a face; untextured faces share the "#default#" material.
+    static std::string materialKey(const MLOD::DataFaceEx& face)
+    {
+        return face.texture[0] == '\0' ? "#default#" : face.texture;
+    }
+
     static void convertMaterials(Mesh& mesh, const MLOD::FaceTable& faceTable)
     {
         std::unordered_map<std::string, uint32_t> materialMap;
         for (const auto& face : faceTable.faces)
         {
-            std::string textureName(face.texture);
-            size_t      nullPos = textureName.find('\0');
-            if (nullPos != std::string::npos)
-                textureName = textureName.substr(0, nullPos);
-            const bool isEmpty = textureName.empty();
-            if (isEmpty)
-                textureName = "#default#";
-            if (materialMap.find(textureName) == materialMap.end())
+            const std::string materialName = materialKey(face);
+            if (materialMap.find(materialName) == materialMap.end())
             {
                 Material mat;
-                mat.name        = textureName;
-                mat.texturePath = isEmpty ? "" : textureName;
-                materialMap[textureName] = static_cast<uint32_t>(mesh.materials.size());
+                mat.name        = materialName;
+                mat.texturePath = face.texture;
+                materialMap[materialName] = static_cast<uint32_t>(mesh.materials.size());
                 mesh.materials.push_back(mat);
             }
         }
@@ -325,13 +325,7 @@ class MLODLoader
         size_t triIdx = 0, quadIdx = 0;
         for (const auto& face : faceTable.faces)
         {
-            std::string textureName(face.texture);
-            size_t      nullPos = textureName.find('\0');
-            if (nullPos != std::string::npos)
-                textureName = textureName.substr(0, nullPos);
-            uint32_t materialIdx = 0;
-            if (!textureName.empty())
-                materialIdx = materialMap[textureName];
+            const uint32_t materialIdx = materialMap.at(materialKey(face));
             if (face.n == 3)
             {
                 if (triIdx < mesh.triangles.size())
