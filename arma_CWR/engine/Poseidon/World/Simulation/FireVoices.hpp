@@ -5,9 +5,9 @@
 // (FireVoices) asks it whether a man may be heard now and which clip he
 // says, then plays it at the man.
 //
-// The clips are generated speech (squad-1122\voices: OpenRouter's
-// openai/gpt-audio models, cleaned and normalized), one-shot .ogg files in
-// fx/voices beside the executable, never committed. A file's name is its
+// The clips are generated speech (tools/firespread/gen_fire_voices.py makes
+// them, cleaned and normalized), one-shot .ogg files in fx/voices beside the
+// executable, never committed. A file's name is its
 // meaning: <who>_<kind>_<lang>_<n>.ogg, who civm (civilian man), civf
 // (civilian woman), sol (soldier); kind alarm (a man first sees the fire
 // or a cook-off and runs: "Fire!", "Get back!"), panic (a frightened

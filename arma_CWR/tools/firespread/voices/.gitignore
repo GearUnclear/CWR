@@ -1,2 +1,5 @@
-# Generated voice clips (game assets, never committed; see FireVoices.hpp)
+# Generated voice clips (game assets, never committed; see FireVoices.hpp and
+# ../gen_fire_voices.py, which makes them)
 *.ogg
+raw/
+voices.csv
