@@ -374,11 +374,19 @@ static RString ConfigDisplayName(const char* bank, const RString& className)
 
 void Market::ResolveDisplayNames()
 {
+    const ParsClassProbe probe;
     for (int i = 0; i < _weapons.Size(); i++)
     {
         MarketWeaponRow& row = _weapons[i];
-        row.displayName = row.weapon.GetLength() > 0 ? ConfigDisplayName("CfgWeapons", row.weapon)
-                                                     : ConfigDisplayName("CfgWeapons", row.magazine);
+        if (row.weapon.GetLength() > 0)
+        {
+            row.displayName = ConfigDisplayName("CfgWeapons", row.weapon);
+            continue;
+        }
+        // a magazine-only row: read the bank that admitted the class in
+        // LoadFromParams (CfgWeapons first, then CfgMagazines)
+        const char* bank = probe.Exists("CfgWeapons", row.magazine) ? "CfgWeapons" : "CfgMagazines";
+        row.displayName = ConfigDisplayName(bank, row.magazine);
     }
     for (int i = 0; i < _vehicles.Size(); i++)
     {
