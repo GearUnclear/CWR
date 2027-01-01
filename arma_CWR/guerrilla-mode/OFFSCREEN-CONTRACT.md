@@ -1291,7 +1291,8 @@ the script text the save carries and stay until a new campaign.
   counts only if the resistance owns it), AND the campaign "had something
   to lose": an HQ was ever established (`HqEver`: established, destroyed or
   epoch > 0) or a zone was ever held (`OnceHeld`, saved). A campaign that
-  never had either is not lost (doc 9.2 is silent; the code wins).
+  never had either is not lost (OCCUPIER-FORCES.md 9.2 states the same
+  rule).
 - **Two ways to lose.** The HQ is destroyed while he holds nothing; or he
   loses his last base or town while he has not re-established an HQ.
 - **End path.** One INFO line; after `campaignEndDelay` the end mode is set
@@ -1478,9 +1479,9 @@ line numbers as of `c5cfa44`).
 9. **Informant tips read the true census. ACCEPTED, D9-legal per 7.3:** the
    town's true HOLD count, jittered up to 100 m per axis. Doc 6.1 lines 564
    to 567 ("Never used: the true census") gains the informant exception.
-10. **The lose latch needs "had something to lose".** `HqEver` or
-    `OnceHeld`; "holds" means owns any zone of any type. Doc 9.2 lines 1081
-    to 1084: add the clause.
+10. **The lose latch needs "had something to lose". RESOLVED:** `HqEver` or
+    `OnceHeld`; "holds" means owns any zone of any type. Doc 9.2
+    (Detection) now has the clause. No further edit.
 11. **The lose test** is `ui/remaster/remaster_ud_guerrilla_forces_lose`.
     Doc 9.2 line 1114 and 12.2 line 1287: rename.
 12. **Hull packages and `forcesOpsMax`. RESOLVED** (`37e24ba`): a hull
