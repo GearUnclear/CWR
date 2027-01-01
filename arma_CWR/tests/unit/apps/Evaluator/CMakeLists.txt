@@ -7,6 +7,7 @@ set(EVALUATOR_TEST_SOURCES
     test_mock_objects.cpp
     test_sqs_runner.cpp
     test_sqs_integration.cpp
+    test_showcase_alert_verdict.cpp
     test_validate.cpp
     test_integration.cpp
     test_host_api.cpp
@@ -23,6 +24,11 @@ target_link_libraries(PoseidonEvaluatorTests PRIVATE
 target_include_directories(PoseidonEvaluatorTests PRIVATE
     ${CMAKE_SOURCE_DIR}/engine
     ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+# Tests that run shipped mission scripts find them from the source tree.
+target_compile_definitions(PoseidonEvaluatorTests PRIVATE
+    TESTS_ROOT_DIR="${CMAKE_SOURCE_DIR}/tests"
 )
 
 set_target_properties(PoseidonEvaluatorTests PROPERTIES
