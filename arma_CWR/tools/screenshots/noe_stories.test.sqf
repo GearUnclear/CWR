@@ -105,6 +105,7 @@ ssAim = {
 }
 
 ssLine = {
+    ssGrps = ssGrps + [ssGrp];
     ssI = 0;
     while "ssI < count ssMen" do {
         (ssMen select ssI) createUnit [[ssLx + ssI * ssGap, ssLz - ssI * ssGapZ, 0], ssGrp, "", 0.4, "PRIVATE"];
@@ -231,13 +232,17 @@ ssFoeDoom = { ssBodies = ssBodies + ssFoeList; { _x setDammage 1 } forEach ssFoe
 ssWipeFoes = { { deleteVehicle _x } forEach ssFoeList; ssFoeList = [] }
 
 ssWipe = { { deleteVehicle _x } forEach ssJunk; ssJunk = [] }
-ssWipeMen = { { deleteVehicle _x } forEach (units ssGrp) }
+// Every group ssLine has filled since the last wipe, not just ssGrp: a scene
+// that stages two groups (guards, then the civilians they check) points ssGrp
+// at the second one, and the first would stay standing in the next scene.
+ssWipeMen = { { { deleteVehicle _x } forEach (units _x) } forEach ssGrps; ssGrps = [] }
 ssWipeBodies = { { deleteVehicle _x } forEach ssBodies; ssBodies = [] }
 
 ssJunk = []
 ssBodies = []
 ssFoeList = []
 ssGrp = grpNull
+ssGrps = []
 ssFoeGrp = grpNull
 ssGap2 = 0
 ssGapZ = 0.5
@@ -534,6 +539,7 @@ ssFace = 175
 call ssStand
 triSimFrames 40
 ssSoldier = units ssGrp select 1
+ssGuards = units ssGrp
 
 call {
     ssGrp = createGroup civilian;
@@ -574,6 +580,9 @@ triScreenshot "19_cordon_and_search"
 call ssWipeMen
 call ssWipe
 triSimFrames 10
+// the guards were staged before the civilians took over ssGrp; none may be left
+triAssertEq [count ssGuards, 3]
+triAssertEq [("not (isNull _x)" count ssGuards), 0]
 
 // ============================================================================
 //  20-22  Armour in the block town, pointed DOWN THE ROAD at a real target:
