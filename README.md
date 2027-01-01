@@ -11,6 +11,7 @@
   <a href="#graphics">Graphics</a> |
   <a href="#lobo-reloaded-coming-soon">LoBo Reloaded</a> |
   <a href="#full-feature-list">Features</a> |
+  <a href="#coming-soon">Coming soon</a> |
   <a href="#roadmap">Roadmap</a> |
   <a href="#getting-started">Getting started</a> |
   <a href="#licence-and-credits">Licence and credits</a>
@@ -178,22 +179,37 @@ Everything in this list is in the current source. Open a group to read more.
 
 </details>
 
-## In development
+## Coming soon
+
+### Creatures
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="site/assets/img/readme/creature-experiment.jpg" alt="A thin green creature with a long snout, back spines and long claws runs along a grassy cliff by the sea" width="100%">
-      <h3>Creatures</h3>
-      <p>Creatures are coming to UD. They are still an experiment and are not in Guerrilla Mode yet. Their content will be added to this repository as soon as it is ready.</p>
+      <img src="site/assets/img/readme/chupacabra-at-dusk.jpg" alt="The chupacabra, a thin creature with a long toothed snout and a spiked back, creeps past trees under a dark red sky" width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="site/assets/img/readme/grass-fire.jpg" alt="A man runs across a field beside a long wall of burning grass, with smoke over the houses behind it" width="100%">
-      <h3>Wildfire</h3>
-      <p>Fire spreads with the wind through grass, brush and trees. It hurts and scares soldiers, and its smoke blocks enemy sight. Wildfire is experimental and off by default. To try it, set the environment variable <code>POSEIDON_XP_FIRESPREAD=1</code> before you start the game.</p>
+      <img src="site/assets/img/readme/kaiju-and-tank.jpg" alt="A giant tusked kaiju stands on a hillside at sunset, with a tank on the slope below it" width="100%">
     </td>
   </tr>
 </table>
+
+The chupacabra creeps between the trees. The giant kaiju tower over them. Both have their own models and animations, and their files are being added to this repository. **They are coming to the game soon.**
+
+### Wildfire
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="site/assets/img/readme/wildfire-and-convoy.jpg" alt="Soldiers fight beside burning trucks at night while a tall blaze consumes the forest behind them" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="site/assets/img/readme/wildfire-at-night.jpg" alt="A line of burning grass crosses a dark field in front of trees and glowing orange smoke" width="100%">
+    </td>
+  </tr>
+</table>
+
+Fire spreads with the wind through grass, brush and trees. It hurts and scares soldiers, and its smoke blocks enemy sight. **Wildfire is coming to normal play soon.** It is already in the source and off by default. To try it now, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
 
 ## Roadmap
 
@@ -243,9 +259,10 @@ These features are planned or in progress. Plans can change.
 </details>
 
 <details>
-<summary><strong>The world</strong>: creatures, crash sites, buses and new factions</summary>
+<summary><strong>The world</strong>: creatures, wildfire, crash sites, buses and new factions</summary>
 
-- Creatures as part of the mod. *In progress.*
+- Creatures in the game. *Coming soon.*
+- Wildfire in normal play. *Coming soon.*
 - Crash sites with loot, and enemy search teams that come for them.
 - Buses that pick up and drop off passengers.
 - Special rewards for holding airfields and seaports.
