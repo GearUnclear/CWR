@@ -59,7 +59,7 @@
 
 GM_pWonSeen = false
 GM_pSaveAct = aP addAction ["Save Game", "\gmcore\scripts\campaign.sqs"]
-gmJournalNote ["Reached the Camp alone. One rifle.", "Camp", "plain"]
+gmJournalNote ["Reached the Camp alone with one rifle.", "Camp", "plain"]
 
 ; ============================================================================
 ;  MAIN LOOP - idle until the native campaignLoaded event arrives
@@ -113,7 +113,7 @@ GM_PLAYER_GROUPS = [group aP]
 GM_pSaveAct = aP addAction ["Save Game", "\gmcore\scripts\campaign.sqs"]
 
 hint "Guerrilla campaign restored."
-gmJournalNote ["Record restored. The campaign resumes where it stood.", "", "plain"]
+gmJournalNote ["Record restored. Picking up where we left off.", "", "plain"]
 goto "loop"
 
 ;  #rebody - (0) above: the saved player body did not come back
