@@ -443,7 +443,7 @@ class RepairTransactionTests(unittest.TestCase):
         self.assertEqual([{"path": str(source.resolve()), "sha256": runner.digest(source_pbo()),
                            "rule": "synthetic-adder-first"}], summary["asset_sources"])
         self.assertEqual("", err)
-        self.assertEqual("2026-10-11.4", summary["repair_version"])
+        self.assertEqual("2026-10-11.5", summary["repair_version"])
 
     def test_several_sources_each_reach_only_the_rule_that_claims_it(self):
         # --asset-source may be repeated; each archive goes to the rule that

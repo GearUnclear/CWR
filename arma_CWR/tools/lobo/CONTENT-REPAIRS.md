@@ -6,6 +6,52 @@ It changes installed addon members only after every repair has passed preflight.
 No game is launched. Only transformation code, synthetic tests and documentation
 belong in this source repository; addon data and backups stay local.
 
+## 2026-10-11.5 batch
+
+For [LoBo #16](https://github.com/GearUnclear/lobo/issues/16) (engine side:
+CWR #220). Offline verified and checked in game on a throwaway copy. **Not yet
+applied to the installed @LoBo or to a LoBo Reloaded build**; run the apply
+command under "Use" to do that.
+
+The engine reads `latitude` with north as a negative number
+(`World::ParseCfgWorld`: default -40, "-40 - Croatia, -90 - north pole").
+Every LoBo world that declares a latitude gave it as a positive number, so it
+sat south of the equator: 21 June was midwinter, and the sun and moon paths
+were mirrored. The new module `latitude` runs last and changes only the sign:
+
+| World | Addon | Before | After |
+| --- | --- | --- | --- |
+| Lebanon80 | `LoBo_Leb` | 33.55 | -33.55 |
+| sinai | `lost` | 29.39 | -29.39 |
+| gaza | `lobo_gaza` | 31.20 | -31.20 |
+| S_iran_iraq | `lobo_iran` | 30.40 | -30.40 |
+| 73eastings | `73eastings` | 30.40 | -30.40 |
+
+The longitudes are right (east is positive). `AGS_port_example`,
+`barackenworld` and `TYMK_BM` declare no latitude and get the engine's northern
+default. The rule is the same in both profiles.
+
+73 Eastings is in the packaged @LoBo but not always in the working one, so the
+module names it in `OPTIONAL_ADDONS`: `plan()` repairs such an addon when the
+mod has it and does not ask for it otherwise. The packager takes it from its
+cache and repairs it in the staged copy. `Split-SwitchChanges` in
+`package-lobo-family.ps1` accepts that one rewrite without an `@LoBo_UD` copy,
+since both profiles get the same bytes.
+
+Daylight on Lebanon80, from the sun part of `LightSun::Recalculate` (the engine
+rounds the latitude to whole degrees, so it uses 34):
+
+| Date | Before | After |
+| --- | --- | --- |
+| 21 June | about 07:00 to 16:50 | about 04:50 to 19:00 |
+| 21 December | about 04:50 to 19:00 | about 07:00 to 16:50 |
+
+In game (UD engine, Remaster data, 21 June 1980): with the authored config
+05:48 and 18:00 are night; with the repaired `LoBo_Leb.pbo` both are daylight
+and 04:36 shows a red dawn sky. The other worlds were not run in game.
+Missions made for a LoBo world keep their date and time, so their light
+changes. One set in summer gets longer days, one set in winter shorter ones.
+
 ## 2026-10-11.4 batch
 
 Implemented, applied to the installed UD profile in three batches, offline
@@ -780,7 +826,7 @@ python arma_CWR/tools/lobo/repair_lobo.py --mod 'D:\Arma_CWA\@LoBo' --compatibil
   --report 'D:\Arma_CWA\tmp\lobo-missing-2\applied-ud.json'
 ```
 
-After a reinstall of @LoBo the same command applies every rule from .1 to .4
+After a reinstall of @LoBo the same command applies every rule from .1 to .5
 in one batch (the asset sources supply the seven HK icons of .3 and the ten
 restored members); a second check with or without the sources must then
 report 0 changes and exit 0.
