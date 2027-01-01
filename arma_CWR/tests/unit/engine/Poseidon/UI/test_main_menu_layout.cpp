@@ -3,8 +3,10 @@
 
 #include <Poseidon/UI/MainMenuLayout.hpp>
 
+using Poseidon::CalculateMainMenuGuerrillaPlacement;
 using Poseidon::CalculateMainMenuModsPlacement;
 using Poseidon::MainMenuControlRect;
+using Poseidon::OverlapsForeground;
 
 TEST_CASE("main menu Mods placement sits left of Quit when horizontal space exists", "[ui][main-menu][mods]")
 {
@@ -40,6 +42,99 @@ TEST_CASE("main menu Mods placement avoids foreground overlap above Quit", "[ui]
     CHECK_FALSE(placement.rightAlign);
     CHECK(placement.x == Catch::Approx(quit.x));
     CHECK(placement.y == Catch::Approx(0.86f));
+}
+
+TEST_CASE("main menu Mods placement never covers a Quit too close to the left edge", "[ui][main-menu][mods]")
+{
+    // Right of the 0.10 left-edge threshold, but with less than one width free.
+    const MainMenuControlRect quit{0.15f, 0.80f, 0.20f, 0.05f, true};
+
+    const auto placement = CalculateMainMenuModsPlacement(quit, {});
+
+    CHECK_FALSE(OverlapsForeground({placement.x, placement.y, placement.w, placement.h, true}, {quit}));
+    CHECK(placement.x == Catch::Approx(quit.x));
+    CHECK(placement.y == Catch::Approx(0.74f));
+}
+
+// Issue #110: the injected GUERRILLA button was placed one width left of its
+// anchor and clamped to x = 0, so it covered an anchor near the left edge.
+TEST_CASE("main menu Guerrilla placement sits left of its anchor when that slot is free", "[ui][main-menu][guerrilla]")
+{
+    const MainMenuControlRect quit{0.70f, 0.80f, 0.20f, 0.05f, true};
+    const MainMenuControlRect mods{0.49f, 0.80f, 0.20f, 0.05f, true};
+
+    const auto placement = CalculateMainMenuGuerrillaPlacement(mods, {quit, mods});
+
+    CHECK(placement.rightAlign);
+    CHECK(placement.x == Catch::Approx(0.28f));
+    CHECK(placement.y == Catch::Approx(mods.y));
+    CHECK(placement.w == Catch::Approx(mods.w));
+    CHECK(placement.h == Catch::Approx(mods.h));
+}
+
+TEST_CASE("main menu Guerrilla placement takes a free row beside a left-edge Mods/Quit stack",
+          "[ui][main-menu][guerrilla]")
+{
+    const MainMenuControlRect quit{0.04f, 0.80f, 0.20f, 0.05f, true};
+    const MainMenuControlRect mods{0.04f, 0.74f, 0.20f, 0.05f, true};
+
+    SECTION("the row above the anchor")
+    {
+        const auto placement = CalculateMainMenuGuerrillaPlacement(mods, {quit, mods});
+        CHECK_FALSE(placement.rightAlign);
+        CHECK(placement.x == Catch::Approx(mods.x));
+        CHECK(placement.y == Catch::Approx(0.68f));
+    }
+    SECTION("further up when other entries hold the next rows")
+    {
+        const std::vector<MainMenuControlRect> foreground{
+            quit, mods, {0.04f, 0.68f, 0.20f, 0.05f, true}, {0.04f, 0.62f, 0.20f, 0.05f, true}};
+        const auto placement = CalculateMainMenuGuerrillaPlacement(mods, foreground);
+        CHECK(placement.y == Catch::Approx(0.56f));
+    }
+    SECTION("below when everything above is taken")
+    {
+        const auto placement = CalculateMainMenuGuerrillaPlacement(mods, {quit, mods, {0.0f, 0.0f, 0.5f, 0.73f, true}});
+        CHECK(placement.x == Catch::Approx(mods.x));
+        CHECK(placement.y == Catch::Approx(0.86f));
+    }
+}
+
+TEST_CASE("main menu Guerrilla placement avoids visible controls left of the anchor", "[ui][main-menu][guerrilla]")
+{
+    const MainMenuControlRect quit{0.70f, 0.80f, 0.20f, 0.05f, true};
+    MainMenuControlRect options{0.45f, 0.80f, 0.20f, 0.05f, true};
+
+    const auto moved = CalculateMainMenuGuerrillaPlacement(quit, {quit, options});
+    CHECK(moved.x == Catch::Approx(quit.x));
+    CHECK(moved.y == Catch::Approx(0.74f));
+
+    // A hidden control does not hold its slot.
+    options.visible = false;
+    const auto left = CalculateMainMenuGuerrillaPlacement(quit, {quit, options});
+    CHECK(left.x == Catch::Approx(0.49f));
+    CHECK(left.y == Catch::Approx(quit.y));
+}
+
+TEST_CASE("main menu Guerrilla placement ignores a backdrop behind the menu", "[ui][main-menu][guerrilla]")
+{
+    const MainMenuControlRect quit{0.70f, 0.80f, 0.20f, 0.05f, true};
+
+    const auto placement = CalculateMainMenuGuerrillaPlacement(quit, {{0.0f, 0.0f, 1.0f, 1.0f, true}, quit});
+
+    CHECK(placement.x == Catch::Approx(0.49f));
+    CHECK(placement.y == Catch::Approx(quit.y));
+}
+
+TEST_CASE("main menu Guerrilla placement never covers the anchor on a full menu", "[ui][main-menu][guerrilla]")
+{
+    const MainMenuControlRect quit{0.04f, 0.80f, 0.20f, 0.05f, true};
+    const std::vector<MainMenuControlRect> foreground{
+        quit, {0.0f, 0.0f, 0.5f, 0.79f, true}, {0.0f, 0.86f, 0.5f, 0.14f, true}};
+
+    const auto placement = CalculateMainMenuGuerrillaPlacement(quit, foreground);
+
+    CHECK_FALSE(OverlapsForeground({placement.x, placement.y, placement.w, placement.h, true}, {quit}));
 }
 
 // ---------------------------------------------------------------------------

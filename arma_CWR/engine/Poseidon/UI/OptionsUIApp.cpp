@@ -305,34 +305,38 @@ DisplayMain::DisplayMain(ControlsContainer* parent) : Display(parent)
     // GuerrillaModule.hpp, not in any RscDisplayMain), so whenever the module
     // is registered and the menu lacks the control, clone the Quit class (see
     // the MODS comment above for the SetBase ordering) and slot it to the
-    // left of the row's leftmost of MODS / Quit.
+    // left of the row's leftmost of MODS / Quit, or on a free row when that
+    // slot is off screen or taken (CalculateMainMenuGuerrillaPlacement).
     if (GetCtrl(IDC_MAIN_GUERRILLA) == nullptr && GameModuleRegistry::FindByIDC(IDC_MAIN_GUERRILLA) != nullptr)
     {
         Control* quit = dynamic_cast<Control*>(GetCtrl(IDC_MAIN_QUIT));
         ParamEntry* quitCls = Res.FindEntry(mainRsc) ? (Res >> mainRsc).FindEntry("Quit") : nullptr;
         if (quit != nullptr && quitCls != nullptr && quitCls->IsClass())
         {
+            // Anchor to the (possibly just-injected) Mods button when
+            // present so the row reads ... GUERRILLA MODS QUIT.
+            Control* anchor = quit;
+            if (Control* mods = dynamic_cast<Control*>(GetCtrl(IDC_MAIN_MODS)))
+                anchor = mods;
+            std::vector<MainMenuControlRect> foreground;
+            foreground.reserve(_controlsForeground.Size());
+            for (int i = 0; i < _controlsForeground.Size(); ++i)
+                if (Control* ctrl = _controlsForeground[i])
+                    foreground.push_back({ctrl->X(), ctrl->Y(), ctrl->W(), ctrl->H(), ctrl->IsVisible()});
+            const MainMenuModsPlacement placement = CalculateMainMenuGuerrillaPlacement(
+                {anchor->X(), anchor->Y(), anchor->W(), anchor->H(), anchor->IsVisible()}, foreground);
+
             static ParamFile s_guerrillaInjectCfg; // outlives the control (it back-references the class)
             s_guerrillaInjectCfg.Clear();
             ParamClass* guerCls = s_guerrillaInjectCfg.AddClass("GuerrillaInject");
             guerCls->Add("idc", IDC_MAIN_GUERRILLA);
             guerCls->Add("text", RString("GUERRILLA")); // TODO stringtable key once the data ships one
-            guerCls->Add("style", ST_RIGHT);
+            if (placement.rightAlign)
+                guerCls->Add("style", ST_RIGHT);
             guerCls->SetBase(quitCls->GetClassInterface());
             LoadControl(*guerCls);
             if (Control* guer = dynamic_cast<Control*>(GetCtrl(IDC_MAIN_GUERRILLA)))
-            {
-                // Anchor to the (possibly just-injected) Mods button when
-                // present so the row reads ... GUERRILLA MODS QUIT.
-                Control* anchor = quit;
-                if (Control* mods = dynamic_cast<Control*>(GetCtrl(IDC_MAIN_MODS)))
-                    anchor = mods;
-                const float gap = anchor->W() * 0.05f;
-                float x = anchor->X() - anchor->W() - gap;
-                if (x < 0.0f)
-                    x = 0.0f;
-                guer->SetPos(x, anchor->Y(), anchor->W(), anchor->H());
-            }
+                guer->SetPos(placement.x, placement.y, placement.w, placement.h);
         }
     }
 
@@ -342,13 +346,18 @@ DisplayMain::DisplayMain(ControlsContainer* parent) : Display(parent)
     // in the menu resource gets one injected, cloned from Quit like the two
     // blocks above. Injected buttons stack UPWARD from just above the
     // Guerrilla/Mods/Quit row rather than extending it further left — the row
-    // is already up to three entries wide on community menus.
+    // is already up to three entries wide on community menus. On a left-edge
+    // menu MODS and GUERRILLA stack upward too, so rows they hold are skipped.
     {
         Control* quit = dynamic_cast<Control*>(GetCtrl(IDC_MAIN_QUIT));
         ParamEntry* quitCls = Res.FindEntry(mainRsc) ? (Res >> mainRsc).FindEntry("Quit") : nullptr;
         static ParamFile s_refMissionInjectCfg; // outlives the controls (they back-reference the classes)
         s_refMissionInjectCfg.Clear();
-        int injected = 0;
+        std::vector<MainMenuControlRect> moduleButtons;
+        for (int idc : {IDC_MAIN_MODS, IDC_MAIN_GUERRILLA})
+            if (Control* btn = dynamic_cast<Control*>(GetCtrl(idc)))
+                moduleButtons.push_back({btn->X(), btn->Y(), btn->W(), btn->H(), btn->IsVisible()});
+        int row = 0;
         for (const auto& ref : kReferenceMissions)
         {
             const bool installed = ReferenceMissionInstalled(ref.dirName);
@@ -371,9 +380,14 @@ DisplayMain::DisplayMain(ControlsContainer* parent) : Display(parent)
             LoadControl(*refCls);
             if (Control* btn = dynamic_cast<Control*>(GetCtrl(ref.idc)))
             {
-                ++injected;
                 const float gap = quit->H() * 0.25f;
-                float y = quit->Y() - (float)injected * (quit->H() + gap);
+                float y;
+                do
+                {
+                    ++row;
+                    y = quit->Y() - (float)row * (quit->H() + gap);
+                } while (y > 0.0f && quit->H() > 0.0f &&
+                         OverlapsForeground({quit->X(), y, quit->W(), quit->H(), true}, moduleButtons));
                 if (y < 0.0f)
                     y = 0.0f;
                 btn->SetPos(quit->X(), y, quit->W(), quit->H());
