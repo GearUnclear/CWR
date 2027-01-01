@@ -30,10 +30,9 @@ triAssertEq [((gmZone gsTown) select 1), "CITY"]
 triAssertEq [((gmZone gsTown) select 2), "NEUTRAL"]
 // the sampled elevation is real dome ground (about 24 m), not the Names label size (100)
 triAssertEq [((((gmZone gsTown) select 8) select 2) > 10) && ((((gmZone gsTown) select 8) select 2) < 60), true]
-// -- the runtime saw the synthetic houses as Buildings: the town survived the
-//    mission-time settlement probe (three Building objects over 4 m within
-//    300 m), which is the whole reason the fixture ships house_a.p3d with a
-//    class=house property and a House-derived config class ------------------
+// -- the other two authored towns loaded too. The template authors all three,
+//    so this says nothing about the mission-time settlement classifier: that is
+//    guerrilla_udisland_classify, where two of them are left out -------------
 triAssertEq [(gmZoneIndex "Eastwick") >= 0, true]
 triAssertEq [(gmZoneIndex "Southmere") >= 0, true]
 // -- the player stands at the camp the scaffold placed, on dry land ---------
