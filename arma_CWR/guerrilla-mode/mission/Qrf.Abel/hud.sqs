@@ -3,8 +3,8 @@
 ; ----------------------------------------------------------------------------
 ;  Polls the native alert state of every zone (gmZoneAlert), the garrison's
 ;  perception of you (max knowsAbout over gmGarrisonGroups) and qrf.sqs's
-;  own globals (GM_QRF_ACTIVE / _ZONE / _TIMER / _GROUP / _VEH / _OPOS /
-;  _MID / _APOS / _TPOS) once a second. Repaints the title line on CHANGE
+;  own globals (GM_QRF_ACTIVE / _ZONE / _TIMER / _INSERTED / _GROUP / _VEH /
+;  _OPOS / _MID / _APOS / _TPOS) once a second. Repaints the title line on CHANGE
 ;  (plus a 5 s refresh while anything is non-GREEN or a convoy is out),
 ;  hints the QRF lifecycle edges (launched -> arrived / inserted -> stood
 ;  down) and keeps map markers on the staging point, the MOVE leg, the SAD
@@ -22,7 +22,6 @@ QRF_hQrf = false
 QRF_hArr = false
 QRF_hAlive = 0
 QRF_hTotal = 0
-QRF_hPrevD = 99999
 QRF_hTick = 0
 
 #loop
@@ -63,12 +62,11 @@ QRF_hD = 99999
 ? QRF_hN > 0 : QRF_hD = (getPos (leader GM_QRF_GROUP)) distance GM_QRF_TPOS
 ? QRF_hN > 0 : "qrfLeader" setMarkerPos (getPos (leader GM_QRF_GROUP))
 ? (not (isNull GM_QRF_VEH)) and (alive GM_QRF_VEH) : "qrfVeh" setMarkerPos (getPos GM_QRF_VEH)
-; first time inside the arrival radius: a teleport-sized jump after the
-; travel budget expired is the insertion fallback, anything else arrived
-? (not QRF_hArr) and (QRF_hD <= GM_QRF_ARRIVE) and (GM_QRF_TIMER >= GM_QRF_MAXTRAVEL) and (QRF_hPrevD > 160) : goto "inserted"
+; first time inside the arrival radius: qrf.sqs raises GM_QRF_INSERTED when
+; its insertion fallback teleports the squad, anything else arrived by itself
+? (not QRF_hArr) and (QRF_hD <= GM_QRF_ARRIVE) and GM_QRF_INSERTED : goto "inserted"
 ? (not QRF_hArr) and (QRF_hD <= GM_QRF_ARRIVE) : goto "arrived"
 #afterarr
-QRF_hPrevD = QRF_hD
 QRF_hLine = QRF_hLine + format ["\nQRF -> %1: %2/%3 up, %4 m out, %5 s on the road (fallback at %6 s)", (gmZone GM_QRF_ZONE) select GM_Z_NAME, QRF_hAlive, QRF_hTotal, QRF_hD, GM_QRF_TIMER, GM_QRF_MAXTRAVEL]
 
 ; ---- paint: on change, or every 5 s while anything is live -------------------
@@ -82,7 +80,6 @@ goto "loop"
 #launched
 QRF_hQrf = true
 QRF_hArr = false
-QRF_hPrevD = 99999
 QRF_hTotal = 0
 QRF_hComp = ""
 {QRF_hTotal = QRF_hTotal + 1; QRF_hComp = QRF_hComp + (typeOf _x) + " "} forEach (units GM_QRF_GROUP)
