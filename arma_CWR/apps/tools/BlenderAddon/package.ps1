@@ -6,16 +6,27 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-. (Join-Path $PSScriptRoot ".." ".." ".." "scripts" "_helpers.ps1")
-$repoRoot = Get-RepoRoot $PSScriptRoot
+$repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.."))
 Push-Location $repoRoot
 
+# Windows PowerShell 5.1 turns redirected stderr of a native command into a
+# terminating error under "Stop", so git and cmake run under "Continue".
+function Invoke-Native([scriptblock]$Command) {
+    $ErrorActionPreference = "Continue"
+    & $Command
+}
+
 if (-not $DllPath) {
+    # $IsWindows does not exist in Windows PowerShell 5.1.
+    $onWindows = $env:OS -eq "Windows_NT"
     if (-not $Preset) {
-        $Preset = Get-DefaultPreset
+        $Preset = if ($onWindows) { "win-x64-clang-rwdi" } else { "linux-x64-clang-rwdi" }
     }
-    if (Test-IsWindowsHost) { $DllPath = Get-DistPath -RepoRoot $repoRoot -Preset $Preset -Leaf "PoseidonFormats.dll" }
-    else { $DllPath = Get-DistPath -RepoRoot $repoRoot -Preset $Preset -Leaf "PoseidonFormats.so" }
+    # Same preset to dist folder mapping as DIST_PRESET_NAME in CMakeLists.txt.
+    $distName = $Preset -replace '^(win|macos|linux|steamrt4)-([^-]+)-clang(?=-|$)', '$2-$1' `
+        -replace '^(win|macos|linux)-([^-]+)', '$2-$1'
+    $libName = if ($onWindows) { "PoseidonFormats.dll" } else { "PoseidonFormats.so" }
+    $DllPath = Join-Path $repoRoot "dist/$distName/$libName"
 }
 
 # Prefer an already-built library from dist/.  Release packaging may run on the
@@ -25,15 +36,19 @@ if (Test-Path $DllPath) {
     Write-Host ""
     Write-Host "=== Using existing PoseidonFormats library ($Preset) ==="
 }
+elseif (-not $Preset) {
+    Write-Error "DLL not found: $DllPath"
+    exit 1
+}
 else {
     Write-Host ""
     Write-Host "=== Building PoseidonFormats DLL ($Preset) ==="
-    $buildDir = Get-BuildDir -RepoRoot $repoRoot -Preset $Preset
+    $buildDir = Join-Path $repoRoot "build/$Preset"
     if (-not (Test-Path $buildDir)) {
         Write-Host "  Configuring preset $Preset ..."
-        cmake --preset $Preset 2>&1 | Out-Null
+        Invoke-Native { cmake --preset $Preset 2>&1 } | Out-Null
     }
-    cmake --build $buildDir --target PoseidonFormatsDLL 2>&1 | ForEach-Object {
+    Invoke-Native { cmake --build $buildDir --target PoseidonFormatsDLL 2>&1 } | ForEach-Object {
         if ($_ -match "error|warning|Linking|Building.*PoseidonFormats") { Write-Host "  $_" }
     }
     if ($LASTEXITCODE -ne 0) {
@@ -51,7 +66,7 @@ $buildId = Get-Random -Minimum 100000 -Maximum 999999
 $buildTime = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
 $dllItem = Get-Item $DllPath
 $dllSize = [math]::Round($dllItem.Length / 1MB, 1)
-$gitHash = git rev-parse --short HEAD 2>$null
+$gitHash = Invoke-Native { git rev-parse --short HEAD 2>$null }
 if (-not $gitHash) { $gitHash = "unknown" }
 
 Write-Host ""
