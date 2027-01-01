@@ -1,11 +1,16 @@
 #include <Poseidon/Foundation/Common/GamePaths.hpp>
 #include <Poseidon/Foundation/Common/PlatformPaths.hpp>
+#include <Poseidon/Foundation/Framework/Log.hpp>
 #include <Poseidon/IO/Filesystem/Utf8Paths.hpp>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <random>
+#include <set>
 #include <algorithm>
 #include <ctype.h>
 #include <system_error>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -43,6 +48,101 @@ static std::string getSystemTempDir(const char* codename)
 #else
     return "/tmp/" + lower;
 #endif
+}
+
+// Copy src (file or directory) to dst through a staging name in stagingRoot, so an
+// interrupted copy never shows up as a half-complete profile. dst must not exist.
+static bool copyViaStaging(const fs::path& src, const fs::path& dst, const fs::path& stagingRoot)
+{
+    const fs::path staging = stagingRoot / (".import-" + std::to_string(std::random_device{}()));
+    std::error_code ec;
+    fs::copy(src, staging, fs::copy_options::recursive, ec);
+    if (!ec)
+        fs::rename(staging, dst, ec);
+    if (!ec)
+        return true;
+
+    LOG_WARN(Core, "Could not import '{}' from the previous user directory: {}", Poseidon::FilesystemPathToUtf8(src),
+             ec.message());
+    std::error_code cleanupError;
+    fs::remove_all(staging, cleanupError);
+    return false;
+}
+
+static std::vector<fs::path> listDirectory(const fs::path& dir)
+{
+    std::vector<fs::path> entries;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        entries.push_back(it->path());
+    std::sort(entries.begin(), entries.end());
+    return entries;
+}
+
+int GamePaths::ImportPreviousUserDir(const std::string& previousDir, const std::string& userDir)
+{
+    const fs::path previous = Poseidon::FilesystemPathFromUtf8(previousDir);
+    const fs::path current = Poseidon::FilesystemPathFromUtf8(userDir);
+    const fs::path previousUsers = previous / GameDirs::Users;
+    const fs::path currentUsers = current / GameDirs::Users;
+
+    // The same place under two names (a symlink, or both XDG variables set alike)
+    // has nothing to import.
+    std::error_code ec;
+    if (previousDir.empty() || !fs::is_directory(previous, ec) || fs::equivalent(previous, current, ec) ||
+        fs::equivalent(previousUsers, currentUsers, ec))
+        return 0;
+
+    const fs::path recordPath = current / "imported-user-data.txt";
+    std::set<std::string> handled;
+    {
+        std::ifstream record(recordPath, std::ios::binary);
+        for (std::string line; std::getline(record, line);)
+            handled.insert(line);
+    }
+
+    std::ofstream record;
+    int imported = 0;
+    const auto finish = [&](const std::string& item, bool copied)
+    {
+        if (!record.is_open())
+            record.open(recordPath, std::ios::binary | std::ios::app);
+        record << item << '\n' << std::flush;
+        if (copied)
+            ++imported;
+    };
+
+    for (const fs::path& file : listDirectory(previous))
+    {
+        const std::string name = Poseidon::FilesystemPathToUtf8(file.filename());
+        if (file.extension() != ".cfg" || !fs::is_regular_file(file, ec) || handled.count(name) != 0)
+            continue;
+        const fs::path target = current / file.filename();
+        if (fs::exists(target, ec))
+            finish(name, false);
+        else if (copyViaStaging(file, target, current))
+            finish(name, true);
+    }
+
+    for (const fs::path& profile : listDirectory(previousUsers))
+    {
+        const std::string name = Poseidon::FilesystemPathToUtf8(profile.filename());
+        const std::string item = std::string(GameDirs::Users) + "/" + name;
+        if (name.empty() || name[0] == '.' || !fs::is_directory(profile, ec) || handled.count(item) != 0)
+            continue;
+
+        std::string targetName = name;
+        for (int i = 1; fs::exists(currentUsers / Poseidon::FilesystemPathFromUtf8(targetName), ec); ++i)
+            targetName = name + (i == 1 ? " (imported)" : " (imported " + std::to_string(i) + ")");
+
+        fs::create_directories(currentUsers, ec);
+        if (copyViaStaging(profile, currentUsers / Poseidon::FilesystemPathFromUtf8(targetName), current))
+            finish(item, true);
+    }
+
+    if (imported > 0)
+        LOG_INFO(Core, "Imported {} profiles and settings files from '{}' into '{}'", imported, previousDir, userDir);
+    return imported;
 }
 
 GamePaths& GamePaths::Instance()
@@ -141,6 +241,13 @@ void GamePaths::Initialize(const char* codename, const char* cfgBase, const char
     m_oldPaths = resolved.oldPaths;
 
     Poseidon::CreateDirectoryUtf8(m_userDir.c_str());
+
+    // 3.03 moved the default Linux user dir. Bring existing profiles along, but leave
+    // explicit locations (-oldpaths, POSEIDON_USER_DIR) alone.
+    const char* userDirOverride = std::getenv("POSEIDON_USER_DIR");
+    if (!m_oldPaths && (!userDirOverride || userDirOverride[0] == '\0'))
+        ImportPreviousUserDir(getPreviousUserDataDir(codename), m_userDir);
+
     Poseidon::CreateDirectoryUtf8(m_cacheDir.c_str());
     Poseidon::CreateDirectoryUtf8(m_tempDir.c_str());
     Poseidon::CreateDirectoryUtf8(m_userContentDir.c_str());

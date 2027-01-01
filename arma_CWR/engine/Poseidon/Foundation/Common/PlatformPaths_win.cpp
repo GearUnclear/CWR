@@ -37,6 +37,11 @@ std::string getUserDataDir(const char* appName)
     return getWindowsFolder(CSIDL_APPDATA, appName);
 }
 
+std::string getPreviousUserDataDir(const char* /*appName*/)
+{
+    return {};
+}
+
 std::string getUserCacheDir(const char* appName)
 {
     return getWindowsFolder(CSIDL_LOCAL_APPDATA, appName);

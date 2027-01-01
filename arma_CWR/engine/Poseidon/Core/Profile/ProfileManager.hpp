@@ -16,7 +16,7 @@ struct ProfileInfo
 
 /// Profile management operations.
 /// All methods take a basePath parameter which is the user data directory
-/// (e.g., ~/.local/share/CWR/ or %APPDATA%/CWR/).
+/// (e.g., ~/.config/CWR/ or %APPDATA%/CWR/).
 /// Profiles live in basePath/Users/{name}/.
 namespace ProfileManager
 {
