@@ -12,10 +12,10 @@
 ;    * `setRank` is a real command now: promotions apply the rank to the LIVE
 ;      body immediately (the old "visible rank refreshes on next spawn"
 ;      limitation is gone; the createUnit rank arg still bakes it at spawn).
-;    * Post-load rebuild: campaign.sqs verifies/nulls GM_COMP_OBJ handles on
-;      the native campaignLoaded event; this loop's own spawn branch then
-;      rebuilds any nulled living companion via GM_fnCompSpawn - the
-;      persistence.sqs reconcile pass is retired.
+;    * Post-load rebuild: a GM_COMP_OBJ handle that did not survive the load
+;      comes back null, and this loop's own spawn branch rebuilds that living
+;      companion via GM_fnCompSpawn - the persistence.sqs reconcile pass is
+;      retired. A handle that came back dead takes the permadeath branch.
 ;
 ;  WHAT CHANGED (issue #57, the Legend registry):
 ;    * DISPLAY NAMES come from `gmLegendName i`, never from GM_COMP_NAMES.
@@ -129,8 +129,8 @@ GM_cObj = GM_COMP_OBJ select GM_cI
 ; -- permadeath: we had a body and it is now dead --
 ? (not (isNull GM_cObj)) and (not (alive GM_cObj)) : goto "died"
 
-; -- alive in the roster but no live body (fresh start, or campaign.sqs nulled
-;    the handle after a load): (re)create it next to the player --
+; -- alive in the roster but no body at all (fresh start, or the handle did not
+;    survive a load): (re)create it next to the player --
 ? isNull GM_cObj : goto "spawn"
 
 ; -- KILL XP: rating rose since last sample -> count a kill; resync the sample --
