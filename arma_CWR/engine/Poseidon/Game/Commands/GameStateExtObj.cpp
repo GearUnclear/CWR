@@ -959,6 +959,12 @@ GameValue ObjDistance(const GameState* state, GameValuePar oper1, GameValuePar o
 // distance overloads taking [x,z,h] position arrays on either side
 GameValue PosDistance(const GameState* state, GameValuePar oper1, GameValuePar oper2)
 {
+    // a null object is infinitely far, as in ObjDistance; GetPos would read it
+    // as an empty position array and raise a dimension error
+    if ((oper1.GetType() == GameObject && !GetObject(oper1)) || (oper2.GetType() == GameObject && !GetObject(oper2)))
+    {
+        return 1e10f;
+    }
     Vector3 pos1, pos2;
     if (!GetPos(state, pos1, oper1) || !GetPos(state, pos2, oper2))
     {
