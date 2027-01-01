@@ -27,6 +27,9 @@ class GamepadPage : public BindingsPage
                               int slot,
                               int packedCode,
                               int modifier) override;
+    // A grouped stick row stands for several hidden direction actions, so its
+    // clear empties all of them, not only the action that heads the row.
+    bool ClearCaptureOverride(ControlsCategory category, UserAction action, int slot) override;
     bool ResetCategoryOverride(ControlsCategory category) override;
     std::unique_ptr<OptionsPage> MakeCaptureModal(
         std::string actionLabel,

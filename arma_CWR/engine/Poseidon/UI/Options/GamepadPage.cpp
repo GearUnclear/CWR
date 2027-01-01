@@ -155,6 +155,30 @@ bool IsFreelookGroup(UserAction action)
     return action == UALookAround;
 }
 
+// Every action a grouped stick row stands for.  Empty for an ordinary row.
+// Freelook includes the diagonals: they are hidden on the gamepad page, so the
+// freelook row is the only place their gamepad bindings can be cleared.
+std::vector<UserAction> GroupedActions(UserAction action, ControlsCategory category)
+{
+    if (IsMovementGroup(action, category))
+        return {UAMoveForward, UAMoveBack, UAMoveLeft, UAMoveRight};
+    if (IsAimGroup(action, category))
+        return {UAAimUp, UAAimDown, UAAimLeft, UAAimRight};
+    if (IsFreelookGroup(action))
+        return {UALookAround, UALookUp,      UALookDown,     UALookLeft,     UALookRight,
+                UALookLeftUp, UALookRightUp, UALookLeftDown, UALookRightDown};
+    return {};
+}
+
+bool HasGamepadBinding(const InputProfile& profile, const std::vector<UserAction>& actions)
+{
+    for (UserAction action : actions)
+        for (const InputBinding& binding : profile.GetBindingEntries(action))
+            if (IsGamepadCode(binding.code.toLegacy()))
+                return true;
+    return false;
+}
+
 bool UsesDirectFreelook(ControlsCategory category)
 {
     return category == ControlsCategoryVehicles;
@@ -200,13 +224,15 @@ const char* GamepadPage::ActionLabelOverride(UserAction action, ControlsCategory
 
 const char* GamepadPage::BindingDisplayOverride(UserAction action, ControlsCategory category, int slot) const
 {
-    const bool grouped = IsMovementGroup(action, category) || IsAimGroup(action, category) || IsFreelookGroup(action);
-    if (!grouped)
+    const std::vector<UserAction> grouped = GroupedActions(action, category);
+    if (grouped.empty())
         return nullptr;
 
     if (slot != 0)
         return "";
     const InputProfile& profile = InputSubsystem::Instance().GetProfile(PrimaryContextForCategory(category));
+    if (!HasGamepadBinding(profile, grouped))
+        return "";
     if (IsMovementGroup(action, category))
         return AxisPairLabelFor(profile, UAMoveLeft, 0);
     if (IsAimGroup(action, category))
@@ -254,6 +280,23 @@ bool GamepadPage::ApplyCaptureOverride(ControlsCategory category, UserAction act
             return false;
         }
     }
+    return true;
+}
+
+bool GamepadPage::ClearCaptureOverride(ControlsCategory category, UserAction action, int slot)
+{
+    const std::vector<UserAction> grouped = GroupedActions(action, category);
+    if (grouped.empty())
+        return false;
+    // Only the primary cell of a grouped row holds anything; Alt is always blank.
+    if (slot != 0)
+        return true;
+
+    auto& sub = InputSubsystem::Instance();
+    ContextList contexts = ContextsForCategory(category);
+    for (int i = 0; i < contexts.count; ++i)
+        for (UserAction member : grouped)
+            ReplaceGamepadBindings(sub.GetProfile(contexts.data[i]), member, {});
     return true;
 }
 
