@@ -6,11 +6,11 @@
   <img src="site/assets/img/readme/beach-helicopters.jpg" alt="A guerrilla fighter with a shotgun on his back watches two attack helicopters come in over the sea at sunset in Uslu dur!" width="100%">
 </p>
 
-**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. How you fight, who joins you and which towns you win over is up to you, and you can save the campaign whenever you like and pick it up again later.
+**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost.
 
-Much of the engine has been reworked too, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name is Turkish and means something like "Behave yourself!"
+The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name is Turkish and means something like "Behave yourself!"
 
-> **Status:** UD is in active development and there is no download yet. A packaged release is planned. You can already [build it from source](#getting-started), but setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
+> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. You will need your own copy of the [Remaster on Steam](https://store.steampowered.com/app/65790). You can already [build UD from source](#getting-started), although setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
 
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
@@ -23,19 +23,21 @@ Much of the engine has been reworked too, with new lighting, volumetric clouds a
 
 ## Guerrilla Mode
 
-Guerrilla Mode is a campaign without a fixed story. You choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
+At the start of a campaign you choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
 
 ### Hiding among civilians
 
 <img src="site/assets/img/readme/undercover-guard.jpg" alt="Undercover in Guerrilla Mode: an unarmed man in a white shirt walks down a village street past a soldier with a rifle on his back" width="100%">
 
-In civilian clothes and without a weapon, you can walk through an occupied town and the soldiers will leave you alone. You can even try it with a rifle on your back, as long as nobody sees you from behind or comes too close. If you are caught, the soldiers who saw you will remember your face, but every squad has to find out for itself. The next patrol down the road may still take you for a local.
+In civilian clothes and without a weapon, you can walk through an occupied town and the soldiers will leave you alone, unless they already know your face. You can even try it with a rifle on your back, as long as nobody sees you from behind or comes too close. If you are caught, the soldiers who saw you will remember your face, but every squad has to find out for itself. The next patrol down the road may still take you for a local.
 
 ### Winning over the towns
 
 <img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers bent over in a hay field stand up one after another with rifles in their hands" width="100%">
 
-You cannot win this war alone, so you need the people who live there. You can bring food and medicine to a town and protect it from the army, and towns that like you give you the manpower to recruit more fighters. A town that supports you enough will rise up once your fighters are there and the soldiers are gone. The army makes enemies of its own. Its soldiers stop people in the street to check their papers, and sometimes one of them is shot in front of everyone. The town is frightened at first, but later that anger turns into support for you.
+The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, it will rise up when your fighters come in and clear out the last soldiers.
+
+The army also turns people against itself. Its soldiers stop civilians in the street to check their papers, and sometimes they shoot one in front of everyone. The town is frightened at first, but later that anger turns into support for you.
 
 ### When the army comes back
 
@@ -52,7 +54,7 @@ You cannot win this war alone, so you need the people who live there. You can br
 
 The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Hunting down its named commanders, such as "The Land Thief", takes them out of the war for good.
 
-The same is true for your own companion, who travels with you from the first day, gains rank and earns nicknames along the way. If your companion dies, nobody replaces them.
+You can lose people for good too. Your companion is with you from the first day, gains rank and earns nicknames along the way, and if they die, nobody replaces them.
 
 ## Graphics
 
@@ -68,20 +70,24 @@ All pictures on this page are in-game, from UD.
 
 ![A giant tusked kaiju stands on a hillside at sunset, with a tank on the slope below it](site/assets/img/readme/kaiju-and-tank.jpg)
 
-Yes, that is a kaiju, and there is a chupacabra as well. They have their own models and animations, and they will come to the game in some capacity. Their files are being added to this repository.
+Yes, that is a kaiju. His name is Garagon, and he is one of three. The other two are Dedushka, a starved bear with a furnace burning inside his ribs, and the Hound, who shares the fire but has the skull of a dog. They walk through towns, crush buildings and fight tanks and aircraft. Their models, textures, animations and sounds are [in this repository](arma_CWR/experiments/kaiju/README.md), and for now they run in their own test missions.
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="site/assets/img/readme/chupacabra-at-dusk.jpg" alt="The chupacabra, a thin creature with a long toothed snout and a spiked back, creeps past trees under a dark red sky" width="100%">
+      <img src="site/assets/img/readme/dedushka.jpg" alt="Dedushka, a giant skeletal bear with fire burning inside his open ribcage, stands over a village church" width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="site/assets/img/readme/wildfire-and-convoy.jpg" alt="Soldiers fight beside burning trucks at night while a tall blaze consumes the forest behind them" width="100%">
+      <img src="site/assets/img/readme/chupacabra-at-dusk.jpg" alt="The chupacabra, a thin creature with a long toothed snout and a spiked back, creeps past trees under a dark red sky" width="100%">
     </td>
   </tr>
 </table>
 
+There is also a chupacabra, which is much smaller and hunts at night between the trees. All of them will come to the game in some capacity.
+
 ### Wildfire
+
+![Soldiers fight beside burning trucks at night while a tall blaze consumes the forest behind them](site/assets/img/readme/wildfire-and-convoy.jpg)
 
 Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. To try it, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
 
@@ -133,6 +139,7 @@ Everything in this list is in the source today.
 - Ask a civilian for 25 roubles, or threaten them for 50. Somebody who is not afraid of you may pull a gun.
 - Carry food and medicine from two aid workers to other towns. Soldiers who see you hand it out may work out who you are.
 - Now and then an armed civilian attacks both sides.
+- Point a gun at the driver of a civilian car. About half of them stop and run, and the rest drive off.
 - Civilian cars drive between towns and park. Late in the war they stop leaving occupied towns after dark.
 - Occupier patrols and rare supply convoys use the same roads.
 
@@ -161,7 +168,7 @@ Everything in this list is in the source today.
 - Take 25 of one weapon from dead garrison soldiers and your fighters can use it freely.
 - Your companion gains rank and skill as you fight. You only get one.
 - Your headquarters has a weapon cache and a garage. You can pay to move it.
-- A vehicle locked in the garage takes no damage while the headquarters stands.
+- A vehicle locked in the garage takes no damage while the headquarters stands, but it is wrecked if the headquarters falls.
 - Dealers in the towns sell weapons and vehicles, and can deliver to your headquarters.
 
 </details>
