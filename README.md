@@ -9,7 +9,7 @@
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
   <a href="#graphics">Graphics</a> |
-  <a href="#lobo-coming-soon">LoBo</a> |
+  <a href="#lobo-reloaded-coming-soon">LoBo Reloaded</a> |
   <a href="#full-feature-list">Features</a> |
   <a href="#roadmap">Roadmap</a> |
   <a href="#getting-started">Getting started</a> |
@@ -20,7 +20,7 @@ An army holds the island. You have a few fighters, a headquarters and towns that
 
 **Uslu dur!** (UD) rebuilds the 2001 classic, first released as *Operation Flashpoint*, around that fight. It adds **Guerrilla Mode**, a persistent single-player campaign of resistance, and a reworked engine with new lighting, weather, controls and game systems.
 
-> **Status:** UD is in active development. It is currently built from source, and a packaged release is planned. The LoBo mod, which setup needs, is **coming soon**.
+> **Status:** UD is in active development. It is currently built from source, and a packaged release is planned. *LoBo Reloaded*, the mod that setup needs, is **coming soon**.
 
 ## Guerrilla Mode
 
@@ -48,7 +48,7 @@ Choose an island, an occupier and a resistance faction, then fight one campaign 
   </tr>
 </table>
 
-Campaigns are built for **Malden** and **Everon** from the base game, and for **Sinai** and **South Lebanon** with LoBo.
+Campaigns are built for **Malden** and **Everon** from the base game, and for **Sinai** and **South Lebanon** with LoBo Reloaded.
 
 ## Graphics
 
@@ -60,11 +60,11 @@ Campaigns are built for **Malden** and **Everon** from the base game, and for **
 
 All images are captured in the game engine.
 
-## LoBo: coming soon
+## LoBo Reloaded: coming soon
 
-***Lost Brothers* (LoBo)** takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
+**LoBo Reloaded** is an independent, reworked version of the original *Lost Brothers* mod. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
 
-**LoBo will be released soon.** UD's setup currently needs the LoBo folder, so the full setup will be available to everyone when LoBo is released.
+**LoBo Reloaded will be released soon.** UD's setup currently needs its folder, so the full setup will be available to everyone when it is released.
 
 ## Full feature list
 
@@ -279,10 +279,10 @@ See the [detailed roadmap](roadmap/README.md) for more.
 | Item | Details |
 |---|---|
 | **The game** | The full official [*Arma: Cold War Assault* Remaster](https://store.steampowered.com/app/65790) on Steam, in its `Remastered` folder. Classic 1.99 and the free Remaster demo are not supported. |
-| **LoBo** | The LoBo mod folder. Setup needs it for every island. **Release coming soon.** |
+| **LoBo Reloaded** | The mod folder, named `@LoBo`. Setup needs it for every island. **Release coming soon.** |
 | **Tools** | PowerShell 7, Git, CMake, Clang, Ninja, ccache and vcpkg. On Windows, also the Windows SDK and the Visual Studio C++ build tools. |
 
-The game's models, sounds, islands and missions are not in this repository, and neither is LoBo.
+The game's models, sounds, islands and missions are not in this repository, and neither is LoBo Reloaded.
 
 ### Build and install
 
@@ -317,7 +317,7 @@ pwsh -File ./setup-guerrilla.ps1 `
   -Tools './dist/x64-win-rwdi/PoseidonTools.exe'
 ```
 
-**4. Play.** Choose **GUERRILLA WARFIGHTER** in the main menu. Leave out `-LoBoDir` here to play the base game islands without LoBo.
+**4. Play.** Choose **GUERRILLA WARFIGHTER** in the main menu. Leave out `-LoBoDir` here to play the base game islands without LoBo Reloaded.
 
 ```powershell
 pwsh -File ./play-guerrilla.ps1 `

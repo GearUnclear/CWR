@@ -1,7 +1,7 @@
 # Set up Guerrilla Mode on another machine
 
 You need this repository, the **full official Arma: Cold War Assault Remastered**
-data (Steam app 65790, the `Remastered` subfolder), and the complete LoBo folder.
+data (Steam app 65790, the `Remastered` subfolder), and the complete LoBo Reloaded folder.
 Classic 1.99 and the Remaster Demo are unsupported for UD gameplay and are
 refused by setup and the UD launch helpers.
 
@@ -31,7 +31,8 @@ without `.exe`. The setup scripts require PowerShell 7 on either platform.
 
 Keep the game folder and LoBo in real directories (no directory junctions or
 symlinks on the path setup writes to). LoBo may be beside the game folder,
-inside it, or elsewhere. LoBo will be released soon;
+inside it, or elsewhere. UD uses LoBo Reloaded, a reworked
+version of the original mod that will be released soon;
 copy its entire contents, including `deps/@LoBo_Deps`, to your chosen LoBo
 directory. That includes the recovered 73 Eastings files and the optional
 original download/readme archive.
