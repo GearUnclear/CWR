@@ -1273,6 +1273,32 @@ TEST_CASE("Volumetric fog: medium rules for clear near air, dust, hilltops, nigh
     CHECK(FogAridity({}, heights) == 0.0f);
 }
 
+TEST_CASE("Volumetric fog: a headlight's beam takes the fog and the mist, none of the clear night air",
+          "[remaster][fog]")
+{
+    // Issue 241: on a clear night the beam's light in the air over its own car
+    // hid the car. A lamp 1 m over low ground, no mist layer.
+    LightingTuning t;
+    FogInputs in;
+    in.sunElevationDeg = -30.0f;
+    in.sunAzimuthDeg = 350.0f;
+    in.nightEffect = 1.0f;
+    in.skyThrough = 1.0f;
+    const FogMedium clear = ComputeFogMedium(in, t, true);
+    CHECK(FogExtinctionAt(clear, 1.0f, 0.0f, 1.0f, 0.0f) > 5e-4f);
+    CHECK(FogBeamExtinctionAt(clear, 1.0f, 0.0f, 0.0f) == 0.0f);
+    // setFog: the beam keeps its glare.
+    in.fog = 0.35f;
+    const FogMedium foggy = ComputeFogMedium(in, t, true);
+    CHECK(FogBeamExtinctionAt(foggy, 1.0f, 0.0f, 0.0f) > 0.85f * FogExtinctionAt(foggy, 1.0f, 0.0f, 1.0f, 0.0f));
+    // The valley mist alone counts whole.
+    FogMedium mist;
+    mist.mistSigma = kMistSigma;
+    const float inMist = FogExtinctionAt(mist, 1.0f, 0.0f, 1.0f, 30.0f);
+    CHECK(inMist > 0.5f * kMistSigma);
+    CHECK(FogBeamExtinctionAt(mist, 1.0f, 0.0f, 30.0f) == Catch::Approx(inMist));
+}
+
 TEST_CASE("Volumetric fog: a grey day fades its ridges into the deck's air, with no horizon plate", "[remaster][fog]")
 {
     // How grey the sky is for the air's colour: none under a broken sky's

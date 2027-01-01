@@ -448,6 +448,14 @@ float FogSightExtinctionAt(const FogMedium& m, float y, float floorY, float abov
 // kMistNearKeep, the weather fog none), without the mist's banks. What AI
 // sight integrates.
 float FogSeenExtinctionAt(const FogMedium& m, float y, float floorY, float aboveGround, float layer, float dist);
+// What a headlight's low beam scatters in at the lamp (1/m): the weather fog
+// and the valley mist, none of the clear haze, the air, the dust or the humid
+// ground air. A low beam is far brighter than the dark front of its own car:
+// in the clear night air (about 9e-4 per metre) the light in the start of the
+// cone covered a car seen head-on with a flat grey veil, and the car read as
+// an untextured box; a tenth of that air still hid its wheels and grille. In
+// fog and mist the glare stays.
+float FogBeamExtinctionAt(const FogMedium& m, float y, float floorY, float layer);
 // FogSightExtinctionAt with the mist's banks at their upper bound (the
 // density times 1 + (kMistBankPeak - 1) mistNoise, the layer's top at
 // kMistBankTopMax of its depth): the banks drift with each machine's own
