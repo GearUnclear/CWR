@@ -105,7 +105,6 @@ class SeaGullAuto: public SeaGull
 	void MakeLanded();
 	void MakeAirborne( float height );
 
-	bool IsVirtualX( CameraType camType ) const override;
 	void AimDriver(Vector3Val val) override;
 	
 	virtual void CamControl( float deltaT );
