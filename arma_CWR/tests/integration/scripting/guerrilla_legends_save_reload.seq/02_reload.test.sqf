@@ -2,9 +2,12 @@
 //
 // This instance boots its own campaign first, which draws its own seed, rolls
 // its own three commanders and places and spawns them somewhere else entirely.
-// The load then has to replace all of it. Anything still matching the fresh
-// campaign means the block was not read; anything failing to match the capture
-// means something regenerated on load, and both are the same bug class.
+// The load then has to replace all of it. Anything failing to match the capture
+// was either not read or regenerated on load, and both are the same bug class.
+//
+// Two campaigns are told apart by their SEED, never by their prose or their
+// names: those are picked from small pools, so two different seeds can honestly
+// draw the same opening page or the same commander name (issue #189).
 //
 // The load-pass work this half exists to measure, beyond plain field equality:
 //   * the DAMove pin is re-asserted (a boss re-created by the world load does
@@ -32,12 +35,17 @@ glFresh = []
 glI = 0
 while {glI < gmLegendCount} do {if (((gmLegendInfo glI) select 2) == 1) then {glFresh = glFresh + [(gmLegendInfo glI) select 1]}; glI = glI + 1}
 triAssertEq [(count glFresh), 3]
-glFreshHist = (gmLegendHistory) select 2
-glFreshName0 = glFresh select 0
+glFreshSeed = (gmLegendHistory) select 1
+triAssertNe [glFreshSeed, 0]
 
 triAssertEq [(triLoadGame "legends"), "OK"]
 triSimFrames 3
 triAssert [not (isNil "gmLegSaveIds")]
+
+// precondition, not a check on the load: the save and this instance's own boot
+// are two different campaigns. If this line fails the run drew the same seed
+// twice and proves nothing either way; run it again.
+triAssertNe [gmLegSaveSeed, glFreshSeed]
 
 // -- the same rows, in the same order, with the same everything ---------------
 triAssertEq [gmLegendCount, gmLegSaveCount]
@@ -50,10 +58,7 @@ glI = 0
 while {glI < 3} do {glRow = gmLegendInfo (glBoss select glI); glP = gmLegendPos (glBoss select glI); glTag = format ["[%1]", glI]; if ((glRow select 0) != (gmLegSaveIds select glI)) then {glBad = glBad + glTag + "id=" + (glRow select 0) + " "}; if ((glRow select 1) != (gmLegSaveNames select glI)) then {glBad = glBad + glTag + "name=" + (glRow select 1) + " "}; if ((glRow select 3) != (gmLegSaveRoles select glI)) then {glBad = glBad + glTag + "role=" + (glRow select 3) + " "}; if ((glRow select 4) != (gmLegSaveZones select glI)) then {glBad = glBad + glTag + "zone=" + (glRow select 4) + " "}; if ((glP select 0) != (gmLegSaveX select glI)) then {glBad = glBad + glTag + "x=" + (format ["%1", glP select 0]) + " "}; if ((glP select 1) != (gmLegSaveY select glI)) then {glBad = glBad + glTag + "y=" + (format ["%1", glP select 1]) + " "}; if ((format ["%1", gmLegendDefeated (glBoss select glI)]) != (format ["%1", gmLegSaveDefeated select glI])) then {glBad = glBad + glTag + "defeated "}; if ((gmJournalObjectiveState ("legend_" + (glRow select 0))) != (gmLegSaveStates select glI)) then {glBad = glBad + glTag + "obj=" + (gmJournalObjectiveState ("legend_" + (glRow select 0))) + " "}; glI = glI + 1}
 triAssertEq [glBad, ""]
 
-// it really is the SAVED campaign, not the one this instance booted
-triAssertNe [((gmLegendInfo (glBoss select 0)) select 1), glFreshName0]
-triAssertNe [((gmLegendHistory) select 2), glFreshHist]
-// ... and the history prose came back byte for byte
+// the saved campaign's seed and its history prose came back byte for byte
 triAssertEq [((gmLegendHistory) select 2), gmLegSaveHist]
 triAssertEq [((gmLegendHistory) select 1), gmLegSaveSeed]
 
