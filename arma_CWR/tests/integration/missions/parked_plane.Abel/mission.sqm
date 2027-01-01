@@ -1,0 +1,51 @@
+// Minimal Abel mission for ai/parked_plane_disableai_move.test.sqf (issue
+// #250): one player beside the Abel airfield parking row at [8030,9980],
+// midday, clear weather. The test spawns two crewed Su25s in the row at
+// x 8000. addOns[] activates the su25 addon; without it the jets' weapons
+// are refused and the mission stalls.
+version=11;
+class Mission
+{
+	addOns[]={"su25"};
+	randomSeed=12345;
+	class Intel
+	{
+		viewDistance=1500;
+		month=7;
+		day=5;
+		hour=12;
+		minute=0;
+	};
+	class Groups
+	{
+		items=1;
+		class Item0
+		{
+			side="WEST";
+			class Vehicles
+			{
+				items=1;
+				class Item0
+				{
+					position[]={8030,0,9980};
+					azimut=270.000000;
+					id=0;
+					side="WEST";
+					vehicle="SoldierWB";
+					player="PLAYER COMMANDER";
+					leader=1;
+					skill=0.600000;
+				};
+			};
+		};
+	};
+};
+class Intro
+{
+};
+class OutroWin
+{
+};
+class OutroLoose
+{
+};

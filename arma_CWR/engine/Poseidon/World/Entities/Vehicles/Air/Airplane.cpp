@@ -1718,7 +1718,11 @@ void AirplaneAuto::Simulate(float deltaT, SimulationImportance prec)
                     }
                     else
                     {
-                        if (TaxiOffAutopilot())
+                        if (IsHeldOnGround())
+                        {
+                            HoldOnGround();
+                        }
+                        else if (TaxiOffAutopilot())
                         {
                             EngineOff();
                             _planeState = TaxiIn;
@@ -1740,7 +1744,11 @@ void AirplaneAuto::Simulate(float deltaT, SimulationImportance prec)
                     }
                     else
                     {
-                        if (TaxiInAutopilot())
+                        if (IsHeldOnGround())
+                        {
+                            HoldOnGround();
+                        }
+                        else if (TaxiInAutopilot())
                         {
                             _planeState = Takeoff;
                         }

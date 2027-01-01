@@ -994,6 +994,42 @@ bool AirplaneAuto::TaxiInAutopilot()
     return PathAutopilot(path.Data(), path.Size()) <= PathFinished;
 }
 
+bool AirplaneAuto::HoldsOnGround(int disabledAI, bool manual, bool landContact, AirplaneState state)
+{
+    if (manual || !(disabledAI & AIUnit::DAMove))
+    {
+        return false;
+    }
+    // Ground states the AI drives on its own: taxi to the runway and taxi back
+    // after landing. These hold even before the wheels touch, so a plane just
+    // placed by createVehicle does not spool up for the taxi while it settles.
+    // A take-off run is held only while still on the ground; once lifted off
+    // the plane flies on. The landing rollout (Touchdown) is left alone; it
+    // hands over to TaxiOff once slow, which is then held.
+    if (state == TaxiIn || state == TaxiOff)
+    {
+        return true;
+    }
+    return state == Takeoff && landContact;
+}
+
+bool AirplaneAuto::IsHeldOnGround() const
+{
+    const AIUnit* unit = PilotUnit();
+    if (!unit)
+    {
+        return false;
+    }
+    return HoldsOnGround(unit->GetAIDisabled(), QIsManual(), _landContact, _planeState);
+}
+
+void AirplaneAuto::HoldOnGround()
+{
+    _pilotSpeed = 0;
+    Vector3Val dir = Direction();
+    _pilotHeading = atan2(dir.X(), dir.Z());
+}
+
 void AirplaneAuto::Autopilot(Vector3Par target, Vector3Par tgtSpeed, // target
                              Vector3Par direction, Vector3Par speed  // wanted values
 )
@@ -1456,6 +1492,13 @@ void AirplaneAuto::AIPilot(AIUnit* unit, float deltaT)
     else if (unit->GetState() == AIUnit::Stopped)
     {
         EngineOff();
+    }
+    else if (IsHeldOnGround())
+    {
+        // disableAI "MOVE": stay parked (issue #250). Leave the engine as the
+        // mission set it; the taxi branch below would force it on.
+        HoldOnGround();
+        _pilotGear = true;
     }
     else if (_planeState == Takeoff)
     {

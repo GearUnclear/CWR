@@ -1,0 +1,10 @@
+# Issue #250. Full Remaster lane: data_dir "packages/RemasterUD" is a
+# gitignored junction to the setup-prepared Remaster shadow; without it the
+# test reports spawn failed, which is not a regression.
+tags = ["ai", "remaster_ud", "headless"]
+binary = "PoseidonGame"
+data_dir = "packages/RemasterUD"
+mission = "tests/integration/missions/parked_plane.Abel"
+timeout = 180
+assert_timeout = 90
+extra_args = ["--dev"]

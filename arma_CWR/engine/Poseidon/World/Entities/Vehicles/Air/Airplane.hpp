@@ -279,6 +279,15 @@ class AirplaneAuto: public Airplane
 	bool TaxiOffAutopilot();
 	bool TaxiInAutopilot();
 
+	/// disableAI "MOVE" on the pilot holds an AI-flown plane that stands on the
+	/// ground where it is: no taxi, no take-off run (issue #250). Planes in
+	/// flight and the landing rollout are not affected.
+	static bool HoldsOnGround(int disabledAI, bool manual, bool landContact, AirplaneState state);
+	bool IsHeldOnGround() const;
+	/// Zero the wanted speed and keep the current heading, so the thrust
+	/// helper cuts thrust and brakes.
+	void HoldOnGround();
+
 	void Autopilot
 	(
 		Vector3Par target, Vector3Par tgtSpeed, // target
