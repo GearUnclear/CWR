@@ -43,6 +43,12 @@ void ArrayDelete(void* mem);
 // Engine core types
 #define _ENABLE_CHEATS 0
 
+// Engine diagnostics (Dev/Diag/DiagModes.hpp). CMake sets this for dev builds
+// (POSEIDON_ENABLE_DIAGS); code under _ENABLE_CHEATS uses them too.
+#ifndef _ENABLE_DIAGS
+#define _ENABLE_DIAGS _ENABLE_CHEATS
+#endif
+
 #include <Poseidon/Core/Types.hpp>
 #include <Poseidon/Foundation/Math/Math3D.hpp>
 

@@ -805,7 +805,7 @@ AirplaneAuto::PathResult AirplaneAuto::PathAutopilot(const Vector3* path, int nP
 
     Vector3Path vpath(path, nPath);
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     if (CHECK_DIAG(DEPath))
     {
         for (int i = 0; i < nPath; i++)
@@ -829,7 +829,7 @@ AirplaneAuto::PathResult AirplaneAuto::PathAutopilot(const Vector3* path, int nP
 
     // advance in direction of
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
     if (CHECK_DIAG(DECombat))
     {
         {
@@ -1315,7 +1315,7 @@ void AirplaneAuto::AvoidCollision()
             continue;
         }
 
-#if _ENABLE_CHEATS
+#if _ENABLE_DIAGS
         if (CHECK_DIAG(DECombat))
         {
             Ref<Object> obj = new ObjectColored(GScene->Preloaded(SphereModel), -1);
