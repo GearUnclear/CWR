@@ -20,8 +20,11 @@
 //       still lands inside the config band [300, 1500] of the player.
 //  Determinism: gmTrafficForceSpawn bypasses the chance roll, the caps AND
 //  the perception gate (the stage-1 decision: tests spawn deliberately
-//  close); the fence therefore watches the DESPAWN side on the forced car
-//  and audits whatever natural spawns the chance rolls produce.
+//  close); the fence therefore watches the DESPAWN side on the forced car.
+//  The SPAWN side is audited on natural spawns only, and the chance rolls can
+//  leave a short window empty, so the test waits until at least one ordinary
+//  natural spawn was recorded (issue #163).  An alibi curb spawn is exempt
+//  from the gate, so it does not count as coverage.
 // ============================================================================
 
 triSimUntil { GM_LIB_READY }
@@ -49,9 +52,11 @@ gtCar = gmTrafficForceSpawn ["civ", gtVil]
 triAssertEq [(format ["%1", isNull gtCar]), "false"]
 
 // record every later (natural) spawn WITH its perception verdict at the
-// instant the event fires (handlers run at dispatch, same frame as the pass)
+// instant the event fires (handlers run at dispatch, same frame as the pass);
+// gtNatural counts the ordinary ones (not an alibi, state 7 = TSDeparting)
 gtSpawnObs = []
-gmTrafficOnEvent ["spawned", {gtSpawnObs = gtSpawnObs + [[(_this select 0) distance player, gmTrafficPercept (getPos (_this select 0)), (gmTrafficInfo (_this select 0)) select 3]]}]
+gtNatural = 0
+gmTrafficOnEvent ["spawned", {gtSpawnObs = gtSpawnObs + [[(_this select 0) distance player, gmTrafficPercept (getPos (_this select 0)), (gmTrafficInfo (_this select 0)) select 3]]; if (((gmTrafficInfo (_this select 0)) select 3) != 7) then {gtNatural = gtNatural + 1}}]
 
 // -- the fence: watch the car from 2000 m, facing it - inside the 3000 m
 //    cull and in frustum, but beyond the pre-#53 fixed edge (1800 m).  The
@@ -73,6 +78,11 @@ triSimUntil { time >= gtT0 + 12 }
 // cone during the watch.
 triAssertEq [(format ["%1", isNull gtCar]), "false"]
 triAssertEq [(format ["%1", gtCar in gmTrafficVehicles]), "true"]
+
+// coverage first: an empty (or alibi-only) sample proves nothing about the
+// spawn gate, so keep watching until an ordinary natural spawn happened.  A
+// pass rolls every 5 s; no such spawn within assert_timeout is a failure.
+triSimUntil { gtNatural >= 1 }
 
 // every natural spawn during the watch was imperceptible at its instant:
 // beyond the effective floor, terrain-hidden, out of the cone, or an alibi
