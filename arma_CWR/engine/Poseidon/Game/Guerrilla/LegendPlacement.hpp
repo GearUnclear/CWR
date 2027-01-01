@@ -76,8 +76,9 @@ struct LegendPlacementConstants
     // radius would make a commander count as occupier presence there: it
     // freezes that town's support at the floor for the whole campaign and can
     // pin its alert, which is exactly the coupling the ring geometry exists to
-    // avoid.  A stand can never be this close to its OWN zone (the inner ring
-    // is 350 m), so the rule needs no self-exclusion.
+    // avoid.  This is the MINIMUM: a template whose zoneArea is larger gets its
+    // own radius instead (LegendForeignZoneFloor), because zoneArea is the
+    // radius the presence count really uses.
     static constexpr float ForeignZoneFloor = 300.0f;
     static constexpr float MinDryHeight = 0.1f;    // sea level is Y=0; keep off the wash
     static constexpr float RoadClearance = 6.0f;   // GRoadNet::IsOnRoad probe size
@@ -95,6 +96,11 @@ enum LegendPlacementReason
     LPAllOnRoad,     // every dry sample stands on the road net
     LPTooCrowded     // terrain was fine; the distance floors refused the rest
 };
+
+// How far a stand has to keep from every zone it was not placed to watch, for a
+// template with this zoneArea: never less than ForeignZoneFloor, and never
+// inside the presence radius ZoneRegistry counts with.
+float LegendForeignZoneFloor(float zoneArea);
 
 struct LegendPlacementResult
 {
@@ -173,17 +179,20 @@ struct LegendTerrainProvider
 // has no Camp, and the Camp rules simply do not bind).  A null provider yields
 // the analytic set: dry, off-road and unnamed everywhere, which is exactly what
 // LegendPlacementPrecheck reasons over.  `avoid`, when given, is the WHOLE zone
-// table (CITY zones and the Camp included): a stand within ForeignZoneFloor of
-// any of those centres is never emitted, because it would count as occupier
-// presence in a zone the commander was not placed to watch.
+// table (CITY zones and the Camp included): a stand within
+// LegendForeignZoneFloor(zoneArea) of any of those centres is never emitted,
+// because it would count as occupier presence in a zone the commander was not
+// placed to watch.  The zone the stand rings is exempt, so a zoneArea past the
+// inner ring keeps its "placeable, but called out" reading.
 void BuildLegendSamplesWith(const LegendTerrainProvider* terrain, const AutoArray<LegendZoneCandidate>& zones,
                             int campIndex, AutoArray<LegendSpotSample>& out,
-                            const AutoArray<LegendZoneCandidate>* avoid = nullptr);
+                            const AutoArray<LegendZoneCandidate>* avoid = nullptr, float zoneArea = 150.0f);
 
 // ENGINE.  BuildLegendSamplesWith over the live world.  False (and an empty
 // `out`) when there is no landscape to sample, which is every headless run.
+// zoneArea has no default here: the live caller must pass the template's own.
 bool BuildLegendSamples(const AutoArray<LegendZoneCandidate>& zones, int campIndex, AutoArray<LegendSpotSample>& out,
-                        const AutoArray<LegendZoneCandidate>* avoid = nullptr);
+                        const AutoArray<LegendZoneCandidate>* avoid, float zoneArea);
 
 // ---------------------------------------------------------------------------
 // roles

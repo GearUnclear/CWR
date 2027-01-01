@@ -491,6 +491,88 @@ TEST_CASE("Legend placement - a stand is never inside another zone's presence ra
     CHECK(res.picked.Size() == LPC::Wanted);
 }
 
+TEST_CASE("Legend placement - a template's own presence radius widens the foreign-zone exclusion",
+          "[game][guerrilla][legends][placement]")
+{
+    // zoneArea is a template key and the presence count uses it squared as is.
+    // 340 m sits between the 300 m floor and the 350 m inner ring: the template
+    // gets no own-ring warning, so the sampler alone has to keep a commander
+    // out of the town.
+    const float zoneArea = 340.0f;
+    AutoArray<LegendZoneCandidate> all;
+    all.Add(Zone("Outpost", "OUTPOST", 0, 0));
+    // 320 m past the inner ring's due-east stand at (350, 0)
+    all.Add(Zone("Town", "CITY", 670, 0, false));
+
+    AutoArray<LegendZoneCandidate> selected;
+    int campIndex = -1;
+    SelectLegendZones(all, selected, campIndex);
+
+    const auto hasInnerEastStand = [](const AutoArray<LegendSpotSample>& samples)
+    {
+        for (int i = 0; i < samples.Size(); i++)
+        {
+            if (fabsf(samples[i].x - 350.0f) < 1.0f && fabsf(samples[i].z) < 1.0f)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // at the default radius 320 m is clear of the town and the stand is legal
+    AutoArray<LegendSpotSample> stock;
+    BuildLegendSamplesWith(nullptr, selected, campIndex, stock, &all, 150.0f);
+    CHECK(hasInnerEastStand(stock));
+
+    AutoArray<LegendSpotSample> wide;
+    BuildLegendSamplesWith(nullptr, selected, campIndex, wide, &all, zoneArea);
+    CHECK(!hasInnerEastStand(wide));
+    REQUIRE(wide.Size() > 0);
+    for (int i = 0; i < wide.Size(); i++)
+    {
+        const float dx = wide[i].x - 670.0f;
+        const float dz = wide[i].z;
+        CHECK(sqrtf(dx * dx + dz * dz) >= zoneArea);
+    }
+}
+
+TEST_CASE("Legend placement - the precheck judges a template by its own presence radius",
+          "[game][guerrilla][legends][placement]")
+{
+    // A town 670 m out on every bearing.  Each one is within 300 m of the three
+    // outer stands on its bearing, so only the inner ring is left, and each
+    // inner stand has its town 320 m away: legal at the default radius, inside
+    // the town at 340 m.
+    AutoArray<LegendZoneCandidate> zones;
+    zones.Add(Zone("Outpost", "OUTPOST", 0, 0));
+    for (int b = 0; b < LPC::Bearings; b++)
+    {
+        const float angle = (2.0f * 3.14159265f) * (float)b / (float)LPC::Bearings;
+        zones.Add(Zone("Town", "CITY", 670.0f * cosf(angle), 670.0f * sinf(angle), false));
+    }
+
+    RString stock;
+    CHECK(LegendPlacementPrecheck(zones, stock, 150.0f));
+    CHECK(Str(stock).empty());
+
+    RString wide;
+    CHECK(!LegendPlacementPrecheck(zones, wide, 340.0f));
+    CHECK(Str(wide).find("340 m clear of every other zone") != std::string::npos);
+}
+
+TEST_CASE("Legend placement - a wide presence radius never refuses a stand for its own zone",
+          "[game][guerrilla][legends][placement]")
+{
+    // Past the inner ring the template is called out, not emptied: the zone a
+    // stand rings is not a foreign zone.
+    AutoArray<LegendZoneCandidate> zones;
+    zones.Add(Zone("Outpost", "OUTPOST", 7600, 6300));
+    AutoArray<LegendSpotSample> samples;
+    BuildLegendSamplesWith(nullptr, zones, -1, samples, &zones, 400.0f);
+    CHECK(samples.Size() == LPC::NRings * LPC::Bearings);
+}
+
 TEST_CASE("Legend placement - every shipped template can seat three commanders",
           "[game][guerrilla][legends][placement]")
 {

@@ -106,14 +106,21 @@ bool IsCityZone(const LegendZoneCandidate& z)
     return stricmp(z.type, "CITY") == 0;
 }
 
-// Does this spot sit inside some zone's presence radius?  Squared, and over
-// the WHOLE zone table rather than the sampled subset, because the zones this
-// has to keep a commander out of are exactly the ones the ladder discarded.
-bool ForeignZoneRejects(const AutoArray<LegendZoneCandidate>& avoid, float x, float z)
+// Does this spot sit inside some OTHER zone's presence radius?  Squared, and
+// over the WHOLE zone table rather than the sampled subset, because the zones
+// this has to keep a commander out of are exactly the ones the ladder
+// discarded.  `own` is the zone the stand rings: the sampled set is a copy of
+// table rows, so the same name and centre is the same zone.
+bool ForeignZoneRejects(const AutoArray<LegendZoneCandidate>& avoid, const LegendZoneCandidate& own, float floorM,
+                        float x, float z)
 {
-    const float floorSq = LegendPlacementConstants::ForeignZoneFloor * LegendPlacementConstants::ForeignZoneFloor;
+    const float floorSq = floorM * floorM;
     for (int i = 0; i < avoid.Size(); i++)
     {
+        if (avoid[i].x == own.x && avoid[i].z == own.z && stricmp(avoid[i].name, own.name) == 0)
+        {
+            continue;
+        }
         const float dx = avoid[i].x - x;
         const float dz = avoid[i].z - z;
         if (dx * dx + dz * dz < floorSq)
@@ -125,6 +132,11 @@ bool ForeignZoneRejects(const AutoArray<LegendZoneCandidate>& avoid, float x, fl
 }
 
 } // namespace
+
+float LegendForeignZoneFloor(float zoneArea)
+{
+    return zoneArea > LPC::ForeignZoneFloor ? zoneArea : LPC::ForeignZoneFloor;
+}
 
 LegendPlacementResult PickLegendSpots(const AutoArray<LegendSpotSample>& samples, unsigned seed)
 {
@@ -357,9 +369,10 @@ void SelectLegendZones(const AutoArray<LegendZoneCandidate>& all, AutoArray<Lege
 
 void BuildLegendSamplesWith(const LegendTerrainProvider* terrain, const AutoArray<LegendZoneCandidate>& zones,
                             int campIndex, AutoArray<LegendSpotSample>& out,
-                            const AutoArray<LegendZoneCandidate>* avoid)
+                            const AutoArray<LegendZoneCandidate>* avoid, float zoneArea)
 {
     out.Clear();
+    const float foreignFloor = LegendForeignZoneFloor(zoneArea);
     const bool hasCamp = campIndex >= 0 && campIndex < zones.Size();
     const float campX = hasCamp ? zones[campIndex].x : 0;
     const float campZ = hasCamp ? zones[campIndex].z : 0;
@@ -386,9 +399,8 @@ void BuildLegendSamplesWith(const LegendTerrainProvider* terrain, const AutoArra
                 // CITY zones are the live case: a commander standing 100 m off
                 // a town centre reads as occupier presence there and pins that
                 // town's support at the floor for the rest of the campaign.
-                // The inner ring is 350 m, so this can never refuse a stand for
-                // being near the zone it was placed to watch.
-                if (avoid && ForeignZoneRejects(*avoid, s.x, s.z))
+                // The zone he was placed to watch never refuses him.
+                if (avoid && ForeignZoneRejects(*avoid, zone, foreignFloor, s.x, s.z))
                 {
                     continue;
                 }
@@ -486,7 +498,7 @@ class WorldTerrainProvider final : public LegendTerrainProvider
 } // namespace
 
 bool BuildLegendSamples(const AutoArray<LegendZoneCandidate>& zones, int campIndex, AutoArray<LegendSpotSample>& out,
-                        const AutoArray<LegendZoneCandidate>* avoid)
+                        const AutoArray<LegendZoneCandidate>* avoid, float zoneArea)
 {
     out.Clear();
     if (!GLandscape)
@@ -494,7 +506,7 @@ bool BuildLegendSamples(const AutoArray<LegendZoneCandidate>& zones, int campInd
         return false; // headless: no terrain to stand on
     }
     WorldTerrainProvider terrain(zones);
-    BuildLegendSamplesWith(&terrain, zones, campIndex, out, avoid);
+    BuildLegendSamplesWith(&terrain, zones, campIndex, out, avoid, zoneArea);
     return out.Size() > 0;
 }
 
@@ -516,15 +528,17 @@ bool LegendPlacementPrecheck(const AutoArray<LegendZoneCandidate>& zones, RStrin
     // The same sampler and the same picker as the live pass, over bare geometry:
     // no terrain, so only the separation and Camp floors can refuse a stand.
     AutoArray<LegendSpotSample> samples;
-    BuildLegendSamplesWith(nullptr, selected, campIndex, samples, &zones);
+    BuildLegendSamplesWith(nullptr, selected, campIndex, samples, &zones, zoneArea);
     const LegendPlacementResult result = PickLegendSpots(samples, 0);
     if (result.picked.Size() < LPC::Wanted)
     {
-        diagnostic = Format("Only %d of %d enemy commanders fit: the %.0f to %.0f m rings around this template's %d "
-                            "military zone(s) cannot hold %d stands %.0f m apart and %.0f m clear of the Camp. Move "
-                            "the Camp farther out or add a military zone.",
-                            result.picked.Size(), LPC::Wanted, LPC::Rings[0], LPC::Rings[LPC::NRings - 1], military,
-                            LPC::Wanted, LPC::SameZoneFloor, LPC::CampFloor);
+        diagnostic =
+            Format("Only %d of %d enemy commanders fit: the %.0f to %.0f m rings around this template's %d "
+                   "military zone(s) cannot hold %d stands %.0f m apart, %.0f m clear of the Camp and "
+                   "%.0f m clear of every other zone. Move the Camp farther out, add a military zone or "
+                   "lower a zoneArea above %.0f m.",
+                   result.picked.Size(), LPC::Wanted, LPC::Rings[0], LPC::Rings[LPC::NRings - 1], military, LPC::Wanted,
+                   LPC::SameZoneFloor, LPC::CampFloor, LegendForeignZoneFloor(zoneArea), LPC::ForeignZoneFloor);
         return false;
     }
 
