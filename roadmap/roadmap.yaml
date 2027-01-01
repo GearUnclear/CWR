@@ -2510,4 +2510,4 @@ items:
       not started.
     log:
       - "2026-12-31: the kaiju's models, textures, clips and synthesised sounds added to the repo; until now only the sources were there. The sound set played on commercial instruments stays out until its licence terms are checked."
-      - "2026-12-31: the chupacabra's model and clips stay out of the repo: they are fitted to joint positions measured from the stock soldier, so they are not plain GPL work. Rebuilding it on its own joints, as the kaiju are, would settle it."
+      - "2026-12-31: the chupacabra's model and clips are not in the repo yet."

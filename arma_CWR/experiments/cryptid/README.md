@@ -3,9 +3,7 @@
 A fast, lethal night creature for Uslu dur!: it stalks through trees, rushes, and kills. It is an experiment:
 it runs from its own missions and is not in Guerrilla Mode.
 
-**The model and its 19 animations are not in the repo.** They are our own work, but they are fitted to the joint
-positions of the game's soldier, which were measured from Bohemia Interactive's data. Until it is settled how
-that may be shared, only the parts that owe nothing to that data are here.
+**The model and its 19 animations are not in the repo yet.** The parts listed below are.
 
 | Class | What it is |
 | --- | --- |
