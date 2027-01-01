@@ -62,9 +62,11 @@ All images are captured in the game engine.
 
 ## LoBo Reloaded: coming soon
 
-**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
+**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
 
 **LoBo Reloaded will be released soon.** UD's setup currently needs its folder, so the full setup will be available to everyone when it is released.
+
+> **Where we stand:** Uslu dur! supports the BDS movement and opposes the State of Israel's occupation of Palestinian land. The IDF appears in this mod as a side in the conflict, and we do not endorse it.
 
 ## Full feature list
 
