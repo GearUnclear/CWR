@@ -26,6 +26,8 @@ SC_cW = 0
 ~1
 SC_cW = SC_cW + 1
 ? SC_cW < 10 : goto "hqwait"
+;  the loop checks before each wait, so look once more after the last one (#206)
+? gmHqEstablished : goto "hqup"
 ["SKIP", "no headquarters stands, so recruit.sqs mounts no menu"] call SC_fnDone
 exit
 
