@@ -6,7 +6,7 @@
   <img src="site/assets/img/readme/beach-helicopters.jpg" alt="A guerrilla fighter with a shotgun on his back watches two attack helicopters come in over the sea at sunset in Uslu dur!" width="100%">
 </p>
 
-**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war for one player. An army has occupied the island, and you start a resistance against it with a little money, hardly any weapons and one companion who cannot be replaced. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost.
+**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war for one player. An army has occupied the island, and you start a resistance against it with a little money, hardly any weapons and one companion who cannot be replaced. There is no fixed story to follow. Where you strike and which towns you try to win is up to you, and your saved campaign remembers what you have taken and lost.
 
 The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name of the mod is Turkish for something like "Behave yourself!", which is what the occupier would like you to do.
 
@@ -37,7 +37,7 @@ In civilian clothes and without a weapon, you can walk through an occupied town 
 
 <img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers working in a hay field stand up one after another with rifles in their hands" width="100%">
 
-The towns are where your manpower comes from, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, your fighters can come in and clear out the last soldiers, and the town will rise up and join you.
+Your manpower comes from the towns, and for that you need the people who live there on your side. Bring a town food and medicine and they start to support you. Once enough of them do, your fighters can come in and clear out the last soldiers, and the town rises up and joins you.
 
 The army also turns people against itself. Its soldiers stop civilians in the street to check their papers, and sometimes they shoot one in front of everyone. The town is frightened at first, but later that anger turns into support for you.
 
@@ -54,15 +54,15 @@ The army also turns people against itself. Its soldiers stop civilians in the st
   </tr>
 </table>
 
-The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Some of its commanders have names, such as "The Land Thief", and if you hunt one of them down and kill him, he is gone for the rest of the war.
+The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, which is a good reason to stay out of sight and on good terms with the locals. Some of its commanders have names, such as "The Land Thief", and if you hunt one of them down and kill him, he is gone for the rest of the war.
 
-You can lose people for good too. Your companion is with you from the first day, gains rank and skill, earns nicknames along the way, and if they die, nobody replaces them.
+The same goes for your companion, who is with you from the first day, gains rank and skill and picks up nicknames along the way. If they die, nobody takes their place.
 
 ## Graphics
 
 ![Large white and grey clouds over green fields, trees and a small farmhouse in low sunlight](site/assets/img/readme/volumetric-clouds.jpg)
 
-UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. The fog matters in a fight as well, because it hides you from the enemy just as it hides the enemy from you. If you prefer the original look, you can switch back in the options.
+UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. In a fight the fog works both ways, hiding you from the enemy just as it hides the enemy from you. If you prefer the original look, you can switch back in the options.
 
 All pictures on this page are in-game, from UD.
 
@@ -108,9 +108,9 @@ Everything in this list is in the source today. Open a group to read more about 
 <details>
 <summary>Campaigns, saves and the journal</summary>
 
-Every new campaign starts with a few choices. Besides the island and the two sides, you pick the town you start in, and any available faction works on any available island, on either side. You also choose your own character from a list with a 3D preview, and decide whether your side dresses as fighters or as civilians.
+Before a campaign starts, you pick the island, the two sides and the town you begin in. Any available faction works on any available island, on either side. You also choose your own character from a list with a 3D preview, and decide whether your side dresses as fighters or as civilians.
 
-When you save, the campaign keeps its zones, troops, companion, money and history, so you can come back to the same war later. The map screen has a journal where you can look up events, goals, supplies, people and places, and it includes a handbook for when you forget how something works. Each campaign also writes its own history of the occupation with the real place names of the island, and gives your companion and the enemy commanders faces and life stories.
+A save keeps the zones, troops, money and history of your campaign, and your companion with them. On the map screen there is a journal of events, goals, supplies, people and places, with a handbook for when you forget how something works. Each campaign also writes its own history of the occupation with the real place names of the island, and gives your companion and the enemy commanders faces and life stories.
 
 If you want to practise first, the main menu has short missions:
 
@@ -124,22 +124,22 @@ If you want to practise first, the main menu has short missions:
 <details>
 <summary>Undercover</summary>
 
-Each enemy squad decides for itself whether you look like a civilian, a suspect or an enemy. It judges you by your weapon, how far away you are and which way you are facing. The first time you are caught, the game tells you "Your face is known" and counts the enemy groups that can now identify you. Those squads do not forget you while you are around, so it is often better to go where nobody has seen you yet.
+Each enemy squad decides for itself whether you look like a civilian, a suspect or an enemy. It judges you by your weapon, how far away you are and which way you are facing. The first time you are caught, the game tells you "Your face is known" and counts the enemy groups that can now identify you. Those squads do not forget you while you are around, and often the best thing to do is leave and go somewhere nobody has seen you yet.
 
-Vehicles can help you move around. A civilian car hides you from squads that do not know you, but if a squad does know you, make sure it does not see you get in. A stolen military vehicle also works as long as you keep your distance, because soldiers who see it up close will not be fooled.
+A civilian car hides you from squads that do not know you. Just don't let a squad that does know you watch you get in. Stolen military vehicles work from a distance, but soldiers who see one up close will not be fooled.
 
 </details>
 
 <details>
 <summary>Towns, posts, roads and the people on them</summary>
 
-To take a military post, you clear out the soldiers and then stay inside until it is yours. This goes faster with more fighters, but a single living enemy in the post stops it. Posts keep their losses while you are away, so you can wear one down over several visits, although it slowly recovers if you leave it alone.
+To take a military post, you clear out the soldiers and then stay inside until it is yours. This goes faster with more fighters, but a single living enemy in the post stops it. You don't have to do it all in one visit. A post keeps its losses while you are away and recovers only slowly if you leave it alone.
 
-Map markers show who holds each town, and so does the flag on a pole near it. A town you have won is not safe forever, because it can go back to the occupier if its support falls and soldiers walk in.
+Map markers show who holds each town, and so does the flag on a pole near it. Keep an eye on the towns you have already won. When support drops in one of them and soldiers walk in, it can go back to the occupier.
 
 Civilians walk the streets and panic when shooting starts, and if you kill one, the town turns against you. You can ask people for money or threaten them for more, but somebody who is not afraid of you may pull a gun. Two aid workers have food and medicine that you can carry to other towns, and soldiers who see you hand it out may work out who you are. Now and then an armed civilian attacks both sides.
 
-The roads are busy too. Civilian cars drive between towns and park there, until late in the war, when they stop leaving occupied towns after dark. If you need a car, you can point a gun at the driver, and about half of them stop and run while the rest drive off. Occupier patrols use the same roads, and so do its rare supply convoys.
+Civilian cars drive from town to town and park there, but late in the war they stop leaving occupied towns after dark. If you need a car, point a gun at the driver. About half of them stop and run, and the other half drive off. Occupier patrols use the same roads, and so do its rare supply convoys.
 
 </details>
 
@@ -155,7 +155,7 @@ The army comes back for the towns and bases it has lost, and it can attack and d
 - up to three large waves of reinforcements as it loses the island
 - better troops and vehicles as the war grows
 
-An air strike also costs the army something, because the town that was hit supports both sides less afterwards and its people talk to the army less.
+Air strikes have a price for the army. Support in the town that was hit drops for both sides, and its people tell the army less than before.
 
 Its named commanders are a sniper, an elite officer and a tank commander, if that army can field them, and each one stays dead once killed.
 
@@ -164,9 +164,9 @@ Its named commanders are a sniper, an elite officer and a tank commander, if tha
 <details>
 <summary>Money, recruits and your headquarters</summary>
 
-The ground you hold brings in money, and your towns give you manpower. You spend both at your headquarters, where you can recruit fighters and specialists, and you can also pay to train your squad.
+The ground you hold brings in money, and your towns give you manpower. Both are spent at your headquarters on new fighters and specialists, and if you have money left you can pay to train your squad.
 
-Many of your weapons will come from the enemy. Once you have taken enough of one weapon from dead garrison soldiers, your fighters can use it freely. Dealers in the towns sell weapons and vehicles as well, and can deliver them to your headquarters.
+Many of your weapons will come from the enemy. Take enough of the same weapon from dead garrison soldiers and your fighters can use it freely. There are also dealers in the towns, who sell weapons and vehicles and can deliver them to your headquarters.
 
 The headquarters has a weapon cache and a garage, and you can pay to move it somewhere else. A vehicle locked in the garage takes no damage while the headquarters stands, but if the headquarters falls, the vehicle is wrecked with it.
 
@@ -197,7 +197,7 @@ The first release will come with an installer, so you will no longer have to bui
 <details>
 <summary>The occupation gets worse</summary>
 
-Moving around the island will take more planning. Guards at roadblocks will stop, question and search drivers while the cars queue up behind them, and temporary roadblocks will appear after an attack. Curfews and papers checks will apply to you as well as to the civilians. Some roads will be cut off with walls and wire.
+Guards at roadblocks will stop, question and search drivers while the cars queue up behind them. After an attack, expect temporary roadblocks on top of the usual ones. Curfews and papers checks will apply to you as well as to the civilians. Some roads will be cut off with walls and wire.
 
 The towns will suffer more too. The army will close them off, destroy houses in raids and move whole villages into fenced camps. Its guards will be better placed in the towns it holds, and it will set up new posts in areas you leave alone.
 
@@ -213,9 +213,9 @@ It will also have new ways to get at your resistance:
 <details>
 <summary>Soldiers, animations and controls</summary>
 
-Firefights should feel less predictable, because soldiers will react more to what happens around them. They will duck and take cover when bullets pass close by. Their morale will drop when they lose men and rise when friends are near, and squads will retreat toward cover. They will also pick better targets, such as leaders and machine gunners.
+We want firefights to be less predictable, with soldiers who react to what happens around them, and who duck and take cover when bullets pass close by. Their morale will drop when they lose men and rise when friends are near, and squads will retreat toward cover. They will also pick better targets, such as leaders and machine gunners.
 
-Staying hidden will depend more on how you move, since standing, crouching, lying down and hiding in cover will matter more for being seen. Squads will share what they have seen by radio, and forget it over time.
+Whether you stand, crouch, lie down or hide in cover will make a bigger difference to who sees you. Squads will share what they have seen by radio, and forget it over time.
 
 New animations are in progress, such as guards who smoke and leaders who wave their squad forward. We also plan Arma 3 style keyboard controls for aircraft, and leaning in multiplayer.
 
@@ -228,7 +228,7 @@ You will be able to create your own rebel faction with its own name, look and fl
 
 Running the resistance will become a bigger part of the game. A strategy screen will let you recruit, train, assign and spend in one place, and guards will protect your headquarters. Recruits will take their weapons from your real stashes, so what you collect decides what they carry. As an option, you will be able to recruit from each town's own people, with hiring fees and wages. When you die, you will return to your headquarters and it will cost you manpower.
 
-Going undercover will change too. You will be able to wear disguises, but enemies will pass on your description to each other.
+Disguises are planned for going undercover, and so are enemies who pass on your description to each other.
 
 There will also be more going on across the island:
 
@@ -302,7 +302,7 @@ If you want to try wildfire, set the environment variable `POSEIDON_XP_FIRESPREA
 
 ## For modders: add your own factions and islands
 
-Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. For an island, a tool in this repository makes a first version of the campaign from the map, and you then adjust it by hand. If you want to go further, the whole C++ engine is here as well, and you can study and change it under the GPL.
+Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. For an island, a tool in this repository makes a first version of the campaign from the map, and you then adjust it by hand. And if data files are not enough for you, the whole C++ engine is here to study and change under the GPL.
 
 ## Questions people ask
 
