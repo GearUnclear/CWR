@@ -19,6 +19,7 @@ class GamepadPage : public BindingsPage
   protected:
     const char* DeviceNoun() const override;
     bool DeviceFilter(int packedCode) const override;
+    InputCode EmptySlotCode() const override { return InputCode::GamepadEmptySlot(); }
     bool IsActionVisible(UserAction action, ControlsCategory category) const override;
     const char* ActionLabelOverride(UserAction action, ControlsCategory category) const override;
     const char* BindingDisplayOverride(UserAction action, ControlsCategory category, int slot) const override;

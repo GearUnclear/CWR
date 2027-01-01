@@ -33,12 +33,21 @@ struct InputCode
     static constexpr InputCode GamepadAx(int axis) { return InputCode(static_cast<uint32_t>(InputDevice::GamepadAxis) | static_cast<uint32_t>(axis)); }
     static constexpr InputCode GamepadPov(int pov) { return InputCode(static_cast<uint32_t>(InputDevice::GamepadPOV) | static_cast<uint32_t>(pov)); }
 
+    // Cleared slot of a gamepad row: a POV direction no pad has, so it never
+    // fires, but it still carries a gamepad device. A cleared keyboard or
+    // mouse slot stays the all-zero code. POV rather than button because the
+    // POV queries check the upper bound, and this code is saved to disk, where
+    // older builds can read it. The value sits below the tap mode bits.
+    static constexpr InputCode GamepadEmptySlot() { return GamepadPov(0x3fff); }
+
     static constexpr InputCode FromLegacy(int packed) { return InputCode(static_cast<uint32_t>(packed)); }
 
     constexpr InputDevice device() const { return static_cast<InputDevice>(raw & INPUT_CODE_DEVICE_MASK); }
     constexpr uint32_t code() const { return raw & INPUT_CODE_VALUE_MASK; }
     constexpr int toLegacy() const { return static_cast<int>(raw); }
     constexpr bool valid() const { return raw != 0; }
+    // True for the placeholder that holds a cleared binding slot, on any device.
+    constexpr bool emptySlot() const { return !valid() || raw == GamepadEmptySlot().raw; }
 
     constexpr bool operator==(InputCode other) const { return raw == other.raw; }
     constexpr bool operator!=(InputCode other) const { return raw != other.raw; }

@@ -106,7 +106,7 @@ void RemoveBindingFromProfile(InputProfile& profile, UserAction action, int pack
 }
 
 void ApplyBindingToProfile(InputProfile& profile, UserAction action, int visibleSlot, InputBinding binding,
-                           const std::function<bool(int)>& deviceFilter)
+                           InputCode emptySlot, const std::function<bool(int)>& deviceFilter)
 {
     std::vector<InputBinding> bindings = profile.GetBindingEntries(action);
     int visibleSeen = 0;
@@ -132,7 +132,7 @@ void ApplyBindingToProfile(InputProfile& profile, UserAction action, int visible
         // Pad any missing lower slots with empty placeholders so the binding
         // lands in the selected positional slot, not the first free one.
         for (; visibleSeen < visibleSlot; ++visibleSeen)
-            bindings.push_back(InputBinding{});
+            bindings.push_back(InputBinding(emptySlot));
         bindings.push_back(binding);
     }
     RebindProfile(profile, action, bindings);
@@ -144,14 +144,14 @@ void TrimTrailingEmptySlots(std::vector<InputBinding>& bindings, const std::func
 {
     int lastReal = -1;
     for (int i = 0; i < static_cast<int>(bindings.size()); ++i)
-        if (deviceFilter(bindings[i].code.toLegacy()) && bindings[i].code.valid())
+        if (deviceFilter(bindings[i].code.toLegacy()) && !bindings[i].code.emptySlot())
             lastReal = i;
 
     std::vector<InputBinding> kept;
     kept.reserve(bindings.size());
     for (int i = 0; i < static_cast<int>(bindings.size()); ++i)
     {
-        const bool emptySlot = deviceFilter(bindings[i].code.toLegacy()) && !bindings[i].code.valid();
+        const bool emptySlot = deviceFilter(bindings[i].code.toLegacy()) && bindings[i].code.emptySlot();
         if (emptySlot && i > lastReal)
             continue;
         kept.push_back(bindings[i]);
@@ -159,7 +159,7 @@ void TrimTrailingEmptySlots(std::vector<InputBinding>& bindings, const std::func
     bindings.swap(kept);
 }
 
-void ClearBindingAtSlot(InputProfile& profile, UserAction action, int visibleSlot,
+void ClearBindingAtSlot(InputProfile& profile, UserAction action, int visibleSlot, InputCode emptySlot,
                         const std::function<bool(int)>& deviceFilter)
 {
     std::vector<InputBinding> bindings = profile.GetBindingEntries(action);
@@ -180,7 +180,7 @@ void ClearBindingAtSlot(InputProfile& profile, UserAction action, int visibleSlo
         return;
     // Wipe the selected slot in place (an empty placeholder holds its position so
     // clearing the primary does not shift the alt up), then trim trailing empties.
-    bindings[targetIdx] = InputBinding{};
+    bindings[targetIdx] = InputBinding(emptySlot);
     TrimTrailingEmptySlots(bindings, deviceFilter);
     RebindProfile(profile, action, bindings);
 }
@@ -253,7 +253,7 @@ void BindingsPage::ApplyCapture(int actionIdx, int slot, int packedCode, int mod
     auto filter = [this](int code) { return DeviceFilter(code); };
     for (int c = 0; c < contexts.count; ++c)
         ApplyBindingToProfile(sub.GetProfile(contexts.data[c]), static_cast<UserAction>(actionIdx), slot, binding,
-                              filter);
+                              EmptySlotCode(), filter);
 }
 
 void BindingsPage::ClearCapture(int actionIdx, int slot)
@@ -267,7 +267,8 @@ void BindingsPage::ClearCapture(int actionIdx, int slot)
     ContextList contexts = ContextsForCategory(m_category);
     auto filter = [this](int code) { return DeviceFilter(code); };
     for (int c = 0; c < contexts.count; ++c)
-        ClearBindingAtSlot(sub.GetProfile(contexts.data[c]), static_cast<UserAction>(actionIdx), slot, filter);
+        ClearBindingAtSlot(sub.GetProfile(contexts.data[c]), static_cast<UserAction>(actionIdx), slot, EmptySlotCode(),
+                           filter);
 }
 
 void BindingsPage::RefreshAfterCapture()
@@ -389,7 +390,7 @@ namespace
 // drops the prefix.
 std::string FormatBinding(int code, int modifier)
 {
-    if (code <= 0) // code 0 is the empty-slot placeholder
+    if (code <= 0 || InputCode::FromLegacy(code).emptySlot())
         return "";
     std::string out;
     if (modifier >= 0)
