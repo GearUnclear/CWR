@@ -1,0 +1,8 @@
+tags = ["scripting", "guerrilla", "full_cwa", "headless"]
+binary = "PoseidonGame"
+mission = "tests/integration/missions/guerrilla_native.abel"
+# Director tick ~10 s, then four beats of at least 8 s each, rounded up to
+# the tick: about 50 s of scene with the walk phase collapsed test-side.
+timeout = 300
+assert_timeout = 120
+extra_args = ["--dev"]
