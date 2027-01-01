@@ -10,6 +10,25 @@ use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 use tokio::process::{Child, Command};
 
+/// Environment variable the game's harness reads for how long it waits on the
+/// main thread before it answers a command with "command timed out".
+const HARNESS_CMD_TIMEOUT_VAR: &str = "HARNESS_CMD_TIMEOUT_SEC";
+
+/// What the harness waits when [`HARNESS_CMD_TIMEOUT_VAR`] is not set.
+const HARNESS_CMD_TIMEOUT_DEFAULT_SECS: u64 = 30;
+
+/// Value of [`HARNESS_CMD_TIMEOUT_VAR`] for a game spawned with `config`: the
+/// configured command timeout, so one long statement (a `triSimFrames` capture
+/// chunk) may use the time the test was given. It never goes below the
+/// harness default.
+fn harness_cmd_timeout_secs(config: &ClientConfig) -> String {
+    config
+        .command_timeout
+        .as_secs()
+        .clamp(HARNESS_CMD_TIMEOUT_DEFAULT_SECS, i32::MAX as u64)
+        .to_string()
+}
+
 /// A running game instance with a connected harness client.
 pub struct GameInstance {
     process: Child,
@@ -74,6 +93,10 @@ impl GameInstance {
             cmd.arg("-C").arg(&work_dir);
         }
 
+        // A value set by the user wins, in tri's own environment or per instance.
+        if std::env::var_os(HARNESS_CMD_TIMEOUT_VAR).is_none() {
+            cmd.env(HARNESS_CMD_TIMEOUT_VAR, harness_cmd_timeout_secs(config));
+        }
         for &(key, val) in env_vars {
             cmd.env(key, val);
         }
@@ -250,6 +273,14 @@ impl GameInstance {
         }
     }
 
+    /// Whether the game process exits on its own within `grace`. Leaves a game
+    /// that is still running alone.
+    pub async fn exits_within(&mut self, grace: Duration) -> bool {
+        tokio::time::timeout(grace, self.process.wait())
+            .await
+            .is_ok()
+    }
+
     /// Aggressive shutdown after an assertion failure — gives `triEndTest`
     /// a brief chance to work, then force-kills the game if it doesn't go
     /// quietly. Caller has already established the test failed; this just
@@ -271,6 +302,19 @@ impl GameInstance {
         tracing::warn!("kill_after_failure: forcing termination");
         self.process.kill().await.ok();
         let _ = tokio::time::timeout(Duration::from_secs(1), self.process.wait()).await;
+    }
+
+    /// Wrap an already running process, with no harness client connected.
+    #[cfg(test)]
+    pub(crate) fn from_process(process: Child) -> Self {
+        Self {
+            process,
+            client: None,
+            port: 0,
+            game_binary: PathBuf::new(),
+            work_dir: PathBuf::new(),
+            config: ClientConfig::default(),
+        }
     }
 
     /// Get the port this instance is running on.
@@ -458,6 +502,17 @@ mod tests {
         let err = result.unwrap().unwrap_err().to_string();
         assert!(err.contains("50ms"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn harness_command_timeout_follows_the_test_timeout() {
+        let secs =
+            |t| harness_cmd_timeout_secs(&crate::config::TridentConfig::new(t).client_config());
+        assert_eq!(secs(1200), "1200");
+        // A short test timeout must not tighten the harness default.
+        assert_eq!(secs(10), "30");
+        // The harness reads the value with atoi.
+        assert_eq!(secs(u64::from(u32::MAX)), i32::MAX.to_string());
     }
 
     #[test]

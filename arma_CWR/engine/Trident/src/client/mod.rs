@@ -4,5 +4,5 @@ mod connection;
 mod instance;
 pub mod port_alloc;
 
-pub use connection::{ClientConfig, HarnessClient};
+pub use connection::{ClientConfig, HarnessClient, HarnessError};
 pub use instance::{find_game_binary, GameInstance};
