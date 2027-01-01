@@ -31,8 +31,8 @@ without `.exe`. The setup scripts require PowerShell 7 on either platform.
 
 Keep the game folder and LoBo in real directories (no directory junctions or
 symlinks on the path setup writes to). LoBo may be beside the game folder,
-inside it, or elsewhere. UD uses LoBo Reloaded, a reworked
-version of the original mod that will be released soon;
+inside it, or elsewhere. UD uses LoBo Reloaded, our new
+version of the original Lost Brothers mod, which will be released soon;
 copy its entire contents, including `deps/@LoBo_Deps`, to your chosen LoBo
 directory. That includes the recovered 73 Eastings files and the optional
 original download/readme archive.

@@ -62,7 +62,7 @@ All images are captured in the game engine.
 
 ## LoBo Reloaded: coming soon
 
-**LoBo Reloaded** is an independent, reworked version of the original *Lost Brothers* mod. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
+**LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. It takes the war to the Middle East, with the Sinai and South Lebanon and the forces of the IDF, Egypt, Syria and Jordan. Guerrilla Mode can use its islands and factions in a campaign.
 
 **LoBo Reloaded will be released soon.** UD's setup currently needs its folder, so the full setup will be available to everyone when it is released.
 
@@ -350,4 +350,4 @@ UD is built on the engine source, codenamed *Poseidon*, that [Bohemia Interactiv
 - **Game data:** not included and not covered by the GPL. Bohemia Interactive releases it separately under the [Arma Public License Share Alike](https://www.bohemia.net/community/licenses/arma-public-license-share-alike).
 - **Names:** "ARMA" is a registered trademark of BOHEMIA INTERACTIVE a.s. "OPERATION FLASHPOINT" is a registered trademark of Electronic Arts Inc. The licence gives no right to use them.
 
-Thanks to the original Operation Flashpoint team, to Bohemia Interactive for opening the source, and to the community that has kept the game alive. The full list is in [CREDITS](arma_CWR/CREDITS.md). Community work on the original game continues at [CWR-CE](https://github.com/ofpisnotdead-com/CWR-CE).
+Thanks to the original Operation Flashpoint team, to Bohemia Interactive for opening the source, and to the community that has kept the game alive. The full list is in [CREDITS](arma_CWR/CREDITS.md). LoBo Reloaded builds on the work of the original *Lost Brothers* team. Community work on the original game continues at [CWR-CE](https://github.com/ofpisnotdead-com/CWR-CE).
