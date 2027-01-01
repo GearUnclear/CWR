@@ -764,6 +764,74 @@ TEST_CASE("Traffic - spawn exposure predicate", "[game][guerrilla]")
     }
 }
 
+namespace
+{
+// a camera 100 m up that looks north (+Z), pitched down by the given degrees;
+// left / top are the screen half-sizes at distance 1 (the engine's base 4:3
+// perspective is 1 x 0.75)
+PerceptionCamera PitchedCamera(float downDeg, float left = 1.0f, float top = 0.75f)
+{
+    const float a = downDeg * 3.14159265f / 180.0f;
+    return PerceptionCamera::FromView(Vector3(0, 100, 0), Vector3(0, -sinf(a), cosf(a)), left, top);
+}
+} // namespace
+
+TEST_CASE("Traffic - view test of a pitched camera (issue #162)", "[game][guerrilla]")
+{
+    const float cone = Traffic::FrustumCosHalfAngle;
+
+    SECTION("steep down: ground behind the heading is on screen and counts as in view")
+    {
+        // 80 deg down, half the screen height is 36.9 deg: the bottom edge
+        // of the picture looks 26.9 deg back past the vertical and meets the
+        // ground 50.7 m BEHIND the camera
+        const PerceptionCamera cam = PitchedCamera(80.0f);
+        const Vector3 behind(0, 0, -40);
+        REQUIRE(cam.InFrustum(behind, cone));
+        REQUIRE(cam.InFrustum(Vector3(30, 0, -20), cone));
+        REQUIRE(cam.InFrustum(Vector3(0, 0, 40), cone));
+
+        // so nothing may appear there without a terrain ray
+        TrafficTuning t;
+        const TrafficEffectiveBand b = Traffic::EffectiveBand(t, 600.0f, false, 900.0f);
+        REQUIRE_FALSE(Traffic::CanExposeSpawn(Sq(40.0f), false, cam.InFrustum(behind, cone), b));
+    }
+    SECTION("steep down: ground far behind is off screen and stays out of view")
+    {
+        REQUIRE_FALSE(PitchedCamera(80.0f).InFrustum(Vector3(0, 0, -400), cone));
+    }
+    SECTION("steep down keeps the old cone ahead, whatever the distance")
+    {
+        REQUIRE(PitchedCamera(80.0f).InFrustum(Vector3(0, 0, 2000), cone));
+    }
+    SECTION("a level camera keeps the plain +-60 deg heading cone")
+    {
+        const PerceptionCamera cam = PitchedCamera(0.0f);
+        REQUIRE(cam.InFrustum(Vector3(0, 0, 500), cone));
+        REQUIRE(cam.InFrustum(Vector3(500, 0, 300), cone));       // 59.0 deg
+        REQUIRE_FALSE(cam.InFrustum(Vector3(500, 0, 280), cone)); // 60.8 deg
+        REQUIRE_FALSE(cam.InFrustum(Vector3(0, 0, -40), cone));   // right behind and below
+        REQUIRE_FALSE(cam.InFrustum(Vector3(0, 0, -500), cone));
+    }
+    SECTION("a steep look at the sky does not pull the ground behind into view")
+    {
+        REQUIRE_FALSE(PitchedCamera(-80.0f).InFrustum(Vector3(0, 0, -40), cone));
+    }
+    SECTION("a screen wider than the cone widens it to the corners")
+    {
+        // half-width 3 = 71.6 deg to the side of a level view
+        const Vector3 side(500, 100, 200); // 68.2 deg
+        REQUIRE_FALSE(PitchedCamera(0.0f).InFrustum(side, cone));
+        REQUIRE(PitchedCamera(0.0f, 3.0f, 0.75f).InFrustum(side, cone));
+    }
+    SECTION("a vertical camera or none at all: everything counts as in view")
+    {
+        const PerceptionCamera down = PerceptionCamera::FromView(Vector3(0, 100, 0), Vector3(0, -1, 0), 1.0f, 0.75f);
+        REQUIRE(down.InFrustum(Vector3(0, 0, -400), cone));
+        REQUIRE(PerceptionCamera().InFrustum(Vector3(0, 0, -400), cone));
+    }
+}
+
 TEST_CASE("Traffic - despawn exposure predicate", "[game][guerrilla]")
 {
     TrafficTuning t;
