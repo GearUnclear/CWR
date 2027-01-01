@@ -2,6 +2,17 @@
 # Regenerate the internal roadmap (roadmap/index.html + status.json) after every
 # commit. Installed via: git config core.hooksPath .githooks
 # Must never fail the commit: all errors are swallowed after being printed.
-python "$(git rev-parse --show-toplevel)/roadmap/generate.py" || \
-  echo "post-commit: roadmap generation failed (commit unaffected)"
+# Git on Unix skips a hook without the executable bit, so keep this file 100755.
+GENERATOR="$(git rev-parse --show-toplevel)/roadmap/generate.py"
+
+# Many Unix systems have python3 but no python. Take the first one with PyYAML.
+for PY in python python3 "py -3"; do
+  if $PY -c "import yaml" >/dev/null 2>&1; then
+    $PY "$GENERATOR" || \
+      echo "post-commit: roadmap generation failed (commit unaffected)"
+    exit 0
+  fi
+done
+echo "post-commit: no Python 3 with PyYAML (tried python, python3, py -3);" \
+  "roadmap not regenerated (commit unaffected)"
 exit 0
