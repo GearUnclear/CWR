@@ -4,8 +4,6 @@
 #include <Poseidon/Graphics/Textures/Image.hpp>
 #include "test_fixtures.hpp"
 #include <cmath>
-#include <cstdio>
-#include <filesystem>
 #include <stdint.h>
 #include <algorithm>
 #include <string>
@@ -49,19 +47,11 @@ static Image makeGradient(int w, int h)
     return Image::FromRGBA(w, h, std::move(rgba));
 }
 
-// RAII temp file
-struct TempFile
-{
-    std::string path;
-    TempFile(const char* name) : path(std::string("/tmp/paa_test_") + name) {}
-    ~TempFile() { std::remove(path.c_str()); }
-};
-
 // --- Write DXT1 PAA, read back ---
 
 TEST_CASE("PAAEncoder: write DXT1 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("dxt1.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_dxt1.paa");
     auto img = makeGradient(32, 32);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::DXT1));
@@ -84,7 +74,7 @@ TEST_CASE("PAAEncoder: write DXT1 PAA and read back", "[Graphics][PAAEncoder]")
 
 TEST_CASE("PAAEncoder: write DXT5 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("dxt5.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_dxt5.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::DXT5));
@@ -103,7 +93,7 @@ TEST_CASE("PAAEncoder: write DXT5 PAA and read back", "[Graphics][PAAEncoder]")
 
 TEST_CASE("PAAEncoder: write ARGB4444 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("argb4444.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_argb4444.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::ARGB4444));
@@ -119,7 +109,7 @@ TEST_CASE("PAAEncoder: write ARGB4444 PAA and read back", "[Graphics][PAAEncoder
 
 TEST_CASE("PAAEncoder: write ARGB1555 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("argb1555.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_argb1555.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::ARGB1555));
@@ -135,7 +125,7 @@ TEST_CASE("PAAEncoder: write ARGB1555 PAA and read back", "[Graphics][PAAEncoder
 
 TEST_CASE("PAAEncoder: write AI88 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("ai88.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_ai88.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::AI88));
@@ -151,7 +141,7 @@ TEST_CASE("PAAEncoder: write AI88 PAA and read back", "[Graphics][PAAEncoder]")
 
 TEST_CASE("PAAEncoder: write ARGB8888 PAA and read back", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("argb8888.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_argb8888.paa");
     auto img = makeGradient(32, 32);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::ARGB8888));
@@ -170,7 +160,7 @@ TEST_CASE("PAAEncoder: write ARGB8888 PAA and read back", "[Graphics][PAAEncoder
 
 TEST_CASE("PAAEncoder: ARGB8888 pixel round-trip preserves data", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("argb8888_rt.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_argb8888_rt.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::ARGB8888));
@@ -186,7 +176,7 @@ TEST_CASE("PAAEncoder: ARGB8888 pixel round-trip preserves data", "[Graphics][PA
 
 TEST_CASE("PAAEncoder: generates multiple mipmap levels", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("mipmaps.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_mipmaps.paa");
     auto img = makeGradient(64, 64);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::DXT1));
@@ -200,7 +190,7 @@ TEST_CASE("PAAEncoder: generates multiple mipmap levels", "[Graphics][PAAEncoder
 
 TEST_CASE("PAAEncoder: DXT1 round-trip PSNR", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("roundtrip_dxt1.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_roundtrip_dxt1.paa");
     auto img = makeGradient(32, 32);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::DXT1));
@@ -218,7 +208,7 @@ TEST_CASE("PAAEncoder: DXT1 round-trip PSNR", "[Graphics][PAAEncoder]")
 
 TEST_CASE("PAAEncoder: DXT5 round-trip PSNR", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("roundtrip_dxt5.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_roundtrip_dxt5.paa");
     auto img = makeGradient(32, 32);
 
     REQUIRE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::DXT5));
@@ -234,7 +224,7 @@ TEST_CASE("PAAEncoder: DXT5 round-trip PSNR", "[Graphics][PAAEncoder]")
 
 TEST_CASE("Image: Save to .paa", "[Graphics][Image][PAAEncoder]")
 {
-    TempFile tmp("image_save.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_image_save.paa");
     auto img = makeGradient(16, 16);
 
     REQUIRE(img.Save(tmp.path));
@@ -249,14 +239,14 @@ TEST_CASE("Image: Save to .paa", "[Graphics][Image][PAAEncoder]")
 
 TEST_CASE("PAAEncoder: rejects invalid image", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("invalid.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_invalid.paa");
     Image empty;
     REQUIRE_FALSE(PAAEncoder::WritePAA(tmp.path, empty, PixelFormat::DXT1));
 }
 
 TEST_CASE("PAAEncoder: rejects unsupported format (RGBA8888 has no PAA magic)", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("rgba.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_rgba.paa");
     auto img = makeGradient(16, 16);
     // RGBA8888 has paaMagic=0, not valid as PAA pixel format
     REQUIRE_FALSE(PAAEncoder::WritePAA(tmp.path, img, PixelFormat::RGBA8888));
@@ -266,7 +256,7 @@ TEST_CASE("PAAEncoder: rejects unsupported format (RGBA8888 has no PAA magic)", 
 
 TEST_CASE("PAAEncoder: re-encode existing PAA fixture", "[Graphics][PAAEncoder]")
 {
-    TempFile tmp("reencode.paa");
+    TestFixtures::ScopedTempFile tmp("paa_test_reencode.paa");
 
     auto original = Image::FromFile(GET_FIXTURE("texture/paa/synthetic_dxt1.paa"));
     REQUIRE(original.valid());

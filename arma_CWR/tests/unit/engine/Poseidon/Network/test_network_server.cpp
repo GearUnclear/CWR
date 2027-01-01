@@ -25,6 +25,7 @@
 #include <Poseidon/Foundation/Containers/Array.hpp>
 #include <Poseidon/Foundation/Strings/RString.hpp>
 #include <Poseidon/Foundation/Types/Pointers.hpp>
+#include "test_fixtures.hpp"
 
 namespace
 {
@@ -1646,7 +1647,8 @@ static const int32_t JIPS_VERSION = 1;
 
 TEST_CASE("World state file format -- valid header round-trip", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_valid.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_valid.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     // Write valid header
     FILE* f = fopen(tmpfile, "wb");
@@ -1679,13 +1681,12 @@ TEST_CASE("World state file format -- valid header round-trip", "[network][jip][
     REQUIRE(rTime == 30000);
     REQUIRE(rObj == 15);
     REQUIRE(rJip == 8);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- wrong magic rejected", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_badmagic.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_badmagic.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     FILE* f = fopen(tmpfile, "wb");
     REQUIRE(f != nullptr);
@@ -1704,13 +1705,12 @@ TEST_CASE("World state file format -- wrong magic rejected", "[network][jip][wor
     fclose(f);
 
     REQUIRE(rMagic != JIPS_MAGIC);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- wrong version rejected", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_badversion.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_badversion.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     FILE* f = fopen(tmpfile, "wb");
     REQUIRE(f != nullptr);
@@ -1729,13 +1729,12 @@ TEST_CASE("World state file format -- wrong version rejected", "[network][jip][w
 
     REQUIRE(rMagic == JIPS_MAGIC);
     REQUIRE(rVersion != JIPS_VERSION);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- truncated header detected", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_truncated.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_truncated.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     // Write only magic (incomplete header)
     FILE* f = fopen(tmpfile, "wb");
@@ -1752,13 +1751,12 @@ TEST_CASE("World state file format -- truncated header detected", "[network][jip
     size_t read = fread(&rVersion, sizeof(rVersion), 1, f);
     REQUIRE(read == 0); // truncated -- can't read version
     fclose(f);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- empty file detected", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_empty.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_empty.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     FILE* f = fopen(tmpfile, "wb");
     REQUIRE(f != nullptr);
@@ -1770,13 +1768,12 @@ TEST_CASE("World state file format -- empty file detected", "[network][jip][worl
     size_t read = fread(&rMagic, sizeof(rMagic), 1, f);
     REQUIRE(read == 0); // empty
     fclose(f);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- zero time and counts valid", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_zeros.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_zeros.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     FILE* f = fopen(tmpfile, "wb");
     REQUIRE(f != nullptr);
@@ -1805,13 +1802,12 @@ TEST_CASE("World state file format -- zero time and counts valid", "[network][ji
     REQUIRE(rTime == 0);
     REQUIRE(rObj == 0);
     REQUIRE(rJip == 0);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- large counts preserved", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_large.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_large.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     FILE* f = fopen(tmpfile, "wb");
     REQUIRE(f != nullptr);
@@ -1842,13 +1838,12 @@ TEST_CASE("World state file format -- large counts preserved", "[network][jip][w
     REQUIRE(rTime == 3600000);
     REQUIRE(rObj == 50000);
     REQUIRE(rJip == 100000);
-
-    remove(tmpfile);
 }
 
 TEST_CASE("World state file format -- partial data truncation detected", "[network][jip][worldstate]")
 {
-    const char* tmpfile = "/tmp/jip_test_worldstate_partdata.jips";
+    const TestFixtures::ScopedTempFile tmp("jip_test_worldstate_partdata.jips");
+    const char* tmpfile = tmp.path.c_str();
 
     // Write magic + version + timeElapsed (missing objectCount and jipCount)
     FILE* f = fopen(tmpfile, "wb");
@@ -1870,8 +1865,6 @@ TEST_CASE("World state file format -- partial data truncation detected", "[netwo
     size_t read = fread(&rObj, sizeof(rObj), 1, f);
     REQUIRE(read == 0); // truncated at data section
     fclose(f);
-
-    remove(tmpfile);
 }
 
 // JIP queue pattern tests -- simulating server message queueing behavior
