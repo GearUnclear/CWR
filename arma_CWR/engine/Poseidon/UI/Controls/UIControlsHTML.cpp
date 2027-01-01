@@ -318,6 +318,7 @@ void CHTML::OnDraw(float alpha)
                 left = _x + _scale * textBorder;
                 break;
         }
+        left += _scale * RowHanging(section, row); // UD extension: hanging indent on wrapped rows
         for (int f = row.firstField; f <= row.lastField; f++)
         {
             if (f >= section.fields.Size())
@@ -537,10 +538,6 @@ void CHTML::OnDraw(float alpha)
 
                 RString text = field.text.Substring(from, to);
                 float l = left;
-                if (f == row.firstField && row.firstPos > 0)
-                {
-                    l += _scale * field.hanging; // UD extension: hanging indent on wrapped rows
-                }
                 if (field.tableWidth > 0)
                 {
                     switch (field.align)
@@ -737,6 +734,7 @@ void C3DHTML::OnDraw(float alpha)
                 posLeft = posTop;
                 break;
         }
+        posLeft += RowHanging(section, row) * right; // UD extension: hanging indent on wrapped rows
         for (int f = row.firstField; f <= row.lastField; f++)
         {
             if (f >= section.fields.Size())

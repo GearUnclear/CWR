@@ -698,6 +698,11 @@ public:
 
 	float GetPHeight() const {return _sizeP;}
 protected:
+	// UD extension: how far a row is pushed right by the hanging indent, in
+	// page units.  Non-zero only when the row opens with the wrapped tail of a
+	// field.  The whole row moves, so wrapping, both OnDraw bodies and the
+	// hit-test must all start from it (issue #182).
+	float RowHanging(const HTMLSection &section, const HTMLRow &row) const;
 	virtual int FindField(float x, float y);
 };
 

@@ -451,6 +451,69 @@ TEST_CASE("FieldDrawColor: a per-field colour wins over the stock link colour, t
     CHECK(SameColor(html.FieldDrawColor(inkedLink, true), html.ActiveLinkColor()));
 }
 
+// Issue #182.  Page 20 units wide, one unit per character, P rows 1 unit high.
+class HangingHtmlContainer final : public CHTMLContainer
+{
+  public:
+    int FieldAt(float x, float y) { return FindField(x, y); }
+
+    float GetPageWidth() const override { return 20; }
+    float GetPageHeight() const override { return 100; }
+    float GetTextWidth(float, Font*, const char* text) const override { return (float)strlen(text); }
+};
+
+TEST_CASE("A field after a wrapped hanging field starts behind the hung text", "[ui][html][hanging]")
+{
+    // "aaaa bbbb cccc ddddd, " wraps before "ddddd, "; its tail is drawn from
+    // x = 4 to x = 11, so the coloured field on the same row covers 11..15.
+    HangingHtmlContainer html;
+    const int s = html.AddSection();
+    html.SetHanging(4);
+    html.AddText(s, "aaaa bbbb cccc ddddd, ", HFP, HALeft, false, false, "");
+    html.SetFieldColor(PackedColor(200, 40, 40, 255));
+    html.AddText(s, "WIA.", HFP, HALeft, false, false, "");
+    html.ClearFieldColor();
+    html.SetHanging(0);
+    html.AddBreak(s, false);
+    html.FormatSectionRows(s);
+
+    const HTMLSection& sec = html.GetSection(s);
+    REQUIRE(sec.rows.Size() >= 2);
+    const HTMLRow& tail = sec.rows[1];
+    REQUIRE(tail.firstField == 0);
+    REQUIRE(tail.firstPos == 15);
+    const float tailWidth = 7; // "ddddd, "
+
+    // the first row is not a continuation and does not hang
+    CHECK(html.FieldAt(0.5f, 0.5f) == 0);
+
+    CHECK(html.FieldAt(3.5f, 1.5f) == -1); // the hanging gap
+    CHECK(html.FieldAt(4.5f, 1.5f) == 0);
+    CHECK(html.FieldAt(4 + tailWidth - 0.5f, 1.5f) == 0);
+    CHECK(html.FieldAt(4 + tailWidth + 0.5f, 1.5f) == 1);
+    CHECK(html.FieldAt(4 + tailWidth + 3.5f, 1.5f) == 1);
+    CHECK(html.FieldAt(4 + tailWidth + 4.5f, 1.5f) == -1);
+}
+
+TEST_CASE("A field after a wrapped hanging field wraps inside the hung row's width", "[ui][html][hanging]")
+{
+    // The tail takes 4 (hanging) + 7 = 11 of the 20 units, so 9 are left: a nine
+    // character word stays on the row and a ten character word does not.
+    const auto rowsFor = [](const char* second)
+    {
+        HangingHtmlContainer html;
+        const int s = html.AddSection();
+        html.SetHanging(4);
+        html.AddText(s, "aaaa bbbb cccc ddddd, ", HFP, HALeft, false, false, "");
+        html.SetHanging(0);
+        html.AddText(s, second, HFP, HALeft, false, false, "");
+        html.FormatSectionRows(s);
+        return html.GetSection(s).rows.Size();
+    };
+    CHECK(rowsFor("123456789") == 2);
+    CHECK(rowsFor("1234567890") == 3);
+}
+
 TEST_CASE("SplitSection keeps an oversized first row on page 0 instead of reading rows[-1]", "[ui][html][split]")
 {
     NoTexturesGuard noTextures;

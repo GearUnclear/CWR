@@ -1997,6 +1997,15 @@ void CHTMLContainer::TruncateSection(int s, int nFields)
     section.rows.Clear();
 }
 
+float CHTMLContainer::RowHanging(const HTMLSection& section, const HTMLRow& row) const
+{
+    if (row.firstPos <= 0 || row.firstField >= section.fields.Size())
+    {
+        return 0;
+    }
+    return section.fields[row.firstField].hanging;
+}
+
 // UD: the wrap half of FormatSection, without the SplitSection pagination
 void CHTMLContainer::FormatSectionRows(int s)
 {
@@ -2025,7 +2034,7 @@ void CHTMLContainer::FormatSectionRows(int s)
     for (int f = 0; f < n; f++)
     {
         HTMLField& field = section.fields[f];
-        float lineWidth = maxLineWidth - field.indent;
+        float lineWidth = maxLineWidth - field.indent - RowHanging(section, *row);
         if (field.bottom)
         {
             bottom = true;
@@ -2528,6 +2537,7 @@ int CHTMLContainer::FindField(float x, float y)
             left = 0;
             break;
     }
+    left += RowHanging(section, row);
     if (left > x)
     {
         return -1;
