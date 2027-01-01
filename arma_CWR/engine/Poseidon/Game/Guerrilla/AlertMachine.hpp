@@ -167,6 +167,15 @@ class AlertMachine
     // pure tick logic: mutates alert state, raises Heat via the registry,
     // appends fired events (no world access)
     void EvaluateAlert(const AlertTickInputs& in, float dt, ZoneRegistry& registry, AutoArray<AlertEventRecord>& fired);
+    // pure: the zone an occupier group's contact counts for, -1 for none.
+    // homeZone is the garrison cache's owning zone (-1 for any other group)
+    // and wins at any distance, so a garrison chasing the player past
+    // zoneArea still alerts its own post (issue #109) - but only while the
+    // occupier holds or administers that zone, because a lost zone's
+    // garrison lives on until the next cache pass.  Otherwise the nearest
+    // zone within zoneArea, then, for traffic only, the nearest
+    // occupier-owned zone within trafficAmbushRadius
+    int AttributeGroup(const ZoneRegistry& registry, Vector3Par pos, int homeZone, bool trafficGroup) const;
 
     // save/load; per-zone state keyed by zone name (called from inside
     // ZoneRegistry::Serialize as the nested "Alert" subclass)
