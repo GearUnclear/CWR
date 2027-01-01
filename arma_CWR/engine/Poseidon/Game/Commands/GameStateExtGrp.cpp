@@ -1072,11 +1072,12 @@ GameValue KnownTargets(const GameState* state, GameValuePar oper1)
             continue; // contact object no longer exists
         }
 
-        // last reported position as SQF [x, y, z] (engine X, Z, Y), matching ObjGetPos
+        // last reported position (the remembered one until a report is made) as
+        // SQF [x, y, z] (engine X, Z, Y), matching ObjGetPos
         GameValue posVal = state->CreateGameValue(GameArray);
         GameArrayType& pos = posVal;
         pos.Resize(3);
-        Vector3Val p = tgt->posReported;
+        const Vector3 p = tgt->LastKnownPosition();
         pos[0] = p.X();
         pos[1] = p.Z();
         pos[2] = p.Y();
