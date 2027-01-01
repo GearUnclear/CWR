@@ -150,7 +150,13 @@ if (-not $SkipBuild) {
     $buildDir = Join-Path $RepoRoot "build\$Preset"
     if (-not (Test-Path -LiteralPath $buildDir)) {
         Write-Host "No configured build dir at $buildDir - configuring first..."
-        cmake --preset $Preset
+        # -S: without it cmake looks for the presets in the caller's directory.
+        cmake -S $RepoRoot --preset $Preset
+        # A failed configure can leave the directory behind, and the next run would
+        # take it for a configured one, so say how to get a clean retry.
+        if ($LASTEXITCODE -ne 0) {
+            throw "CMake configure failed with exit code $LASTEXITCODE. Fix the error above, delete $buildDir if it exists, and run again."
+        }
     }
     cmake --build $buildDir --target PoseidonGame
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
