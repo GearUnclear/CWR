@@ -1,0 +1,10 @@
+# Dedushka integration: alive, a final model walks three legs (about 390 m) through Morton's houses
+# and crushes what is in his way; watched every frame for a throw, a lift or a shove (GitHub #218).
+# Experiment, kept out of tests/integration. Needs the mount tmp/@kj_dedushka (or the one -Params
+# names). Run: integration/run-kj.ps1 -Name kj_walk [-Params hound|garagon]. Quiet: nobody fires.
+tags = ["kaiju", "experiment", "integration"]
+binary = "PoseidonGame"
+mission = "experiments/kaiju/integration/DedushkaLab.Eden"
+timeout = 900
+assert_timeout = 300
+extra_args = ["--nosound", "--no-strict", "--width", "1600", "--height", "900", "--mods-dir", "..", "--mod", "@kj_dedushka"]
