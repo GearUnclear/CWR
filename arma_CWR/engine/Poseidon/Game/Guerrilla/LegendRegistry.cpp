@@ -14,12 +14,13 @@
 #include <Poseidon/World/Scene/Object.hpp>
 #include <Poseidon/World/Terrain/Landscape.hpp> // GLOB_LAND (the hull's seat)
 #include <Poseidon/World/Entities/Infantry/Person.hpp>
-#include <Poseidon/World/Entities/Vehicles/Transport.hpp> // the tank commander's hull
-#include <Poseidon/AI/AI.hpp>                             // AIUnit::LSAlive
-#include <Poseidon/AI/AICore.hpp>                         // markersMap / MaxGroups
-#include <Poseidon/AI/VehicleAI.hpp>                      // AIUnitInfo / Rank
-#include <Poseidon/AI/Path/ArcadeWaypoint.hpp>            // ArcadeWaypointInfo / ArcadeMarkerInfo / CombatMode
-#include <Poseidon/Network/Network.hpp>                   // GetNetworkManager / GetInPosition
+#include <Poseidon/World/Entities/Infantry/SoldierOld.hpp> // Man::SetHoldsGround
+#include <Poseidon/World/Entities/Vehicles/Transport.hpp>  // the tank commander's hull
+#include <Poseidon/AI/AI.hpp>                              // AIUnit::LSAlive
+#include <Poseidon/AI/AICore.hpp>                          // markersMap / MaxGroups
+#include <Poseidon/AI/VehicleAI.hpp>                       // AIUnitInfo / Rank
+#include <Poseidon/AI/Path/ArcadeWaypoint.hpp>             // ArcadeWaypointInfo / ArcadeMarkerInfo / CombatMode
+#include <Poseidon/Network/Network.hpp>                    // GetNetworkManager / GetInPosition
 #include <Poseidon/UI/InGame/InGameUI.hpp>
 
 #include <Random/randomGen.hpp> // GRandGen: the ONE stateful draw of the campaign
@@ -1745,8 +1746,16 @@ static void SetBossPosture(AIGroup* grp, Vector3Par stand)
 // assigning him targets, DAAutoTarget his own acquisition, DAAnim his stance.
 // DAMove is read only in EntityAI::LeaderPilot / FormationPilot, never in the
 // targeting or firing path, so a pinned commander still acquires and fires.
+//
+// The flag stops him walking, not being thrown: one grenade he survives slides
+// him about 4 m, and a pinned man never walks back.  SetHoldsGround drops that
+// shove while he lives.  It is not saved; ReconcileAfterLoad pins again.
 static void PinUnit(Person* person)
 {
+    if (Man* man = dyn_cast<Man>(person))
+    {
+        man->SetHoldsGround(true);
+    }
     AIUnit* unit = person ? person->Brain() : nullptr;
     if (unit)
     {

@@ -572,6 +572,7 @@ class Man: public Person
 	bool _hasNVG;
 	bool _walkToggle;
 	bool _inBuilding;
+	bool _holdsGround = false; // blasts and hits hurt him but do not shove him off his spot
 	
 	bool _handGun;
 
@@ -674,6 +675,8 @@ class Man: public Person
 	float GetSpeaking() const override;
 
 	void HideBody() override {_hideBodyWanted = 1;}
+	// Alive, he keeps his spot when a blast or hit would throw him; the damage still lands.
+	void SetHoldsGround(bool hold) {_holdsGround = hold;}
 	void ScanNVG();
 
 	void AddDefaultWeapons() override;
