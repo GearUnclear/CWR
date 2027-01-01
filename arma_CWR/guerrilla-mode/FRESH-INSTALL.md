@@ -276,6 +276,9 @@ Before calling this runtime-compatible, on a machine with the full package:
    supported older UD records in disposable profile copies. Headless fixtures
    do not establish real-save migration or full Steam-release compatibility.
 
+The argument checks for `run-game.ps1` and `run-game-with-mods.ps1` are in
+`tests/runtime/test-launch-args.ps1` (Windows; needs no build and no game data).
+
 ## Licenses and fonts
 
 UD's compatibility configuration, menu and Options strings
