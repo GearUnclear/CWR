@@ -323,6 +323,9 @@ class LegendRegistry : public SerializeClass
     // One boss poll with the two world questions injected: is his body alive,
     // and did his hull just die.  The live BossTick asks the world instead.
     void BossTickForTest(int row, bool alive, bool hullDestroyed);
+    // The live poll itself, row filters included, over a hull the suite owns.
+    void AttachBossHullForTest(int row, Object* hull);
+    void LiveBossTickForTest() { BossTick(); }
     // Models a rolled-back creation. keepPlacement reproduces an older build's
     // permanent failure latch for load compatibility tests.
     void SpawnFailureForTest(int row, bool keepPlacement = false);
