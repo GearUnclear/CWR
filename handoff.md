@@ -2,6 +2,11 @@
 
 Written 2026-11-13 by the kaiju session for whoever picks this up next.
 
+> **Update 2026-12-31:** the kaiju's models, textures, animations and synthesised sounds are in the repo now, and
+> the chupacabra's texture. Start with `arma_CWR/experiments/kaiju/README.md` and
+> `arma_CWR/experiments/cryptid/README.md`. The chupacabra's model and clips, the films, the instrument-played
+> sound set and the raw notes stay out. What follows is the note as it was written.
+
 ## The situation
 
 This branch holds two standalone creature experiments for Uslu dur!. Neither

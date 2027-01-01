@@ -4,11 +4,11 @@
 # <git root>\tmp\<shadow> mounts it with --mods-dir ".." --mod "@udchupa".
 # Windows PowerShell 5.1 or later.
 #
-# The model and texture binaries are NOT in the repo (*.p3d and *.paa are
-# gitignored and blocked by the game-data guard). They come from the art
-# folder outside the repo; -Export re-exports the p3d from the .blend first.
+# The texture is in the repo (..\art\textures). The model and the clips are not (README.md says why):
+# point -ArtDir and -AnimDir at the folders that hold them.
+# -Export re-exports the p3d from art\chupacabra.blend first (needs Blender).
 #
-#   powershell -NoProfile -File build-udchupa.ps1 [-Export] [-Texture256]
+#   powershell -NoProfile -File build-udchupa.ps1 [-ArtDir <dir>] [-Export] [-Tools <PoseidonTools.exe>]
 #       [-CustomMoves [-AnimDir <dir>] [-AllowMissingRtm]]
 #
 # -CustomMoves turns on CfgMovesChupa and class UDChupacabraAnim: the staged
@@ -19,17 +19,16 @@
 #
 # Mount the result with: --mods-dir <git root>\tmp --mod @udchupa
 param(
-    [string]$ArtDir = 'D:\Arma_CWA_worktrees\cryptid-notes\art',
-    # The re-exported p3d (texture retargeted to udchupa\chupa_co.paa).
-    [string]$P3d = 'D:\Arma_CWA_worktrees\cryptid-notes\addon\build\chupacabra.p3d',
+    [string]$ArtDir = '',
+    # The exported p3d (its faces name udchupa\chupa_co.paa).
+    [string]$P3d = '',
     [string]$Texture = '',
-    [switch]$Texture256,
     [switch]$Export,
     [string]$Blender = 'C:\Program Files\Blender Foundation\Blender 4.3\blender.exe',
-    [string]$Tools = 'D:\Arma_CWA\arma_CWR\dist\x64-win-rwdi\PoseidonTools.exe',
+    [string]$Tools = '',
     [string]$OutModDir = '',
     [switch]$CustomMoves,
-    [string]$AnimDir = 'D:\Arma_CWA_worktrees\cryptid-notes\anim\rtm',
+    [string]$AnimDir = '',
     [switch]$AllowMissingRtm
 )
 $ErrorActionPreference = 'Stop'
@@ -37,12 +36,18 @@ $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 # <git root>\arma_CWR\experiments\cryptid\addon -> <git root>
 $gitRoot = [IO.Path]::GetFullPath((Join-Path $here '..\..\..\..'))
-if (-not $OutModDir) { $OutModDir = Join-Path $gitRoot 'tmp\@udchupa' }
-if (-not $Texture) {
-    $name = if ($Texture256) { 'chupa_co_256.paa' } else { 'chupa_co.paa' }
-    $Texture = Join-Path $ArtDir "texture\$name"
+if (-not $Tools) {
+    # the newest engine build of this checkout
+    $Tools = Get-ChildItem -Path (Join-Path $gitRoot 'arma_CWR\dist\*\PoseidonTools.exe') -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    if (-not $Tools) { throw 'no PoseidonTools.exe under arma_CWR\dist: build the engine first, or pass -Tools <path>' }
 }
-$blend = Join-Path $ArtDir 'model\chupacabra.blend'
+if (-not $ArtDir) { $ArtDir = [IO.Path]::GetFullPath((Join-Path $here '..\art')) }
+if (-not $AnimDir) { $AnimDir = [IO.Path]::GetFullPath((Join-Path $here '..\anim\clips')) }
+if (-not $P3d) { $P3d = Join-Path $ArtDir 'chupacabra.p3d' }
+if (-not $OutModDir) { $OutModDir = Join-Path $gitRoot 'tmp\@udchupa' }
+if (-not $Texture) { $Texture = Join-Path $ArtDir 'textures\chupa_co.paa' }
+$blend = Join-Path $ArtDir 'chupacabra.blend'
 
 function Invoke-Checked([string]$exe, [string[]]$argv) {
     & $exe @argv

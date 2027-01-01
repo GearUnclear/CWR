@@ -376,3 +376,6 @@ arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/roar_far.wss     # ou
 arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/static.wss       # our synthesised sound
 arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/step.wss         # our synthesised sound
 arma_CWR/experiments/kaiju/features/roar/addon/kj_roar/snd/step_far.wss     # our synthesised sound
+# Chupacabra
+arma_CWR/experiments/cryptid/art/textures/chupa_co.paa                # our texture
+arma_CWR/experiments/cryptid/art/textures/chupa_co.png                # our texture

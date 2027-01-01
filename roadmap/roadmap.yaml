@@ -2493,3 +2493,21 @@ items:
       signal with his rifle slung.
     log:
       - "2026-12-15: both animations made and tested in game on the video-production engine; the rig reads the stock soldier's joint centres from a local file that is not in the repo."
+  - id: custom-creatures
+    title: "Creatures: chupacabra, Dedushka, the Hound and Garagon"
+    phase: phase-2
+    status: in-progress
+    priority: 3
+    depends_on: []
+    commits: []
+    gh_issues: []
+    summary: >
+      UD's own creatures, each with its own model, textures and animations:
+      the chupacabra (arma_CWR/experiments/cryptid) and the three kaiju
+      (arma_CWR/experiments/kaiju), which share one behaviour script set and
+      the engine's kj* commands. The kaiju build from the repo alone; the
+      chupacabra's model and clips are held back. They run from their own missions; putting them into Guerrilla Mode is
+      not started.
+    log:
+      - "2026-12-31: the kaiju's models, textures, clips and synthesised sounds added to the repo; until now only the sources were there. The sound set played on commercial instruments stays out until its licence terms are checked."
+      - "2026-12-31: the chupacabra's model and clips stay out of the repo: they are fitted to joint positions measured from the stock soldier, so they are not plain GPL work. Rebuilding it on its own joints, as the kaiju are, would settle it."
