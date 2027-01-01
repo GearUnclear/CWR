@@ -118,6 +118,10 @@ sees the target's back (`cosFacing < undercoverBackArcCos`, boost x1.4);
 front-on beyond 20 m the rifle stays hidden behind the torso. **Unarmed**
 reads civilian unless THIS group is already compromised. Suspicion
 (`TSideUnknown`) fades with side accuracy (~4 min); compromise does not.
+A new verdict needs visual evidence: a subject outside both the observer's
+eye cone and weapon-optics cone counts as unseen however clear the line of
+sight is, so hearing alone never identifies a weapon; only an existing
+compromise holds without sight.
 In vehicles: a **civilian vehicle** is anonymous, the vehicular equivalent
 of walking unarmed; a **stolen occupier military vehicle** reads friendly at
 range (the theft IS the disguise), suspect at observation accuracy >= 1.35
