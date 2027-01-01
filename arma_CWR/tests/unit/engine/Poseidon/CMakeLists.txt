@@ -447,6 +447,7 @@ list(APPEND POSEIDON_TEST_SOURCES
 
     # Game tests
     Game/test_game_state_ext.cpp
+    Game/test_creation_caps.cpp
     Game/Guerrilla/test_zone_registry.cpp
     Game/Guerrilla/test_base_generate.cpp
     Game/Guerrilla/test_base_props.cpp

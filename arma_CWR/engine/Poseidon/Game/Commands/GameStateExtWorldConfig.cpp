@@ -7,6 +7,7 @@
 #include <Poseidon/World/Scene/ObjectClasses.hpp>
 #include <Poseidon/World/Scene/Fireplace.hpp>
 
+#include <Poseidon/Game/Commands/CreationCaps.hpp>
 #include <Poseidon/Game/Commands/GameStateExt.hpp>
 
 #include <Poseidon/World/World.hpp>
@@ -694,7 +695,7 @@ GameValue GroupCreate(const GameState* state, GameValuePar oper1)
 {
     GameSideType side = GetSide(oper1);
     AICenter* center = GWorld->GetCenter(side);
-    if (center && center->NGroups() < MaxGroups)
+    if (center && HasRoomForGroup(center->NGroups(), MaxGroups, Foundation::FindEnumName(side)))
     {
         Ref<AIGroup> group = new AIGroup();
         center->AddGroup(group);
