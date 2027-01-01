@@ -9,9 +9,14 @@
 //   * objectives      - keyed rows with ACTIVE / DONE / FAILED / HIDDEN
 //                       state, rendered on the Plan page next to the
 //                       engine-computed standing goal and next steps;
-//   * status lines    - keyed "label: text" rows the scripts publish for
-//                       facts only they know (companions, gear unlocks),
-//                       merged into the Situation block on the Notes page.
+//   * status lines    - keyed text rows published for facts the native
+//                       state does not hold (companions, gear unlocks).
+//                       Every row is stored, saved and queryable through
+//                       gmJournalStatusText, but only the gear keys
+//                       "Standard issue" (or its older name "Unlocked
+//                       gear") and "Next pattern" are rendered, in the
+//                       Arms block that closes the roster.  Any other key,
+//                       "Companions" included, never reaches a page.
 //
 // The journal is pure data: no world access, no UI.  The page renderer
 // lives in UI/Guerrilla/GuerrillaJournalPages.cpp and reads this plus the
@@ -73,7 +78,7 @@ struct JournalObjective
 
 struct JournalStatusLine
 {
-    RString key;  // label shown on the page, also the upsert key
+    RString key;  // upsert key, case-insensitive; not a page label (see the top)
     RString text; // value text; an empty write removes the row
 
     LSError Serialize(ParamArchive& ar);
@@ -115,7 +120,8 @@ class Journal : public SerializeClass
     static const char* ObjectiveStateName(int state);
 
     // status lines ----------------------------------------------------------
-    // upsert by key; an empty text removes the row
+    // upsert by key; an empty text removes the row.  Storing a row does not
+    // put it on a page: only the gear keys named at the top are rendered
     void SetStatus(RString key, RString text);
     int StatusCount() const { return _status.Size(); }
     const JournalStatusLine& Status(int i) const { return _status[i]; }
