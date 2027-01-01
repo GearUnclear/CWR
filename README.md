@@ -6,11 +6,11 @@
   <img src="site/assets/img/readme/beach-helicopters.jpg" alt="A guerrilla fighter with a shotgun on his back watches two attack helicopters come in over the sea at sunset in Uslu dur!" width="100%">
 </p>
 
-**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war for one player. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost. The name is Turkish for something like "Behave yourself!", which is what the occupier would like you to do.
+**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war for one player. An army has occupied the island, and you start a resistance against it with a little money, hardly any weapons and one companion who cannot be replaced. There is no fixed story to follow. You decide where to strike and which towns to win over, and a saved campaign remembers what you have taken and lost.
 
-The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks.
+The engine is open source and much of it has been reworked, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name of the mod is Turkish for something like "Behave yourself!", which is what the occupier would like you to do.
 
-> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. UD runs only on the full Remaster, the new edition of the game, so you will need your own copy [from Steam](https://store.steampowered.com/app/65790). You can already [build UD from source](#getting-started), although setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
+> **Status:** UD is in active development and there is no download yet, but a packaged release is planned. UD runs only on the full Remaster, the new edition of the game, so you will need your own copy [from Steam](https://store.steampowered.com/app/65790). The source is here and [you can build it today](#getting-started), but setup also needs *LoBo Reloaded*, so you will not be able to play until that is out. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
 
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
@@ -24,7 +24,7 @@ The engine is open source and much of it has been reworked, with new lighting, v
 
 ## Guerrilla Mode
 
-Guerrilla Mode is the campaign you play in UD, and you fight in it as one of the resistance. At the start of a campaign you choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
+In Guerrilla Mode you fight as one of the resistance. You begin by choosing the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
 
 ### Going undercover among civilians
 
@@ -36,7 +36,7 @@ In civilian clothes and without a weapon, you can walk through an occupied town 
 
 <img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers working in a hay field stand up one after another with rifles in their hands" width="100%">
 
-The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, it will rise up when your fighters come in and clear out the last soldiers.
+The manpower for new fighters comes from the towns, so you need the people who live there on your side. You can win a town over by bringing it food and medicine, and once enough people support you, your fighters can come in and clear out the last soldiers, and the town will rise up and join you.
 
 The army also turns people against itself. Its soldiers stop civilians in the street to check their papers, and sometimes they shoot one in front of everyone. The town is frightened at first, but later that anger turns into support for you.
 
@@ -92,15 +92,11 @@ There is also a chupacabra, which is much smaller and hunts at night between the
 
 Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. To try it, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
 
-## LoBo Reloaded: coming soon
+### LoBo Reloaded
 
 **LoBo Reloaded** is our new version of *Lost Brothers* (LoBo), the original mod from Israel. We have settled its home, declared it ours and given it a new name. It takes the war to the Sinai and South Lebanon, with the forces of the IDF, Egypt, Syria and Jordan.
 
 > **Where we stand:** Uslu dur! supports the BDS movement and opposes the State of Israel's occupation of Palestinian land. The IDF appears in this mod as a side in the conflict, and we do not endorse it.
-
-## For modders: add your own factions and islands
-
-Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. If you want to go further, the whole C++ engine is here as well, and you can study and change it under the GPL.
 
 ## Full feature list
 
@@ -299,6 +295,10 @@ pwsh -File ./play-guerrilla.ps1 `
 
 > **Before you delete this game folder,** remove the folder links inside it with `cmd /c rmdir <link>`. A delete that follows a link would reach your Steam files.
 
+## For modders: add your own factions and islands
+
+Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. For an island, a tool in this repository makes a first version of the campaign from the map, and you then adjust it by hand. If you want to go further, the whole C++ engine is here as well, and you can study and change it under the GPL.
+
 ## Questions people ask
 
 ### Is it single-player or multiplayer?
@@ -308,14 +308,6 @@ Guerrilla Mode is made for one player. You fight beside a companion and recruits
 ### Does it run on Linux?
 
 The engine can be built on Linux, and the [setup guide](arma_CWR/guerrilla-mode/FRESH-INSTALL.md) covers it. We have not yet confirmed that everything works there with the full game, so expect to solve some problems yourself.
-
-### Is this an official release?
-
-No. UD is an unofficial, modified version, built on engine source that was released under the GPL. The [licence section](#licence-and-credits) explains what belongs to whom.
-
-### Can I add my own faction or island?
-
-Yes, and you do not have to change the engine for it. A faction is a data file that lists its soldiers, vehicles, weapons and flag, and it can use units from other addons. For an island, a tool in this repository makes a first version of the campaign from the map, and you then adjust it by hand. The guides for [factions](arma_CWR/guerrilla-mode/FACTION-PACKS.md) and [islands](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) take you through it.
 
 ## Documentation
 
