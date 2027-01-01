@@ -6,32 +6,38 @@
   <img src="site/assets/img/readme/beach-helicopters.jpg" alt="A guerrilla fighter with a shotgun on his back watches two attack helicopters come in over the sea at sunset in Uslu dur!" width="100%">
 </p>
 
-**Uslu dur!** (UD) is a free, unofficial mod that adds a persistent single-player guerrilla campaign to *Arma: Cold War Assault*, first released in 2001 as *Operation Flashpoint*. You need the Remaster on Steam. The engine is reworked and open source.
+**Uslu dur!** (UD) is a free, unofficial mod that turns *Arma: Cold War Assault*, the game first released in 2001 as *Operation Flashpoint*, into an open-world guerrilla war. An army has occupied the island, and you start a resistance against it with one companion, a little money and hardly any weapons. How you fight, who joins you and which towns you win over is up to you, and you can save the campaign whenever you like and pick it up again later.
 
-An army holds the island. You have one named companion, enough manpower for two recruits, and 100 roubles. On Malden, an AK-47 costs 220. Leave your gun behind and you can walk past the soldiers, if none of them knows your face.
+Much of the engine has been reworked too, with new lighting, volumetric clouds and an enemy army that plans its own attacks. The name is Turkish and means something like "Behave yourself!"
 
-> **Status:** in active development, [built from source](#getting-started) today. A packaged release is planned. Setup needs *LoBo Reloaded*, which is coming soon. For release news, press **Watch** above, then **Custom**, then **Releases**.
+> **Status:** UD is in active development and there is no download yet. A packaged release is planned. You can already [build it from source](#getting-started), but setup also needs *LoBo Reloaded*, which is coming soon. To hear when a release is out, press **Watch** at the top of this page, then **Custom**, then **Releases**.
 
 <p align="center">
   <a href="#guerrilla-mode">Guerrilla Mode</a> |
+  <a href="#graphics">Graphics</a> |
   <a href="#coming-soon">Coming soon</a> |
   <a href="#for-modders">For modders</a> |
+  <a href="#full-feature-list">All features</a> |
   <a href="#getting-started">Getting started</a>
 </p>
 
 ## Guerrilla Mode
 
-Pick the island, the occupier and the resistance. **Malden** and **Everon** come with the game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. To win, hold every main enemy base at once.
+Guerrilla Mode is a campaign without a fixed story. You choose the island, the army that occupies it and the people who resist, and then you try to take the whole island back. **Malden** and **Everon** are in the base game, and LoBo Reloaded adds **Sinai** and **South Lebanon**. You win when you hold every main enemy base at the same time, and you lose when you have no headquarters, base or town left.
+
+### Hiding among civilians
 
 <img src="site/assets/img/readme/undercover-guard.jpg" alt="Undercover in Guerrilla Mode: an unarmed man in a white shirt walks down a village street past a soldier with a rifle on his back" width="100%">
 
-Sling your rifle and a soldier in front of you will not see it from afar. A soldier behind you can. Within 20 metres, nobody who sees you is fooled. A squad that knows you does not forget while you are around, but what it knows dies with its men.
+In civilian clothes and without a weapon, you can walk through an occupied town and the soldiers will leave you alone. You can even try it with a rifle on your back, as long as nobody sees you from behind or comes too close. If you are caught, the soldiers who saw you will remember your face, but every squad has to find out for itself. The next patrol down the road may still take you for a local.
 
-Soldiers stop people in the street and say "Papers." About one stop in twelve ends with a public killing. The town's support for you drops at once. Twenty minutes later it comes back higher.
+### Winning over the towns
 
-Point a gun at a driver and it is a coin toss. You get the car or you watch it leave.
+<img src="site/assets/img/readme/rifles-from-the-hay.gif" alt="Villagers bent over in a hay field stand up one after another with rifles in their hands" width="100%">
 
-When the game says a town is "ready to rise", get fighters into it and clear out the last soldiers.
+You cannot win this war alone, so you need the people who live there. You can bring food and medicine to a town and protect it from the army, and towns that like you give you the manpower to recruit more fighters. A town that supports you enough will rise up once your fighters are there and the soldiers are gone. The army makes enemies of its own. Its soldiers stop people in the street to check their papers, and sometimes one of them is shot in front of everyone. The town is frightened at first, but later that anger turns into support for you.
+
+### When the army comes back
 
 <table>
   <tr>
@@ -39,24 +45,22 @@ When the game says a town is "ready to rise", get fighters into it and clear out
       <img src="site/assets/img/readme/street-patrol.jpg" alt="Three soldiers walk up a village street with civilians on both sides of the road" width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="site/assets/img/readme/recruits-at-dusk.jpg" alt="Seen over a guerrilla fighter's shoulder, a group of men run up a hill in hazy orange light" width="100%">
+      <img src="site/assets/img/readme/rocket-ambush.jpg" alt="Guerrilla fighters lie on a slope above the sea as a rocket hits an army truck and it bursts into flames" width="100%">
     </td>
   </tr>
 </table>
 
-Take a town and expect the army back, on foot, in trucks or by helicopter. It plans from what its men have seen or been told. As it loses the island, up to three large waves of reinforcements arrive.
+The army wants its ground back. When you take a town it may return on foot, in trucks or by helicopter, and the more of the island it loses, the harder it hits back. It plans these attacks from what its soldiers have seen and what people have told them, so it helps to stay out of sight and on good terms with the locals. Hunting down its named commanders, such as "The Land Thief", takes them out of the war for good.
 
-Lock a stolen truck in your garage and the game says "Beep beep." If your headquarters falls, that truck is wrecked. You lose when you have no headquarters, base or town left.
-
-Up to three enemy commanders are out there, with names like "The Land Thief". Blowing up a commander's tank does not count as a kill. Your companion can earn a name too. If they die, the game says "Gone for good."
+The same is true for your own companion, who travels with you from the first day, gains rank and earns nicknames along the way. If your companion dies, nobody replaces them.
 
 ## Graphics
 
 ![Large white and grey clouds over green fields, trees and a small farmhouse in low sunlight](site/assets/img/readme/volumetric-clouds.jpg)
 
-The clouds are volumetric now, and their shadows drift over the ground. The remastered lighting adds valley mist, moonlight, and muzzle flashes that light the ground. Enemies cannot see through fog that you cannot see through.
+UD keeps the original models and textures and changes the light around them. The clouds are volumetric and cast shadows that drift over the ground, mist settles in the valleys, and nights are lit by the moon, headlights and muzzle flashes. It matters in a fight as well, because enemies cannot see through fog that you cannot see through. If you prefer the original look, you can switch back in the options.
 
-Every picture here was taken in UD.
+All pictures on this page are in-game, from UD.
 
 ## Coming soon
 
@@ -64,7 +68,7 @@ Every picture here was taken in UD.
 
 ![A giant tusked kaiju stands on a hillside at sunset, with a tank on the slope below it](site/assets/img/readme/kaiju-and-tank.jpg)
 
-That is a kaiju, and that is a tank at the bottom of the hill. The chupacabra is smaller and looks no friendlier. Their files are being added to this repository, and will come to the game in some capacity.
+Yes, that is a kaiju, and there is a chupacabra as well. They have their own models and animations, and they will come to the game in some capacity. Their files are being added to this repository.
 
 <table>
   <tr>
@@ -79,7 +83,7 @@ That is a kaiju, and that is a tank at the bottom of the hill. The chupacabra is
 
 ### Wildfire
 
-Fire runs with the wind, and grass, brush and trees burn differently. It hurts and scares soldiers, and its smoke blocks enemy sight. It is in the source, off by default. To try it, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
+Fires spread with the wind through grass, brush and trees. Soldiers are hurt by the flames and afraid of them, and the smoke blocks the enemy's view. Wildfire is already in the source but switched off by default. To try it, set the environment variable `POSEIDON_XP_FIRESPREAD=1` before you start the game.
 
 ## LoBo Reloaded: coming soon
 
@@ -89,11 +93,11 @@ Fire runs with the wind, and grass, brush and trees burn differently. It hurts a
 
 ## For modders
 
-Factions and islands are data. Write a [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) and it appears in the new campaign menu on every installed island. An [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a campaign. UD fixes a bug that made many community islands load with no houses or trees.
+Factions and islands are described in data files, so you can add your own without touching the engine. A [faction pack](arma_CWR/guerrilla-mode/FACTION-PACKS.md) shows up in the new campaign menu on every installed island, and an [island pack](arma_CWR/guerrilla-mode/ISLAND-PACKS.md) turns a world into a full campaign. If you want to go further, the whole engine is here under the GPL.
 
 ## Full feature list
 
-All in the source now.
+Everything in this list is in the source today.
 
 <details>
 <summary>Campaigns, saves and the journal</summary>
@@ -101,7 +105,7 @@ All in the source now.
 - Choose the island, the occupier, the resistance and your start town. Any available faction works on any available island, on either side.
 - Choose your character from a list with a 3D preview, and dress your side as fighters or as civilians.
 - A saved campaign keeps its zones, troops, companion, money and history.
-- Short practice missions in the main menu: a guided tour, undercover, enemy reaction forces, and the market.
+- The main menu has short practice missions: a guided tour, undercover, enemy reaction forces and the market.
 - The map screen has a journal with events, goals, supplies, people, places and a handbook.
 - Each campaign writes its own history of the occupation, using the real place names of the island. Your companion and the enemy commanders get faces and life stories.
 
@@ -111,6 +115,7 @@ All in the source now.
 <summary>Undercover</summary>
 
 - Each enemy squad decides for itself whether you look like a civilian, a suspect or an enemy. It looks at your weapon, your distance and which way you face.
+- A squad that has identified you does not forget while you are around.
 - The first time you are caught, the game says "Your face is known" and counts the enemy groups that can identify you.
 - A civilian car hides you from squads that do not know you. If they do know you, do not let them see you get in.
 - A stolen military vehicle passes at a distance. Up close it does not.
@@ -120,18 +125,15 @@ All in the source now.
 <details>
 <summary>Towns, posts, roads and the people on them</summary>
 
-- Clear a military post and hold it. One fighter needs about 50 seconds, three need about 18, and one living enemy inside stops it.
-- Raise a town's support until it is "ready to rise", then stand in it with no occupier troops left.
+- To take a military post, clear it and stand in it. One fighter needs about 50 seconds and three need about 18, but one living enemy inside stops it.
 - You can see who holds a town from its map marker, and from the flag on a pole near it.
-- Towns you hold can go back to the occupier if support falls and its soldiers walk in.
+- A town you hold can go back to the occupier if its support falls and soldiers walk in.
 - Enemy posts keep their losses while you are away, and slowly recover if left alone.
 - Civilians walk the streets and panic when shooting starts. Kill one and the town turns against you.
 - Ask a civilian for 25 roubles, or threaten them for 50. Somebody who is not afraid of you may pull a gun.
 - Carry food and medicine from two aid workers to other towns. Soldiers who see you hand it out may work out who you are.
-- Soldiers harass civilians, and the anger can later turn into support for you.
 - Now and then an armed civilian attacks both sides.
 - Civilian cars drive between towns and park. Late in the war they stop leaving occupied towns after dark.
-- Point a gun at a driver. Half of them stop and run, the rest drive for it.
 - Occupier patrols and rare supply convoys use the same roads.
 
 </details>
@@ -141,8 +143,8 @@ All in the source now.
 
 - Squads go from unaware to searching to full alarm, and nearby bases send help.
 - It has one limited pool of troops, which needs about four hours of play to refill from empty.
-- It can attack and destroy your headquarters. You keep fighting as long as you hold a base or a town.
-- It comes back for towns and bases on foot, in trucks, with armour and by helicopter.
+- It can attack and destroy your headquarters.
+- It comes back for lost towns and bases on foot, in trucks, with armour and by helicopter.
 - Jets and attack helicopters strike your fighters and your towns. After a strike the town supports both sides less, and people talk to the army less.
 - Up to three large waves of reinforcements arrive as it loses the island.
 - Better troops and vehicles appear as the war grows.
@@ -157,9 +159,9 @@ All in the source now.
 - Money comes from the ground you hold, and manpower from your towns.
 - Recruit fighters and specialists at your headquarters, and pay to train your squad.
 - Take 25 of one weapon from dead garrison soldiers and your fighters can use it freely.
-- Your one named companion gains rank and skill, earns nicknames and dies for good.
+- Your companion gains rank and skill as you fight. You only get one.
 - Your headquarters has a weapon cache and a garage. You can pay to move it.
-- A vehicle locked in the garage takes no damage while the headquarters stands. If the headquarters falls, every locked vehicle is wrecked.
+- A vehicle locked in the garage takes no damage while the headquarters stands.
 - Dealers in the towns sell weapons and vehicles, and can deliver to your headquarters.
 
 </details>
@@ -170,9 +172,10 @@ All in the source now.
 - Q and E lean your whole upper body left and right, in single player.
 - Hold the right mouse button to zoom, or tap it to use the sights.
 - While you drive or fly, the mouse looks around and the keys steer.
-- There is an Arma 3 style control preset.
+- If you come from Arma 3, there is a control preset in its style.
 - Lamps and headlights are lit per pixel, and calm water has reflections.
 - Remastered lighting and volumetric clouds are on by default. For the original look, set *Options > Graphics > Lighting* to *Classic*. Clouds have their own setting.
+- Many community islands used to load with no houses or trees. That bug is fixed.
 - The machine gun on a jeep can now aim down at a man lying close by.
 
 </details>
@@ -199,7 +202,7 @@ Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/REA
 - Roads cut off with walls and wire.
 - Fake guerrilla squads that work for the occupier. You get the blame for what they do.
 - Trackers who follow your trail after a fight.
-- Companions can be captured, held in prison and rescued.
+- Companions can be captured and put in prison, and you can rescue them.
 - Informers you can find and deal with.
 - New enemy posts in areas you leave alone.
 - Better placement of guards in towns.
@@ -215,7 +218,7 @@ Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/REA
 - Soldiers pick better targets, such as leaders and machine gunners.
 - Squads share what they have seen by radio, and forget it over time.
 - Standing, crouching, lying down and hiding in cover matter more for being seen.
-- New animations, such as guards who smoke and leaders who wave their squad forward. In progress.
+- New animations, such as guards who smoke and leaders who wave their squad forward. These are in progress.
 - Arma 3 style keyboard controls for aircraft.
 - Leaning in multiplayer.
 
@@ -227,8 +230,8 @@ Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/REA
 - Your own rebel faction with its own name, look and flag. A ready-made one is called the White Shirt Rebellion.
 - A strategy screen to recruit, train, assign and spend.
 - Guards at your headquarters.
-- A return to your headquarters after death, for a cost in manpower.
-- Recruits who take their weapons from your real stashes.
+- When you die, you return to your headquarters and it costs you manpower.
+- Recruits take their weapons from your real stashes.
 - Optional recruiting from each town's own people, with hiring fees and wages.
 - Disguises, and enemies who pass on your description.
 - An easier way to find a vehicle dealer.
@@ -248,11 +251,9 @@ Planned or in progress. Plans can change. See the [detailed roadmap](roadmap/REA
 
 | Item | Details |
 |---|---|
-| **The game** | The full official [*Arma: Cold War Assault* Remaster](https://store.steampowered.com/app/65790) on Steam, in its `Remastered` folder. Classic 1.99 and the free Remaster demo are not supported. |
+| **The game** | The full official [*Arma: Cold War Assault* Remaster](https://store.steampowered.com/app/65790) on Steam, in its `Remastered` folder. Classic 1.99 and the free demo are not supported. |
 | **LoBo Reloaded** | The mod folder, named `@LoBo`. Not released yet. Setup stops without it, even for Malden and Everon. |
 | **Tools** | PowerShell 7, Git, CMake, Clang, Ninja, ccache and vcpkg. On Windows, also the Windows SDK and the Visual Studio C++ build tools. |
-
-The game's files and LoBo Reloaded are not in this repository.
 
 ### Build and install
 
@@ -300,7 +301,7 @@ pwsh -File ./play-guerrilla.ps1 `
 
 ## Documentation
 
-See [the engine](arma_CWR/README.md), [Guerrilla Mode](arma_CWR/guerrilla-mode/README.md), [remastered lighting](arma_CWR/docs/graphics-remaster/README.md), the [design plans](arma_CWR/mod-plans/README.md) and the [website source](site/).
+[Engine](arma_CWR/README.md), [Guerrilla Mode](arma_CWR/guerrilla-mode/README.md), [Remastered lighting](arma_CWR/docs/graphics-remaster/README.md), [Design plans](arma_CWR/mod-plans/README.md), [Website](site/).
 
 Found a bug in UD? [Open an issue here](https://github.com/GearUnclear/CWR/issues), not with Bohemia Interactive.
 
