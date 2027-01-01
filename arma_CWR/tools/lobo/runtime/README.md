@@ -37,9 +37,18 @@ powershell -NoProfile -File tools/lobo/runtime/run-local.ps1 `
 
 Use a fresh output directory for each run. Pass `-GameDir` and `-DataDir` to the
 wrapper when reproducing on another installation, and review the explicit mod
-paths in the TOML files. The wrapper defaults to GL33, one worker and one
+paths in the TOML files. Without `-DataDir` the wrapper uses the prepared
+Remaster shadow that `run-game.ps1` uses (`Get-UDDefaultDataDir` in
+`tools/runtime/UDDataDir.psm1`: `UD_DATA_DIR`, then the target of
+`packages\RemasterUD`, then `tmp\remaster-shadow-67` or `tmp\remaster-shadow`)
+and stops if there is none. In a worktree without `packages`, set `UD_DATA_DIR`
+or pass `-DataDir`. It never picks the legacy Classic data by itself; to repeat
+the 2026-10-11 runs on that data, pass it with `-DataDir`.
+The wrapper defaults to GL33, one worker and one
 attempt, captures runner stdout/stderr, records `exit.txt`, and closes game
-children belonging to its runner in `finally`. Preserve game stdout/stderr and
+children belonging to its runner in `finally`. It also writes `roots.txt`: the
+data dir, and each mod folder the test's TOML files mount, marked `found` or
+`MISSING`. Read it before calling a red an engine regression. Preserve game stdout/stderr and
 screenshots as local evidence. Do not leave game windows open after a run.
 
 For a save roundtrip, select the directory `tools/lobo/runtime/tanks_save.seq`,
@@ -308,8 +317,9 @@ repaired `D:\Arma_CWA\@LoBo` by absolute path. A relative mods dir would not
 reach that folder from the Remaster data folder, and the Remaster folder holds
 its own unrepaired `@LoBo` copy, which must not be the one tested. The TOMLs
 carry the `full_cwa`, `lobo` and `exclusive` tags and are not part of a default
-lane. Run them one at a time with retries, through the same wrapper, and pass
-the Remaster data folder explicitly (the wrapper defaults to Classic):
+lane. Run them one at a time with retries, through the same wrapper, on its
+default data dir, the Remaster shadow. (The recorded runs read the Steam
+`Remastered` folder directly. Do not do that again.)
 
 ```powershell
 Set-Location -LiteralPath 'D:\Arma_CWA\arma_CWR'
@@ -317,7 +327,6 @@ $taskTri = 'D:\Arma_CWA\tmp\lobo-repair-3\runtime\trident-build\debug\tri.exe'
 powershell -NoProfile -File tools/lobo/runtime/run-local.ps1 `
   -Tri $taskTri `
   -TestPath tools/lobo/runtime/repair3/lobo_rbk500_bomblets.test.sqf `
-  -DataDir 'D:\SteamLibrary\steamapps\common\ARMA Cold War Assault\Remastered' `
   -Retries 2 `
   -OutputDir 'D:\Arma_CWA\tmp\lobo-repair-3\runtime\rbk500-02' `
   -TimeoutSeconds 540
@@ -337,8 +346,8 @@ probe, not the spec's optional R6 (the package's four modfolders on the UD
 engine), which has no probe; R7, the restored-content probe, was added with the
 third and fourth parts of .4. R5 runs the official Remaster exe (see "The
 official Remaster exe (R5)"); the others run
-like the .3 probes: UD engine, the Remaster data folder passed with
-`-DataDir`, the installed `D:\Arma_CWA\@LoBo` mounted by absolute path, `-j 1`,
+like the .3 probes: UD engine, Remaster data (now the wrapper's default
+shadow), the installed `D:\Arma_CWA\@LoBo` mounted by absolute path, `-j 1`,
 one run at a time, a fresh output directory per run. Start each new probe with
 `-Retries 0`: a probe that does not boot shows the flashing main menu, and every
 retry relaunches it (`agent_guidelines/flashing-main-menu.md`). Use
@@ -353,7 +362,6 @@ $out = 'D:\Arma_CWA\tmp\lobo-repair-4\runtime\tailgun-03'
 powershell -NoProfile -File tools/lobo/runtime/run-local.ps1 `
   -Tri $taskTri `
   -TestPath tools/lobo/runtime/repair4/lobo_il28_tailgun.test.sqf `
-  -DataDir 'D:\SteamLibrary\steamapps\common\ARMA Cold War Assault\Remastered' `
   -Retries 0 `
   -OutputDir $out `
   -TimeoutSeconds 540
