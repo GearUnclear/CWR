@@ -1,8 +1,9 @@
 # The vanilla civilian-class disguise ladder, live (issue #25 M3.3): a
-# SoldierGFakeC on a GUER group reads CIV to occupier observers at range, is
-# identified at conversational range, and is exposed to a still-distant group
-# the moment it fires on it (the free vanilla break the whole outfit axis
-# leans on). Full CWA data only: SoldierGFakeC is Classic-only.
+# SoldierGFakeC on a GUER group reads CIV to an occupier observer at range, is
+# exposed to that still-distant observer the moment it fires on it (the free
+# vanilla break the whole outfit axis leans on), and a second one that holds
+# fire is identified only at conversational range. Needs the full game data
+# (passes on the Remaster); the Demo package does not ship SoldierGFakeC.
 #
 # Perception needs real AI ticks and headless LOS warms up slowly for
 # freshly spawned observers (~65 s of zero visibility) - generous budgets,
